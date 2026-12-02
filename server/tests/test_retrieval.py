@@ -1,5 +1,5 @@
 """
-Tests for hybrid kit retrieval (``app.retrieval``) and ``QM_SELECTION=hybrid``.
+Tests for hybrid kit retrieval (``app.retrieval``) behind ``resolve_kits``.
 
 All run over small synthetic catalogs with a stub embedder (keyword counts)
 and stub LLM backends: no model download, no network. No real LLM is

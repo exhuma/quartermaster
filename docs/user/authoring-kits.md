@@ -21,7 +21,7 @@ ship](#validate-before-you-ship)).
 
 ```text
 <kit-name>/
-  applicability.json        # selector metadata (required)
+  applicability.json        # optional: always_select, requires_tools
   CHANGELOG.md              # version history (required)
   v1/                       # one folder per MAJOR version
     instructions/
@@ -75,53 +75,36 @@ Optional per-section field:
   [Binding sections](../developer/migrations/kit-layers.md#binding-sections-the-binding-flag)
   for the full semantics.
 
-## `applicability.json` — the selector metadata
+## Descriptions are how a kit gets selected
 
-Drives trait-based ranking (`resolve_kits`). **All**
-fields below are required, except `always_select` and `requires_tools`, which
-are optional:
+`resolve_kits` selects kits by their descriptions only. Each kit major is
+indexed as one document: the kit name, the `summary` from its `index.toml`,
+and one `title: gloss` line per section. Nothing else steers selection, so:
+
+- Write the `summary` to say what the kit is for, in the words of the tasks it
+  should serve ("add login with OIDC to a FastAPI backend", not "auth module").
+- Make each section `title` and `gloss` specific; they are searched too.
+- Check the result with the self-probes of [Evaluating kits](evaluating-kits.md),
+  which write a task from each summary and expect that kit back.
+
+## `applicability.json` — optional
+
+The file is optional; a kit without it gets the defaults. It has two keys,
+both optional:
 
 ```json
 {
-  "kit_type": "module",
-  "summary": "PostgreSQL + SQLAlchemy + Alembic data layer.",
-  "domains": ["database"],
-  "languages": ["python"],
-  "frameworks": ["sqlalchemy", "alembic"],
-  "contexts": ["backend"],
-  "requires":  { "languages": ["python"], "frameworks": [], "capabilities": [], "contexts": [] },
-  "excludes":  { "languages": [], "frameworks": [], "capabilities": [], "contexts": [] },
-  "optional_signals": ["postgres", "asyncpg"],
-  "related_kits": ["stack-fastapi-vuetify"],
-  "priority": 50,
+  "always_select": false,
   "requires_tools": ["mail.send", "files-server/read_file"]
 }
 ```
 
-- `kit_type` — one of `module`, `stack`, `release`.
-- `requires` / `excludes` — objects that **must contain all four trait keys**:
-  `languages`, `frameworks`, `capabilities`, `contexts` (each a string list,
-  empty is fine). Note: the trait category is `capabilities`, distinct from the
-  top-level `domains` field. A satisfied `requires` boosts the kit; any matched
-  `excludes` makes it ineligible.
-- `priority` — integer base score (higher is preferred).
-- `domains`, `languages`, `frameworks`, `contexts`, `optional_signals`,
-  `related_kits` — string lists used for matching/ranking.
-- `always_select` — optional boolean, defaults to `false`. When `true`, the
-  kit bypasses score-based ranking and the `limit` truncation entirely: it is
-  appended to every selection whose traits don't make it ineligible (an
-  unmet `requires` or a matched `excludes` still drops it — this only skips
-  the *score* competition, not the hard constraints).
-
-  Use this only for kits that are genuinely tech-agnostic — no
-  `languages`/`frameworks`, empty `requires` — and therefore structurally
-  incapable of earning enough trait-match weight to rank alongside
-  implementation-specific kits. A kit with real `requires`/`languages`/
-  `frameworks` values should not need this flag; if it isn't being selected,
-  the fix is a better manifest, not a bypass. Setting it on more than a
-  handful of kits reintroduces the context bloat this flag exists to avoid,
-  since every flagged kit's `always_load` content ships on every resolve.
-
+- `always_select` — boolean, defaults to `false`. When `true`, the kit is
+  appended to every selection, after the `limit` cut, whatever the task says.
+  Use this only for kits that are genuinely tech-agnostic. Setting it on more
+  than a handful of kits reintroduces the context bloat this flag exists to
+  avoid, since every flagged kit's `always_load` content ships on every
+  resolve.
 - `requires_tools` — optional list of opaque **tool IDs** the agent needs to
   act on this kit, such as a capability tag (`mail.send`) or
   `<mcp-server-label>/<tool-name>`. Quartermaster does not know where tools
@@ -135,6 +118,10 @@ are optional:
   naming the kit and the field. If the operator sets `QM_KNOWN_TOOLS_FILE`,
   an ID missing from that list does not fail the kit; it adds an entry to the
   catalog `warnings`, so a typo shows up without hiding the kit.
+
+Any other key has no effect. The kit still loads, and the catalog `warnings`
+name the keys to remove. Writing such a key over the REST API is rejected
+with a 422, and an empty `{}` manifest removes the file.
 
 ## Versioning
 

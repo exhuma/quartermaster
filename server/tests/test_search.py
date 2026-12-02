@@ -140,9 +140,8 @@ def test_matches_by_section_body_only(
 def test_score_ordering_prefers_stronger_matches(
     search_kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # "frontend" appears in kit-beta's domains AND contexts, but only as a
-    # weaker single optional_signals-less match for kit-alpha (not at all,
-    # actually) — assert kit-beta ranks first and alone.
+    # "frontend" appears only in kit-beta's summary — assert kit-beta ranks
+    # first and alone.
     _patch_settings(monkeypatch, search_kit_root)
     result = search_catalog("frontend")
     names = [r["name"] for r in result["results"]]

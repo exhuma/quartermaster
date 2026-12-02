@@ -1,23 +1,24 @@
 # See what Quartermaster did
 
 Kit discovery is meant to be invisible, but sometimes you want to check what
-happened for a task: which kits were chosen, which traits the task resolved to,
-and how the match was made. Everything here comes back from the same tools your
-agent already uses — no special access.
+happened for a task: which kits were chosen and how the match was made. Everything here comes back
+from the same tools your agent already uses — no special access.
 
-## Which kits and traits a task resolved to
+## Which kits a task resolved to
 
 Every `resolve_kits` response already reports how it decided:
 
-- **`engine`** — how the task was mapped to traits: `llm` (a language model),
-  `embedding` (local semantic matching), or `lexical` (the always-on keyword
-  floor), or `explicit` when the caller passed `traits` and nothing was
-  inferred. A drop to `lexical` means the richer engines were unavailable and
-  matching was coarser.
-- **`inferred_traits`** and their **`provenance`** — the traits the task was
-  read as, and where each came from.
-- **`kits`** — the ranked recommendations, each with a `score` and the reasons
-  it matched.
+- **`engine`** — how the kits were retrieved: `hybrid` (keyword search and
+  local semantic matching, fused) or `bm25` (keyword search only). `bm25`
+  means embeddings were unavailable and matching was coarser. With a
+  language model configured, `+rerank` is appended when it reordered the top
+  candidates.
+- **`kits`** — the ranked recommendations, each with a `score` and the
+  `reasons` it matched, such as `bm25:#1`, `embedding:#3`, `rerank:#1`, or
+  `always-select`.
+
+Kits are matched on their descriptions only: the kit name, its summary and
+the title and gloss of each section.
 
 Ask your agent to run `resolve_kits` for the task and show you those fields.
 
@@ -32,14 +33,12 @@ settle on its own:
   ```json
   {
     "reason": "low_confidence",
-    "question": "I couldn't confidently match kits to that request. Which language, framework, or capability does it involve? Add any detail that would narrow it down.",
-    "missing": ["frameworks", "capabilities", "contexts"]
+    "question": "I couldn't confidently match kits to that request. What does the work involve? Add any detail that would narrow it down."
   }
   ```
 
-  `reason` is `empty_task` or `low_confidence`; `missing` lists the trait
-  categories nothing was inferred for. The agent asks you the `question` (or
-  passes it to whoever can answer) and calls `resolve_kits` again with the
+  `reason` is `empty_task` or `low_confidence` (no kit matched). The agent asks you the
+  `question` (or passes it to whoever can answer) and calls `resolve_kits` again with the
   task plus your answer. An empty task is not an error: the response has no
   kits and `reason` `empty_task`.
 - **`pending_decisions`** — one `{"kit", "action_required"}` entry for each
@@ -62,9 +61,9 @@ For the complete picture, request diagnostics explicitly:
 resolve_kits(task="<describe your task>", include_diagnostics=true)
 ```
 
-This adds a `_diagnostics` block with the inference engine, per-trait
-provenance, per-kit scores, trait coverage, and whether a clarification round
-ran — the evidence behind the recommendation.
+This adds a `_diagnostics` block with the engine, per-kit scores,
+coverage, and whether a clarification round ran — the evidence behind the
+recommendation.
 
 ## Instance-wide metrics
 

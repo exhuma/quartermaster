@@ -81,7 +81,7 @@ transport) and exposes these kit tools:
 
 | Tool | Description |
 |---|---|
-| `resolve_kits(task, traits?, broaden?, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Infers the traits a task touches (or takes explicit `traits`), ranks the kits and returns them with their `always_load` sections inlined, the other relevant sections under `fetch_on_demand`, each kit's skill URI and file digests, and a `version_advisory` when a newer major exists than the one served. |
+| `resolve_kits(task, broaden?, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Ranks the kits by their descriptions against the task and returns them with their `always_load` sections inlined, the other relevant sections under `fetch_on_demand`, each kit's skill URI and file digests, and a `version_advisory` when a newer major exists than the one served. |
 | `get_kit(name, version?, sections?, pin?)` | Returns Markdown for the named kit, for clients that cannot read the skill files. Pass `sections` to load only specific sections; omit it for the full guide. Without `version` or `pin`, the served major follows the [pin rules](docs/user/version-pins.md). |
 | `search_kit_content(query, limit?)` | Free-text search over kit metadata and section text, for a literal phrase such as a config key or an error message. Each hit names its skill and the skill file of every matched section. |
 | `compare_kit_versions(name, from_version, to_version)` | Summarises changelog entries between two versions and warns when any change would affect end-users. |
@@ -117,7 +117,7 @@ enabled for clients that cannot complete OAuth/JWT flows.
 
 Kits are meant to be selected **per task**, not pinned once per project. Do
 *not* hard-code a fixed kit list in `CLAUDE.md` / `AGENTS.md`: a static list
-loads too much or too little, and the traits a task touches often only emerge
+loads too much or too little, and what a task touches often only emerges
 during the conversation. For example, an app with no authentication plus a
 request to "add auth" may resolve to OIDC only after some discussion — bringing
 OIDC kits into scope that were irrelevant when the task began.
@@ -125,13 +125,12 @@ OIDC kits into scope that were irrelevant when the task began.
 So for each new task an agent should:
 
 1. **Resolve** — call `resolve_kits(task="…")` with a plain description of the
-   work; the server maps it onto its trait vocabulary and returns the matching
-   kits with their core sections inlined. An agent that has already mapped the
-   task to traits passes them as `traits={…}` instead of relying on inference.
+   work; the server matches it against the kit descriptions and returns the
+   matching kits with their core sections inlined.
 2. **Load lean** — pull the sections listed under `fetch_on_demand` when the
    work reaches them, from the kit's skill files or with
    `get_kit(name, sections=[…])`.
-3. **Re-resolve** — call `resolve_kits` again when new traits come into scope
+3. **Re-resolve** — call `resolve_kits` again when the work changes shape
    mid-task.
 
 The server ships this workflow as MCP-level `instructions`, so compliant
@@ -147,26 +146,15 @@ matched by a token claim. An unpinned multi-version kit is served per
 `QM_UNPINNED_POLICY` (by default its earliest major, with an upgrade advisory).
 See [Kit version pins](docs/user/version-pins.md).
 
-A recurring failure mode is querying with generic or invented traits (`auth`,
-`internal-service`, or `kubernetes` as a *context*) that miss the published
-vocabulary, so a relevant kit scores poorly and the agent wrongly concludes
-nothing applies. Two server-side surfaces steer agents past this at minimal
-token cost: a one-line normalization invariant baked into the MCP
-`instructions`, and an evolvable **`trait_selection_bootstrap`** prompt (fetch
-via `list_prompts` → `get_prompt`) holding the compact operational routine.
-
 To nudge agents toward this in **your own** repositories, add one short,
 light-touch line to that repo's `AGENTS.md` (or `CLAUDE.md`):
 
 ```md
-When quartermaster is available, treat its published trait vocabulary and
-bootstrap guidance as the source of truth for kit discovery; normalize user
-intent to supported traits before selection and retry when coverage is low.
+When Quartermaster is available, call its `resolve_kits` tool with a plain-language description of each task as the source of truth for kit discovery; when it matches nothing, add detail to the description and retry.
 ```
 
-That sentence names concepts, not tool or endpoint names, so it survives
-Quartermaster's evolution. For the rationale behind each phrase — plus a more
-explicit step-by-step block and a normalization table — see
+For the rationale behind each phrase, plus a more explicit step-by-step
+block, see
 [AGENTS_GUIDANCE.md](docs/user/downstream-agent-guidance.md).
 
 ### Architecture
@@ -585,19 +573,17 @@ to `.env`, but the table below is the authoritative reference.
 | `QM_GITHUB_REPO` | No | GitHub repository for kit-gap issue materialization. | unset (feature off) |
 | `QM_GITHUB_TOKEN` | No | GitHub token permitted to create issues in the configured repo. | unset (feature off) |
 | `QM_GITHUB_DEFAULT_ASSIGNEE` | No | Default assignee applied to created kit-gap issues. | unset |
-| `QM_EMBEDDINGS_ENABLED` | No | Use local embeddings for `resolve_kits` trait/section inference. When off (or the dependency is absent) the server degrades to the deterministic lexical floor. | `true` |
+| `QM_EMBEDDINGS_ENABLED` | No | Use local embeddings for `resolve_kits` selection and on-demand section ranking. When off (or the dependency is absent) selection runs on BM25 only. | `true` |
 | `QM_EMBEDDINGS_MODEL` | No | Embedding model id loaded by `fastembed`. | `BAAI/bge-small-en-v1.5` |
-| `QM_EMBEDDINGS_CACHE_DIR` | No | Directory for model files + cached trait/section embeddings. The Docker image bakes the model in here at build time; keep any override off the `/data` volume (a bind mount there masks the baked model). | `/app/embeddings` (Docker image) |
-| `QM_EMBEDDINGS_MIN_SCORE` | No | Minimum cosine similarity for an embedded trait/section to count. | `0.30` |
-| `QM_EMBEDDINGS_TOP_K_PER_CATEGORY` | No | Max traits the embedding engine emits per category. | `4` |
-| `QM_LLM_PROVIDER` | No | Optional LLM for `resolve_kits` trait inference: `openai` (OpenAI-compatible endpoint) or `anthropic`. Unset disables the LLM layer (embeddings/lexical still work). | unset (feature off) |
+| `QM_EMBEDDINGS_CACHE_DIR` | No | Directory for model files + cached kit-document embeddings. The Docker image bakes the model in here at build time; keep any override off the `/data` volume (a bind mount there masks the baked model). | `/app/embeddings` (Docker image) |
+| `QM_EMBEDDINGS_MIN_SCORE` | No | Minimum cosine similarity for an on-demand section to be offered. | `0.30` |
+| `QM_LLM_PROVIDER` | No | Optional LLM that reranks the retrieved kits in `resolve_kits`: `openai` (OpenAI-compatible endpoint) or `anthropic`. Unset disables the rerank (BM25 and embeddings still work). | unset (feature off) |
 | `QM_LLM_BASE_URL` | No | Base URL for the OpenAI-compatible endpoint (Ollama/vLLM/llama.cpp/cloud). Required for `openai`. | unset |
 | `QM_LLM_MODEL` | No | Model id passed to the configured LLM backend. Required when a provider is set. | unset |
 | `QM_LLM_API_KEY` | No | API key/token for the LLM backend. Required for `anthropic`; optional for local `openai` servers. | unset |
-| `QM_LLM_TIMEOUT_SECONDS` | No | Per-request LLM timeout; on timeout the resolver falls back to embeddings, then lexical. | `8.0` |
-| `QM_SELECTION` | No | How `resolve_kits` selects kits for a task: `traits` infers traits and scores kit manifests; `hybrid` retrieves kits by their descriptions (name, summary, section titles and glosses) with BM25 plus embeddings, fused by reciprocal rank, and lets the configured LLM (`QM_LLM_*`) rerank the top candidates. Explicit `traits` always use the trait scorer. Read per request. | `traits` |
-| `QM_SELECTION_CANDIDATES` | No | Hybrid selection: number of retrieved kits passed to the LLM rerank (at least the call's `limit`). | `25` |
-| `QM_SELECTION_MIN_SCORE` | No | Hybrid selection: drop kits whose cosine similarity to the task is below this, so unrelated tasks get fewer kits. Needs embeddings; `broaden=true` ignores it. | unset (keep all) |
+| `QM_LLM_TIMEOUT_SECONDS` | No | Per-request LLM timeout; on timeout the fused order is kept. | `8.0` |
+| `QM_SELECTION_CANDIDATES` | No | Number of retrieved kits passed to the LLM rerank (at least the call's `limit`). | `25` |
+| `QM_SELECTION_MIN_SCORE` | No | Drop kits whose cosine similarity to the task is below this, so unrelated tasks get fewer kits. Needs embeddings; `broaden=true` ignores it. | unset (keep all) |
 | `QM_ELICITATION_ENABLED` | No | Let `resolve_kits` ask the user (MCP elicitation) to clarify an empty or vague task, when the call is interactive and the client can be asked. Set `false` for a non-interactive deployment (unattended agents): no call is asked, whatever its `interactive` argument. Open questions are always returned as `needs_clarification`. | `true` |
 | `QM_DEV_AUTH_ENABLED` | No | **Dev only — never set in production.** Local auth bypass / token-minting routes. | `false` |
 | `QM_DEV_SHARED_SECRET` | No | **Dev only — never set in production.** HS256 signing secret for dev tokens. | unset (HS256 rejected) |
@@ -666,7 +652,7 @@ For the full kit structure, metadata schema, and versioning rules, see
 
 Quartermaster also serves a catalog of **reusable prompts** — single
 Markdown files of agent instruction text, distinct from the server's
-built-in canned prompts (`trait_selection_bootstrap`, `greet`,
+built-in canned prompts (`greet`,
 `integrate_project`, fetched via `list_prompts`/`get_prompt`). Catalog
 prompts are user/team-authored content, analogous to kits but simpler: no
 versions, no sections.

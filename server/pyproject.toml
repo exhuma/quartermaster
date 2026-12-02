@@ -27,8 +27,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Local-embedding inference for `resolve_kits` (ONNX, no torch). Optional:
-# without it the server degrades to the deterministic lexical floor. The
+# Local embeddings for `resolve_kits` kit selection (ONNX, no torch). Optional:
+# without it the server selects kits by keyword search alone. The
 # Docker image installs this extra and prefetches the model.
 embeddings = [
     "fastembed>=0.4",

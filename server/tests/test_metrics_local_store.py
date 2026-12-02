@@ -3,7 +3,7 @@ Tests for the always-on local metrics store (``app.observability.local_store``).
 
 These exercise the SQLite event store directly against a ``tmp_path`` database:
 schema init, record→aggregate roundtrips, rolling-window pruning, behavioural
-co-occurrence, and the static structural-overlap (trait Jaccard) computation.
+co-occurrence, and the static structural-overlap (description Jaccard).
 The store is deliberately OTEL-independent, so nothing here touches telemetry.
 """
 

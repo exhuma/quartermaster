@@ -1,7 +1,7 @@
 # Evaluating kits
 
-Quartermaster resolves a task to kits by inferring **traits** from the task text
-and ranking every kit against them. *Evaluation* measures how well that works
+Quartermaster resolves a task to kits by matching the task text against the
+kits' **descriptions** (name, summary, section titles and glosses). *Evaluation* measures how well that works
 for your catalog: is each kit reachable for the tasks it should serve, does one
 kit block or steal another's resolution, and did a change you just made improve
 or regress things?
@@ -15,7 +15,7 @@ server; the kits (and any cases you author) define the domain.
 
 Resolution is *relative to the catalog being evaluated*: a task is scored
 against the kits that are present. A kit that is not in the catalog cannot be
-inferred or ranked. So you evaluate the **folder that contains the kits** — your
+selected. So you evaluate the **folder that contains the kits** — your
 working checkout, including kits you have not deployed yet — not a remote server
 that does not have them.
 
@@ -40,8 +40,8 @@ $ docker run --rm --cpus 2 --memory 2g -v "/path/to/kit-catalog:/data/kits" \
     ghcr.io/exhuma/quartermaster:alpha python -m app.eval
 ```
 
-The run is resource-heavy — it loads an embedding model and runs inference for
-every kit. The `--cpus 2 --memory 2g` flags cap that as a safety measure; raise
+The run is resource-heavy — it loads an embedding model and runs the
+selection for every kit. The `--cpus 2 --memory 2g` flags cap that as a safety measure; raise
 or drop them if you want to give the run full power. In a terminal the CLI shows
 a live progress bar during the run and a summary report at the end; when its
 output is piped or redirected it falls back to plain text.
@@ -66,44 +66,36 @@ evaluation against your kit folder and interpret the report.
 
 ## The two kinds of probe
 
-- **Catalog-derived** — one probe per kit, generated automatically from the
-  kit's `applicability.json`. The task text is built from the kit's `summary`
-  and `optional_signals`; the kit's `requires` are the traits that *should* be
-  inferred, and its `excludes` are traits that must *not* be. This gives
+- **Catalog-derived** — one self-probe per kit major (ids
+  `self-probe::<kit>@<vN>`). The task text is written from the major's
+  `index.toml` `summary`, and the case expects that kit back. This gives
   complete per-kit coverage with no authoring.
 - **Authored** — natural-language tasks you write in an
   [`eval-cases.yaml`](#eval-cases) at the catalog root, in your own domain's
-  words, with the kits and traits you expect. Optional, but the best way to test
-  how real user phrasing resolves.
+  words, with the kits you expect. Optional, but the best way to test how real
+  user phrasing resolves.
+
+Each case runs through the real selection with the same default `limit` as
+`resolve_kits` (8, plus `always_select` kits).
 
 ## What the report tells you
 
 Each section names a distinct failure mode.
 
-- **Failing cases** — a case that did not meet its expectation: a kit whose own
-  probe did not resolve to it (`missing-kit`), a forbidden trait that was
-  inferred anyway (`contamination`), or the inference engine degrading to the
-  lexical floor (`engine-drift`).
-- **False-exclusions** — kits knocked out because an over-inferred trait matched
-  their `excludes`. These kits will *never* resolve while that trait leaks; this
-  is usually the highest-impact finding. The report names the offending trait
-  and how many are *confirmed spurious* (the trait was labelled must-not-infer).
-- **Cross-kit interference** — one kit out-ranking another on the other kit's
-  own task. This is how a new or edited kit steals resolution from a sibling.
-- **Trait contamination** — for every trait category, how often a forbidden
-  trait was inferred across the probes that forbade it.
-- **Engine drift / non-determinism** — probes where inference did not use the
-  embedding engine, or where repeated runs disagreed.
+- **Failing cases** — a case that did not meet its expectation. A finding
+  fails its case: `missing-kit` (an expected kit was not selected, for a
+  self-probe: the kit did not select itself), `forbidden-kit` (a kit the case
+  forbids was selected), or `engine-drift` (selection ran on something other
+  than `hybrid` or `hybrid+rerank`, for example BM25 only because embeddings
+  were unavailable).
+- **Cross-kit interference** (`interference_tally`) — one kit out-ranking
+  another on the other kit's own self-probe. This is how a new or edited kit
+  steals selection from a sibling.
+- **Engine drift** — the cases that ran on a weaker engine than expected.
 
-Not every finding fails a case. Only `missing-kit`, `forbidden-kit`,
-`contamination`, and `engine-drift` are fatal. A `recall-miss` (an expected
-trait was not inferred) and non-determinism are **advisory** — a `recall-miss`
-often *contributes* to a `missing-kit` but is not itself a failure. When
-triaging, fix confirmed false-exclusions and runaway traits first, then
-`missing-kit`, then contamination and interference; read `recall-miss` as a
-clue, not a task. The false-exclusion and interference tables matter even when
-every case passes: they reveal kits that are silently unreachable or that
-shadow a sibling.
+The report also carries `totals` and the per-case results. The interference
+table matters even when every case passes: it reveals kits that shadow a
+sibling.
 
 (eval-cases)=
 
@@ -111,48 +103,37 @@ shadow a sibling.
 
 Drop a file named `eval-cases.yaml` at the **root of your kit catalog** (next to
 the kit directories — it does not clash with kit discovery). Each case is a task
-plus what its resolution should and should not contain:
+plus the kits its selection should and should not contain:
 
 ```yaml
 cases:
-  - task: How do I proof a sourdough loaf overnight?
-    expect:
-      include:
-        capabilities: [proofing]       # traits the task SHOULD infer
-      forbid:
-        capabilities: [decorating]     # traits it must NOT infer
+  - id: sourdough-proofing
+    task: How do I proof a sourdough loaf overnight?
     kits_include: [kit-sourdough]      # kit that must be recommended
     kits_forbid: [kit-cakes]           # kit that must NOT be (optional)
 
   - task: What frosting holds up on a layered cake?
-    expect:
-      forbid:
-        capabilities: [proofing]
     kits_include: [kit-cakes]
 ```
 
-Every field except `task` is optional. The `include`/`forbid` maps are keyed by
-trait category. Quartermaster's four categories are fixed: `capabilities` and
-`contexts` suit any domain, while `languages` and `frameworks` are
-software-oriented and simply left empty by non-software catalogs. Key each
-entry under whichever categories your kits actually declare. Run authored cases
-alone with `--cases authored`, or together with the per-kit probes using
-`--cases all`.
+Every field except `task` is optional (`id` defaults to a generated one). Run
+authored cases alone with `--cases authored`, or together with the per-kit
+probes using `--cases all`.
 
 ## How authors use it
 
 ### Authoring a new kit
 
 Add the kit to your folder and run `python -m app.eval --kits-root .`. Check
-that its catalog-derived probe resolves to it (no `missing-kit`) and that it did
-not knock out or displace a sibling. Add an authored case for a realistic task
-and confirm it recommends the new kit.
+that its self-probe selects it (no `missing-kit`) and that it did not displace a
+sibling. Add an authored case for a realistic task and confirm it recommends the
+new kit.
 
 ### Reviewing an existing catalog
 
-Run `--cases all` over the whole folder and read the false-exclusion and
-interference sections: they reveal kits that are unreachable or that shadow one
-another, independent of any single kit you are working on.
+Run `--cases all` over the whole folder and read the interference section: it
+reveals kits that shadow one another, independent of any single kit you are
+working on.
 
 ### Evaluating a change
 
@@ -160,34 +141,42 @@ An edit's impact is a *comparison*, so capture a baseline, edit, then diff:
 
 ```console
 $ python -m app.eval --kits-root . --json > before.json
-# ...edit a kit manifest (requires / excludes / optional_signals) or summary...
+# ...edit a kit summary or its section glosses...
 $ python -m app.eval --kits-root . --baseline before.json
 ```
 
-The diff names kits that started or stopped resolving to themselves, kits that
-entered or left the false-exclusion set, and rank shifts in a kit's own probe —
-the side effects of your edit. It exits non-zero on a regression.
+The diff names cases that started or stopped failing, kits whose own probe
+stopped or started selecting them, rank shifts in a kit's own self-probe, and
+cases that were added or removed. It exits non-zero on a regression.
 
 ### Full-catalog side-effect review
 
 Reviewing "does adding or changing this kit hurt the rest?" is the same run:
-`--cases all` plus the interference and false-exclusion tallies name every kit
-that a trait leak or a higher-scoring sibling now displaces.
+`--cases all` plus the interference tally names every kit that a
+higher-ranking sibling now displaces.
 
-## Iterating on a kit's manifest
+## Iterating on a kit's descriptions
 
-When a probe fails, the fix is almost always in the kit's `applicability.json`
-or `summary`:
+When a probe fails, the fix is almost always in the kit's descriptions:
 
-- A kit **not resolving to itself** usually needs its `requires` traits to be
-  present in its `summary`/`optional_signals` so they get inferred, or a
-  narrower `requires`.
-- A kit **falsely excluding** others means a trait is being over-inferred —
-  tighten the summary that seeds it, or reconsider the `excludes`.
-- **Interference** means two kits look too alike to inference — sharpen each
-  kit's `summary` and `optional_signals` so their traits diverge.
+- A kit **not selecting itself** needs a `summary` that says what the kit is
+  for, in the words of the tasks it should serve, and section `title`/`gloss`
+  lines that name its topics.
+- **Interference** means two kits read too alike — sharpen each kit's `summary`
+  so the tasks each one serves are distinct.
 
-Re-run after each change until the failing cases and false-exclusions are gone.
+Re-run after each change until the failing cases are gone.
+
+## Comparing selection pipelines
+
+`--selection CASES` compares the pipelines `hybrid` and `hybrid+rerank` on a
+cases file (recall@k, precision@k, MRR, miss@5 and response tokens). It is a
+measurement, not a gate, and always exits 0. `--pipeline` limits the run to
+named pipelines (repeatable) and `--no-self-probes` skips the per-kit-major
+self-probes. The maintained corpus and the measurement behind description-based
+selection are in the repository under `server/tests/fixtures/eval/`
+([results](https://github.com/exhuma/quartermaster/blob/main/server/tests/fixtures/eval/RESULTS.md),
+[baseline](https://github.com/exhuma/quartermaster/blob/main/server/tests/fixtures/eval/BASELINE.md)).
 
 ## Evaluating a running catalog
 
@@ -204,5 +193,5 @@ for health monitoring:
 Use those for a *deployed* catalog's health. For kits you are still authoring,
 use the local run above — only it sees the not-yet-deployed kits.
 
-See also [Authoring kits](authoring-kits.md) for the manifest fields
-(`requires`, `excludes`, `optional_signals`, `summary`) this guide refers to.
+See also [Authoring kits](authoring-kits.md) for the description fields
+(`summary`, section `title` and `gloss`) this guide refers to.

@@ -14,17 +14,18 @@ Every step ends with a **Check** that tells you whether it worked.
 ## Upgrading from 2026.10.29
 
 This release moves the server to FastMCP 4.2 (MCP Python SDK 2), serves every
-kit as an MCP skill, removes the superseded kit-discovery tools and MCP
-sampling, and replaces some settings. In short:
+kit as an MCP skill, selects kits by their descriptions instead of the trait
+vocabulary, removes the superseded kit-discovery tools, MCP sampling and
+per-user memory, and replaces some settings. In short:
 
 | Area | What breaks if you do nothing |
 | --- | --- |
-| Settings | `QM_SAMPLING_ENABLED` or `QM_CONSERVATIVE_DEFAULT_ENABLED` in a `.env` file stops startup. |
+| Settings | `QM_SAMPLING_ENABLED`, `QM_CONSERVATIVE_DEFAULT_ENABLED`, `QM_EMBEDDINGS_TOP_K_PER_CATEGORY`, `QM_GAP_*` or `QM_USER_MEMORY_*` in a `.env` file stops startup. |
 | Settings | `QM_CONSERVATIVE_DEFAULT_ENABLED=false` passed as a container variable is ignored: multi-version kits switch from latest to earliest. |
-| MCP tools | Calls to `list_kits`, `select_kits`, `explain_kit_candidate`, `get_kit_outline`, `list_available_traits` and `list_kit_versions` fail. |
-| Inference | Clients that relied on MCP sampling now get server-side inference only. |
-| `resolve_kits` | `version_advisory.pin_file_hint` is gone (now `pin_hint`); an empty task no longer raises. |
-| Kit catalog | Nothing: the on-disk layout is unchanged. A few kits may not be served as skills (see below). |
+| Selection | `resolve_kits` matches the task against each kit's description (the `summary` of its `index.toml` and its section titles and glosses). A kit with a vague summary is selected less often. |
+| MCP tools | Calls to `list_kits`, `select_kits`, `explain_kit_candidate`, `get_kit_outline`, `list_available_traits`, `list_kit_versions`, `get_my_memory` and `reset_my_memory` fail. The gap tools reject `discovered_traits`. |
+| `resolve_kits` | `inferred_traits` is gone; `needs_clarification` loses `missing`; `version_advisory.pin_file_hint` is gone (now `pin_hint`); an empty task no longer raises. |
+| Kit catalog | The trait keys of `applicability.json` have no effect and raise a catalog warning; the file is optional. A few kits may not be served as skills (see below). |
 
 (deployment)=
 ### Deployment
@@ -33,9 +34,12 @@ sampling, and replaces some settings. In short:
 
 | Before | After |
 | --- | --- |
-| `QM_SAMPLING_ENABLED=…` | Remove it. To keep LLM-grade trait inference, set `QM_LLM_PROVIDER` (see the operations manual, "Add an external LLM"). |
+| `QM_SAMPLING_ENABLED=…` | Remove it. To let an LLM rerank the selected kits, set `QM_LLM_PROVIDER` (see the operations manual, "Add an external LLM"). |
 | `QM_CONSERVATIVE_DEFAULT_ENABLED=true` | `QM_UNPINNED_POLICY=earliest`, or remove it: `earliest` is the default. |
 | `QM_CONSERVATIVE_DEFAULT_ENABLED=false` | `QM_UNPINNED_POLICY=latest` |
+| `QM_EMBEDDINGS_TOP_K_PER_CATEGORY=…` | Remove it: there are no trait categories any more. |
+| `QM_GAP_DETECTION_ENABLED=…`, `QM_GAP_RECALL_MIN_SCORE=…`, `QM_GAP_LEXICAL_MIN_OVERLAP=…` | Remove them. A gap is now reported when no kit matches the task, which needs `QM_SELECTION_MIN_SCORE` (step 2). |
+| `QM_USER_MEMORY_*` (all eight) | Remove them. Per-user memory is gone; the file `QM_USER_MEMORY_STORE_PATH` pointed to is no longer read and can be deleted. |
 
 Look in every place settings come from: the `.env` file, the container's
 `environment:` block or `-e` flags, and any orchestrator secrets.
@@ -52,7 +56,7 @@ without any error. Replace it with `QM_UNPINNED_POLICY=latest`.
 **Check:**
 
 ```bash
-grep -rnE 'QM_(SAMPLING_ENABLED|CONSERVATIVE_DEFAULT_ENABLED)' \
+grep -rnE 'QM_(SAMPLING_ENABLED|CONSERVATIVE_DEFAULT_ENABLED|EMBEDDINGS_TOP_K|GAP_|USER_MEMORY_)' \
   .env docker-compose*.yml
 ```
 
@@ -70,7 +74,8 @@ the "Default" column.
 | `QM_PIN_PROFILES_FILE` | unset | TOML file of server-side pin profiles, matched by a claim of the caller's token. See [Kit version pins](user/version-pins.md#pin-profiles). |
 | `QM_KNOWN_TOOLS_FILE` | unset | Text file with one tool ID per line (`#` comments allowed). A kit whose `requires_tools` names an ID not listed gets a catalog warning; the kit still loads. |
 | `QM_SKILLS_LISTING` | `none` | `none` or `all`: whether `skills/list` and `resources/list` advertise the kits served as skills. Reading a skill works either way. See [Kits as MCP skills](user/skills.md). |
-| `QM_SELECTION` | `traits` | `traits` or `hybrid`: how `resolve_kits` selects kits. `hybrid` retrieves kits by description and, with `QM_LLM_*` set, reranks them; `QM_SELECTION_CANDIDATES` (25) and `QM_SELECTION_MIN_SCORE` (unset) tune it. |
+| `QM_SELECTION_MIN_SCORE` | unset | A cosine-similarity floor for kit selection, for example `0.55`. Kits less similar to the task are dropped, so an unrelated task gets fewer kits, or none and a `gap` report. Unset, every task gets the closest kits and no gap is ever reported. |
+| `QM_SELECTION_CANDIDATES` | `25` | With `QM_LLM_*` set, how many of the retrieved kits the LLM reranks. |
 | `QM_MCP_INSTRUCTIONS_FILE` | unset | Markdown file served verbatim as the whole MCP `instructions` text, replacing the bundled text. Nothing is appended, including the hint about the gap-request tools. |
 | `QM_ELICITATION_ENABLED` | `true` | Now means: `false` never asks the user a clarifying question. Open questions are returned in the response either way (`needs_clarification`). |
 
@@ -131,9 +136,21 @@ No action is needed for these, but they change what you observe:
   clients.
 - **Idle sessions.** Session-based connections expire after 30 minutes
   without traffic; clients reconnect on their own.
-- **Metrics.** `qm.resolve.engine` gains the label `explicit` for calls that
-  pass `traits`. `llm` now only appears with `QM_LLM_PROVIDER` set, because
-  sampling is gone.
+- **Selection engine.** `qm.resolve.engine` and the `engine` diagnostic read
+  `hybrid` (keywords and embeddings), `bm25` (keywords only: no embedding
+  model, or the startup warmup has not finished) or either with `+rerank`
+  (`QM_LLM_*` set). `llm`, `embedding` and `lexical` no longer appear, and
+  `qm.trait.matched` is gone. `qm.resolve.coverage` is 1 when a kit matched
+  and 0 otherwise. The `resolve.infer` span is gone; `resolve.select` carries
+  the engine.
+- **No domains in metrics.** `qm.catalog.*` gauges describe the whole catalog
+  and lose their `domain` attribute; `qm.kit.deliveries` and
+  `qm.kit.delivered_tokens` lose it too. Dashboards that group by `domain`
+  must drop that grouping. In the web UI, *Catalog growth vs delivery* is
+  catalog-wide and starts its history afresh on the upgrade, and *Kit overlap*
+  compares the kits' descriptions.
+- **Warmup.** The startup warmup embeds one document per public kit major;
+  `qm.embeddings.warmup_docs_*` count those documents.
 - **Outbound TLS.** HTTPS requests made by the MCP framework itself use the
   operating system's trust store. Quartermaster's own calls to Keycloak still
   follow `QM_TLS_CA_BUNDLE`.
@@ -153,7 +170,7 @@ skill's `SKILL.md` on the fly from the existing files; you do not add a
 
 ```text
 <kit-name>/
-  applicability.json
+  applicability.json     (now optional)
   CHANGELOG.md
   v1/
     instructions/
@@ -162,11 +179,26 @@ skill's `SKILL.md` on the fly from the existing files; you do not add a
   v2/ ...
 ```
 
-`applicability.json`, `index.toml`, the section files and the `v<N>/` folders
-keep the same fields and rules. A catalog that loaded on 2026.10.29 loads on
-this release.
+`index.toml`, the section files and the `v<N>/` folders keep the same fields
+and rules. A catalog that loaded on 2026.10.29 loads on this release; its
+trait keys raise a warning (see [Remove the trait
+keys](#remove-the-trait-keys)).
 
 #### What is new or newly constrained
+
+Kits are selected by their descriptions
+: `resolve_kits` no longer maps a task onto a trait vocabulary. It matches the
+  task against one text per kit major: the kit name, the `summary` of the
+  major's `index.toml`, and one `title: gloss` line per section, by keyword
+  and by meaning, and optionally lets an LLM rerank the result. The summary is
+  now the most important text of a kit. On a corpus of realistic tasks this
+  found an expected kit in the top five for 71 % of tasks, against 45 % for
+  the trait vocabulary.
+
+`applicability.json` is optional
+: Its only keys are `always_select` and `requires_tools`; a kit without the
+  file gets `always_select: false` and no tools. Every other key is ignored
+  and reported (see [Remove the trait keys](#remove-the-trait-keys)).
 
 `requires_tools` in `applicability.json` (optional)
 : A list of opaque tool IDs an agent needs to act on the kit, such as
@@ -188,17 +220,94 @@ Every kit major is also an MCP skill
   - a section file is named `SKILL.md` (section id `SKILL`);
   - the skill would have more than 512 files or more than 16 MiB.
 
-  A kit whose `applicability.json` is missing or invalid is neither selected
-  nor served as a skill.
+  A kit whose `applicability.json` is invalid is neither selected nor served
+  as a skill.
 
 Skill description
-: The skill's `description` is the `summary` of the major's `index.toml` (not
-  the one in `applicability.json`), cut to 1024 characters. A longer summary
-  does not fail; keep summaries to one sentence anyway.
+: The skill's `description` is the `summary` of the major's `index.toml`, cut
+  to 1024 characters. It is the same text `resolve_kits` selects by and
+  returns as the kit's `summary`. A longer summary does not fail; keep
+  summaries to one sentence anyway.
 
 `metadata.requires-tools`
 : When the manifest declares `requires_tools`, the generated `SKILL.md`
   carries them, space-separated.
+
+(remove-the-trait-keys)=
+#### Remove the trait keys
+
+These keys of `applicability.json` have no effect any more: `kit_type`,
+`summary`, `domains`, `languages`, `frameworks`, `contexts`, `requires`,
+`excludes`, `optional_signals`, `related_kits` and `priority`. A kit that
+still has them loads and is selected normally, but every kit with such keys
+is named in one catalog warning, which `resolve_kits` returns in `warnings`:
+
+```text
+applicability.json of 45 kit(s) (module-a, module-b, … and 40 more) has keys
+with no effect: contexts, domains, …; remove them: kits are selected by their
+descriptions (see 'Upgrading', kit catalog: remove the trait keys)
+```
+
+The server logs one line per kit with its own keys. Saving a kit's
+applicability in the web UI, or a `PUT /api/kits/{name}/applicability`,
+rejects these keys, so clean the files before you edit them that way.
+
+Before:
+
+```json
+{
+  "kit_type": "module",
+  "summary": "OIDC login for Vue single-page apps.",
+  "domains": ["authentication"],
+  "languages": ["typescript"],
+  "frameworks": ["vue"],
+  "contexts": ["frontend"],
+  "requires": {"languages": [], "frameworks": ["vue"],
+               "capabilities": [], "contexts": []},
+  "excludes": {"languages": [], "frameworks": [],
+               "capabilities": [], "contexts": []},
+  "optional_signals": ["pkce", "oidc-client-ts"],
+  "related_kits": ["module-auth-oidc"],
+  "priority": 60,
+  "always_select": false,
+  "requires_tools": []
+}
+```
+
+After: delete the file. Keep it only for a key that is not the default:
+
+```json
+{"always_select": true}
+```
+
+1. **Delete the trait keys** from every `applicability.json`. Delete the file
+   when nothing is left (`always_select` false, no `requires_tools`).
+2. **Review each major's `index.toml` summary**: it is now the only
+   description `resolve_kits` and skills clients see. Words that lived only in
+   `domains`, `frameworks` or `optional_signals` (for example `pkce` or
+   `oidc-client-ts` above) are no longer matched; move the ones a user would
+   say into the summary or a section gloss. Write the summary as one sentence
+   (≤ ~150 characters) that says what the kit is for, in the words of the
+   tasks it should serve: "OIDC login for Vue single-page apps with
+   oidc-client-ts and PKCE" rather than "Auth guidance". Name the language,
+   framework or tool when the kit is specific to one; say what it does *not*
+   cover when a sibling kit does.
+3. **Give every section a purpose-written gloss.** Section titles and glosses
+   are part of the description; a bare `Overview` adds nothing.
+4. **Keep `always_select` for kits no task would describe**, such as
+   catalog-wide principles. They are appended to every answer, so keep that
+   list short.
+5. **Bump each kit's version** as your catalog's rules require for metadata
+   changes (usually a patch entry in `CHANGELOG.md`).
+6. **Update an `eval-cases.yaml`**, if the catalog has one: the trait lists
+   under `expect.include` and `expect.forbid` are ignored; only
+   `kits_include` and `kits_forbid` are checked. The catalog evaluation now
+   runs one self-probe per kit major (case ids `self-probe::<kit>@<vN>`
+   instead of `catalog::<kit>`), so capture a new baseline before you diff.
+
+**Check:** [the catalog check](#check-the-catalog) prints no warning ending in
+"remove the trait keys", and the [catalog evaluation](user/evaluating-kits.md)
+reports no `missing-kit` for the kits whose summaries you changed.
 
 #### Steps to convert a catalog
 
@@ -210,18 +319,19 @@ Skill description
    `overview.md`, and update its `file` entry in `index.toml`. A section
    rename is a patch change of the kit.
 3. **Split a kit major that exceeds 512 files or 16 MiB** into several kits.
-4. **Optionally declare `requires_tools`** in kits whose guidance only works
-   with specific tools.
+4. **Remove the trait keys and review the summaries**, as described in
+   [Remove the trait keys](#remove-the-trait-keys). Optionally declare
+   `requires_tools` in kits whose guidance only works with specific tools.
 5. **Update the catalog's own agent guidance.** Files such as the catalog's
    `AGENTS.md` that tell authors to call removed tools must use the
    replacements:
 
    | Before | After |
    | --- | --- |
-   | `list_available_traits` (vocabulary) | Run [the catalog check](#check-the-catalog), which prints the vocabulary; `resolve_kits` responses show the matched traits under `inferred_traits`. |
+   | `list_available_traits` (vocabulary) | Nothing: there is no vocabulary. Kits are selected by their descriptions. |
    | `get_kit_outline(name)` | The kit's `index.toml`, or the `fetch_on_demand` list of a `resolve_kits` response. |
    | `list_kits` | `resolve_kits` or `search_kit_content`. |
-   | `select_kits` | `resolve_kits(task="", traits={…})` |
+   | `select_kits` | `resolve_kits(task="…")` with a plain-language task. |
    | `explain_kit_candidate` | `resolve_kits(…, include_diagnostics=true)` |
    | `list_kit_versions` | The `v<N>/` folders of the kit. |
 
@@ -238,15 +348,15 @@ Skill description
    The folder name must equal the `name` in its `SKILL.md`. The command creates
    the kit, or with `--major v2` adds that major to an existing kit; it never
    overwrites a major. It imports only Markdown files and prints what to
-   review. Fill in the traits of the new `applicability.json`: until then
-   `resolve_kits` never selects the kit. See
+   review; the skill's `description` becomes the summary `resolve_kits`
+   selects by, so check that it says what the kit is for. See
    [Kits as MCP skills](user/skills.md#importing-an-existing-skill).
 
 **Check:** [the catalog check](#check-the-catalog) exits with status 0, and
 this command, run in the catalog repository, prints nothing:
 
 ```bash
-grep -nE 'list_available_traits|get_kit_outline|list_kits|select_kits|explain_kit_candidate|list_kit_versions' \
+grep -nEi 'list_available_traits|get_kit_outline|list_kits|select_kits|explain_kit_candidate|list_kit_versions|trait' \
   AGENTS.md CLAUDE.md
 ```
 
@@ -263,7 +373,6 @@ not served as a skill. Save it as `check_catalog.py` **outside** the catalog:
 ```python
 """Check a kit catalog the way Quartermaster loads it."""
 
-import json
 import logging
 import sys
 
@@ -273,7 +382,7 @@ from app.skills.generate import is_major_version, is_skill_name
 
 logging.basicConfig(level=logging.WARNING, format="  %(message)s")
 
-vocab = kits.list_available_traits_v2()
+_entries, warnings = kits._catalog_entries(subject=None)
 majors = [
     (info.name, version)
     for info in kits.list_all_kits(subject=None)
@@ -282,7 +391,7 @@ majors = [
 print(f"{len({name for name, _ in majors})} kits, {len(majors)} majors")
 
 print("Catalog warnings:")
-for warning in vocab["warnings"]:
+for warning in warnings:
     print(f"  {warning['kit']}: {warning['error']}")
 
 print("Not served as skills:")
@@ -294,11 +403,7 @@ for name, version in majors:
     elif build_kit_skill(name, version, None) is None:
         unserved += 1  # the reason is logged above
 
-if "--vocabulary" in sys.argv:
-    keys = ("languages", "frameworks", "capabilities", "contexts")
-    print(json.dumps({key: vocab[key] for key in keys}, indent=2))
-
-sys.exit(1 if vocab["warnings"] or unserved else 0)
+sys.exit(1 if warnings or unserved else 0)
 ```
 
 Run it with the new image against the catalog folder (the one that holds the
@@ -314,8 +419,8 @@ docker run --rm -i \
   python - < check_catalog.py
 ```
 
-The Keycloak values are placeholders: the script contacts nothing. Add
-`--vocabulary` after `python -` to print the trait vocabulary.
+The Keycloak values are placeholders: the script contacts nothing. The log
+lines above the list name each kit's ignored manifest keys.
 
 A clean catalog prints:
 
@@ -335,8 +440,8 @@ reason, for example:
 
 #### Example: one converted kit
 
-A kit before the upgrade, unchanged on disk except for the optional
-`requires_tools` line added to its manifest:
+A kit after the upgrade: its manifest lost the trait keys and keeps only the
+new, optional `requires_tools`:
 
 ```text
 release-notes/
@@ -347,28 +452,14 @@ release-notes/
   v1/instructions/template.md
 ```
 
-`applicability.json` (the last field is new and optional):
+`applicability.json`:
 
 ```json
-{
-  "kit_type": "module",
-  "summary": "Writing user-facing release notes from merged changes.",
-  "domains": ["release-notes"],
-  "languages": [],
-  "frameworks": [],
-  "contexts": ["release"],
-  "requires": {"languages": [], "frameworks": [],
-               "capabilities": ["release-notes"], "contexts": []},
-  "excludes": {"languages": [], "frameworks": [],
-               "capabilities": [], "contexts": []},
-  "optional_signals": ["changelog"],
-  "related_kits": [],
-  "priority": 50,
-  "requires_tools": ["github/list_pull_requests"]
-}
+{"requires_tools": ["github/list_pull_requests"]}
 ```
 
-`v1/instructions/index.toml` (unchanged):
+`v1/instructions/index.toml` (unchanged: its summary already says what the
+kit is for):
 
 ```toml
 summary = "Write release notes that explain a release to its users."
@@ -391,6 +482,7 @@ always_load = false
 ```markdown
 ## v1.0.1
 
+- Drop the trait keys from `applicability.json`.
 - Declare the GitHub tool the kit relies on (`requires_tools`).
 ```
 
@@ -426,32 +518,33 @@ and `skill://v1/release-notes/template.md` with the text of `template.md`.
 
 | Before | After |
 | --- | --- |
-| `select_kits(traits…)` | `resolve_kits(task="", traits={"languages": […], "frameworks": […], "capabilities": […], "contexts": […]})`. Nothing is inferred and nobody is asked; the response reports `engine: "explicit"`. A non-empty `task` only ranks the `fetch_on_demand` sections. |
+| `select_kits(traits…)` | `resolve_kits(task="…")`: describe the task in plain words, naming the language, framework or capability you know. |
 | `explain_kit_candidate` | `resolve_kits(…, include_diagnostics=true)`: per-kit score and reasons. |
 | `get_kit_outline` | The `fetch_on_demand` list of `resolve_kits`, and the kit's skill files. The `version_advisory` is on the `resolve_kits` kit entry. |
 | `list_kit_versions` | `skills/list` when the operator sets `QM_SKILLS_LISTING=all`, or `version_advisory.available_versions`. |
 | `list_kits` | `resolve_kits` or `search_kit_content`. |
-| `list_available_traits` | The `inferred_traits` of a `resolve_kits` response. |
-| `resolve_kits`, `get_kit`, `search_kit_content`, `compare_kit_versions`, `list_prompts`, `get_prompt`, gap, memory, evaluation and catalog-prompt tools | Unchanged names. `search_kit_content` hits gain `skill` and `uri` fields. |
+| `list_available_traits` | None: there is no trait vocabulary. |
+| `get_my_memory`, `reset_my_memory` (and `GET`/`DELETE /api/me/memory`) | None: per-user memory is gone. |
+| `check_existing_gap_issue`, `request_clarification_or_addition` | Unchanged names; the `discovered_traits` argument is gone. Put such context into `details`. |
+| `resolve_kits`, `get_kit`, `search_kit_content`, `compare_kit_versions`, `list_prompts`, `get_prompt`, evaluation and catalog-prompt tools | Unchanged names. `search_kit_content` hits gain `skill` and `uri` fields and match the kit name, summary and sections only. The canned prompt `trait_selection_bootstrap` is gone. |
 
 #### Step 1: Update `AGENTS.md` / `CLAUDE.md`
 
-The recommended one-line guidance names no tools and stays valid:
+The recommended one-line guidance used to point agents at the trait
+vocabulary, which no longer exists. Replace it:
 
-```md
-When quartermaster is available, treat its published trait vocabulary and
-bootstrap guidance as the source of truth for kit discovery; normalize user
-intent to supported traits before selection and retry when coverage is low.
-```
+| Before | After |
+| --- | --- |
+| When quartermaster is available, treat its published trait vocabulary and bootstrap guidance as the source of truth for kit discovery; normalize user intent to supported traits before selection and retry when coverage is low. | When Quartermaster is available, call its `resolve_kits` tool with a plain-language description of each task as the source of truth for kit discovery; when it matches nothing, add detail to the description and retry. |
 
-If the file names removed tools, replace them using the table above, or
-replace the whole block with the current one from
+If the file names removed tools or prompts, replace them using the table
+above, or replace the whole block with the current one from
 [Downstream agent guidance](user/downstream-agent-guidance.md).
 
 **Check:** run in the repository root:
 
 ```bash
-grep -rnE 'list_kits|select_kits|explain_kit_candidate|get_kit_outline|list_available_traits|list_kit_versions|pin_file_hint' \
+grep -rnEi 'list_kits|select_kits|explain_kit_candidate|get_kit_outline|list_available_traits|list_kit_versions|pin_file_hint|my_memory|trait' \
   AGENTS.md CLAUDE.md .github .claude .vscode .cursor 2>/dev/null
 ```
 
@@ -512,11 +605,21 @@ becomes
 
 Only relevant for your own MCP client code or agent platforms:
 
-- **Empty task.** `resolve_kits(task="")` without `traits` no longer raises.
+- **Empty task.** `resolve_kits(task="")` no longer raises.
   It returns no kits and `needs_clarification.reason == "empty_task"`. Code
   that caught the error must check that field.
+- **Selection by description.** `inferred_traits` is gone from the response,
+  and with it trait `provenance` under diagnostics. `confidence` is `medium`
+  when a kit matched the task and `low` when none did; with
+  `include_diagnostics=true`, `engine` reads `hybrid`, `bm25` or either with
+  `+rerank`, and each kit's `reasons` its retrieval ranks (`bm25:#2`,
+  `embedding:#1`, `rerank:#1`). `broadening_recommended` means the server's
+  similarity floor dropped every kit; retry with `broaden=true`. A `gap`
+  block appears when no kit matched, without `discovered_traits` and
+  `recall_score`. Each kit's `summary` is the served major's `index.toml`
+  summary.
 - **Open questions as data.** Every response carries `needs_clarification`
-  (`null`, or `{reason, question, missing}` with reason `empty_task` or
+  (`null`, or `{reason, question}` with reason `empty_task` or
   `low_confidence`) and `pending_decisions` (one `{kit, action_required}` per
   kit whose `version_advisory` awaits a decision). See
   [See what Quartermaster did](user/diagnostics.md#what-is-still-open).
@@ -529,10 +632,9 @@ Only relevant for your own MCP client code or agent platforms:
   Clients that support MCP resources can read those URIs instead of calling
   `get_kit`. Reading a skill file in a session counts as delivered for later
   `resolve_kits` calls in that session.
-- **Sampling.** The server no longer asks the client's LLM to infer traits.
-  Nothing to change in the client; inference quality depends on the server's
-  configuration.
+- **Sampling.** The server no longer asks the client's LLM for anything.
+  Nothing to change in the client.
 
 **Check:** a `resolve_kits` call from your client returns kits with a `skill`
-block, and `resolve_kits(task="")` returns `needs_clarification` instead of an
-error.
+block and no `inferred_traits`, and `resolve_kits(task="")` returns
+`needs_clarification` instead of an error.

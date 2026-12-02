@@ -31,9 +31,8 @@ loads the right kits on its own.
   is served.
 - **[Pins in a repository (`.quartermaster.toml`)](quartermaster-toml.md)** —
   keep a repository's kit pins in a file next to its code.
-- **[See what Quartermaster did](diagnostics.md)** — inspect which kits and
-  traits a task resolved to, what it still needs to know, and the per-user
-  memory it keeps for you.
+- **[See what Quartermaster did](diagnostics.md)** — inspect which kits a
+  task resolved to and what it still needs to know.
 - **[The prompts catalog](prompts-catalog.md)** — invoke reusable prompts your
   team maintains, straight from your agent.
 - **[Kits as MCP skills](skills.md)** — read kits as Agent Skills over the MCP
@@ -49,7 +48,7 @@ serves.
 - **[Authoring kits](authoring-kits.md)** — how a kit is structured, and how to
   write one against a running instance.
 - **[Evaluating kits](evaluating-kits.md)** — measure how well a catalog
-  resolves: coverage, false-exclusions, cross-kit interference, and the impact
+  resolves: self-probes, authored cases, cross-kit interference, and the impact
   of a change.
 - **[The prompts catalog](prompts-catalog.md)** — author reusable agent
   instructions Quartermaster serves, and how they differ from the server's

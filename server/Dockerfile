@@ -68,10 +68,10 @@ COPY server/pyproject.toml server/uv.lock ./
 # UV_PROJECT_ENVIRONMENT must point to the final runtime path so script
 # shebangs (e.g. uvicorn) embed the correct interpreter path.
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv
-# Include the `embeddings` extra (local trait inference for `resolve_kits`) and
+# Include the `embeddings` extra (local kit selection for `resolve_kits`) and
 # the `telemetry` extra (OpenTelemetry metrics/traces + tiktoken token sizing).
 # Both are optional at runtime — without them the server degrades gracefully
-# (lexical floor; no-op telemetry with bytes/4 token estimates).
+# (keyword-only selection; no-op telemetry with bytes/4 token estimates).
 RUN uv sync --frozen --no-dev --no-install-project \
     --extra embeddings --extra telemetry
 
@@ -85,7 +85,7 @@ RUN /app/.venv/bin/python -c \
 # Pre-seed the embedding model (BAAI/bge-small-en-v1.5, ~130 MB ONNX) into a
 # baked cache so the first `resolve_kits` call needs neither network egress nor
 # a writable volume — eliminating the cold-start download that, if interrupted
-# or blocked, silently degrades the resolver to its lexical floor. It is baked
+# or blocked, silently degrades selection to keyword search. It is baked
 # under /app and NOT /data on purpose: a runtime bind mount over /data would
 # mask a volume-baked model. fastembed lays the files out under
 # `<cache_dir>/models--…`; the runtime loads from `{QM_EMBEDDINGS_CACHE_DIR}/
@@ -154,9 +154,9 @@ COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/tiktoken_cache /app/tiktoken_cache
 ENV TIKTOKEN_CACHE_DIR=/app/tiktoken_cache
 
-# Copy the pre-seeded embedding model so trait inference works offline with no
-# cold-start download. Owned by appuser because the trait-embedding JSON caches
-# (keyed by catalog fingerprint) are written into this same dir at runtime.
+# Copy the pre-seeded embedding model so kit selection works offline with no
+# cold-start download. Owned by appuser because the kit-document embedding
+# caches are written into this same dir at runtime.
 COPY --from=builder --chown=appuser:appuser /app/embeddings /app/embeddings
 
 # Copy the application package, the built web UI, and the rendered docs site —
@@ -178,10 +178,10 @@ ENV QM_METRICS_LOCAL_DB_PATH=/data/metrics.db
 ENV QM_WEBUI_DIST=/app/server/webui_dist
 # Rendered documentation site, served at /docs (app/docs_site.py).
 ENV QM_DOCS_DIST=/app/server/docs_dist
-# Embedding model + trait-embedding caches live under /app (baked into the
+# Embedding model + document-embedding caches live under /app (baked into the
 # image above), NOT on the /data volume — a runtime bind mount over /data would
 # mask the baked model and reintroduce the cold-start download. The model is
-# read-only; the trait-embedding JSON caches are written here at runtime (dir
+# read-only; the document-embedding JSON caches are written here at runtime (dir
 # is appuser-owned via the COPY --chown above).
 ENV QM_EMBEDDINGS_CACHE_DIR=/app/embeddings
 

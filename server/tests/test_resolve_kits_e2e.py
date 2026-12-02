@@ -125,7 +125,7 @@ def test_default_client_negotiates_the_modern_protocol() -> None:
 
 
 def test_resolve_kits_elicits_on_low_confidence_on_legacy() -> None:
-    # A task with no vocabulary overlap → empty traits → low confidence →
+    # A task that matches no kit → low confidence →
     # the server elicits clarification; the handler supplies "fastapi", which
     # the re-resolve matches kit-alpha by keyword.
     async def _elicit(message, response_type, params, context):
@@ -152,7 +152,7 @@ def test_resolve_kits_returns_best_effort_when_user_declines() -> None:
             return await client.call_tool("resolve_kits", {"task": _VAGUE_TASK})
 
     data = _run(_go()).data
-    # No clarification → best-effort (empty) traits and the open question.
+    # No clarification → the best-effort (empty) result and the question.
     assert data["kits"] == []
     assert data["needs_clarification"]["reason"] == "low_confidence"
 

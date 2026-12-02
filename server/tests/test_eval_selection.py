@@ -2,7 +2,7 @@
 Tests for the selection-quality eval (``app.eval.selection`` and friends).
 
 The metrics are checked on hand-made rankings; the runner and the CLI run
-over a tiny synthetic catalog with the lexical floor forced (deterministic,
+over a tiny synthetic catalog with keyword-only selection (deterministic,
 no model download).
 """
 

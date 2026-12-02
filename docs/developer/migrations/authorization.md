@@ -35,7 +35,7 @@ API or WebDAV. Reading kits over the MCP is unaffected.
 - **Private kits:** any authenticated user (consumers included — ownership, not
   role, is the gate) can author standalone kits under `QM_PRIVATE_KITS_ROOT`
   (default `server/var/private-kits/`). They are visible **only to the owner**,
-  across `list_kits` / `select_kits` / `resolve_kits` / `get_kit` over the MCP,
+  across `list_kits` / `resolve_kits` / `get_kit` over the MCP,
   and never to anyone else (a non-owner read is a 404, not a 403).
 - **Identity into MCP tools:** the authenticated caller's `sub` is now carried
   into FastMCP tool calls, which is what makes owner-only private-kit

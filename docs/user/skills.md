@@ -106,13 +106,13 @@ folder name. The import creates:
 - one section per other Markdown file, named after its path
   (`references/api.md` becomes `references-api.md`), with links to it
   rewritten;
-- for a new kit, an `applicability.json` without traits and a `CHANGELOG.md`.
+- for a new kit, a `CHANGELOG.md`, plus an `applicability.json` only when the skill names
+  tools (`requires_tools`).
 
 Files that are not Markdown (scripts, images, data) are not imported:
 Quartermaster serves instruction text only. Frontmatter fields other than
 `name`, `description` and `metadata.requires-tools` are not carried over.
 
-The command prints what to review. Above all, fill in the traits in
-`applicability.json`: until then `resolve_kits` never selects the kit, though
-it is already served as a skill. Then write a gloss for each section in
-`index.toml` (see [Authoring kits](authoring-kits.md)).
+The command prints what to review. Above all, write the kit's `summary` and a
+gloss for each section in `index.toml`: `resolve_kits` selects a kit by those
+descriptions (see [Authoring kits](authoring-kits.md)).

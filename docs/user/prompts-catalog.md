@@ -10,7 +10,7 @@ project instead of being copy-pasted into each repo's `AGENTS.md`/`CLAUDE.md`.
 ## Catalog prompts vs. canned prompts
 
 Quartermaster ships a small set of **canned prompts** — static templates
-such as `trait_selection_bootstrap`, `greet`, and `integrate_project`,
+such as `greet`, and `integrate_project`,
 fetched via `list_prompts` → `get_prompt`. Those are built into the server,
 not user-editable, and unrelated to the catalog described on this page.
 

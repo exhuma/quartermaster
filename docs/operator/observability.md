@@ -14,7 +14,7 @@ costs effectively nothing and exports nothing.
 :::{important}
 **Privacy.** No task text is ever recorded. Metric labels and span attributes
 carry only counts, latencies, and names drawn from the **catalog vocabulary**
-(trait values, kit names, section ids) — never client input.
+(kit names, section ids) — never client input.
 :::
 
 ---
@@ -39,7 +39,7 @@ small, **always-on local store** that feeds a **Metrics** page in the web UI.
 - **Survives restarts.** The database lives on the data volume
   (`QM_METRICS_LOCAL_DB_PATH`, default `/data/metrics.db` in the image), so the
   window persists across container restarts.
-- **Same privacy rules.** Only kit names, dispositions, trait/engine/confidence
+- **Same privacy rules.** Only kit names, dispositions, engine/confidence
   labels, token counts and durations are stored — never task text.
 
 The dashboard answers, with a plain-language "what it shows / how to read it"
@@ -49,10 +49,10 @@ caption on every chart:
 |---|---|
 | Which kits are used a lot / almost none? | **Kit usage** bar (delivered-disposition counts, busiest first). |
 | How many tokens are sent back to clients? | **Tokens sent** time-series (delivered vs offered). |
-| How distinct are kits (overlap vs synergy)? | Two heatmaps — **structural** (declared-trait Jaccard, works day one) and **behavioural** (co-occurrence per resolve). Bright in *both* → redundant; bright behavioural only → complementary. |
+| How distinct are kits (overlap vs synergy)? | Two heatmaps — **by description** (Jaccard of the kits' description words, works day one) and **behavioural** (co-occurrence per resolve). Bright in *both* → redundant; bright behavioural only → complementary. |
 | Is the selector healthy? | **Selection health** — engine/confidence mix, coverage, broadening rate. |
 | Is the server slow / erroring? | **Tool latency** p50/p95 per tool. |
-| Can the catalog grow without bloating context? | **Catalog growth vs delivery** per domain. |
+| Can the catalog grow without bloating context? | **Catalog growth vs delivery**, catalog-wide. |
 
 | Variable | Default | Effect |
 |---|---|---|
@@ -139,12 +139,12 @@ suffixes (e.g. `qm_resolve_delivered_tokens_bucket`).
 
 | Metric | Type | Unit | Labels | Meaning |
 |---|---|---|---|---|
-| `qm.catalog.kits` | gauge | 1 | `domain` | Kits in the catalog, per domain. |
-| `qm.catalog.sections` | gauge | 1 | `domain` | Sections in the catalog, per domain. |
-| `qm.catalog.total_tokens` | gauge | token | `domain` | Total kit tokens, per domain. |
-| `qm.catalog.always_load_tokens` | gauge | token | `domain` | Always-load (force-delivered) tokens, per domain. |
+| `qm.catalog.kits` | gauge | 1 | — | Kits in the catalog. |
+| `qm.catalog.sections` | gauge | 1 | — | Sections in the catalog. |
+| `qm.catalog.total_tokens` | gauge | token | — | Total kit tokens. |
+| `qm.catalog.always_load_tokens` | gauge | token | — | Always-load (force-delivered) tokens. |
 
-A kit declaring multiple `domains` contributes to each. Gauges are computed
+Gauges are computed
 lazily from the catalog and cached by catalog fingerprint, so a scrape recomputes
 token counts only when the catalog changes.
 
@@ -154,7 +154,7 @@ token counts only when the catalog changes.
 |---|---|---|---|---|
 | `qm.resolve.delivered_tokens` | histogram | token | — | Tokens inlined per `resolve_kits` call. |
 | `qm.resolve.offered_tokens` | histogram | token | — | Tokens left as `fetch_on_demand` per call (byte-estimated). |
-| `qm.kit.delivered_tokens` | counter | token | `kit`, `domain`, `disposition` | Cumulative tokens delivered per kit. |
+| `qm.kit.delivered_tokens` | counter | token | `kit`, `disposition` | Cumulative tokens delivered per kit. |
 
 `disposition` ∈ `inlined` (always-load, inlined by `resolve_kits`) · `offered`
 (left for on-demand fetch) · `full` / `sections` (`get_kit` returned the whole
@@ -164,7 +164,7 @@ kit / specific sections).
 
 | Metric | Type | Unit | Labels | Meaning |
 |---|---|---|---|---|
-| `qm.kit.deliveries` | counter | 1 | `kit`, `domain`, `disposition` | Deliveries per kit. |
+| `qm.kit.deliveries` | counter | 1 | `kit`, `disposition` | Deliveries per kit. |
 | `qm.section.deliveries` | counter | 1 | `kit`, `section_id`, `disposition` | Deliveries per section (opt-in via `QM_METRICS_SECTION_LEVEL`). |
 | `qm.resolve.calls` | counter | 1 | — | `resolve_kits` invocations (the denominator). |
 
@@ -172,11 +172,10 @@ kit / specific sections).
 
 | Metric | Type | Unit | Labels | Meaning |
 |---|---|---|---|---|
-| `qm.resolve.engine` | counter | 1 | `engine` | Winning inference engine (`llm`/`embedding`/`lexical`), or `explicit` when the caller passed `traits`. |
+| `qm.resolve.engine` | counter | 1 | `engine` | Selection engine (`hybrid`/`bm25`, each optionally `+rerank`). |
 | `qm.resolve.confidence` | counter | 1 | `confidence` | Selection confidence (`high`/`medium`/`low`). |
-| `qm.resolve.coverage` | histogram | 1 | — | Fraction of trait dimensions covered. |
+| `qm.resolve.coverage` | histogram | 1 | — | `1.0` when a kit was retrieved, `0.0` when none was. |
 | `qm.resolve.broadening_recommended` | counter | 1 | — | Resolves where broadening was recommended. |
-| `qm.trait.matched` | counter | 1 | `category`, `value` | Inferred traits, by category and value. |
 | `qm.gap.requested` | counter | 1 | — | Kit-gap requests filed by clients. |
 
 ### Tool latency (every MCP tool)
@@ -195,9 +194,9 @@ priority observable without shelling into the container.
 
 | Metric | Type | Unit | Labels | Meaning |
 |---|---|---|---|---|
-| `qm.embeddings.ready` | gauge | 1 | — | `1` once warmup finished and `resolve_kits` can use embeddings; `0` while still degraded to the lexical floor. |
-| `qm.embeddings.warmup_docs_total` | gauge | 1 | — | Trait pseudo-documents to embed this warmup pass (catalog vocabulary size). |
-| `qm.embeddings.warmup_docs_done` | gauge | 1 | — | Trait pseudo-documents embedded so far this pass. |
+| `qm.embeddings.ready` | gauge | 1 | — | `1` once warmup finished and `resolve_kits` can use embeddings; `0` while selection still runs on BM25 only. |
+| `qm.embeddings.warmup_docs_total` | gauge | 1 | — | Kit documents to embed this warmup pass (one per public kit major). |
+| `qm.embeddings.warmup_docs_done` | gauge | 1 | — | Kit documents embedded so far this pass. |
 | `qm.embeddings.warmup_thread_niceness` | gauge | 1 | — | The warmup thread's OS niceness, read back live via `getpriority`; absent before warmup starts. Lets you confirm `QM_EMBEDDINGS_WARMUP_NICENESS` actually took effect — a process viewer like `htop` only shows this if it's configured to display individual threads, not just the main process row. |
 
 ```promql
@@ -215,17 +214,16 @@ qm_embeddings_warmup_docs_done / qm_embeddings_warmup_docs_total
 histogram_quantile(0.95, sum by (le) (rate(qm_resolve_delivered_tokens_bucket[1h])))
 ```
 
-**Flattening per domain** — the core thesis. Plot catalog growth against
-delivered volume per domain. As you add, say, `network-eng` kits, its catalog
-series climbs while delivery for `backend` tasks stays flat (those kits are not
-selected):
+**Flattening** — the core thesis. Plot catalog growth against delivered
+volume. As kits are added, the catalog series climbs while delivery per call
+stays flat (the new kits are only selected for tasks they serve):
 
 ```promql
-# Catalog mass per domain (rising as kits are added)
-sum by (domain) (qm_catalog_total_tokens)
+# Catalog mass (rising as kits are added)
+sum(qm_catalog_total_tokens)
 
-# Delivered tokens per domain (should stay flat for established domains)
-sum by (domain) (rate(qm_kit_delivered_tokens_total{disposition="inlined"}[1d]))
+# Delivered tokens (should stay flat)
+sum(rate(qm_kit_delivered_tokens_total{disposition="inlined"}[1d]))
 ```
 
 **Superfluous / poorly-discovered kit** — present in the catalog but rarely
@@ -271,9 +269,8 @@ One board, five rows:
 
 1. **Delivery efficiency** — time-series of `qm.resolve.delivered_tokens` p50/p95
    and `qm.resolve.offered_tokens` p95; a single stat for delivered-tokens p95.
-2. **Catalog growth by domain** — stacked time-series of
-   `qm.catalog.total_tokens` and `qm.catalog.always_load_tokens` by `domain`,
-   overlaid with delivered tokens per domain. *This row tells the flattening
+2. **Catalog growth** — time-series of `qm.catalog.total_tokens` and
+   `qm.catalog.always_load_tokens`, overlaid with delivered tokens. *This row tells the flattening
    story.*
 3. **Kit & section usage** — a table or heatmap of `qm.kit.deliveries` by `kit`
    (and `qm.section.deliveries` by section when enabled), sorted ascending to
@@ -291,21 +288,19 @@ A starter dashboard JSON can be committed here as a follow-up.
 ## 5. Traces
 
 When a traces endpoint is configured, each `resolve_kits` call is a span tree —
-one parent span over the three pipeline stages, which run in order:
+one parent span over the two pipeline stages, which run in order:
 
 ```mermaid
 flowchart TB
   parent["mcp.tool.resolve_kits<br/>attrs: mcp.tool.name · mcp.session.id"]
-  parent --> infer["resolve.infer<br/>attrs: engine · trait.count"]
-  parent --> select["resolve.select<br/>attrs: candidates · confidence · coverage"]
+  parent --> select["resolve.select<br/>attrs: engine · candidates · confidence"]
   parent --> assemble["resolve.assemble<br/>attrs: kits · delivered_tokens · offered_tokens"]
-  infer -.->|then| select
   select -.->|then| assemble
 
   classDef parent fill:#E69F00,color:#000,stroke:#000;
   classDef child fill:#0072B2,color:#fff,stroke:#000;
   class parent parent
-  class infer,select,assemble child
+  class select,assemble child
 ```
 
 The outer `mcp.tool.*` span wraps **every** MCP tool (so `get_kit`,
@@ -313,8 +308,8 @@ The outer `mcp.tool.*` span wraps **every** MCP tool (so `get_kit`,
 investigations:
 
 - **"Why does kit X always get selected?"** — inspect `resolve.select`
-  attributes and the per-kit deliveries to see which traits drove it.
+  attributes and the per-kit deliveries.
 - **"Where is resolve latency going?"** — compare the durations of
-  `resolve.infer` (engine cost), `resolve.select`, and `resolve.assemble`.
+  `resolve.select` (retrieval and rerank) and `resolve.assemble`.
 
 As with metrics, no task text appears on any span.

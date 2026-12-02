@@ -37,7 +37,7 @@ into, the front-end bundle and never read by the server's `Settings`.
 | `QM_TLS_CA_BUNDLE` / `QM_TLS_INSECURE_SKIP_VERIFY` | no | TLS verification for outbound Keycloak calls. |
 | `QM_GITHUB_OWNER` / `QM_GITHUB_REPO` / `QM_GITHUB_TOKEN` / `QM_GITHUB_DEFAULT_ASSIGNEE` | no | Enable GitHub issue materialization for gap requests. |
 | `QM_DEV_AUTH_ENABLED` / `QM_DEV_SHARED_SECRET` | no | **Dev only** — local auth bypass. Never set in production. |
-| `QM_SELECTION` / `QM_SELECTION_CANDIDATES` / `QM_SELECTION_MIN_SCORE` | no | `traits` (default) or `hybrid`: how `resolve_kits` selects kits for a task. `hybrid` retrieves by kit description (BM25 + embeddings, reciprocal rank fusion, optional LLM rerank of the top `QM_SELECTION_CANDIDATES`, default 25), only over kits the caller may see; its `engine` is `hybrid`, `bm25` (no embeddings) or either with `+rerank`, and its `inferred_traits` are empty. `QM_SELECTION_MIN_SCORE` (unset) is an optional cosine floor. Read per request. |
+| `QM_SELECTION_CANDIDATES` / `QM_SELECTION_MIN_SCORE` | no | `resolve_kits` selects kits by their descriptions (BM25 + embeddings, reciprocal rank fusion), only over kits the caller may see; with `QM_LLM_*` set, the LLM reranks the top `QM_SELECTION_CANDIDATES` (default 25). `QM_SELECTION_MIN_SCORE` (unset) is an optional cosine floor: kits below it are dropped, and a task left with none gets a `gap` report (`broaden=true` ignores it). The `engine` diagnostic is `hybrid`, `bm25` (no embeddings) or either with `+rerank`. Read per request. |
 | `QM_ELICITATION_ENABLED` | no | `true` (default) lets `resolve_kits` ask the user to clarify when the call is interactive and the client can be asked; `false` never asks. Open questions are returned as `needs_clarification` either way. |
 | `QM_UNPINNED_POLICY` | no | `earliest` (default) or `latest`: how a multi-version kit no pin covers is served. |
 | `QM_PIN_PROFILES_FILE` | no | TOML file of server-side pin profiles matched by a token claim; invalid file fails startup. |
@@ -85,7 +85,7 @@ the sessionless `2026-07-28` protocol only, `resources/read` on both eras.
   `v<N>/<kit>`, its last segment (the skill `name`) is the kit name, and
   `<file>` is `SKILL.md` or `<section-id>.md`. A kit whose name is not a valid
   Agent Skills name (lowercase letters, digits, single hyphens, at most 64
-  characters), or whose `applicability.json` is missing or invalid, is not
+  characters), or whose optional `applicability.json` is invalid, is not
   served as a skill. `skill://v<N>/<kit>/_manifest` is
   FastMCP's JSON file listing for clients without the extension.
 - **`SKILL.md` generation.** Generated per kit major from the merged kit

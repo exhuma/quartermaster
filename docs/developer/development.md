@@ -19,17 +19,6 @@ it into `server/var/kits/` (the path `task run` uses):
 KIT=server/var/kits/hello-kit
 mkdir -p "$KIT/v1/instructions"
 
-cat > "$KIT/applicability.json" <<'JSON'
-{
-  "kit_type": "module",
-  "summary": "A minimal example kit for trying out Quartermaster.",
-  "domains": ["example"], "languages": [], "frameworks": [], "contexts": [],
-  "requires": { "languages": [], "frameworks": [], "capabilities": [], "contexts": [] },
-  "excludes": { "languages": [], "frameworks": [], "capabilities": [], "contexts": [] },
-  "optional_signals": ["demo"], "related_kits": [], "priority": 10
-}
-JSON
-
 cat > "$KIT/CHANGELOG.md" <<'MD'
 # Changelog
 ## v1.0.0

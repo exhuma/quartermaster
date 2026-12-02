@@ -180,16 +180,18 @@ prompts.
 
 ---
 
-## 4. Stage 1 — deterministic inference with local embeddings
+## 4. Stage 1 — retrieval with local embeddings
 
-This is the recommended first deployment of the new `resolve_kits` tool: a
-**local embedding model**, no external services, fully self-hosted. It is on
-by default and needs no setup — the model is baked into the image.
+`resolve_kits` selects kits by retrieving them on their descriptions: BM25
+keyword search and a **local embedding model**, fused by reciprocal rank. No
+external services, fully self-hosted. It is on by default and needs no setup —
+the model is baked into the image. Without embeddings, selection runs on BM25
+only.
 
 :::{important}
 The published image bakes in the embedding model, so first use needs no
 network egress and no writable cache volume. An older image that predates this
-feature silently degrades to the lexical floor — pull a version that ships it
+feature silently degrades to BM25 only — pull a version that ships it
 (this feature version or newer).
 :::
 
@@ -197,13 +199,13 @@ feature silently degrades to the lexical floor — pull a version that ships it
 
 | Variable | Default | Set it if… |
 |---|---|---|
-| `QM_EMBEDDINGS_ENABLED` | `true` | leave as-is to use embeddings; `false` forces the lexical floor. |
+| `QM_EMBEDDINGS_ENABLED` | `true` | leave as-is to use embeddings; `false` selects on BM25 only. |
 | `QM_EMBEDDINGS_MODEL` | `BAAI/bge-small-en-v1.5` | you want a different `fastembed`-supported model. |
-| `QM_EMBEDDINGS_CACHE_DIR` | `/app/embeddings` | you relocate the baked model / trait-embedding cache. Keep it off the `/data` volume — a bind mount there masks the baked model. |
-| `QM_EMBEDDINGS_MIN_SCORE` | `0.30` | tune recall/precision of inferred traits. |
-| `QM_EMBEDDINGS_TOP_K_PER_CATEGORY` | `4` | cap traits emitted per category. |
+| `QM_EMBEDDINGS_CACHE_DIR` | `/app/embeddings` | you relocate the baked model / kit-document embedding cache. Keep it off the `/data` volume — a bind mount there masks the baked model. |
+| `QM_EMBEDDINGS_MIN_SCORE` | `0.30` | tune which on-demand sections are offered. |
+| `QM_SELECTION_MIN_SCORE` | unset | drop kits whose cosine similarity to the task is below this floor, so unrelated tasks get fewer kits. |
 
-No LLM variables are set, so the inference chain is **embeddings → lexical**.
+No LLM variables are set, so selection is **BM25 + embeddings**.
 
 ### Run
 
@@ -223,13 +225,12 @@ docker run -d --name quartermaster -p 8000:8000 \
 
 Call `resolve_kits` from an authenticated MCP client (your coding agent, or
 VS Code once OAuth discovery has run) with a task like *"add a FastAPI REST
-endpoint"* and inspect the response: the top-level **`engine`** field reports
-which layer answered.
+endpoint"* and with `include_diagnostics=true` and inspect the response: the
+top-level **`engine`** field reports how the kits were retrieved.
 
 ```text
 {
-  "engine": "embedding",          // <- local embeddings are active
-  "inferred_traits": { "frameworks": ["fastapi"], ... },
+  "engine": "hybrid",             // <- local embeddings are active
   "kits": [ { "name": "...", "always_load_markdown": "…", "fetch_on_demand": ["…"] } ]
 }
 ```
@@ -238,13 +239,13 @@ Operational signals:
 
 - The model is baked into the image at `/app/embeddings/models/`; no download
   happens at runtime, so this works on air-gapped hosts out of the box.
-- `engine: "lexical"` instead of `"embedding"` means embeddings did **not**
-  run. Check the logs for `embeddings unavailable, degrading: …` and
-  `trait engine 'embedding' failed: …` (the latter names the underlying
+- `engine: "bm25"` instead of `"hybrid"` means embeddings did **not** run:
+  they are disabled, the dependency is missing, or the startup warmup has not
+  finished yet. Check the logs for `embeddings unavailable, degrading: …` and
+  `embedding retrieval failed, BM25 only: …` (the latter names the underlying
   exception — e.g. a relocated `QM_EMBEDDINGS_CACHE_DIR` that no longer
   contains the baked model, or an unwritable cache dir). The server still
-  works — it has degraded to the deterministic lexical floor — but you are not
-  getting semantic matching.
+  works, but you are not getting semantic matching.
 
 :::{admonition} No cold start
 :class: note
@@ -266,12 +267,13 @@ is normal, not a stuck boot.
 
 ## 5. Stage 2 — add an external LLM
 
-Once embeddings are working, layer an LLM **in front** of them for the fuzzy
-task→trait step. The chain becomes **LLM → embeddings → lexical**: if the LLM
-times out, errors, or returns nothing in-vocabulary, the server falls back
-automatically — so adding an LLM never makes resolution fail, it only sharpens
-it. Section ranking still uses the (cheaper) embedding engine, so a resolve
-costs **at most one LLM call**.
+Once embeddings are working, add an LLM that **reranks** the retrieved kits.
+The top `QM_SELECTION_CANDIDATES` (default `25`, at least the call's `limit`)
+kits go to the LLM, which orders them and may drop kits that do not fit the
+task. If the LLM times out, errors, or names no candidate, the fused order is
+kept — so adding an LLM never makes resolution fail, it only sharpens it.
+Section ranking still uses the (cheaper) embedding engine, so a resolve costs
+**at most one LLM call**.
 
 The LLM layer is **off** until you set a provider and its required fields.
 
@@ -313,26 +315,27 @@ service name as the host).
 | `QM_LLM_MODEL` | yes | `claude-haiku-4-5-20251001` |
 | `QM_LLM_TIMEOUT_SECONDS` | no | `8.0` |
 
-A small, fast model (e.g. Claude Haiku) is the right pick here: trait
-extraction is a short, constrained classification task, and using a cheap
+A small, fast model (e.g. Claude Haiku) is the right pick here: reranking
+is a short, constrained ordering task, and using a cheap
 model keeps the whole point — reducing token spend — intact.
 
 ### Verify the LLM is active
 
-Call `resolve_kits` again and check the `engine` field:
+Call `resolve_kits` again with `include_diagnostics=true` and check the
+`engine` field:
 
-- `engine: "llm"` → the LLM produced the traits.
-- `engine: "embedding"` (or `"lexical"`) → the LLM was skipped or fell back.
-  Grep the logs for `LLM inference failed: …` (network/timeout/bad output) or
-  confirm the provider/model variables are all set. Resolution still succeeds
-  via the lower layers.
+- `engine: "hybrid+rerank"` → the LLM reranked the candidates.
+- `engine: "hybrid"` (or `"bm25"`) → the LLM was skipped or fell back.
+  Grep the logs for `LLM rerank failed, keeping fused order: …`
+  (network/timeout/bad output) or confirm the provider/model variables are all
+  set. Resolution still succeeds with the fused order.
 
 ---
 
 ## 6. Compose
 
 A Compose service behind a Traefik v3 front end looks like the following. The
-required and inference variables are the ones tabulated in §2–§5; set them in
+required and selection variables are the ones tabulated in §2–§5; set them in
 your `.env`:
 
 ```yaml
@@ -343,7 +346,7 @@ services:
       - /srv/kit-catalog:/data/kits   # your catalog (existing)
       - qm-data:/data                 # persists the small JSON state files
     # Stage 1 needs nothing extra (embeddings on by default; model is baked in).
-    # Stage 2: set QM_LLM_* in .env to turn on the LLM layer.
+    # Stage 2: set QM_LLM_* in .env to turn on the LLM rerank.
 
 volumes:
   qm-data:
@@ -355,34 +358,35 @@ volumes:
 
 | `engine` in the response | Meaning | If unexpected, check |
 |---|---|---|
-| `llm` | LLM mapped the task to traits | — |
-| `embedding` | local embeddings did | `QM_LLM_PROVIDER` set? logs for `LLM inference failed` |
-| `lexical` | the always-on floor did | logs for `embeddings unavailable, degrading`; cache dir writable? |
-| `explicit` | the caller passed `traits`; nothing was inferred | — |
+| `hybrid` | BM25 and local embeddings, fused | — |
+| `hybrid+rerank` | the same, reordered by the LLM | — |
+| `bm25` | BM25 only | `QM_EMBEDDINGS_ENABLED`; logs for `embeddings unavailable, degrading`; cache dir writable? startup warmup still running? |
+| `bm25+rerank` | BM25 only, reordered by the LLM | as for `bm25` |
 
-The fallback order is always **LLM → embeddings → lexical**; the first layer
-that yields any in-vocabulary trait wins. The lexical floor needs no
-configuration and never fails, so `resolve_kits` always returns a result.
+The `engine` field appears with `include_diagnostics=true`. The LLM rerank
+applies whenever `QM_LLM_PROVIDER` is configured; any failure keeps the
+retrieved order. Embeddings are the only layer that can be missing, so a drop
+to `bm25` is a visible signal that semantic matching was unavailable.
 
 ```mermaid
 flowchart TB
-  task([Task text]) --> llm
-  llm{QM_LLM_*<br/>configured?} -->|traits found| done
-  llm -->|unavailable / empty| embed
-  embed{Embeddings<br/>available?} -->|traits found| done
-  embed -->|unavailable / empty| lexical
-  lexical[Lexical floor<br/>always succeeds] --> done([Inferred traits])
+  task([Task text]) --> bm25[BM25 keyword search]
+  task --> embed{Embeddings<br/>available?}
+  embed -->|yes| cosine[Embedding cosine]
+  bm25 --> fuse[Reciprocal rank fusion]
+  cosine --> fuse
+  fuse --> llm{QM_LLM_*<br/>configured?}
+  llm -->|yes| rerank[LLM rerank of top candidates]
+  llm -->|no| done([Selected kits])
+  rerank --> done
 
   classDef engine fill:#0072B2,color:#fff,stroke:#000;
   classDef floor fill:#009E73,color:#fff,stroke:#000;
   classDef result fill:#E69F00,color:#000,stroke:#000;
-  class llm,embed engine
-  class lexical floor
+  class embed,llm engine
+  class bm25,cosine,fuse,rerank floor
   class done result
 ```
-
-The `engine` field in the response names which layer produced the result, so a
-drop to `lexical` is a visible signal that the richer engines were unavailable.
 
 ---
 
@@ -390,16 +394,20 @@ drop to `lexical` is a visible signal that the richer engines were unavailable.
 
 - **Image size:** the embedding stack (`fastembed` + ONNX runtime + model)
   adds a few hundred MB — far lighter than a torch-based stack. For a
-  minimal, lexical-only footprint set `QM_EMBEDDINGS_ENABLED=false`.
+  minimal, BM25-only footprint set `QM_EMBEDDINGS_ENABLED=false`.
 - **Determinism:** embedding results are reproducible on identical hardware;
   tiny floating-point differences across CPU microarchitectures can reorder
   near-ties, which a stable tie-break and `QM_EMBEDDINGS_MIN_SCORE` margin
   absorb.
-- **Cache invalidation is automatic:** the embedding cache is keyed by the
-  model id and a fingerprint of the catalog, so editing a kit (including via
-  `/dav`) transparently rebuilds the affected embeddings on the next call.
+- **Cache invalidation is automatic:** each kit document's embedding is cached
+  by a digest of the model id and the document text, so editing a kit
+  (including via `/dav`) transparently re-embeds only the changed documents.
+  Public kits are cached on disk under `<QM_EMBEDDINGS_CACHE_DIR>/documents/`;
+  private kits stay in memory only.
+- **Warmup:** at startup the server embeds the public kit documents. Until it
+  finishes, selection runs on BM25 only.
 - **No outbound calls unless you ask for them:** with `QM_LLM_PROVIDER` unset
-  and the model pre-seeded, the server makes no inference-related network
+  and the model pre-seeded, the server makes no selection-related network
   calls — suitable for air-gapped installs.
 
 ---
