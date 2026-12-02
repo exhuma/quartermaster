@@ -76,7 +76,7 @@ def test_changelog_shape(monkeypatch, tmp_path) -> None:
 
 
 def test_changelog_audience_prefixes_present(monkeypatch, tmp_path) -> None:
-    """Subjects carry the [MCP]/[UI]/... audience marker the UI turns into a chip."""
+    """Subjects carry the [MCP]/[UI]/... audience marker shown as a chip."""
     client = _make_client(monkeypatch, tmp_path)
     subjects = [
         log["subject"]

@@ -34,7 +34,8 @@ def docs_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     )
     monkeypatch.setenv("QM_DOCS_DIST", str(dist))
     # Mirror the real app (app.main.create_app): Swagger is moved off the root
-    # "/docs" to "/api/docs" precisely so the rendered docs site can own "/docs".
+    # "/docs" to "/api/docs" precisely so the rendered docs site can own
+    # "/docs".
     # A bare FastAPI() would instead serve Swagger UI at "/docs" and mask the
     # SPA-catch-all bug this suite guards against.
     app = FastAPI(docs_url="/api/docs", redoc_url=None)

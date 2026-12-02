@@ -28,13 +28,13 @@ from app.kits import (
     _validate_manifest,
     _version_key,
     compare_kit_versions,
-    resolve_effective_version,
     explain_kit_v2,
     list_all_kits,
     list_available_traits_v2,
     list_catalog_v2,
     read_kit,
     read_kit_outline,
+    resolve_effective_version,
     select_kits_v2,
 )
 

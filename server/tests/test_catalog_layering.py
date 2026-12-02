@@ -48,7 +48,7 @@ def test_caller_layers_no_private_roots_returns_base_unchanged(
 
 
 def test_caller_layers_appends_private_overlay_last(tmp_path: Path) -> None:
-    """A caller with an existing private root gets it appended, highest priority."""
+    """A caller's existing private root is appended, at highest priority."""
     base = [KitLayerConfig(name="base", path=tmp_path, readonly=True)]
     private_dir = tmp_path / "alice-private"
 
@@ -56,7 +56,7 @@ def test_caller_layers_appends_private_overlay_last(tmp_path: Path) -> None:
         return [private_dir] if sub == "alice-sub" else []
 
     layers = caller_layers(base, _roots, subject="alice-sub")
-    assert [l.name for l in layers] == ["base", PRIVATE_LAYER_NAME]
+    assert [layer.name for layer in layers] == ["base", PRIVATE_LAYER_NAME]
     assert layers[-1].path == private_dir
     assert layers[-1].readonly is False
 

@@ -16,15 +16,13 @@ import json
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.config import KitLayerConfig, Settings, load_layers_from_toml
 from app.kits import (
     KitLayerNotFoundError,
     KitLayerReadonlyError,
-    KitNotFoundError,
     _get_effective_layers,
-    _kit_version_paths_layered,
-    _resolve_merged_kit,
     list_all_kits,
     read_kit,
     read_kit_outline,
@@ -137,7 +135,7 @@ def test_load_layers_from_toml_basic(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     layers = load_layers_from_toml(toml_file)
-    assert [l.name for l in layers] == ["company", "team"]
+    assert [layer.name for layer in layers] == ["company", "team"]
     assert layers[0].readonly is True
     assert layers[1].readonly is False
     assert layers[0].path == Path("/abs/company")
@@ -253,7 +251,7 @@ def test_settings_kit_layers_file_precedence(
 
     settings = Settings()  # type: ignore[call-arg]
     layers = settings.effective_layers
-    assert [l.name for l in layers] == ["from-file"]
+    assert [layer.name for layer in layers] == ["from-file"]
     assert layers[0].path == file_layer_dir.resolve()
 
 
@@ -321,7 +319,7 @@ def test_overlay_shadows_base_kit(
 def test_base_only_kit_still_appears(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A kit that exists only in the base layer is visible in the merged view."""
+    """A kit only in the base layer is visible in the merged view."""
     base = tmp_path / "base"
     overlay = tmp_path / "overlay"
     base.mkdir()
@@ -396,7 +394,7 @@ def test_source_layer_assigned_correctly(
 def test_binding_section_contributed_from_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Binding section from base layer is included even when overlay shadows kit."""
+    """A base-layer binding section stays when an overlay shadows the kit."""
     base = tmp_path / "base"
     overlay = tmp_path / "overlay"
     base.mkdir()
@@ -854,7 +852,7 @@ def _make_client(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     layers: list[KitLayerConfig],
-) -> "TestClient":
+) -> TestClient:
     """
     Build an auth-free TestClient with the given layers configured.
 
@@ -862,7 +860,6 @@ def _make_client(
     to isolate routing + status mapping without auth middleware.
     """
     from fastapi import FastAPI
-    from fastapi.testclient import TestClient
 
     from app.main import _register_exception_handlers
     from app.media_types import VENDOR_MEDIA_TYPE
@@ -912,7 +909,7 @@ def test_rest_list_layers(
     client = _make_client(monkeypatch, tmp_path, layers)
     resp = client.get("/api/kits/layers", headers={"Accept": _VENDOR})
     assert resp.status_code == 200
-    layer_names = [l["name"] for l in resp.json()]
+    layer_names = [layer["name"] for layer in resp.json()]
     assert name in layer_names
 
 

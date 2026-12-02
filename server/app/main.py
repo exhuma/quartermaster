@@ -1589,9 +1589,10 @@ def create_app() -> FastAPI:
     # back-compat liveness alias for existing Docker/Traefik healthchecks.
     application.add_api_route("/health", health, methods=["GET"])
     # Public, behaviour-focused changelog served to the web UI. Registered here
-    # (before ``mount_webui``) so it beats the SPA history fallback; the ``.json``
-    # suffix keeps it distinct from the client-side ``/changelog`` route. It is
-    # public by virtue of sitting outside the protected prefixes (see app.auth).
+    # (before ``mount_webui``) so it beats the SPA history fallback; the
+    # ``.json`` suffix keeps it distinct from the client-side ``/changelog``
+    # route. It is public by virtue of sitting outside the protected prefixes
+    # (see app.auth).
     application.add_api_route(
         "/changelog.json", changelog_json, methods=["GET"]
     )
