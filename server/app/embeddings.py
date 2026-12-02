@@ -119,9 +119,30 @@ def _cached_embedder(
         return None
 
 
+@lru_cache(maxsize=1)
+def _fastembed_available() -> bool:
+    """
+    Return whether ``fastembed`` can be imported, warning once if not.
+
+    Memoized, so a deployment without the ``embeddings`` extra logs a single
+    warning instead of one per request.
+    """
+    try:
+        import fastembed  # noqa: F401  # lazy, optional dependency
+    except ImportError as exc:
+        logger.warning(
+            "embeddings unavailable (install the 'embeddings' extra), "
+            "degrading: %s",
+            exc,
+        )
+        return False
+    return True
+
+
 def _reset_embedder_cache_for_tests() -> None:
     """Clear the memoized embedder builder. Test-only."""
     _cached_embedder.cache_clear()
+    _fastembed_available.cache_clear()
 
 
 def get_embedder(settings: Any) -> Embedder | None:
@@ -137,6 +158,8 @@ def get_embedder(settings: Any) -> Embedder | None:
     never re-pays the ONNX session construction cost.
     """
     if not getattr(settings, "embeddings_enabled", False):
+        return None
+    if not _fastembed_available():
         return None
     cache_dir = getattr(settings, "embeddings_cache_dir", None)
     model_cache = str(Path(cache_dir) / "models") if cache_dir else None

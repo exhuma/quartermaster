@@ -10,6 +10,7 @@ single ``slow`` test that is skipped by default.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -585,3 +586,28 @@ def test_warm_up_returns_false_when_embedder_unavailable(
 
 def test_module_exposes_protocol() -> None:
     assert hasattr(embeddings, "Embedder")
+
+
+def test_get_embedder_returns_none_without_fastembed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Ensure a missing ``fastembed`` degrades with one warning."""
+    # A None entry makes ``import fastembed`` raise ImportError.
+    monkeypatch.setitem(sys.modules, "fastembed", None)
+    settings = type(
+        "S",
+        (),
+        {
+            "embeddings_enabled": True,
+            "embeddings_model": "fake",
+            "embeddings_cache_dir": tmp_path,
+            "embeddings_threads": 2,
+        },
+    )()
+    with caplog.at_level("WARNING", logger="app.embeddings"):
+        assert get_embedder(settings) is None
+        assert get_embedder(settings) is None
+    warnings = [r for r in caplog.records if "embeddings unavailable" in r.msg]
+    assert len(warnings) == 1

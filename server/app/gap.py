@@ -14,12 +14,15 @@ resolution quality is unaffected.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
 
 from app.config import get_settings
 from app.traits import build_trait_docs
+
+logger = logging.getLogger(__name__)
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _TOP_N = 3
@@ -103,13 +106,16 @@ def _embedding_recall(
     if embedder is None:
         return None
 
-    trait_embeddings = build_trait_embeddings(
-        embedder, settings.embeddings_cache_dir
-    )
-    if not trait_embeddings:
-        return 0.0, []
-
-    task_vec = embedder.encode([task])[0]
+    try:
+        trait_embeddings = build_trait_embeddings(
+            embedder, settings.embeddings_cache_dir
+        )
+        if not trait_embeddings:
+            return 0.0, []
+        task_vec = embedder.encode([task])[0]
+    except Exception as exc:  # noqa: BLE001 - never break a resolve
+        logger.warning("embedding recall failed, using lexical: %s", exc)
+        return None
     scored: list[tuple[str, float]] = []
     for combined, vector in trait_embeddings.items():
         _, _, value = combined.partition("::")

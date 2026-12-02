@@ -183,3 +183,24 @@ def test_embedding_path_false_positive_guard(
         task="python project", settings=_settings(embeddings_enabled=True)
     )
     assert signal is None
+
+
+def test_embedding_failure_falls_back_to_lexical(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ensure an embedder that fails to encode never breaks detection."""
+
+    class _BrokenEmbedder:
+        model_id = "broken"
+
+        def encode(self, texts: list[str]) -> list[list[float]]:
+            raise ImportError("No module named 'fastembed'")
+
+    monkeypatch.setattr(
+        "app.embeddings.get_embedder", lambda settings: _BrokenEmbedder()
+    )
+    signal = gap.detect_gap(
+        task="add a fastapi backend endpoint",
+        settings=_settings(embeddings_enabled=True),
+    )
+    assert signal is None
