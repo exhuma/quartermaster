@@ -8,8 +8,9 @@ import { useMetrics } from '@/composables/useMetrics'
 import type { MetricsGranularity, MetricsWindow } from '@/types/metrics'
 import {
   catalogGrowthOption,
+  fetchRankOption,
   heatmapOption,
-  kitUsageOption,
+  kitSelectionOption,
   palette,
   pieOption,
   type TimeBounds,
@@ -98,24 +99,21 @@ const otelChip = computed(() => {
   return map[status] ?? map.unknown
 })
 
-const totalDelivered = computed(() =>
-  (overview.value?.tokens_timeseries ?? []).reduce(
-    (sum, p) => sum + p.delivered,
-    0
-  )
-)
-
-const totalSuppressed = computed(() =>
-  (overview.value?.tokens_timeseries ?? []).reduce(
-    (sum, p) => sum + p.suppressed,
-    0
-  )
-)
+const percent = (ratio: number | undefined): string =>
+  `${Math.round((ratio ?? 0) * 100)}%`
 
 // Chart options — safe to build from empty data (the builders handle it); the
 // ChartCard `empty` flags below decide whether to render or show the hint.
-const kitUsage = computed(() =>
-  kitUsageOption(overview.value?.kit_usage ?? [], colors.value)
+const quality = computed(() => overview.value?.selection_quality)
+const fetchRanks = computed(() =>
+  fetchRankOption(quality.value?.by_rank ?? {}, colors.value)
+)
+const kitSelection = computed(() =>
+  kitSelectionOption(overview.value?.kit_selection ?? [], colors.value)
+)
+const neverOffered = computed(
+  () =>
+    (overview.value?.kit_selection ?? []).filter((r) => r.offered === 0).length
 )
 const tokens = computed(() =>
   tokensOption(
@@ -142,8 +140,8 @@ const behavioural = computed(() =>
 const engineMix = computed(() =>
   pieOption(overview.value?.resolve_health.engine_mix ?? {}, pal.value)
 )
-const confidenceMix = computed(() =>
-  pieOption(overview.value?.resolve_health.confidence_mix ?? {}, pal.value)
+const rerankMix = computed(() =>
+  pieOption(overview.value?.resolve_health.rerank_mix ?? {}, pal.value)
 )
 const toolLatency = computed(() =>
   toolLatencyOption(overview.value?.tool_latency ?? [], colors.value)
@@ -232,25 +230,66 @@ const health = computed(() => overview.value?.resolve_health)
     </p>
 
     <v-row>
-      <v-col cols="12" md="6">
+      <v-col cols="12">
         <ChartCard
-          title="Kit usage"
-          what-it-shows="How many times each kit's content was actually sent to a client in the window."
-          how-to-read="Long bars at the top are heavily-used kits. Bars near zero (or kits missing entirely) see almost no use — candidates to retire or to make easier to discover."
-          :empty="(overview?.kit_usage.length ?? 0) === 0"
+          title="Selection quality"
+          what-it-shows="Whether resolves offer the kits agents go on to fetch. A fetch (get_kit, a skill file read, skills/get) is linked to the newest resolve of the same session — or, without a session, the same caller within 30 minutes — that offered the kit. The recall proxy is the share of linked fetches whose kit was offered; a miss is a kit fetched without being offered. The bars count offered fetches by the rank the kit was offered at."
+          how-to-read="A high recall proxy with most fetches at rank 1 means the inlined top kit is usually the right one. Misses point at kits whose descriptions do not match the tasks they serve (see the per-kit chart). Unlinked fetches (no session, no signed-in caller) are left out."
+          :empty="(quality?.fetches ?? 0) === 0"
         >
-          <BaseChart :option="kitUsage" :height="360" />
+          <v-row>
+            <v-col cols="12" md="5" class="d-flex flex-column justify-center">
+              <div class="d-flex ga-6 flex-wrap">
+                <div>
+                  <div class="text-h5">
+                    {{ percent(quality?.recall_proxy) }}
+                  </div>
+                  <div class="text-caption text-medium-emphasis">
+                    recall proxy
+                  </div>
+                </div>
+                <div>
+                  <div class="text-h5">{{ quality?.missed ?? 0 }}</div>
+                  <div class="text-caption text-medium-emphasis">
+                    fetched, not offered
+                  </div>
+                </div>
+                <div>
+                  <div class="text-h5">
+                    {{ quality?.linked ?? 0 }} / {{ quality?.fetches ?? 0 }}
+                  </div>
+                  <div class="text-caption text-medium-emphasis">
+                    fetches linked
+                  </div>
+                </div>
+              </div>
+            </v-col>
+            <v-col cols="12" md="7">
+              <BaseChart :option="fetchRanks" :height="220" />
+            </v-col>
+          </v-row>
         </ChartCard>
       </v-col>
 
       <v-col cols="12" md="6">
         <ChartCard
-          title="Tokens sent to clients"
-          :what-it-shows="`Tokens delivered over time (${totalDelivered.toLocaleString()} in this window). 'Delivered' is content actually sent; 'offered' is left for on-demand fetch and is not sent yet; 'suppressed' is always-load content session dedup kept out of the caller's context (${totalSuppressed.toLocaleString()} saved).`"
-          how-to-read="Lower delivered tokens for the same amount of work is better — it means less of the client's context is spent. A rising suppressed line means session dedup is saving context on repeat resolves."
+          title="Offered vs fetched per kit"
+          :what-it-shows="`How often resolves offered each kit, and how often agents then fetched it — after an offer, or without one. Every catalog kit is listed; ${neverOffered} were never offered in this window.`"
+          how-to-read="Offered often but never fetched: the kit is picked for tasks it does not help with. Fetched but not offered: its description misses the tasks it serves. Never offered: retire it, or make its summary say what it is for."
+          :empty="(overview?.kit_selection.length ?? 0) === 0"
+        >
+          <BaseChart :option="kitSelection" :height="420" />
+        </ChartCard>
+      </v-col>
+
+      <v-col cols="12" md="6">
+        <ChartCard
+          title="Response tokens"
+          what-it-shows="Tokens of the resolve_kits responses sent to clients: the mean per resolve and the largest response in each bucket."
+          how-to-read="Lower is better: it is the client context each resolve costs. A climbing mean with a flat catalog means responses got heavier (a larger limit, or longer always-load sections)."
           :empty="(overview?.tokens_timeseries.length ?? 0) === 0"
         >
-          <BaseChart :option="tokens" :height="360" />
+          <BaseChart :option="tokens" :height="420" />
         </ChartCard>
       </v-col>
 
@@ -268,7 +307,7 @@ const health = computed(() => overview.value?.resolve_health)
       <v-col cols="12" md="6">
         <ChartCard
           title="Kit overlap — by real usage"
-          what-it-shows="How often two kits are delivered together in the same resolve."
+          what-it-shows="How often two kits are offered together in the same resolve (always-select kits left out)."
           how-to-read="Cross-reference with the chart on the left. Bright in BOTH → likely redundant (merge them). Bright here but dark on the left → complementary kits that form a natural bundle (a good synergy)."
           :empty="(overview?.co_occurrence.kits.length ?? 0) < 2"
         >
@@ -279,8 +318,8 @@ const health = computed(() => overview.value?.resolve_health)
       <v-col cols="12">
         <ChartCard
           title="Selection health"
-          what-it-shows="How the resolver made its choices: which selection engine ran, how often it found a kit (low confidence and coverage 0 mean none matched), and how often the similarity floor dropped every kit (broadening)."
-          how-to-read="Mostly 'bm25' engine means embeddings are unavailable. Lots of 'low' confidence means tasks the catalog does not describe — sharpen kit summaries or add kits. Coverage near 1.0 and a low broadening rate is healthy."
+          what-it-shows="How the resolver made its choices: which selection engine ran, how often a response asked to clarify the task, how many candidates retrieval found and kits a response offered, and what the LLM rerank did (changed the order, kept it, or failed and fell back) and how long it took."
+          how-to-read="Mostly 'bm25' engine means embeddings are unavailable. A high clarification rate means tasks the catalog does not describe — sharpen kit summaries or add kits. Many rerank failures or a slow p95 point at the LLM backend."
           :empty="(health?.total_calls ?? 0) === 0"
         >
           <v-row>
@@ -292,9 +331,9 @@ const health = computed(() => overview.value?.resolve_health)
             </v-col>
             <v-col cols="12" sm="6" md="3">
               <div class="text-caption text-medium-emphasis mb-1">
-                Confidence mix
+                Rerank outcomes
               </div>
-              <BaseChart :option="confidenceMix" :height="200" />
+              <BaseChart :option="rerankMix" :height="200" />
             </v-col>
             <v-col cols="12" md="6" class="d-flex flex-column justify-center">
               <div class="d-flex ga-6 flex-wrap">
@@ -306,18 +345,35 @@ const health = computed(() => overview.value?.resolve_health)
                 </div>
                 <div>
                   <div class="text-h5">
-                    {{ Math.round((health?.coverage_p50 ?? 0) * 100) }}%
+                    {{ percent(health?.clarification_rate) }}
                   </div>
                   <div class="text-caption text-medium-emphasis">
-                    median coverage
+                    asked to clarify
                   </div>
                 </div>
                 <div>
                   <div class="text-h5">
-                    {{ Math.round((health?.broadening_rate ?? 0) * 100) }}%
+                    {{ health?.candidates_p50 ?? 0 }} →
+                    {{ health?.kits_p50 ?? 0 }}
                   </div>
                   <div class="text-caption text-medium-emphasis">
-                    broadening rate
+                    median candidates → kits
+                  </div>
+                </div>
+                <div>
+                  <div class="text-h5">
+                    {{ Math.round(health?.response_tokens_p95 ?? 0) }}
+                  </div>
+                  <div class="text-caption text-medium-emphasis">
+                    p95 response tokens
+                  </div>
+                </div>
+                <div>
+                  <div class="text-h5">
+                    {{ Math.round(health?.rerank_p95_ms ?? 0) }} ms
+                  </div>
+                  <div class="text-caption text-medium-emphasis">
+                    p95 rerank latency
                   </div>
                 </div>
               </div>
@@ -339,9 +395,9 @@ const health = computed(() => overview.value?.resolve_health)
 
       <v-col cols="12" md="6">
         <ChartCard
-          title="Catalog growth vs delivery"
-          what-it-shows="Total kit tokens in the catalog (filled area) against tokens actually delivered (dashed line), day by day."
-          how-to-read="The point of on-demand loading: the catalog can keep growing (area rises) while delivery stays flat (the dashed line doesn't climb with it)."
+          title="Catalog growth vs response tokens"
+          what-it-shows="Total kit tokens in the catalog (filled area) against the tokens resolve responses carried (dashed line), per bucket."
+          how-to-read="The point of on-demand loading: the catalog can keep growing (area rises) while responses stay flat (the dashed line doesn't climb with it)."
           :empty="(overview?.catalog_growth.catalog.length ?? 0) === 0"
         >
           <BaseChart :option="catalogGrowth" :height="320" />

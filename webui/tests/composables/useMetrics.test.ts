@@ -20,15 +20,29 @@ function fakeOverview(): unknown {
       store_enabled: true,
       otel_status: 'inert',
     },
-    kit_usage: [{ kit: 'kit-a', deliveries: 3, tokens: 300 }],
+    kit_selection: [
+      { kit: 'kit-a', offered: 3, fetched: 1, fetched_unoffered: 0 },
+    ],
+    selection_quality: {
+      fetches: 1,
+      linked: 1,
+      offered: 1,
+      missed: 0,
+      recall_proxy: 1,
+      by_rank: { '1': 1 },
+    },
     tokens_timeseries: [],
     resolve_health: {
       total_calls: 0,
       engine_mix: {},
-      confidence_mix: {},
-      coverage_p50: 0,
-      coverage_p95: 0,
-      broadening_rate: 0,
+      clarification_rate: 0,
+      candidates_p50: 0,
+      kits_p50: 0,
+      response_tokens_p50: 0,
+      response_tokens_p95: 0,
+      rerank_mix: {},
+      rerank_p50_ms: 0,
+      rerank_p95_ms: 0,
     },
     tool_latency: [],
     co_occurrence: { kits: [], cells: [] },
@@ -49,7 +63,7 @@ describe('useMetrics', () => {
     expect(mockApi.get).toHaveBeenCalledWith(
       '/api/metrics/overview?window=7d&granularity=1d'
     )
-    expect(overview.value?.kit_usage[0].kit).toBe('kit-a')
+    expect(overview.value?.kit_selection[0].kit).toBe('kit-a')
   })
 
   it('switches to 24h and defaults granularity to hourly', async () => {
