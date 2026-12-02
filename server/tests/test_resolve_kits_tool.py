@@ -60,7 +60,7 @@ def test_resolve_kits_without_ctx_delegates_to_resolver(
 
     monkeypatch.setattr("app.main._resolve_kits", _fake_resolve)
     result = _run(tool.fn(task="add a FastAPI endpoint", limit=3))
-    assert result is sentinel
+    assert result["kits"] == []
     assert captured["task"] == "add a FastAPI endpoint"
     assert captured["limit"] == 3
 

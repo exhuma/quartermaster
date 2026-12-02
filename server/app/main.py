@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import threading
@@ -55,7 +56,7 @@ from pydantic import ValidationError
 logger = logging.getLogger(__name__)
 
 from app import health as health_probes
-from app import telemetry
+from app import selection_metrics, telemetry
 from app.auth import JWTAuthMiddleware, NoAuthMiddleware
 from app.authz import EditorRequiredError, PrivateKitAccessError
 from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
@@ -737,6 +738,8 @@ def _build_diagnostics(result: dict, *, clarification_used: bool) -> dict:
             }
             for kit in result.get("kits", [])
         ],
+        "candidates": result.get("candidates"),
+        "rerank": result.get("rerank"),
         "coverage": result.get("coverage"),
         "selection_confidence": result.get("confidence"),
         "report_instruction": _REPORT_INSTRUCTION,
@@ -745,7 +748,7 @@ def _build_diagnostics(result: dict, *, clarification_used: bool) -> dict:
 
 # Fields returned only under ``include_diagnostics`` (they are redundant with
 # the ``_diagnostics`` block); stripped from the lean default response.
-_DIAGNOSTIC_TOP_KEYS = ("engine", "coverage")
+_DIAGNOSTIC_TOP_KEYS = ("engine", "candidates", "rerank", "coverage")
 _DIAGNOSTIC_KIT_KEYS = ("score", "confidence", "reasons")
 
 
@@ -923,13 +926,20 @@ async def resolve_kits(
     # Full detail on request; otherwise strip the diagnostics-only fields so
     # the default payload stays lean (all values remain available under
     # include_diagnostics). _build_diagnostics must run on the full result.
+    full = dict(result)
     if include_diagnostics:
         result["_diagnostics"] = _build_diagnostics(
             result, clarification_used=clarification_used
         )
     else:
-        result = _slim_payload(result)
-
+        result = _slim_payload(
+            {**result, "kits": [dict(k) for k in result["kits"]]}
+        )
+    selection_metrics.record_resolve(
+        full,
+        response_tokens=count_tokens(json.dumps(result)),
+        session_id=session_id,
+    )
     return result
 
 
@@ -940,6 +950,7 @@ def get_kit(
     sections: list[str] | None = None,
     pin: str | None = None,
     project_id: str | None = None,
+    ctx: Context | None = None,
 ) -> str:
     """
     Return instruction content for the named kit.
@@ -985,16 +996,12 @@ def get_kit(
         raise ValueError(str(exc)) from exc
     except KitSectionNotFoundError as exc:
         raise ValueError(str(exc)) from exc
-    disposition = "sections" if sections else "full"
-    tokens = count_tokens(markdown)
-    telemetry.record_kit_delivery(
+    selection_metrics.record_fetch(
         kit=name,
-        disposition=disposition,
-        tokens=tokens,
+        version=served,
+        via="get_kit",
+        session_id=mcp_session_id(ctx),
         section_ids=sections or [],
-    )
-    local_store.record_delivery(
-        kit=name, disposition=disposition, tokens=tokens
     )
     local_store.record_kit_version_use(
         kit=name,

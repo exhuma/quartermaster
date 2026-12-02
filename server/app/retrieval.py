@@ -32,6 +32,7 @@ import hashlib
 import json
 import logging
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -480,6 +481,15 @@ def _entry(
     return entry
 
 
+def _rerank_outcome(hits: Sequence[Hit], reranked: list[Hit] | None) -> str:
+    """Name what the rerank did: ``failed``, ``changed`` or ``unchanged``."""
+    if reranked is None:
+        return "failed"
+    before = [h.doc.name for h in hits]
+    after = [h.doc.name for h in reranked]
+    return "unchanged" if before == after else "changed"
+
+
 #: Default for :func:`select_hybrid`'s *backend*: the configured LLM.
 CONFIGURED = object()
 
@@ -525,12 +535,15 @@ def select_hybrid(
         default, ``None`` for no rerank.
     :returns: ``(engine, selection)``; *engine* is ``hybrid`` or ``bm25``
         (no embedder), with ``+rerank`` when an LLM reordered the result.
-        *selection* is ``{candidates, confidence, coverage,
-        broadening_recommended, warnings}``: each candidate ``{name,
-        latest_version, score, confidence, reasons, summary}``
-        (plus ``requires_tools``); *confidence* is ``medium`` when any kit
-        was retrieved, else ``low``, and *coverage* ``1.0`` or ``0.0`` to
-        match.
+        *selection* is ``{candidates, retrieved, rerank, confidence,
+        coverage, broadening_recommended, warnings}``: each candidate
+        ``{name, latest_version, score, confidence, reasons, summary}``
+        (plus ``requires_tools``); *retrieved* is the number of fused
+        candidates before the rerank and the *limit* cut; *rerank* is
+        ``None`` when no LLM ran, else ``{ms, outcome}`` with *outcome*
+        ``changed``, ``unchanged`` or ``failed`` (the fused order was
+        kept); *confidence* is ``medium`` when any kit was retrieved, else
+        ``low``, and *coverage* ``1.0`` or ``0.0`` to match.
     """
     embedder, cache_dir, backend = _runtime(settings, backend)
     docs, warnings = build_documents(subject)
@@ -546,10 +559,17 @@ def select_hybrid(
         min_cosine=min_cosine,
     )
     engine = ENGINE_HYBRID if embedder is not None else ENGINE_BM25
+    retrieved = len(hits)
     rank_reason: dict[str, str] = {}
+    rerank_info: dict[str, Any] | None = None
     if backend is not None and hits:
         timeout = getattr(settings, "llm_timeout_seconds", 8.0)
+        started = time.perf_counter()
         reranked = rerank(backend, task, hits, timeout=timeout)
+        rerank_info = {
+            "ms": round((time.perf_counter() - started) * 1000, 1),
+            "outcome": _rerank_outcome(hits, reranked),
+        }
         if reranked is not None:
             engine += RERANK_SUFFIX
             hits = reranked
@@ -569,6 +589,8 @@ def select_hybrid(
             )
     return engine, {
         "candidates": selected + list(forced.values()),
+        "retrieved": retrieved,
+        "rerank": rerank_info,
         "confidence": "medium" if selected else "low",
         "coverage": 1.0 if selected else 0.0,
         "broadening_recommended": (

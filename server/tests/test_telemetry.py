@@ -1,9 +1,10 @@
 """
 Tests for the OpenTelemetry metrics + traces layer (app/telemetry.py).
 
-These wire in-memory OTEL readers/exporters (no collector, no network) and run
-a deterministic lexical ``resolve_kits`` to assert the right metrics and spans
-are emitted — and that no task text leaks into either.
+These wire in-memory OTEL readers/exporters (no collector, no network), run a
+deterministic keyword ``resolve_kits`` and record it (and fetches) through
+:mod:`app.selection_metrics`, to assert the right metrics and spans are
+emitted — and that no task text or session leaks into either.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 
-from app import resolver, telemetry
+from app import resolver, selection_metrics, telemetry
 
 
 def _write_kit(base: Path) -> None:
@@ -79,7 +80,9 @@ def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         meter_provider=meter_provider,
         tracer_provider=tracer_provider,
     )
+    selection_metrics.reset_for_tests()
     yield reader, exporter
+    selection_metrics.reset_for_tests()
     telemetry.reset_for_test()
 
 
@@ -96,42 +99,62 @@ def _points(reader: InMemoryMetricReader) -> dict[str, list[Any]]:
     return out
 
 
-def test_resolve_emits_core_metrics(harness: Any) -> None:
-    reader, _exporter = harness
-    resolver.resolve_kits(task="add a FastAPI REST endpoint")
-    points = _points(reader)
-
-    # Call-level metrics.
-    assert points["qm.resolve.calls"][0].value == 1
-    engine_pts = points["qm.resolve.engine"]
-    assert any(p.attributes.get("engine") == "bm25" for p in engine_pts)
-
-    # Headline delivered-tokens histogram.
-    delivered = points["qm.resolve.delivered_tokens"][0]
-    assert delivered.count == 1
-    assert delivered.sum > 0
-
-
-def test_resolve_emits_kit_and_section_deliveries(harness: Any) -> None:
-    reader, _exporter = harness
-    resolver.resolve_kits(task="add a FastAPI REST endpoint")
-    points = _points(reader)
-
-    kit_pts = points["qm.kit.deliveries"]
-    inlined = [
-        p
-        for p in kit_pts
-        if p.attributes.get("kit") == "kit-alpha"
-        and p.attributes.get("disposition") == "inlined"
-    ]
-    assert inlined
-    assert all("domain" not in p.attributes for p in kit_pts)
-
-    # Section-level metrics are on in this harness.
-    section_pts = points["qm.section.deliveries"]
-    assert any(
-        p.attributes.get("section_id") == "invariant" for p in section_pts
+def _resolve_and_record(task: str) -> dict[str, Any]:
+    """Resolve *task* and record it as the ``resolve_kits`` tool does."""
+    result = resolver.resolve_kits(task=task)
+    result["needs_clarification"] = None
+    selection_metrics.record_resolve(
+        result, response_tokens=321, session_id="s-1"
     )
+    return result
+
+
+def test_resolve_emits_core_metrics(harness: Any) -> None:
+    """Ensure a recorded resolve emits the per-call metrics."""
+    reader, _exporter = harness
+    _resolve_and_record("add a FastAPI REST endpoint")
+    points = _points(reader)
+
+    [calls] = points["qm.resolve.calls"]
+    assert calls.value == 1
+    assert dict(calls.attributes) == {
+        "engine": "bm25",
+        "needs_clarification": False,
+    }
+    [tokens] = points["qm.resolve.response_tokens"]
+    assert (tokens.count, tokens.sum) == (1, 321)
+    assert points["qm.resolve.kits"][0].sum == 1
+    assert "qm.rerank.duration" not in points
+
+
+def test_offers_and_linked_fetches_carry_the_rank(harness: Any) -> None:
+    """Ensure offers carry their rank and a later fetch the offered rank."""
+    reader, _exporter = harness
+    _resolve_and_record("add a FastAPI REST endpoint")
+    selection_metrics.record_fetch(
+        kit="kit-alpha",
+        version="v1",
+        via="resources/read",
+        session_id="s-1",
+        section_ids=["endpoints"],
+    )
+    selection_metrics.record_fetch(
+        kit="kit-alpha", version="v1", via="get_kit", session_id="s-2"
+    )
+    points = _points(reader)
+
+    [offer] = points["qm.kit.offers"]
+    assert dict(offer.attributes) == {"kit": "kit-alpha", "rank": "1"}
+    fetches = {
+        p.attributes["via"]: dict(p.attributes)
+        for p in points["qm.kit.fetches"]
+    }
+    assert fetches["resources/read"]["offered_rank"] == "1"
+    # Another session was never offered the kit: a selection miss.
+    assert fetches["get_kit"]["offered_rank"] == "none"
+    # Section-level metrics are on in this harness.
+    [section] = points["qm.section.fetches"]
+    assert section.attributes["section_id"] == "endpoints"
 
 
 def test_catalog_gauges_report_the_catalog(harness: Any) -> None:
@@ -185,14 +208,19 @@ def test_resolve_emits_pipeline_spans(harness: Any) -> None:
 
 
 def test_no_task_text_in_metrics_or_spans(harness: Any) -> None:
+    """Ensure neither the task nor the session reaches a label or span."""
     reader, exporter = harness
     task = "add a FastAPI REST endpoint"
-    resolver.resolve_kits(task=task)
+    _resolve_and_record(task)
+    selection_metrics.record_fetch(
+        kit="kit-alpha", version="v1", via="get_kit", session_id="s-1"
+    )
 
     for pts in _points(reader).values():
         for point in pts:
             for value in point.attributes.values():
                 assert task not in str(value)
+                assert "s-1" not in str(value)
 
     for span in exporter.get_finished_spans():
         for value in (span.attributes or {}).values():
@@ -284,8 +312,16 @@ def test_records_are_noop_before_init() -> None:
     telemetry.record_gap_request()
     telemetry.record_gap_detected()
     telemetry.record_tool_call("get_kit", True, 1.0)
-    telemetry.record_kit_delivery(
-        kit="x", disposition="full", tokens=1, section_ids=[]
+    telemetry.record_fetch(
+        kit="x", via="get_kit", offered_rank="none", section_ids=[]
+    )
+    telemetry.record_resolve(
+        engine="bm25",
+        needs_clarification=False,
+        candidates=0,
+        offers=[],
+        response_tokens=0,
+        rerank=None,
     )
     with telemetry.span("noop") as active:
         active.set_attribute("k", "v")

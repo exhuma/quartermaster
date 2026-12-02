@@ -38,7 +38,6 @@ from app.observability import local_store
 from app.retrieval import select_hybrid
 from app.sections import SectionRef, rank_sections, refs_from_outline
 from app.skills.catalog import kit_skill_reference
-from app.tokens import count_tokens, estimate_tokens_from_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -218,6 +217,8 @@ def empty_task_result() -> dict[str, Any]:
     """
     return {
         "engine": None,
+        "candidates": 0,
+        "rerank": None,
         "confidence": "low",
         "coverage": 0.0,
         "broadening_recommended": False,
@@ -294,12 +295,6 @@ def resolve_kits(
     dedup_ledger = _dedup_ledger(session_id)
 
     kits_out: list[dict[str, Any]] = []
-    total_delivered = 0
-    total_offered = 0
-    total_suppressed = 0
-    # Per-kit deliveries for the OTEL-independent local store, recorded once
-    # after the loop so the "delivered together" set is kept for co-occurrence.
-    local_deliveries: list[tuple[str, str, int]] = []
     with telemetry.span("resolve.assemble") as assemble_span:
         for candidate in selection["candidates"]:
             name = candidate["name"]
@@ -337,49 +332,10 @@ def resolve_kits(
                 dedup_ledger, session_id, name, version, fresh_ids
             )
 
-            offered_ids = [r.section_id for r, _ in relevant]
             fetch_on_demand = [_section_descriptor(r) for r, _ in relevant]
             already_refs = [
                 r for r in always if r.section_id in set(already_ids)
             ]
-            delivered_tokens = count_tokens(markdown) if markdown else 0
-            # Offered and suppressed sections are not read here, so size them
-            # from the known byte counts rather than re-reading them.
-            offered_tokens = sum(
-                estimate_tokens_from_bytes(r.bytes) for r, _ in relevant
-            )
-            suppressed_tokens = sum(
-                estimate_tokens_from_bytes(r.bytes) for r in already_refs
-            )
-            total_delivered += delivered_tokens
-            total_offered += offered_tokens
-            total_suppressed += suppressed_tokens
-            # Always emit an "inlined" row (even at 0 tokens): a kit whose
-            # always_load was fully suppressed is still in the caller's context,
-            # so it must still count for co-occurrence and per-user memory.
-            telemetry.record_kit_delivery(
-                kit=name,
-                disposition="inlined",
-                tokens=delivered_tokens,
-                section_ids=fresh_ids,
-            )
-            local_deliveries.append((name, "inlined", delivered_tokens))
-            if offered_ids:
-                telemetry.record_kit_delivery(
-                    kit=name,
-                    disposition="offered",
-                    tokens=offered_tokens,
-                    section_ids=offered_ids,
-                )
-                local_deliveries.append((name, "offered", offered_tokens))
-            if already_ids:
-                telemetry.record_kit_delivery(
-                    kit=name,
-                    disposition="suppressed",
-                    tokens=suppressed_tokens,
-                    section_ids=already_ids,
-                )
-                local_deliveries.append((name, "suppressed", suppressed_tokens))
 
             kit_out = {
                 "name": name,
@@ -415,45 +371,14 @@ def resolve_kits(
                 subject=current_sub(),
                 project_id=project_id,
             )
-        telemetry.set_attrs(
-            assemble_span,
-            {
-                "kits": len(kits_out),
-                "delivered_tokens": total_delivered,
-                "offered_tokens": total_offered,
-                "suppressed_tokens": total_suppressed,
-            },
-        )
+        telemetry.set_attrs(assemble_span, {"kits": len(kits_out)})
 
-    telemetry.record_resolve(
-        engine=engine,
-        confidence=selection["confidence"],
-        coverage=selection["coverage"],
-        broadening_recommended=selection["broadening_recommended"],
-        delivered_tokens=total_delivered,
-        offered_tokens=total_offered,
-        suppressed_tokens=total_suppressed,
-    )
-    # Mirror into the OTEL-independent local store so the in-app Metrics
-    # dashboard has data even when OTLP export is broken/unconfigured. Also
-    # attributes the resolve to the authenticated caller (when present) —
-    # never a delivery-blocking dependency.
-    local_store.record_resolve(
-        engine=engine,
-        confidence=selection["confidence"],
-        coverage=selection["coverage"],
-        broadening=selection["broadening_recommended"],
-        deliveries=local_deliveries,
-        delivered_tokens=total_delivered,
-        offered_tokens=total_offered,
-        suppressed_tokens=total_suppressed,
-        subject=current_sub(),
-        project_id=project_id,
-    )
     local_store.maybe_snapshot_catalog()
 
     return {
         "engine": engine,
+        "candidates": selection["retrieved"],
+        "rerank": selection["rerank"],
         "confidence": selection["confidence"],
         "coverage": selection["coverage"],
         "broadening_recommended": selection["broadening_recommended"],

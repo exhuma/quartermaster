@@ -561,8 +561,8 @@ class Settings(BaseSettings):
         ``/dav``; Prometheus supports this via ``basic_auth``). Set true only
         when ``/metrics`` is isolated at the network layer (internal
         interface, firewall, or reverse-proxy auth).
-    :param metrics_section_level: When true, emit per-section delivery metrics
-        (``qm.section.deliveries``). Off by default to bound metric
+    :param metrics_section_level: When true, emit per-section fetch metrics
+        (``qm.section.fetches``). Off by default to bound metric
         cardinality on large catalogs.
     :param metrics_local_enabled: When true (default), record usage events into
         a local SQLite store that feeds the in-app Metrics dashboard. This is

@@ -3,10 +3,11 @@ In-app metrics API for the Metrics dashboard.
 
 Read-only endpoint that aggregates the always-on local event store
 (:mod:`app.observability.local_store`) into a single bundle the SPA renders as
-ECharts graphs. It answers: which kits are used a lot / almost none, how many
-tokens are sent back to clients, and how distinct kits are (description
-overlap + behavioural co-occurrence), plus selection health, tool latency, and
-catalog growth.
+ECharts graphs. It answers: does selection offer the kits agents go on to
+fetch (the production recall proxy, per-kit offers and fetches, kits never
+offered), how many tokens a resolve costs, and how distinct kits are
+(description overlap + behavioural co-occurrence), plus selection health, tool
+latency, and catalog growth.
 
 This path is deliberately independent of OpenTelemetry: it reads the local
 SQLite store, not the OTLP exporters, so the dashboard works even when OTEL is
@@ -55,6 +56,47 @@ def _otel_status() -> str:
     return "configured"
 
 
+_EMPTY_QUALITY: dict[str, Any] = {
+    "fetches": 0,
+    "linked": 0,
+    "offered": 0,
+    "missed": 0,
+    "recall_proxy": 0.0,
+    "by_rank": {},
+}
+_EMPTY_HEALTH: dict[str, Any] = {
+    "total_calls": 0,
+    "engine_mix": {},
+    "clarification_rate": 0.0,
+    "candidates_p50": 0.0,
+    "kits_p50": 0.0,
+    "response_tokens_p50": 0.0,
+    "response_tokens_p95": 0.0,
+    "rerank_mix": {},
+    "rerank_p50_ms": 0.0,
+    "rerank_p95_ms": 0.0,
+}
+
+
+def _with_catalog_kits(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Add every public catalog kit the window never named, with zeros.
+
+    So a kit no resolve offered shows up as ``offered: 0`` (never offered)
+    instead of being missing.
+    """
+    seen = {row["kit"] for row in rows}
+    try:
+        names = sorted(
+            k.name for k in list_all_kits(subject=None) if k.name not in seen
+        )
+    except Exception:  # noqa: BLE001 - the dashboard never fails on this
+        names = []
+    return rows + [
+        {"kit": n, "offered": 0, "fetched": 0, "fetched_unoffered": 0}
+        for n in names
+    ]
+
+
 def build_overview(
     window: str, granularity: str = local_store.DEFAULT_GRANULARITY
 ) -> dict[str, Any]:
@@ -77,23 +119,18 @@ def build_overview(
 
     store = local_store.get_store()
     if store is not None:
-        kit_usage = store.kit_usage(cutoff)
+        kit_selection = store.kit_selection(cutoff)
+        selection_quality = store.selection_quality(cutoff)
         tokens_timeseries = store.tokens_timeseries(cutoff, granularity)
         resolve_health = store.resolve_health(cutoff)
         tool_latency = store.tool_latency(cutoff)
         co_occurrence = store.co_occurrence(cutoff)
         catalog_growth = store.catalog_growth(cutoff, granularity)
     else:
-        kit_usage = []
+        kit_selection = []
+        selection_quality = _EMPTY_QUALITY
         tokens_timeseries = []
-        resolve_health = {
-            "total_calls": 0,
-            "engine_mix": {},
-            "confidence_mix": {},
-            "coverage_p50": 0.0,
-            "coverage_p95": 0.0,
-            "broadening_rate": 0.0,
-        }
+        resolve_health = _EMPTY_HEALTH
         tool_latency = []
         co_occurrence = {"kits": [], "cells": []}
         catalog_growth = {"catalog": [], "delivered": []}
@@ -107,7 +144,8 @@ def build_overview(
             "store_enabled": store is not None,
             "otel_status": _otel_status(),
         },
-        "kit_usage": kit_usage,
+        "kit_selection": _with_catalog_kits(kit_selection),
+        "selection_quality": selection_quality,
         "tokens_timeseries": tokens_timeseries,
         "resolve_health": resolve_health,
         "tool_latency": tool_latency,

@@ -291,6 +291,36 @@ def test_select_hybrid_falls_back_to_fused_order_on_llm_failure(
     )
     assert engine == "hybrid"
     assert selection["candidates"][0]["name"] == "kit-python"
+    assert selection["rerank"]["outcome"] == "failed"
+    assert selection["rerank"]["ms"] >= 0
+
+
+@pytest.mark.parametrize(
+    ("reply", "outcome"),
+    [
+        ({"kits": ["kit-db", "kit-release"]}, "changed"),
+        (None, "unchanged"),
+    ],
+)
+def test_select_hybrid_reports_the_rerank_outcome(
+    hybrid_runtime, reply: Any, outcome: str
+) -> None:
+    """Ensure the selection says whether the rerank changed the order."""
+    _engine, fused = select_hybrid(
+        "tag a release", limit=5, subject=None, settings=hybrid_runtime
+    )
+    names = [c["name"] for c in fused["candidates"]]
+    assert fused["rerank"] is None
+    assert fused["retrieved"] >= 2
+    backend = _Backend(reply if reply is not None else {"kits": names})
+    _engine, selection = select_hybrid(
+        "tag a release",
+        limit=5,
+        subject=None,
+        settings=hybrid_runtime,
+        backend=backend,
+    )
+    assert selection["rerank"]["outcome"] == outcome
 
 
 def test_resolve_kits_hybrid_returns_retrieved_kits(

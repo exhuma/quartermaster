@@ -24,9 +24,10 @@ from fastmcp import Client
 from fastmcp.skills.client import SkillsClientExtension
 from mcp.shared.exceptions import MCPError
 
-from app import resolver, session_ledger
+from app import resolver, selection_metrics, session_ledger
 from app.identity import reset_identity, set_identity
 from app.main import mcp
+from app.observability import local_store
 from app.private_kits import private_root_for
 from app.skills import catalog as skills_catalog
 
@@ -509,3 +510,90 @@ def test_search_points_sections_at_the_files_that_carry_them(
         },
     )
     assert "Use pytest" in _as(None, _read(uris["testing"]))
+
+
+# ---------------------------------------------------------------------------
+# Selection telemetry: offers and fetches over a real connection
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def metrics_store(tmp_path: Path) -> Iterator[local_store.LocalMetricsStore]:
+    """Install a fresh local metrics store and offer memory."""
+    local_store.reset_for_tests()
+    selection_metrics.reset_for_tests()
+    store = local_store.LocalMetricsStore(tmp_path / "m.db", retention_days=7)
+    store.init()
+    local_store._store = store
+    yield store
+    local_store.reset_for_tests()
+    selection_metrics.reset_for_tests()
+
+
+async def _resolve_then_fetch(client: Client, task: str) -> None:
+    """Resolve *task*, then read kit-alpha's skill and call get_kit."""
+    async with client:
+        await client.call_tool("resolve_kits", {"task": task})
+        await client.read_resource("skill://v1/kit-alpha/testing.md")
+        await client.call_tool(
+            "get_kit", {"name": "kit-alpha", "sections": ["testing"]}
+        )
+
+
+def test_session_fetches_link_to_the_resolve_offer(
+    catalog, metrics_store
+) -> None:
+    """
+    Ensure a session's skill read and get_kit count as fetches at rank 1.
+    """
+    _as(None, _resolve_then_fetch(Client(mcp, mode="legacy"), "test alpha"))
+
+    rows = metrics_store._conn.execute(
+        "SELECT via, offered_rank FROM fetches ORDER BY id"
+    ).fetchall()
+    assert [(r["via"], r["offered_rank"]) for r in rows] == [
+        ("resources/read", 1),
+        ("get_kit", 1),
+    ]
+    [resolve] = metrics_store._conn.execute(
+        "SELECT kits, response_tokens FROM resolve_events"
+    ).fetchall()
+    assert resolve["kits"] == 1
+    assert resolve["response_tokens"] > 0
+
+
+def test_sessionless_fetches_link_by_caller(catalog, metrics_store) -> None:
+    """
+    Ensure skills/get on the sessionless protocol links by the caller.
+    """
+
+    async def flow() -> None:
+        async with _modern() as client:
+            await client.call_tool("resolve_kits", {"task": "test alpha"})
+            await client.get_skill_mcp("skill://v1/kit-alpha/SKILL.md")
+
+    _as("bob-sub", flow())
+
+    [fetch] = metrics_store._conn.execute(
+        "SELECT via, linked, offered_rank FROM fetches"
+    ).fetchall()
+    assert (fetch["via"], fetch["linked"], fetch["offered_rank"]) == (
+        "skills/get",
+        1,
+        1,
+    )
+
+
+def test_no_task_text_is_persisted(catalog, metrics_store) -> None:
+    """
+    Ensure the metrics database never holds the task text.
+    """
+    task = "test the alpha endpoint with a secret phrase"
+    _as("carol-sub", _resolve_then_fetch(_modern(), task))
+    metrics_store.close()
+
+    raw = (metrics_store._path).read_bytes()
+    wal = metrics_store._path.with_name(metrics_store._path.name + "-wal")
+    if wal.exists():
+        raw += wal.read_bytes()
+    assert b"secret phrase" not in raw

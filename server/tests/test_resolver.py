@@ -127,6 +127,8 @@ def test_response_has_full_schema() -> None:
     assert out["engine"] == "bm25"
     assert set(out) == {
         "engine",
+        "candidates",
+        "rerank",
         "confidence",
         "coverage",
         "broadening_recommended",
@@ -138,6 +140,8 @@ def test_response_has_full_schema() -> None:
     }
     assert out["gap"] is None
     assert out["kits"][0]["reasons"] == ["bm25:#1"]
+    assert out["candidates"] >= 1
+    assert out["rerank"] is None
 
 
 def test_gap_reported_when_no_kit_matches(
@@ -212,43 +216,6 @@ def test_max_sections_per_kit_bounds_on_demand_list() -> None:
     )
     alpha = {k["name"]: k for k in out["kits"]}["kit-alpha"]
     assert len(alpha["fetch_on_demand"]) <= 1
-
-
-def test_local_store_records_authenticated_subject(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Ensure a resolve is attributed to the authenticated caller."""
-    from app.identity import reset_identity, set_identity
-
-    captured: dict = {}
-    monkeypatch.setattr(
-        resolver.local_store,
-        "record_resolve",
-        lambda **kwargs: captured.update(kwargs),
-    )
-
-    tokens = set_identity("alice", "Alice")
-    try:
-        resolver.resolve_kits(task="add a FastAPI REST endpoint")
-    finally:
-        reset_identity(tokens)
-
-    assert captured["subject"] == "alice"
-    assert captured["engine"] == "bm25"
-
-
-def test_local_store_records_no_subject_when_unauthenticated(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured: dict = {}
-    monkeypatch.setattr(
-        resolver.local_store,
-        "record_resolve",
-        lambda **kwargs: captured.update(kwargs),
-    )
-
-    resolver.resolve_kits(task="add a FastAPI REST endpoint")
-    assert captured["subject"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -480,23 +447,6 @@ def test_dedup_keys_on_version(
     # A different major is a different ledger key -> still inlined.
     assert "v2" in v2["always_load_markdown"]
     assert "already_delivered" not in v2
-
-
-def test_dedup_reports_suppressed_tokens(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(resolver, "get_settings", lambda: _dedup_settings())
-    recorded: list[int] = []
-    monkeypatch.setattr(
-        resolver.telemetry,
-        "record_resolve",
-        lambda **kw: recorded.append(kw.get("suppressed_tokens", 0)),
-    )
-    resolver.resolve_kits(task=_TASK, session_id="s-1")
-    resolver.resolve_kits(task=_TASK, session_id="s-1")
-    # First resolve suppresses nothing; the repeat suppresses the always_load.
-    assert recorded[0] == 0
-    assert recorded[1] > 0
 
 
 def test_dedup_never_suppresses_undelivered_section(

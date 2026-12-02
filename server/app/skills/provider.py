@@ -18,6 +18,9 @@ as a resource. Three things differ from the stock provider:
   (:mod:`app.session_ledger`), so a later ``resolve_kits`` in the same
   session lists them under ``already_delivered`` instead of inlining them
   again. The read itself is always served in full.
+- **Fetch telemetry.** Reading a skill file and ``skills/get`` count as
+  fetches of the kit (:mod:`app.selection_metrics`), linked to the
+  ``resolve_kits`` offer that preceded them.
 
 The caller is the request's identity (:func:`app.identity.current_sub`), so a
 private kit is a skill for its owner only; for anyone else its URIs are
@@ -44,7 +47,7 @@ from fastmcp.utilities.versions import VersionSpec
 from mcp.server.context import ServerRequestContext
 from pydantic import AnyUrl, ValidationError
 
-from app import session_ledger
+from app import selection_metrics, session_ledger
 from app.config import get_settings
 from app.identity import current_sub
 from app.mcp_protocol import mcp_session_id
@@ -69,16 +72,26 @@ def _listing_enabled() -> bool:
         return False
 
 
-def _record_read(skill: KitSkill, file: str) -> None:
-    """Record the sections *file* carries as delivered in this session."""
-    section_ids = list(skill.section_ids(file))
-    if not section_ids:
-        return
+def _session_id() -> str | None:
+    """Return the MCP session id of the current request, if any."""
     context = None
     with suppress(RuntimeError):
         context = get_context()
-    session_id = mcp_session_id(context)
-    if session_id is None:
+    return mcp_session_id(context)
+
+
+def _record_read(skill: KitSkill, file: str) -> None:
+    """Record a skill file read: a fetch, and the sections it delivered."""
+    section_ids = list(skill.section_ids(file))
+    session_id = _session_id()
+    selection_metrics.record_fetch(
+        kit=skill.name,
+        version=skill.version,
+        via="resources/read",
+        session_id=session_id,
+        section_ids=section_ids,
+    )
+    if not section_ids or session_id is None:
         return
     try:
         ledger = session_ledger.get_ledger(get_settings())
@@ -250,4 +263,11 @@ class KitSkillProvider(SkillManifestProvider):
             return None
         if not await self._is_served(skill.path, manifest):
             return None
+        # skills/get is bound on the sessionless protocol only.
+        selection_metrics.record_fetch(
+            kit=skill.name,
+            version=skill.version,
+            via="skills/get",
+            session_id=None,
+        )
         return manifest.to_mcp_skill(skill.path)

@@ -7,22 +7,27 @@ helpers that the rest of the app calls. Telemetry must never break a request:
 every public helper swallows its own errors and degrades to a no-op.
 
 **What it measures** (see ``docs/operator/observability.md`` for the full
-reference and KPI recipes). The headline question is *how much content does
-the MCP deliver*, and whether that stays flat as the catalog grows:
+reference and KPI recipes). The headline questions are *does selection offer
+the kits agents go on to fetch* and *how many tokens does a resolve cost*:
 
-- ``qm.catalog.*`` observable gauges — catalog mass (kits,
-  sections, total tokens, always-load tokens).
-- ``qm.resolve.delivered_tokens`` / ``qm.resolve.offered_tokens`` histograms —
-  per-call inlined vs on-demand size.
-- ``qm.kit.*`` / ``qm.section.*`` counters — which kits/sections get delivered.
-- ``qm.resolve.{calls,engine,confidence,coverage,broadening_recommended}`` —
-  selection health.
+- ``qm.resolve.{calls,candidates,kits,response_tokens}`` — per resolve: the
+  engine, whether a clarification is pending, the retrieval candidates, the
+  kits offered and the response size.
+- ``qm.rerank.duration`` — LLM rerank latency by outcome (``changed``,
+  ``unchanged``, ``failed``).
+- ``qm.kit.offers`` / ``qm.kit.fetches`` — which kits are offered at which
+  rank, and which are fetched afterwards, with the rank they were offered at
+  (:mod:`app.selection_metrics` links a fetch to its offer).
+- ``qm.section.fetches`` — per-section fetches (opt-in).
+- ``qm.catalog.*`` observable gauges — catalog mass (kits, sections, total
+  tokens, always-load tokens).
 - ``qm.tool.{calls,duration}`` — per-tool latency (every MCP tool).
 - ``qm.embeddings.*`` observable gauges — background warmup readiness, kit
   document embed progress, and the warmup thread's live OS niceness.
 
-**Privacy**: no task text is ever recorded. Kit names and section ids come
-from the catalog, not from client input.
+**Privacy**: no task text is ever recorded, and no caller identity is a
+metric label. Kit names and section ids come from the catalog, ranks are
+bounded by the ``resolve_kits`` limit.
 
 **Configuration**: OTLP push is driven by the standard ``OTEL_*`` env vars read
 by the SDK directly; the Prometheus pull endpoint is gated by
@@ -108,16 +113,13 @@ _instr_meter: Any = None  # identity of the meter instruments were built from
 _tool_calls: Any = None
 _tool_duration: Any = None
 _resolve_calls: Any = None
-_resolve_engine: Any = None
-_resolve_confidence: Any = None
-_resolve_coverage: Any = None
-_resolve_broadening: Any = None
-_resolve_delivered_tokens: Any = None
-_resolve_offered_tokens: Any = None
-_resolve_suppressed_tokens: Any = None
-_kit_deliveries: Any = None
-_kit_delivered_tokens: Any = None
-_section_deliveries: Any = None
+_resolve_candidates: Any = None
+_resolve_kits: Any = None
+_resolve_response_tokens: Any = None
+_rerank_duration: Any = None
+_kit_offers: Any = None
+_kit_fetches: Any = None
+_section_fetches: Any = None
 _gap_requested: Any = None
 _gap_detected: Any = None
 
@@ -493,11 +495,9 @@ def _create_instruments(meter: Any) -> None:
     """Create every instrument, once per distinct meter object."""
     global _instr_meter
     global _tool_calls, _tool_duration
-    global _resolve_calls, _resolve_engine, _resolve_confidence
-    global _resolve_coverage, _resolve_broadening
-    global _resolve_delivered_tokens, _resolve_offered_tokens
-    global _resolve_suppressed_tokens
-    global _kit_deliveries, _kit_delivered_tokens, _section_deliveries
+    global _resolve_calls, _resolve_candidates, _resolve_kits
+    global _resolve_response_tokens, _rerank_duration
+    global _kit_offers, _kit_fetches, _section_fetches
     global _gap_requested, _gap_detected
     if _instr_meter is meter:
         return
@@ -510,57 +510,46 @@ def _create_instruments(meter: Any) -> None:
         "qm.tool.duration", unit="ms", description="MCP tool call duration."
     )
     _resolve_calls = meter.create_counter(
-        "qm.resolve.calls", unit="1", description="resolve_kits invocations."
-    )
-    _resolve_engine = meter.create_counter(
-        "qm.resolve.engine",
+        "qm.resolve.calls",
         unit="1",
-        description="Selection engine per resolve.",
+        description="resolve_kits calls by engine and pending clarification.",
     )
-    _resolve_confidence = meter.create_counter(
-        "qm.resolve.confidence",
+    _resolve_candidates = meter.create_histogram(
+        "qm.resolve.candidates",
         unit="1",
-        description="Selection confidence per resolve.",
+        description="Retrieval candidates per resolve, before the limit cut.",
     )
-    _resolve_coverage = meter.create_histogram(
-        "qm.resolve.coverage",
+    _resolve_kits = meter.create_histogram(
+        "qm.resolve.kits",
         unit="1",
-        description="1.0 when a resolve retrieved a kit, else 0.0.",
+        description="Kits offered per resolve.",
     )
-    _resolve_broadening = meter.create_counter(
-        "qm.resolve.broadening_recommended",
-        unit="1",
-        description="Resolves where broadening was recommended.",
-    )
-    _resolve_delivered_tokens = meter.create_histogram(
-        "qm.resolve.delivered_tokens",
+    _resolve_response_tokens = meter.create_histogram(
+        "qm.resolve.response_tokens",
         unit="token",
-        description="Inlined always-load tokens per resolve.",
+        description="Tokens of the resolve_kits response.",
     )
-    _resolve_offered_tokens = meter.create_histogram(
-        "qm.resolve.offered_tokens",
-        unit="token",
-        description="On-demand (offered) tokens per resolve.",
+    _rerank_duration = meter.create_histogram(
+        "qm.rerank.duration",
+        unit="ms",
+        description="LLM rerank latency by outcome.",
     )
-    _resolve_suppressed_tokens = meter.create_histogram(
-        "qm.resolve.suppressed_tokens",
-        unit="token",
-        description="Always-load tokens suppressed by session dedup.",
-    )
-    _kit_deliveries = meter.create_counter(
-        "qm.kit.deliveries",
+    _kit_offers = meter.create_counter(
+        "qm.kit.offers",
         unit="1",
-        description="Kit content deliveries by kit/disposition.",
+        description="Kits offered by resolve_kits, by kit and rank.",
     )
-    _kit_delivered_tokens = meter.create_counter(
-        "qm.kit.delivered_tokens",
-        unit="token",
-        description="Tokens delivered by kit/disposition.",
-    )
-    _section_deliveries = meter.create_counter(
-        "qm.section.deliveries",
+    _kit_fetches = meter.create_counter(
+        "qm.kit.fetches",
         unit="1",
-        description="Section deliveries by kit/section/disposition.",
+        description=(
+            "Kit fetches by kit, channel and the rank the kit was offered at."
+        ),
+    )
+    _section_fetches = meter.create_counter(
+        "qm.section.fetches",
+        unit="1",
+        description="Section fetches by kit, section and channel.",
     )
     _gap_requested = meter.create_counter(
         "qm.gap.requested",
@@ -793,68 +782,73 @@ def record_tool_call(tool: str | None, ok: bool, duration_ms: float) -> None:
         logger.debug("record_tool_call failed", exc_info=True)
 
 
-def record_kit_delivery(
+def record_resolve(
     *,
-    kit: str,
-    disposition: str,
-    tokens: int,
-    section_ids: list[str],
+    engine: str,
+    needs_clarification: bool,
+    candidates: int,
+    offers: list[tuple[str, str]],
+    response_tokens: int,
+    rerank: dict[str, Any] | None,
 ) -> None:
     """
-    Record that *kit* content was delivered to a client.
+    Record one ``resolve_kits`` response (no task text).
+
+    :param engine: The selection engine that ran.
+    :param needs_clarification: Whether the response asks for clarification.
+    :param candidates: Retrieval candidates before the limit cut.
+    :param offers: ``(kit, rank)`` per offered kit; *rank* is the 1-based
+        position, or ``always`` for an appended ``always_select`` kit.
+    :param response_tokens: Tokens of the response.
+    :param rerank: ``{ms, outcome}`` when an LLM reranked, else ``None``.
+    """
+    if not _initialized:
+        return
+    try:
+        _resolve_calls.add(
+            1,
+            {"engine": engine, "needs_clarification": needs_clarification},
+        )
+        _resolve_candidates.record(candidates)
+        _resolve_kits.record(len(offers))
+        _resolve_response_tokens.record(response_tokens)
+        if rerank is not None:
+            _rerank_duration.record(
+                rerank["ms"], {"outcome": rerank["outcome"]}
+            )
+        for kit, rank in offers:
+            _kit_offers.add(1, {"kit": kit, "rank": rank})
+    except Exception:  # noqa: BLE001
+        logger.debug("record_resolve failed", exc_info=True)
+
+
+def record_fetch(
+    *, kit: str, via: str, offered_rank: str, section_ids: list[str]
+) -> None:
+    """
+    Record one fetch of kit content.
 
     :param kit: Kit name.
-    :param disposition: ``inlined`` | ``offered`` | ``suppressed`` | ``full``
-        | ``sections``.
-    :param tokens: Token size of the delivered (or offered) content.
-    :param section_ids: Section ids involved (only emitted when section-level
+    :param via: ``get_kit``, ``resources/read`` or ``skills/get``.
+    :param offered_rank: The rank the kit was offered at (``1``…, or
+        ``always``), ``none`` when the caller's recent resolves did not offer
+        it, ``unlinked`` when the caller cannot be told apart.
+    :param section_ids: Sections fetched (only emitted when section-level
         metrics are enabled).
     """
     if not _initialized:
         return
     try:
-        attrs = {"kit": kit, "disposition": disposition}
-        _kit_deliveries.add(1, attrs)
-        _kit_delivered_tokens.add(tokens, attrs)
+        _kit_fetches.add(
+            1, {"kit": kit, "via": via, "offered_rank": offered_rank}
+        )
         if _section_level:
             for section_id in section_ids:
-                _section_deliveries.add(
-                    1,
-                    {
-                        "kit": kit,
-                        "section_id": section_id,
-                        "disposition": disposition,
-                    },
+                _section_fetches.add(
+                    1, {"kit": kit, "section_id": section_id, "via": via}
                 )
     except Exception:  # noqa: BLE001
-        logger.debug("record_kit_delivery failed", exc_info=True)
-
-
-def record_resolve(
-    *,
-    engine: str,
-    confidence: str,
-    coverage: float,
-    broadening_recommended: bool,
-    delivered_tokens: int,
-    offered_tokens: int,
-    suppressed_tokens: int = 0,
-) -> None:
-    """Record per-call ``resolve_kits`` metrics (no task text)."""
-    if not _initialized:
-        return
-    try:
-        _resolve_calls.add(1)
-        _resolve_engine.add(1, {"engine": engine})
-        _resolve_confidence.add(1, {"confidence": confidence})
-        _resolve_coverage.record(float(coverage))
-        if broadening_recommended:
-            _resolve_broadening.add(1)
-        _resolve_delivered_tokens.record(delivered_tokens)
-        _resolve_offered_tokens.record(offered_tokens)
-        _resolve_suppressed_tokens.record(suppressed_tokens)
-    except Exception:  # noqa: BLE001
-        logger.debug("record_resolve failed", exc_info=True)
+        logger.debug("record_fetch failed", exc_info=True)
 
 
 def record_gap_request() -> None:

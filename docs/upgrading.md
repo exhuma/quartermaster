@@ -26,6 +26,7 @@ per-user memory, and replaces some settings. In short:
 | MCP tools | Calls to `list_kits`, `select_kits`, `explain_kit_candidate`, `get_kit_outline`, `list_available_traits`, `list_kit_versions`, `get_my_memory` and `reset_my_memory` fail. The gap tools reject `discovered_traits`. |
 | `resolve_kits` | `inferred_traits` is gone; `needs_clarification` loses `missing`; `version_advisory.pin_file_hint` is gone (now `pin_hint`); an empty task no longer raises. |
 | Kit catalog | The trait keys of `applicability.json` have no effect and raise a catalog warning; the file is optional. A few kits may not be served as skills (see below). |
+| Metrics | The delivery and trait-era selection metrics are replaced by offer and fetch metrics; dashboards and alerts on the old names go empty. The in-app Metrics history restarts. |
 
 (deployment)=
 ### Deployment
@@ -136,19 +137,37 @@ No action is needed for these, but they change what you observe:
   clients.
 - **Idle sessions.** Session-based connections expire after 30 minutes
   without traffic; clients reconnect on their own.
-- **Selection engine.** `qm.resolve.engine` and the `engine` diagnostic read
-  `hybrid` (keywords and embeddings), `bm25` (keywords only: no embedding
-  model, or the startup warmup has not finished) or either with `+rerank`
-  (`QM_LLM_*` set). `llm`, `embedding` and `lexical` no longer appear, and
-  `qm.trait.matched` is gone. `qm.resolve.coverage` is 1 when a kit matched
-  and 0 otherwise. The `resolve.infer` span is gone; `resolve.select` carries
+- **Selection engine.** The `engine` label of `qm.resolve.calls` and the
+  `engine` diagnostic read `hybrid` (keywords and embeddings), `bm25`
+  (keywords only: no embedding model, or the startup warmup has not finished)
+  or either with `+rerank` (`QM_LLM_*` set). `llm`, `embedding` and `lexical`
+  no longer appear. The `resolve.infer` span is gone; `resolve.select` carries
   the engine.
-- **No domains in metrics.** `qm.catalog.*` gauges describe the whole catalog
-  and lose their `domain` attribute; `qm.kit.deliveries` and
-  `qm.kit.delivered_tokens` lose it too. Dashboards that group by `domain`
-  must drop that grouping. In the web UI, *Catalog growth vs delivery* is
-  catalog-wide and starts its history afresh on the upgrade, and *Kit overlap*
-  compares the kits' descriptions.
+- **Metrics measure offers and fetches.** The metrics now answer whether
+  selection offers the kits agents go on to fetch (see
+  [Observability](operator/observability.md)). Rebuild dashboards and alerts
+  on the old names:
+
+  | Removed | Use instead |
+  | --- | --- |
+  | `qm.resolve.engine`, `qm.resolve.confidence`, `qm.resolve.coverage`, `qm.resolve.broadening_recommended` | `qm.resolve.calls` with its `engine` and `needs_clarification` labels; `qm.gap.detected` for resolves that found no kit. |
+  | `qm.resolve.delivered_tokens`, `qm.resolve.offered_tokens`, `qm.resolve.suppressed_tokens` | `qm.resolve.response_tokens`: the size of the whole response. |
+  | `qm.kit.deliveries`, `qm.kit.delivered_tokens` | `qm.kit.offers` (by `kit`, `rank`) and `qm.kit.fetches` (by `kit`, `via`, `offered_rank`). |
+  | `qm.section.deliveries` | `qm.section.fetches` (still opt-in with `QM_METRICS_SECTION_LEVEL`). |
+  | `qm.trait.matched`, the `domain` attribute | Nothing: there are no traits or domains. |
+
+  New: `qm.resolve.candidates`, `qm.resolve.kits` and `qm.rerank.duration`.
+  `qm.catalog.*` gauges describe the whole catalog.
+- **In-app Metrics page.** The local metrics database drops its resolve and
+  delivery history on the first start and records offers and fetches from
+  then on; version adoption and tool latency keep theirs. The page shows
+  *Selection quality* (the production recall proxy, misses and the ranks
+  fetched kits were offered at), *Offered vs fetched per kit* (kits never
+  offered included), *Response tokens* and a reworked *Selection health*
+  instead of *Kit usage*, *Tokens sent to clients* and the confidence and
+  coverage figures. `GET /api/metrics/overview` changes to match:
+  `kit_usage` becomes `kit_selection`, `selection_quality` is new, and
+  `tokens_timeseries` and `resolve_health` carry the new figures.
 - **Warmup.** The startup warmup embeds one document per public kit major;
   `qm.embeddings.warmup_docs_*` count those documents.
 - **Outbound TLS.** HTTPS requests made by the MCP framework itself use the
