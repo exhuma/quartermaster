@@ -15,23 +15,23 @@ def test_instructions_describe_per_task_reflection() -> None:
     # The intended workflow: per-task trait reflection, not a hard-coded list.
     assert "per task" in text
     assert "claude.md" in text  # discourages hard-coding a fixed kit list
-    # The three discovery/loading tools that make up the loop.
-    for tool in ("list_available_traits", "select_kits", "get_kit"):
+    # The discovery and loading tools.
+    for tool in ("resolve_kits", "get_kit", "search_kit_content"):
         assert tool in MCP_INSTRUCTIONS
+    assert "traits=" in MCP_INSTRUCTIONS
 
 
 def test_instructions_lead_with_one_shot_tool() -> None:
-    """`resolve_kits` is presented as the default, ahead of the manual loop.
+    """`resolve_kits` is presented as the default, ahead of the other tools.
 
-    Agents follow the first concrete instruction they are given; if the manual
-    loop comes first they never reach the one-shot tool (the real failure mode
+    Agents follow the first concrete instruction they are given; if another
+    tool comes first they never reach the one-shot tool (the real failure mode
     we observed). The default path must be introduced before the fallback.
     """
     text = MCP_INSTRUCTIONS
     assert "resolve_kits" in text
-    # The one-shot tool is introduced before the manual discovery tools.
-    assert text.index("resolve_kits") < text.index("list_available_traits")
-    assert text.index("resolve_kits") < text.index("select_kits")
+    assert text.index("resolve_kits") < text.index("get_kit")
+    assert text.index("resolve_kits") < text.index("search_kit_content")
 
 
 def test_instructions_carry_normalization_invariant() -> None:

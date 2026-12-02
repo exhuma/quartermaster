@@ -28,7 +28,6 @@ from app.kits import (
     _validate_manifest,
     _version_key,
     compare_kit_versions,
-    explain_kit_v2,
     list_all_kits,
     list_available_traits_v2,
     list_catalog_v2,
@@ -766,24 +765,6 @@ def test_select_kits_v2_recommends_broadening_for_sparse_traits(
     assert result["broadening_recommended"] is True
 
 
-def test_explain_kit_v2_returns_constraints_and_reasons(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    result = explain_kit_v2(
-        name="kit-alpha",
-        languages=["python"],
-        frameworks=["fastapi"],
-    )
-    assert result["name"] == "kit-alpha"
-    assert result["ineligible"] is False
-    assert "requires" in result
-    assert any(reason.startswith("match:") for reason in result["reasons"])
-
-
 def test_list_available_traits_v2_aggregates_vocab(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1121,17 +1102,6 @@ def test_always_select_kit_does_not_inflate_coverage(
     assert result["coverage"] == 1.0
     assert result["confidence"] == "high"
     assert result["broadening_recommended"] is False
-
-
-def test_explain_kit_v2_surfaces_always_select(
-    kit_root_with_always_select: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root_with_always_select})(),
-    )
-    result = explain_kit_v2(name="kit-gamma")
-    assert result["always_select"] is True
 
 
 def test_select_kits_v2_without_always_select_kit_unaffected(

@@ -32,7 +32,7 @@ module-auth-oidc = "v2"
    `[kits]` table into a pins map and note its `project_id`.
 2. **Pass what you read** to the tools:
    - `resolve_kits(task="…", pins={…}, project_id="…")`
-   - `get_kit_outline(name, pin="v2")` / `get_kit(name, pin="v2", project_id="…")`
+   - `get_kit(name, pin="v2", project_id="…")`
    A pinned kit is served at that major with no advisory.
 3. **Handle a `version_advisory`.** When a kit has more than one major and you
    passed no pin, Quartermaster serves the major its policy picks (by default

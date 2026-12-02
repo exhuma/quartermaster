@@ -35,17 +35,24 @@ integration, wire that enforcement — see the **Integrate** page in the
 Quartermaster web UI for copy-pasteable Claude Code hooks and equivalents for
 other agents.
 
-**Load lean and handle session state.** Pull any extra sections listed under
-`fetch_on_demand` (each `{id, title, gloss}`) with `get_kit(name, sections=[…])`
-when you reach that aspect. To preserve token space, the server dedups per
-MCP session: `always_load` sections it already inlined earlier this session are
-omitted from `always_load_markdown` and listed under the kit's
-`already_delivered` instead — you already hold them, so do not re-request them by
-default. A connection on the sessionless MCP protocol (2026-07-28) has no
-session, so every `resolve_kits` call there inlines `always_load` in full. Note that because this server cannot know whether an already delivered
-section was "compacted away" by any context-compression actions, each
-`already_delivered` entry carries a `get_kit(name, sections=[…])` re-fetch note;
-use it to re-deliver a section if it is no longer in your context.
+**Load lean and handle session state.** Each kit in a `resolve_kits`
+response also carries `skill`: the kit major served as an MCP skill, with the
+URI of its `SKILL.md` and the URI and `digest` of every file
+(`skill://v<N>/<kit>/<section-id>.md`). When you reach an aspect listed under
+`fetch_on_demand` (each `{id, title, gloss}`), read that section's skill file
+with `resources/read` if your client supports resources, skipping any file
+whose digest you already hold; otherwise pull it with
+`get_kit(name, sections=[…])`. To preserve token space, the server dedups per
+MCP session: `always_load` sections it already inlined (or you read as skill
+files) earlier this session are omitted from `always_load_markdown` and listed
+under the kit's `already_delivered` instead — you already hold them, so do not
+re-request them by default. A connection on the sessionless MCP protocol
+(2026-07-28) has no session, so every `resolve_kits` call there inlines
+`always_load` in full. Because this server cannot know whether an already
+delivered section was "compacted away" by any context-compression actions,
+each `already_delivered` entry carries a `get_kit(name, sections=[…])`
+re-fetch note; use it (or the kit's `SKILL.md`) to re-deliver a section if it
+is no longer in your context.
 
 **Open questions come back as data.** `resolve_kits` may ask the user to
 clarify an empty or vague task directly, when your client supports MCP
@@ -59,40 +66,31 @@ Ask the user that question (or route it to whoever can answer), then call
 `{kit, action_required}` for each kit whose `version_advisory` awaits a
 version decision (see below).
 
-Use the manual loop below only when you need finer control: you have already
-mapped the task to explicit traits, you want to inspect ranking diagnostics,
-or you are loading several kits incrementally.
+**Steer selection with explicit traits when you know them.** If you have
+already mapped the task to traits, pass them:
+`resolve_kits(task="…", traits={"languages": […], "frameworks": […],
+"capabilities": […], "contexts": […]})` (leave out any category). The server
+then infers nothing and selects kits by exactly those traits; `task` only
+ranks the `fetch_on_demand` sections and may be empty. This server's
+vocabulary is authoritative, so normalize the developer's wording onto it
+(the `inferred_traits` of earlier responses show it) instead of inventing
+trait names, which match nothing. When `broadening_recommended` is set, retry with
+`broaden=true` or adjacent supported traits before concluding that no kit
+applies.
 
-1. **Discover coverage** — call `list_available_traits` for the trait
-   vocabulary (languages, frameworks, capabilities, contexts) and `list_kits`
-   for the available kits.
-2. **Map the task to traits** — this server's advertised vocabulary is
-   authoritative, so normalize the developer's wording onto supported
-   `languages`/`frameworks`/`capabilities`/`contexts` instead of inventing
-   trait names; infer which traits the task touches from the repository and
-   intent, and revisit as the direction firms up. (`resolve_kits` does this
-   step for you.)
-3. **Load matching guidance** — call `select_kits` with the task's traits (use
-   `broaden=True` if `broadening_recommended` is set, and retry with adjacent
-   supported traits when coverage stays low — before concluding no kit
-   applies), narrow with `explain_kit_candidate`, then load each chosen kit.
-   Re-run this when new traits come into scope mid-task.
-4. **Load lean** — call `get_kit_outline` to see a kit's sections, then
-   `get_kit` with `sections=[…]` to pull only the sections the current step
-   needs (start with the ones flagged `always_load`). Read a kit's full text
-   (omit `sections`) only when you're implementing all of it. For tasks that
-   touch several kits, load each kit's content when you reach that aspect, not
-   all up front.
+**Look up a literal phrase with `search_kit_content`.** It finds the kits
+that document a specific config key, error message or code pattern; each hit
+names its skill and the skill file of every matched section.
 
-For a compact, operational version of this trait-selection routine, fetch the
-bootstrap prompt from the prompt registry (`list_prompts` → `get_prompt`).
+For a compact, operational version of this routine, fetch the
+`trait_selection_bootstrap` prompt (`list_prompts` → `get_prompt`).
 
 **Version pinning — keep following the kit major you chose.** When a kit ships
 a breaking change it gains a new major (`v2`), and both versions coexist. Pins
 say which major you follow. They come from whoever writes your prompt; the
 server never records them for you. If your instructions list kit pins, pass
-them on every call: `resolve_kits(task="…", pins={…})`, or
-`get_kit_outline(name, pin="…")` / `get_kit(name, pin="…")`. A coding agent
+them on every call: `resolve_kits(task="…", pins={…})` or
+`get_kit(name, pin="…")`. A coding agent
 working in a repository can keep them in a `.quartermaster.toml` file instead
 (fetch the `quartermaster_pin_file` prompt via `list_prompts` → `get_prompt`
 for its schema). The server may also apply pins its operator configured for

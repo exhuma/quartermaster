@@ -654,3 +654,35 @@ def test_traits_with_empty_task_resolve_without_asking(monkeypatch) -> None:
     )
     assert (prompts, captured["task"]) == ([], "")
     assert result["needs_clarification"]["reason"] == "low_confidence"
+
+
+_REMOVED_TOOLS = (
+    "list_kits",
+    "list_available_traits",
+    "select_kits",
+    "explain_kit_candidate",
+    "get_kit_outline",
+    "list_kit_versions",
+)
+
+
+def test_kit_tools_are_the_final_set() -> None:
+    """
+    Ensure the kit tools are exactly the kept set and the superseded
+    discovery tools are not registered.
+    """
+    names = {tool.name for tool in asyncio.run(mcp.list_tools())}
+    kept = {
+        "resolve_kits",
+        "get_kit",
+        "search_kit_content",
+        "compare_kit_versions",
+    }
+    assert (kept - names, names & set(_REMOVED_TOOLS)) == (set(), set())
+
+
+def test_instructions_name_no_removed_tool() -> None:
+    """
+    Ensure the bundled instructions never point at a removed tool.
+    """
+    assert [t for t in _REMOVED_TOOLS if t in MCP_INSTRUCTIONS] == []

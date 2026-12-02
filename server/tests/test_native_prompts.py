@@ -68,7 +68,7 @@ def test_native_prompt_renders_template_text() -> None:
     )
     # The rendered prompt is the canned template verbatim.
     assert "resolve_kits" in text
-    assert "select_kits" in text
+    assert "traits=" in text
 
 
 def test_greet_prompt_orients_a_new_agent() -> None:

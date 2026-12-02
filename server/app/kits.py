@@ -1399,56 +1399,6 @@ def select_kits_v2(
     }
 
 
-def explain_kit_v2(
-    *,
-    name: str,
-    languages: list[str] | None = None,
-    frameworks: list[str] | None = None,
-    capabilities: list[str] | None = None,
-    contexts: list[str] | None = None,
-) -> dict[str, Any]:
-    """
-    Explain why a specific kit is or is not a good fit.
-
-    :param name: Kit name to evaluate.
-    :param languages: Project language hints.
-    :param frameworks: Framework hints.
-    :param capabilities: Capability hints.
-    :param contexts: Context hints.
-    :returns: Candidate diagnostics with structured constraints.
-    :raises KitNotFoundError: If no kit with *name* exists.
-    """
-    traits = _normalize_traits(
-        languages=languages,
-        frameworks=frameworks,
-        capabilities=capabilities,
-        contexts=contexts,
-    )
-    catalog, _warnings = _catalog_entries()
-    entries = {
-        info.name: (info, applicability) for info, applicability in catalog
-    }
-    if name not in entries:
-        raise KitNotFoundError(name)
-    info, applicability = entries[name]
-    evaluation = _evaluate_candidate(info, applicability, traits)
-    return {
-        "name": info.name,
-        "latest_version": info.latest_version,
-        "summary": applicability.summary,
-        "kit_type": applicability.kit_type,
-        "requires": applicability.requires,
-        "excludes": applicability.excludes,
-        "related_kits": applicability.related_kits,
-        "score": evaluation["score"],
-        "confidence": evaluation["confidence"],
-        "ineligible": evaluation["ineligible"],
-        "uncertain": evaluation["uncertain"],
-        "reasons": evaluation["reasons"],
-        "always_select": evaluation["always_select"],
-    }
-
-
 def _resolve_kit_version(
     name: str,
     version: str | None = None,
@@ -1921,12 +1871,12 @@ def compare_kit_versions(
 # Whoever writes an agent's prompt owns its pins: the agent passes them on each
 # call (from its system prompt, or from a repo's ``.quartermaster.toml`` when
 # it has a workspace). An operator can add server-side pin profiles matched by
-# a token claim. The three agent-facing tools (``get_kit``,
-# ``get_kit_outline``, ``resolve_kits``) resolve an *effective* version: an
-# explicit version, then a caller pin, then a profile pin, then the unpinned
-# policy. When that serves a multi-version kit below its latest major, an
-# upgrade *advisory* is attached so the agent can ask the user and pin the
-# choice. Single-version kits are unaffected — no pin, no advisory.
+# a token claim. The agent-facing tools (``get_kit``, ``resolve_kits``)
+# resolve an *effective* version: an explicit version, then a caller pin, then
+# a profile pin, then the unpinned policy. When that serves a multi-version kit
+# below its latest major, an upgrade *advisory* is attached so the agent can
+# ask the user and pin the choice. Single-version kits are unaffected — no pin,
+# no advisory.
 
 
 def _available_versions(name: str, subject: Any = _CTX_SUBJECT) -> list[str]:

@@ -6,18 +6,19 @@ Outer FastAPI application that:
 - Exposes a public ``GET /.well-known/oauth-protected-resource``
   metadata document (RFC 9728) so that OAuth-aware clients such as
   VS Code can discover the Keycloak authorization server automatically.
-- Mounts a FastMCP streamable-HTTP endpoint at ``/kits/mcp`` with V2
-    discovery + content tools: ``list_kits``, ``list_available_traits``,
-    ``list_prompts``, ``get_prompt``, ``select_kits``, ``resolve_kits``,
-    ``explain_kit_candidate``, ``get_kit``, ``list_kit_versions``,
-    and ``compare_kit_versions``.  The gap tools
-    ``check_existing_gap_issue`` / ``request_clarification_or_addition``
-    are registered only when a maintainer-notification backend (GitHub or
-    GitLab) is configured.  The mount also ships
-    server-level
-    ``instructions`` (see :data:`MCP_INSTRUCTIONS`) describing the
-    intended per-task trait-reflection workflow; clients receive it in
-    the MCP ``initialize`` response.
+- Mounts a FastMCP streamable-HTTP endpoint at ``/kits/mcp`` with the
+  kit tools ``resolve_kits`` (the discovery entry point), ``get_kit``,
+  ``search_kit_content`` and ``compare_kit_versions``; ``evaluate_catalog``;
+  the canned-prompt tools ``list_prompts``/``get_prompt``; and the
+  prompts-catalog tools (``list_catalog_prompts`` and friends). The gap
+  tools ``check_existing_gap_issue`` / ``request_clarification_or_addition``
+  are registered only when a maintainer-notification backend (GitHub or
+  GitLab) is configured, the memory tools ``get_my_memory`` /
+  ``reset_my_memory`` only when per-user memory is enabled. Every kit
+  major is also served as an MCP skill (``skill://v<N>/<kit>/``), and the
+  catalog prompts as native MCP prompts. The mount ships server-level
+  ``instructions`` (see :data:`MCP_INSTRUCTIONS`); clients receive them in
+  the MCP ``initialize`` response.
 - Applies :class:`~app.auth.JWTAuthMiddleware` to every request,
   protecting the ``/kits/mcp`` mount while leaving the public endpoints
   open.
@@ -79,15 +80,9 @@ from app.kits import (
     KitSectionNotFoundError,
     KitValidationError,
     KitVersionNotFoundError,
-    explain_kit_v2,
-    list_all_kits,
-    list_available_traits_v2,
-    list_catalog_v2,
     read_kit,
-    read_kit_outline,
     resolve_effective_version,
     search_catalog,
-    select_kits_v2,
 )
 from app.kits import (
     compare_kit_versions as _compare_kit_versions,
@@ -297,25 +292,12 @@ mcp.add_middleware(ToolCallAuditMiddleware())
 
 
 @mcp.tool
-def list_kits() -> list[dict]:
-    """
-    List compact V2 discovery metadata for all available kits.
-
-    The response is intentionally signal-dense and short to support
-    trait-driven narrowing before loading full kit content.
-
-    :returns: List of compact kit metadata entries.
-    """
-    return list_catalog_v2()
-
-
-@mcp.tool
 def search_kit_content(query: str, limit: int = 8) -> dict:
     """
     Free-text search across kit metadata and instruction content.
 
-    Complements ``select_kits``/``resolve_kits`` (trait-based) for
-    literal-phrase lookups — e.g. finding which kit documents a specific
+    Complements the trait-based ``resolve_kits`` for literal-phrase
+    lookups — e.g. finding which kit documents a specific
     config key, error message, or code pattern. Searches kit name,
     summary, applicability fields, and every section's title/gloss/body.
 
@@ -333,21 +315,6 @@ def search_kit_content(query: str, limit: int = 8) -> dict:
     result = search_catalog(query, limit=limit)
     link_search_results(result["results"])
     return result
-
-
-@mcp.tool
-def list_available_traits() -> dict:
-    """
-    List known trait vocabularies across all kit manifests.
-
-    Use this endpoint to discover supported trait values for
-    ``select_kits`` and to identify unknown traits in a project.
-
-    :returns: Aggregated trait keys and normalized vocab lists. The
-        ``warnings`` field lists any kits whose applicability manifest
-        could not be loaded (and were therefore skipped).
-    """
-    return list_available_traits_v2()
 
 
 @mcp.tool
@@ -730,44 +697,6 @@ def delete_catalog_prompt(name: str) -> None:
     prompt_catalog_svc.delete_prompt(name, root=_caller_private_prompt_root())
 
 
-@mcp.tool
-def select_kits(
-    languages: list[str] | None = None,
-    frameworks: list[str] | None = None,
-    capabilities: list[str] | None = None,
-    contexts: list[str] | None = None,
-    broaden: bool = False,
-    limit: int = 8,
-) -> dict:
-    """
-    Select and rank candidate kits from structured project traits.
-
-    Use this as the primary V2 discovery entry-point. Call again with
-    ``broaden=True`` when ``broadening_recommended`` is true.
-
-    :param languages: Language hints, e.g. ``["python"]``.
-    :param frameworks: Framework hints, e.g. ``["fastapi"]``.
-    :param capabilities: Capability hints, e.g. ``["auth"]``.
-    :param contexts: Context hints, e.g. ``["docs"]``.
-    :param broaden: Lower selection threshold for recall recovery.
-    :param limit: Maximum score-ranked candidates to return (bounded
-        internally). Kits marked ``always_select`` in their manifest are
-        appended after this cut when eligible, so the result may contain
-        more than *limit* candidates.
-    :returns: Candidate list plus confidence and coverage diagnostics. The
-        ``warnings`` field lists any kits whose applicability manifest could
-        not be loaded (and were therefore skipped during ranking).
-    """
-    return select_kits_v2(
-        languages=languages,
-        frameworks=frameworks,
-        capabilities=capabilities,
-        contexts=contexts,
-        broaden=broaden,
-        limit=limit,
-    )
-
-
 def _settings_or_none() -> Any:
     """Return the Settings singleton, or ``None`` if config is incomplete."""
     try:
@@ -1092,85 +1021,6 @@ async def resolve_kits(
 
 
 @mcp.tool
-def explain_kit_candidate(
-    name: str,
-    languages: list[str] | None = None,
-    frameworks: list[str] | None = None,
-    capabilities: list[str] | None = None,
-    contexts: list[str] | None = None,
-) -> dict:
-    """
-    Explain applicability for one specific kit against project traits.
-
-    Call this after ``select_kits`` for the shortlist only.
-
-    :param name: Kit name to evaluate.
-    :param languages: Language hints.
-    :param frameworks: Framework hints.
-    :param capabilities: Capability hints.
-    :param contexts: Context hints.
-    :returns: Structured explanation with score and constraint details.
-    :raises ValueError: If *name* does not match any known kit.
-    """
-    try:
-        return explain_kit_v2(
-            name=name,
-            languages=languages,
-            frameworks=frameworks,
-            capabilities=capabilities,
-            contexts=contexts,
-        )
-    except KitNotFoundError as exc:
-        raise ValueError(str(exc)) from exc
-
-
-@mcp.tool
-def get_kit_outline(
-    name: str,
-    version: str | None = None,
-    pin: str | None = None,
-) -> dict:
-    """
-    Return a cheap section map for a kit before loading its content.
-
-    Read this first to see which sections a kit contains, then call
-    ``get_kit`` with ``sections=[…]`` to pull only the sections the
-    current step needs. Sections flagged ``always_load`` hold the kit's
-    core invariants and should usually be loaded first.
-
-    If you have a pin for this kit (from your system prompt, or a repo's
-    ``.quartermaster.toml``), pass it as *pin* so the outline describes the
-    major you follow. When a kit has more than one major and it is
-    unpinned, the server's policy picks one (by default the **earliest**);
-    when that is below the latest major a ``version_advisory`` lists the
-    newer version's breaking changes — surface it to the user and, on their
-    decision, pin the chosen major where your pins come from.
-
-    :param name: Kit name, e.g. ``module-database-postgresql``.
-    :param version: Explicit major version override, e.g. ``"v1"``.
-    :param pin: Your pin for this kit, if any, e.g. ``"v2"``.
-    :returns: ``{name, version, summary, sections}`` where each section
-        is ``{id, title, gloss, always_load, bytes}``; plus
-        ``version_advisory`` when a newer major exists than the one
-        served.
-    :raises ValueError: If *name* does not match any known kit, or if
-        *version* is not available for that kit.
-    """
-    try:
-        served, advisory, _pinned = resolve_effective_version(
-            name, version=version, pin=pin
-        )
-        outline = read_kit_outline(name, served)
-    except KitNotFoundError as exc:
-        raise ValueError(str(exc)) from exc
-    except KitVersionNotFoundError as exc:
-        raise ValueError(str(exc)) from exc
-    if advisory is not None:
-        outline["version_advisory"] = advisory
-    return outline
-
-
-@mcp.tool
 def get_kit(
     name: str,
     version: str | None = None,
@@ -1181,28 +1031,28 @@ def get_kit(
     """
     Return instruction content for the named kit.
 
-    Load the kit identified by *name* (as returned by ``list_kits``)
-    and return its Markdown text.  Pass this text to the agent in the
-    system context or as a file reference to activate the kit's
-    guard-rails for the current session.
+    The fallback for clients that cannot read the kit's skill files
+    (``skill://…`` resources, listed under each ``resolve_kits`` kit):
+    load the kit identified by *name* (as returned by ``resolve_kits`` or
+    ``search_kit_content``) and return its Markdown text.
 
-    Prefer loading only what the current step needs: call
-    ``get_kit_outline`` first, then pass *sections* to pull just those
-    sections. Omit *sections* to get the complete instructions.
+    Prefer loading only what the current step needs: pass *sections* with
+    the ids ``resolve_kits`` lists under ``fetch_on_demand`` or
+    ``already_delivered``, or ``search_kit_content`` under ``sections``.
+    Omit *sections* to get the complete instructions.
 
     Pass *pin* (your pin for this kit, from your system prompt or a repo's
     ``.quartermaster.toml``) so a kit that has shipped a breaking change
     keeps returning the major you follow. Without a pin or explicit
     *version*, a multi-version kit is served per the server's policy (by
-    default its **earliest** major); call ``get_kit_outline`` first to see
-    the ``version_advisory``. This return value is plain Markdown, so the
-    advisory is only exposed via ``get_kit_outline``.
+    default its **earliest** major). This return value is plain Markdown,
+    so the ``version_advisory`` is only exposed via ``resolve_kits``.
 
     :param name: Kit name, e.g. ``stack-fastapi-vuetify`` or
         ``module-auth-local``.
     :param version: Explicit major version override, e.g. ``"v1"``.
-    :param sections: Optional section ids from ``get_kit_outline``.
-        When omitted, the full instructions are returned.
+    :param sections: Optional section ids (see above). When omitted, the
+        full instructions are returned.
     :param pin: Your pin for this kit, if any, e.g. ``"v2"``.
     :param project_id: Optional stable label grouping your calls, used
         only for adoption telemetry.
@@ -1245,22 +1095,6 @@ def get_kit(
 
 
 @mcp.tool
-def list_kit_versions(name: str) -> list[str]:
-    """
-    List the available major versions of a single instruction kit.
-
-    :param name: Kit name as returned by ``list_kits``.
-    :returns: List of major version strings, oldest first, e.g.
-        ``["v1", "v2"]``.
-    :raises ValueError: If *name* does not match any known kit.
-    """
-    kits = {k.name: k for k in list_all_kits()}
-    if name not in kits:
-        raise ValueError(f"Kit not found: {name!r}")
-    return kits[name].versions
-
-
-@mcp.tool
 def compare_kit_versions(
     name: str,
     from_version: str,
@@ -1284,7 +1118,7 @@ def compare_kit_versions(
         flows, API shapes, URL routes, passwords, tokens, sessions, or
         database schemas).  Review carefully before upgrading.
 
-    :param name: Kit name as returned by ``list_kits``.
+    :param name: Kit name, e.g. ``module-auth-oidc``.
     :param from_version: One end of the version range (exclusive),
         e.g. ``"v1.0.0"`` or ``"v1"``.
     :param to_version: Other end of the version range (inclusive),

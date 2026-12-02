@@ -69,11 +69,11 @@ def test_trait_selection_bootstrap_prompt_is_quartermaster_usage() -> None:
 
 
 def test_bootstrap_prompt_leads_with_resolve_kits() -> None:
-    """The bootstrap routine recommends the one-shot tool before the loop."""
+    """The bootstrap routine leads with inference, then explicit traits."""
     template = get_canned_prompt("trait_selection_bootstrap")["prompt_template"]
     assert "resolve_kits" in template
-    # Introduced ahead of the manual select_kits step.
-    assert template.index("resolve_kits") < template.index("select_kits")
+    # Plain resolve_kits is introduced ahead of the explicit-traits form.
+    assert template.index("resolve_kits") < template.index("traits=")
 
 
 def test_get_canned_prompt_returns_prompt() -> None:

@@ -88,7 +88,7 @@ const handshakeLines = [
   { tag: 'OK', text: 'Remote MCP server detected.' },
   {
     tag: 'DISCOVERY',
-    text: 'Tools exposed: resolve_kits, get_kit, list_kits…',
+    text: 'Tools exposed: resolve_kits, get_kit, search_kit_content…',
   },
   { tag: 'READY', text: 'Instruction kits ready on demand.' },
 ]

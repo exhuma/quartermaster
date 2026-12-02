@@ -24,7 +24,7 @@ def _ctx(
     *,
     session_id="sess-1",
     client_id="vscode",
-    tool_name="select_kits",
+    tool_name="get_kit",
     protocol_version="2025-11-25",
 ):
     """Build a minimal MiddlewareContext-like stub."""
@@ -45,15 +45,13 @@ def test_on_call_tool_logs_name_session_and_sequence(caplog):
         return "ok-result"
 
     with caplog.at_level(logging.INFO, logger="app.mcp_audit"):
-        r1 = asyncio.run(
-            mw.on_call_tool(_ctx(tool_name="select_kits"), call_next)
-        )
+        r1 = asyncio.run(mw.on_call_tool(_ctx(tool_name="get_kit"), call_next))
         r2 = asyncio.run(mw.on_call_tool(_ctx(tool_name="get_kit"), call_next))
 
     assert r1 == "ok-result" and r2 == "ok-result"
     lines = [r.getMessage() for r in caplog.records]
     assert any(
-        "event=tool_call" in m and "tool=select_kits" in m and "seq=1" in m
+        "event=tool_call" in m and "tool=get_kit" in m and "seq=1" in m
         for m in lines
     )
     # Sequence is monotonic per session.

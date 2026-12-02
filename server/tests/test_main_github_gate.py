@@ -115,7 +115,7 @@ def test_instructions_omit_gap_tools_when_disabled() -> None:
 def test_instructions_keep_core_loop_in_both_modes() -> None:
     for enabled in (True, False):
         text = _build_mcp_instructions(gap_enabled=enabled)
-        for tool in ("list_available_traits", "select_kits", "get_kit"):
+        for tool in ("resolve_kits", "get_kit", "search_kit_content"):
             assert tool in text
         assert "per task" in text.lower()
 

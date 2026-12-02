@@ -290,7 +290,7 @@ def test_hybrid_assembly_inlines_always_load_and_lists_rest() -> None:
     # ...and the always_load section is not offered for on-demand fetch.
     assert "invariant" not in offered
     # the relevant non-always_load section ("endpoints") is offered, carrying
-    # a title and gloss so the agent can decide without a get_kit_outline call.
+    # a title and gloss so the agent can decide without fetching it first.
     assert "endpoints" in offered
     assert offered["endpoints"]["title"]
     assert offered["endpoints"]["gloss"]
