@@ -35,7 +35,7 @@ def _write_kit_version(
             f'file = "{s["file"]}"',
             f'title = "{s["title"]}"',
             f'gloss = "{s.get("gloss", s["title"])}"',
-            f'always_load = {"true" if s.get("always_load") else "false"}',
+            f"always_load = {'true' if s.get('always_load') else 'false'}",
             "",
         ]
     (instr / "index.toml").write_text("\n".join(lines), encoding="utf-8")
@@ -143,9 +143,7 @@ def kit_root(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
-def _use_kit_root(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _use_kit_root(kit_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Point the kit loaders at the temporary catalog."""
     monkeypatch.setattr(
         "app.kits.get_settings",

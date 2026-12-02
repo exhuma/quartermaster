@@ -63,12 +63,8 @@ def list_clients() -> list[dict[str, Any]]:
     return client_registry.load_clients(get_settings().client_registry_path)
 
 
-@router.delete(
-    "/clients/{client_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/clients/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_client(client_id: str) -> Response:
     """Remove a registered client by id (idempotent)."""
-    client_registry.unregister(
-        get_settings().client_registry_path, client_id
-    )
+    client_registry.unregister(get_settings().client_registry_path, client_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

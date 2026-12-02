@@ -115,7 +115,8 @@ def test_resolve_kits_degrades_without_sampling() -> None:
             )
 
     data = _run(_go()).data
-    # Falls back to the deterministic lexical floor (engine is diagnostics-only).
+    # Falls back to the deterministic lexical floor (engine is
+    # diagnostics-only).
     assert data["engine"] == "lexical"
     assert "fastapi" in data["inferred_traits"]["frameworks"]
 

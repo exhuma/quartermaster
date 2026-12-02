@@ -14,7 +14,8 @@ image**:
 
 The stdlib ships no JSON formatter, so :class:`JsonLinesFormatter` is provided
 here for operators who want one-JSON-object-per-line on disk; reference it from
-a TOML config via dictConfig's ``()`` factory key (see ``docs/developer/development.md``).
+a TOML config via dictConfig's ``()`` factory key (see
+``docs/developer/development.md``).
 """
 
 from __future__ import annotations
@@ -106,9 +107,7 @@ def _configure_default_logging() -> None:
     # Stamp the correlation ID onto every record passing through the root
     # handlers (idempotent — never add the filter twice).
     for handler in root.handlers:
-        if not any(
-            isinstance(f, CorrelationIdFilter) for f in handler.filters
-        ):
+        if not any(isinstance(f, CorrelationIdFilter) for f in handler.filters):
             handler.addFilter(CorrelationIdFilter())
     # Tame the very chatty SSE keep-alive logger; only meaningful for the
     # default config (a full dictConfig is respected verbatim).

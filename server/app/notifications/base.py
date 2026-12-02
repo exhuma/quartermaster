@@ -111,9 +111,7 @@ def build_issue_body(report: GapReport) -> str:
         ", ".join(report.missing_tools) if report.missing_tools else "none"
     )
     details_block = (
-        report.details
-        if report.details
-        else "No additional details provided."
+        report.details if report.details else "No additional details provided."
     )
 
     return (

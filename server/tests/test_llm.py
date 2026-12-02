@@ -126,9 +126,7 @@ def test_constrain_lowercases_and_dedupes() -> None:
 
 def test_constrain_returns_none_when_nothing_in_vocabulary() -> None:
     assert (
-        _constrain_to_vocab(
-            {"languages": ["cobol"]}, _VOCAB, engine="sampling"
-        )
+        _constrain_to_vocab({"languages": ["cobol"]}, _VOCAB, engine="sampling")
         is None
     )
 

@@ -160,9 +160,8 @@ def test_runner_loads_author_cases(eval_catalog: Path) -> None:
 def test_runner_reports_progress(eval_catalog: Path) -> None:
     calls: list[tuple[int, int]] = []
     report = run_resolution_eval(
-        which="catalog", on_progress=lambda done, total: calls.append(
-            (done, total)
-        )
+        which="catalog",
+        on_progress=lambda done, total: calls.append((done, total)),
     )
     n = report["totals"]["cases"]
     assert n == 2

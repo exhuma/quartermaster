@@ -133,7 +133,10 @@ def test_derive_profile_empty_for_unknown_subject(
     store: LocalMetricsStore,
 ) -> None:
     profile = user_memory.derive_profile(
-        store, "nobody", now=1_000_000.0, half_life_days=30,
+        store,
+        "nobody",
+        now=1_000_000.0,
+        half_life_days=30,
         caps=user_memory.ProfileCaps(),
     )
     assert profile["top_kits"] == []
@@ -182,8 +185,13 @@ def test_get_or_build_returns_cached_profile_when_fresh(
 
     now = user_memory._parse_iso(cached["updated"]) + 10  # well within TTL
     result = user_memory.get_or_build(
-        path, "alice", store, ttl_seconds=3600, half_life_days=30,
-        caps=user_memory.ProfileCaps(), now=now,
+        path,
+        "alice",
+        store,
+        ttl_seconds=3600,
+        half_life_days=30,
+        caps=user_memory.ProfileCaps(),
+        now=now,
     )
     assert result == cached
 
@@ -208,8 +216,13 @@ def test_get_or_build_rebuilds_when_stale(
     _seed(store, subject="alice", kit="module-fastapi", ts=now)
 
     result = user_memory.get_or_build(
-        path, "alice", store, ttl_seconds=3600, half_life_days=30,
-        caps=user_memory.ProfileCaps(), now=now,
+        path,
+        "alice",
+        store,
+        ttl_seconds=3600,
+        half_life_days=30,
+        caps=user_memory.ProfileCaps(),
+        now=now,
     )
     assert result["top_kits"] == ["module-fastapi"]
     # rebuilt + persisted
@@ -224,8 +237,13 @@ def test_get_or_build_rebuilds_when_missing(
     _seed(store, subject="alice", kit="module-docs", ts=now)
 
     result = user_memory.get_or_build(
-        path, "alice", store, ttl_seconds=3600, half_life_days=30,
-        caps=user_memory.ProfileCaps(), now=now,
+        path,
+        "alice",
+        store,
+        ttl_seconds=3600,
+        half_life_days=30,
+        caps=user_memory.ProfileCaps(),
+        now=now,
     )
     assert result["top_kits"] == ["module-docs"]
 
@@ -240,8 +258,13 @@ def test_get_or_build_never_raises_on_derive_failure(
 
     monkeypatch.setattr(user_memory, "derive_profile", _boom)
     result = user_memory.get_or_build(
-        path, "alice", store, ttl_seconds=3600, half_life_days=30,
-        caps=user_memory.ProfileCaps(), now=1_000_000.0,
+        path,
+        "alice",
+        store,
+        ttl_seconds=3600,
+        half_life_days=30,
+        caps=user_memory.ProfileCaps(),
+        now=1_000_000.0,
     )
     assert result["top_kits"] == []
 

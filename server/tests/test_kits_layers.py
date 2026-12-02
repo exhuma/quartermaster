@@ -16,15 +16,13 @@ import json
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.config import KitLayerConfig, Settings, load_layers_from_toml
 from app.kits import (
     KitLayerNotFoundError,
     KitLayerReadonlyError,
-    KitNotFoundError,
     _get_effective_layers,
-    _kit_version_paths_layered,
-    _resolve_merged_kit,
     list_all_kits,
     read_kit,
     read_kit_outline,
@@ -137,7 +135,7 @@ def test_load_layers_from_toml_basic(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     layers = load_layers_from_toml(toml_file)
-    assert [l.name for l in layers] == ["company", "team"]
+    assert [layer.name for layer in layers] == ["company", "team"]
     assert layers[0].readonly is True
     assert layers[1].readonly is False
     assert layers[0].path == Path("/abs/company")
@@ -192,9 +190,7 @@ def test_load_layers_relative_paths_resolved_against_file_dir(
     cfg_dir.mkdir()
     toml_file = cfg_dir / "layers.toml"
     toml_file.write_text(
-        "[[layer]]\n"
-        'name = "base"\n'
-        'path = "catalogs/base"\n',
+        '[[layer]]\nname = "base"\npath = "catalogs/base"\n',
         encoding="utf-8",
     )
     layers = load_layers_from_toml(toml_file)
@@ -218,9 +214,7 @@ def test_load_layers_empty_raises(tmp_path: Path) -> None:
 def test_load_layers_missing_fields_raises(tmp_path: Path) -> None:
     """A [[layer]] missing name or path raises ValueError."""
     toml_file = tmp_path / "layers.toml"
-    toml_file.write_text(
-        '[[layer]]\nname = "base"\n', encoding="utf-8"
-    )
+    toml_file.write_text('[[layer]]\nname = "base"\n', encoding="utf-8")
     with pytest.raises(ValueError):
         load_layers_from_toml(toml_file)
 
@@ -245,9 +239,7 @@ def test_settings_kit_layers_file_precedence(
     file_layer_dir.mkdir()
     toml_file = tmp_path / "layers.toml"
     toml_file.write_text(
-        "[[layer]]\n"
-        'name = "from-file"\n'
-        'path = "from-file"\n',
+        '[[layer]]\nname = "from-file"\npath = "from-file"\n',
         encoding="utf-8",
     )
     # Required base settings for a constructable Settings object.
@@ -259,7 +251,7 @@ def test_settings_kit_layers_file_precedence(
 
     settings = Settings()  # type: ignore[call-arg]
     layers = settings.effective_layers
-    assert [l.name for l in layers] == ["from-file"]
+    assert [layer.name for layer in layers] == ["from-file"]
     assert layers[0].path == file_layer_dir.resolve()
 
 
@@ -271,10 +263,7 @@ def test_settings_kit_layers_file_all_readonly_rejected(
 
     toml_file = tmp_path / "layers.toml"
     toml_file.write_text(
-        "[[layer]]\n"
-        'name = "ro"\n'
-        'path = "/a"\n'
-        "readonly = true\n",
+        '[[layer]]\nname = "ro"\npath = "/a"\nreadonly = true\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("QM_KEYCLOAK_URL", "https://auth.example.com")
@@ -330,7 +319,7 @@ def test_overlay_shadows_base_kit(
 def test_base_only_kit_still_appears(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A kit that exists only in the base layer is visible in the merged view."""
+    """A kit only in the base layer is visible in the merged view."""
     base = tmp_path / "base"
     overlay = tmp_path / "overlay"
     base.mkdir()
@@ -405,7 +394,7 @@ def test_source_layer_assigned_correctly(
 def test_binding_section_contributed_from_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Binding section from base layer is included even when overlay shadows kit."""
+    """A base-layer binding section stays when an overlay shadows the kit."""
     base = tmp_path / "base"
     overlay = tmp_path / "overlay"
     base.mkdir()
@@ -417,7 +406,9 @@ def test_binding_section_contributed_from_base(
     # Overlay also has this kit but with its own (non-binding) section
     overlay_instr = overlay / "guarded-kit" / "v1" / "instructions"
     overlay_instr.mkdir(parents=True)
-    (overlay_instr / "extra.md").write_text("# Extra\n\nNew content.", encoding="utf-8")
+    (overlay_instr / "extra.md").write_text(
+        "# Extra\n\nNew content.", encoding="utf-8"
+    )
     (overlay_instr / "index.toml").write_text(
         'summary = "Overlay guarded-kit"\n\n'
         "[[sections]]\n"
@@ -458,7 +449,9 @@ def test_binding_section_contributed_from_base(
     assert "extra" in section_ids
 
     # The binding section should be marked as such
-    binding_section = next(s for s in outline["sections"] if s["id"] == "invariant")
+    binding_section = next(
+        s for s in outline["sections"] if s["id"] == "invariant"
+    )
     assert binding_section["binding"] is True
 
 
@@ -583,9 +576,7 @@ def test_layer_path_unknown_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """_layer_path raises KitLayerNotFoundError for an unknown layer name."""
-    layers = [
-        KitLayerConfig(name="base", path=tmp_path, readonly=True)
-    ]
+    layers = [KitLayerConfig(name="base", path=tmp_path, readonly=True)]
     monkeypatch.setattr(
         "app.kits.get_settings",
         lambda: type(
@@ -605,9 +596,7 @@ def test_layer_write_path_blocks_readonly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """_layer_write_path raises KitLayerReadonlyError for readonly layers."""
-    layers = [
-        KitLayerConfig(name="company", path=tmp_path, readonly=True)
-    ]
+    layers = [KitLayerConfig(name="company", path=tmp_path, readonly=True)]
     monkeypatch.setattr(
         "app.kits.get_settings",
         lambda: type(
@@ -641,9 +630,7 @@ def test_layer_write_path_blocks_rest_readonly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A rest-readonly layer is refused for REST writes."""
-    layers = [
-        KitLayerConfig(name="locked", path=tmp_path, readonly_rest=True)
-    ]
+    layers = [KitLayerConfig(name="locked", path=tmp_path, readonly_rest=True)]
     _settings_with_layers(layers, monkeypatch)
     with pytest.raises(KitLayerReadonlyError):
         _layer_write_path("locked")
@@ -865,7 +852,7 @@ def _make_client(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     layers: list[KitLayerConfig],
-) -> "TestClient":
+) -> TestClient:
     """
     Build an auth-free TestClient with the given layers configured.
 
@@ -873,7 +860,6 @@ def _make_client(
     to isolate routing + status mapping without auth middleware.
     """
     from fastapi import FastAPI
-    from fastapi.testclient import TestClient
 
     from app.main import _register_exception_handlers
     from app.media_types import VENDOR_MEDIA_TYPE
@@ -923,7 +909,7 @@ def test_rest_list_layers(
     client = _make_client(monkeypatch, tmp_path, layers)
     resp = client.get("/api/kits/layers", headers={"Accept": _VENDOR})
     assert resp.status_code == 200
-    layer_names = [l["name"] for l in resp.json()]
+    layer_names = [layer["name"] for layer in resp.json()]
     assert name in layer_names
 
 
@@ -1110,9 +1096,7 @@ def test_rest_unknown_layer_404(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """GET /api/kits/layers/{unknown} returns 404."""
-    layers = [
-        KitLayerConfig(name="base", path=tmp_path, readonly=True)
-    ]
+    layers = [KitLayerConfig(name="base", path=tmp_path, readonly=True)]
     client = _make_client(monkeypatch, tmp_path, layers)
     resp = client.get(
         "/api/kits/layers/nonexistent",

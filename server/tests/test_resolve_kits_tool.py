@@ -42,9 +42,7 @@ class _FakeCtx:
     def __init__(
         self, *, sampling: bool = False, elicitation: bool = False
     ) -> None:
-        self.session = _FakeSession(
-            sampling=sampling, elicitation=elicitation
-        )
+        self.session = _FakeSession(sampling=sampling, elicitation=elicitation)
 
 
 def test_resolve_kits_tool_is_registered() -> None:

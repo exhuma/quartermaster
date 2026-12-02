@@ -100,9 +100,7 @@ def validate_section_file(file: str) -> str:
     :raises KitPathError: If the basename is unsafe or not a ``.md`` file.
     """
     try:
-        return validate_name(
-            _SECTION_FILE_RE, file, description="section file"
-        )
+        return validate_name(_SECTION_FILE_RE, file, description="section file")
     except CatalogPathError as exc:
         raise KitPathError(
             f"Invalid section file {file!r}: expected a lowercase "

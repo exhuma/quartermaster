@@ -66,7 +66,7 @@ def _write_kit_version(
             f'file = "{s["file"]}"',
             f'title = "{s["title"]}"',
             f'gloss = "{s.get("gloss", s["title"])}"',
-            f'always_load = {"true" if s.get("always_load") else "false"}',
+            f"always_load = {'true' if s.get('always_load') else 'false'}",
             "",
         ]
     (instr / "index.toml").write_text("\n".join(lines), encoding="utf-8")
@@ -302,7 +302,8 @@ def test_fastembed_embedder_forwards_threads(
         def embed(self, texts: list[str]) -> list[list[float]]:
             return [[0.0] for _ in texts]
 
-    import fastembed
+    # The stub replaces the real class, but the module must still import.
+    fastembed = pytest.importorskip("fastembed")
 
     monkeypatch.setattr(fastembed, "TextEmbedding", _StubTextEmbedding)
 

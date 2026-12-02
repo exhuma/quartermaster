@@ -5,21 +5,21 @@ Exposes each configured kit layer as a virtual path segment so callers can
 read and write a specific layer rather than the merged view.  The merged-view
 endpoints in ``kits_admin`` remain the default.
 
-URL shape:
-  GET  /api/kits/layers                                         → list layers
-  GET  /api/kits/layers/{layer_id}                              → list kits in layer
-  GET  /api/kits/layers/{layer_id}/{name}                       → kit detail in layer
-  POST /api/kits/layers/{layer_id}                              → create kit in layer
-  DELETE /api/kits/layers/{layer_id}/{name}                     → delete kit from layer
-  GET  /api/kits/layers/{layer_id}/{name}/applicability         → applicability in layer
-  PUT  /api/kits/layers/{layer_id}/{name}/applicability         → replace applicability
-  GET  /api/kits/layers/{layer_id}/{name}/versions              → versions in layer
-  POST /api/kits/layers/{layer_id}/{name}/versions              → add version to layer
-  DELETE /api/kits/layers/{layer_id}/{name}/versions/{version}  → delete version
-  GET  /api/kits/layers/{layer_id}/{name}/versions/{v}/outline  → outline in layer
-  GET  /api/kits/layers/{layer_id}/{name}/versions/{v}/sections/{id}   → get section
-  PUT  /api/kits/layers/{layer_id}/{name}/versions/{v}/sections/{id}   → put section
-  DELETE /api/kits/layers/{layer_id}/{name}/versions/{v}/sections/{id} → delete section
+URL shape (every path below starts with ``/api/kits/layers``):
+  GET    /                                   → list layers
+  GET    /{layer_id}                         → list kits in layer
+  GET    /{layer_id}/{name}                  → kit detail in layer
+  POST   /{layer_id}                         → create kit in layer
+  DELETE /{layer_id}/{name}                  → delete kit from layer
+  GET    /{layer_id}/{name}/applicability    → applicability in layer
+  PUT    /{layer_id}/{name}/applicability    → replace applicability
+  GET    /{layer_id}/{name}/versions         → versions in layer
+  POST   /{layer_id}/{name}/versions         → add version to layer
+  DELETE /{layer_id}/{name}/versions/{version}       → delete version
+  GET    /{layer_id}/{name}/versions/{v}/outline     → outline in layer
+  GET    /{layer_id}/{name}/versions/{v}/sections/{id}  → get section
+  PUT    /{layer_id}/{name}/versions/{v}/sections/{id}  → put section
+  DELETE /{layer_id}/{name}/versions/{v}/sections/{id}  → delete section
 """
 
 from __future__ import annotations
@@ -64,13 +64,15 @@ def list_kits_in_layer(layer_id: str) -> list[dict[str, Any]]:
     for name, versions in all_versions.items():
         latest = max(versions, key=kits_mod._version_key)
         index = kits_mod._load_kit_index(versions[latest], name)
-        kits.append({
-            "name": name,
-            "description": index.summary,
-            "versions": list(versions.keys()),
-            "latest_version": latest,
-            "layer": layer_id,
-        })
+        kits.append(
+            {
+                "name": name,
+                "description": index.summary,
+                "versions": list(versions.keys()),
+                "latest_version": latest,
+                "layer": layer_id,
+            }
+        )
     return kits
 
 
@@ -93,9 +95,7 @@ def create_kit_in_layer(
         version=payload.version,
         root=root,
     )
-    response.headers["Location"] = (
-        f"/api/kits/layers/{layer_id}/{payload.name}"
-    )
+    response.headers["Location"] = f"/api/kits/layers/{layer_id}/{payload.name}"
     return detail
 
 
@@ -124,9 +124,7 @@ def delete_kit_from_layer(layer_id: str, name: str) -> Response:
 
 
 @router.get("/{layer_id}/{name}/applicability")
-def get_applicability_in_layer(
-    layer_id: str, name: str
-) -> dict[str, Any]:
+def get_applicability_in_layer(layer_id: str, name: str) -> dict[str, Any]:
     """Return a kit's applicability manifest from a specific layer."""
     root = _layer_path(layer_id)
     return svc.get_applicability(name, root=root)
@@ -210,9 +208,7 @@ def get_outline_in_layer(
 # ---------------------------------------------------------------------------
 
 
-@router.get(
-    "/{layer_id}/{name}/versions/{version}/sections/{section_id}"
-)
+@router.get("/{layer_id}/{name}/versions/{version}/sections/{section_id}")
 def get_section_in_layer(
     layer_id: str, name: str, version: str, section_id: str
 ) -> dict[str, Any]:

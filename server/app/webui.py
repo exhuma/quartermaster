@@ -132,8 +132,6 @@ def mount_webui(app: FastAPI) -> None:
             "kits",
         ):
             raise HTTPException(status_code=404)
-        return FileResponse(
-            index_file, headers={"Cache-Control": "no-store"}
-        )
+        return FileResponse(index_file, headers={"Cache-Control": "no-store"})
 
     logger.info("Web UI mounted from %s", dist)

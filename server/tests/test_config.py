@@ -52,7 +52,9 @@ def test_auth_enabled_with_keycloak_builds_urls() -> None:
         keycloak_url="https://auth.example.com",
         keycloak_realm="master",
     )
-    assert settings.jwks_url.startswith("https://auth.example.com/realms/master")
+    assert settings.jwks_url.startswith(
+        "https://auth.example.com/realms/master"
+    )
     assert settings.keycloak_issuer == "https://auth.example.com/realms/master"
 
 

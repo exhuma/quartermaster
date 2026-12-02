@@ -415,12 +415,8 @@ class LocalMetricsStore:
         conn.execute("DELETE FROM resolve_events WHERE ts < ?", (cutoff,))
         conn.execute("DELETE FROM deliveries WHERE ts < ?", (cutoff,))
         conn.execute("DELETE FROM tool_calls WHERE ts < ?", (cutoff,))
-        conn.execute(
-            "DELETE FROM kit_version_uses WHERE ts < ?", (cutoff,)
-        )
-        day_cutoff = time.strftime(
-            "%Y-%m-%d", time.gmtime(cutoff - 86_400)
-        )
+        conn.execute("DELETE FROM kit_version_uses WHERE ts < ?", (cutoff,))
+        day_cutoff = time.strftime("%Y-%m-%d", time.gmtime(cutoff - 86_400))
         conn.execute(
             "DELETE FROM catalog_snapshots WHERE day < ?", (day_cutoff,)
         )
@@ -592,12 +588,9 @@ class LocalMetricsStore:
         for r in rows:
             versions.add(r["version"])
             by_day.setdefault(r["day"], {})[r["version"]] = r["uses"]
-        ordered_versions = sorted(
-            versions, key=lambda v: _version_sort_key(v)
-        )
+        ordered_versions = sorted(versions, key=lambda v: _version_sort_key(v))
         buckets = [
-            {"day": day, "counts": by_day[day]}
-            for day in sorted(by_day)
+            {"day": day, "counts": by_day[day]} for day in sorted(by_day)
         ]
         return {
             "granularity": granularity,
@@ -978,9 +971,7 @@ def reset_for_tests() -> None:
 def retention_days() -> int:
     """Retention of the active store in days (0 when no store)."""
     store = _store
-    return (
-        int(store._retention_seconds // 86_400) if store is not None else 0
-    )
+    return int(store._retention_seconds // 86_400) if store is not None else 0
 
 
 def record_resolve(**kwargs: Any) -> None:

@@ -156,9 +156,7 @@ def kit_version_adoption(
     """
     known = {k.name: k for k in list_all_kits()}
     if name not in known:
-        raise HTTPException(
-            status_code=404, detail=f"Kit not found: {name!r}"
-        )
+        raise HTTPException(status_code=404, detail=f"Kit not found: {name!r}")
     available = known[name].versions
 
     if window not in local_store._WINDOWS:

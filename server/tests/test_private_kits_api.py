@@ -85,7 +85,9 @@ def _as(sub: str) -> dict[str, str]:
 
 
 def test_create_list_get_delete_own_private_kit(client: TestClient) -> None:
-    created = client.post("/api/private-kits", headers=_as("alice"), json=_payload())
+    created = client.post(
+        "/api/private-kits", headers=_as("alice"), json=_payload()
+    )
     assert created.status_code == 201, created.text
     assert created.headers["Location"] == "/api/private-kits/my-notes"
 

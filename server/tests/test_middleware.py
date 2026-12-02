@@ -40,9 +40,7 @@ def test_security_headers_on_every_response(client: TestClient) -> None:
     resp = client.get("/thing")
     assert resp.headers["X-Content-Type-Options"] == "nosniff"
     assert resp.headers["X-Frame-Options"] == "DENY"
-    assert (
-        resp.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
-    )
+    assert resp.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
 
 
 def test_security_headers_present_on_404(client: TestClient) -> None:

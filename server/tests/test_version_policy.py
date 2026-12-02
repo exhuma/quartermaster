@@ -32,9 +32,7 @@ def multi_kit_root(tmp_path: Path) -> Path:
 def test_load_version_policy_parses_kits_table(tmp_path: Path) -> None:
     policy_file = tmp_path / "policy.toml"
     policy_file.write_text(
-        "[kits.module-auth-oidc]\n"
-        'min_version = "v2"\n'
-        'deprecated = ["v1"]\n',
+        '[kits.module-auth-oidc]\nmin_version = "v2"\ndeprecated = ["v1"]\n',
         encoding="utf-8",
     )
     policy = load_version_policy_from_toml(policy_file)

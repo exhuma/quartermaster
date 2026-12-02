@@ -26,8 +26,27 @@ _TOP_N = 3
 # Common filler words excluded from lexical recall so a match on "for" or
 # "with" alone never masks a genuine catalog gap.
 _STOPWORDS = {
-    "a", "an", "the", "for", "to", "of", "in", "on", "with", "and", "or",
-    "is", "are", "be", "this", "that", "it", "as", "by", "at", "from",
+    "a",
+    "an",
+    "the",
+    "for",
+    "to",
+    "of",
+    "in",
+    "on",
+    "with",
+    "and",
+    "or",
+    "is",
+    "are",
+    "be",
+    "this",
+    "that",
+    "it",
+    "as",
+    "by",
+    "at",
+    "from",
 }
 
 

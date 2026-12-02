@@ -77,9 +77,7 @@ def list_app_tokens(request: Request) -> list[dict[str, Any]]:
     )
 
 
-@router.delete(
-    "/app-tokens/{token_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/app-tokens/{token_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke_app_token(token_id: str, request: Request) -> Response:
     """Revoke one of the current user's app tokens (idempotent)."""
     app_tokens.revoke(

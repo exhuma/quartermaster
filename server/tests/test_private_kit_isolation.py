@@ -29,7 +29,9 @@ def _write_kit(base: Path, kit: str, summary: str, *, ver: str = "v1") -> None:
     """Create a minimal valid kit (index.toml + section + manifest)."""
     instr = base / kit / ver / "instructions"
     instr.mkdir(parents=True)
-    (instr / "invariant.md").write_text(f"# {kit}\n\n{summary}\n", encoding="utf-8")
+    (instr / "invariant.md").write_text(
+        f"# {kit}\n\n{summary}\n", encoding="utf-8"
+    )
     (instr / "index.toml").write_text(
         "\n".join(
             [
@@ -73,7 +75,9 @@ def _write_kit(base: Path, kit: str, summary: str, *, ver: str = "v1") -> None:
         ),
         encoding="utf-8",
     )
-    (base / kit / "CHANGELOG.md").write_text("## v1\n\nInitial.\n", encoding="utf-8")
+    (base / kit / "CHANGELOG.md").write_text(
+        "## v1\n\nInitial.\n", encoding="utf-8"
+    )
 
 
 @pytest.fixture()
@@ -166,7 +170,9 @@ def test_private_shadows_public_for_owner_only(
     assert "PRIVATE version." in kits_mod.read_kit(
         "shared-name", subject="alice-sub"
     )
-    assert "PUBLIC version." in kits_mod.read_kit("shared-name", subject="bob-sub")
+    assert "PUBLIC version." in kits_mod.read_kit(
+        "shared-name", subject="bob-sub"
+    )
     assert "PUBLIC version." in kits_mod.read_kit("shared-name", subject=None)
 
 

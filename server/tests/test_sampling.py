@@ -60,9 +60,7 @@ class _FakeContext:
     ) -> None:
         self._text = text
         self._error = error
-        self.session = _FakeSession(
-            sampling=sampling, elicitation=elicitation
-        )
+        self.session = _FakeSession(sampling=sampling, elicitation=elicitation)
         self.sample_calls: list[dict] = []
 
     async def sample(self, messages, **kwargs):
@@ -153,12 +151,8 @@ def test_client_supports_sampling_reflects_capability() -> None:
 
 
 def test_client_supports_elicitation_reflects_capability() -> None:
-    assert (
-        client_supports_elicitation(_FakeContext(elicitation=True)) is True
-    )
-    assert (
-        client_supports_elicitation(_FakeContext(elicitation=False)) is False
-    )
+    assert client_supports_elicitation(_FakeContext(elicitation=True)) is True
+    assert client_supports_elicitation(_FakeContext(elicitation=False)) is False
 
 
 def test_capability_helpers_are_defensive_on_error() -> None:

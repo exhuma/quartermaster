@@ -57,5 +57,7 @@ npm run check:no-dev-auth    # guard: no dev-auth code in the production bundle
 - Follow the existing 3-layer split in `server/app/` (thin routers →
   services with business logic → storage); domain exceptions propagate and
   are mapped to HTTP status codes in `create_app`.
-- Run `uv run pytest` (backend) and `npm run test && npm run build`
-  (web UI) before proposing changes as complete.
+- Run `task check` (backend: ruff check, ruff format --check, mypy,
+  pytest — the same checks CI enforces on every pull request) and
+  `npm run test && npm run build` (web UI) before proposing changes as
+  complete.

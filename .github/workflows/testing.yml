@@ -1,15 +1,18 @@
 name: Tests
 
-# Reusable workflow: backend (pytest) and web-UI (vitest + build + the
-# dev-auth dead-code-elimination guard). Called by the release workflow via
-# `workflow_call` + `needs:` so the image is never published unless this
-# passes.
+# Backend (ruff, mypy, pytest) and web-UI (vitest + build + the dev-auth
+# dead-code-elimination guard). Runs on every pull request to main, and is
+# called by the release workflow via `workflow_call` + `needs:` so the image
+# is never published unless this passes.
 on:
+  pull_request:
+    branches:
+      - main
   workflow_call:
 
 jobs:
   backend:
-    name: Backend (pytest)
+    name: Backend (lint, types, pytest)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -21,6 +24,19 @@ jobs:
       - name: Sync dependencies
         working-directory: server
         run: uv sync --frozen --all-extras
+
+      # The same commands as `task check`.
+      - name: Lint (ruff check)
+        working-directory: server
+        run: uv run ruff check .
+
+      - name: Formatting (ruff format --check)
+        working-directory: server
+        run: uv run ruff format --check .
+
+      - name: Types (mypy)
+        working-directory: server
+        run: uv run mypy
 
       - name: Run tests
         working-directory: server

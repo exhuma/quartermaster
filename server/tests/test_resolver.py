@@ -34,7 +34,7 @@ def _write_kit_version(
             f'file = "{s["file"]}"',
             f'title = "{s["title"]}"',
             f'gloss = "{s.get("gloss", s["title"])}"',
-            f'always_load = {"true" if s.get("always_load") else "false"}',
+            f"always_load = {'true' if s.get('always_load') else 'false'}",
             "",
         ]
     (instr / "index.toml").write_text("\n".join(lines), encoding="utf-8")
@@ -568,8 +568,9 @@ def test_unpinned_multi_version_serves_earliest_with_advisory(
     out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
     alpha = _alpha(out)
     assert alpha["version"] == "v1"
-    assert "v2" in alpha["always_load_markdown"] or "layered" in (
-        alpha["always_load_markdown"]
+    assert (
+        "v2" in alpha["always_load_markdown"]
+        or "layered" in (alpha["always_load_markdown"])
     )
     advisory = alpha["version_advisory"]
     assert advisory["reason"] == "unpinned-multi-version"

@@ -6,9 +6,9 @@ providers, declares every instrument, and exposes small, defensive recording
 helpers that the rest of the app calls. Telemetry must never break a request:
 every public helper swallows its own errors and degrades to a no-op.
 
-**What it measures** (see ``docs/operator/observability.md`` for the full reference and
-KPI recipes). The headline question is *how much content does the MCP deliver*,
-and whether that stays flat per domain as the catalog grows:
+**What it measures** (see ``docs/operator/observability.md`` for the full
+reference and KPI recipes). The headline question is *how much content does
+the MCP deliver*, and whether that stays flat per domain as the catalog grows:
 
 - ``qm.catalog.*`` observable gauges — catalog mass per ``domain`` (kits,
   sections, total tokens, always-load tokens).
@@ -41,7 +41,7 @@ import time
 import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from app.tokens import count_tokens, estimate_tokens_from_bytes
 from app.version import app_version
@@ -286,10 +286,15 @@ class _ResultRecordingExporter:
         return getattr(self._exporter, name)
 
 
-def _wrap_exporter(signal: str, exporter: Any) -> _ResultRecordingExporter:
-    """Register *signal* as OTLP-configured and wrap its exporter."""
+def _wrap_exporter[E](signal: str, exporter: E) -> E:
+    """
+    Register *signal* as OTLP-configured and wrap its exporter.
+
+    The wrapper delegates everything to *exporter*, so callers keep using it
+    as the exporter type the SDK processors expect.
+    """
     _export_state[signal] = _ExportState()
-    return _ResultRecordingExporter(signal, exporter)
+    return cast(E, _ResultRecordingExporter(signal, exporter))
 
 
 def _record_export_result(signal: str, success: bool) -> None:

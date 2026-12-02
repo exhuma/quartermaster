@@ -209,21 +209,30 @@ def test_tool_latency_percentiles_and_errors(
 
 def test_co_occurrence_jaccard(store: ls.LocalMetricsStore) -> None:
     store.record_resolve(
-        engine="lexical", confidence="high", coverage=1.0, broadening=False,
+        engine="lexical",
+        confidence="high",
+        coverage=1.0,
+        broadening=False,
         deliveries=[("kit-a", "inlined", 1), ("kit-b", "inlined", 1)],
-        delivered_tokens=2, offered_tokens=0,
+        delivered_tokens=2,
+        offered_tokens=0,
     )
     store.record_resolve(
-        engine="lexical", confidence="high", coverage=1.0, broadening=False,
+        engine="lexical",
+        confidence="high",
+        coverage=1.0,
+        broadening=False,
         deliveries=[("kit-a", "inlined", 1), ("kit-c", "inlined", 1)],
-        delivered_tokens=2, offered_tokens=0,
+        delivered_tokens=2,
+        offered_tokens=0,
     )
     result = store.co_occurrence(0.0)
     assert result["kits"] == ["kit-a", "kit-b", "kit-c"]
     idx = {k: i for i, k in enumerate(result["kits"])}
     # kit-a appears in 2 resolves, kit-b in 1, together once → 1/(2+1-1)=0.5
     ab = [
-        c for c in result["cells"]
+        c
+        for c in result["cells"]
         if c["x"] == idx["kit-a"] and c["y"] == idx["kit-b"]
     ]
     assert ab and ab[0]["value"] == pytest.approx(0.5)
@@ -250,10 +259,14 @@ def test_rolling_window_prunes_old_events(
 
 def test_structural_overlap_jaccard(monkeypatch: pytest.MonkeyPatch) -> None:
     catalog = [
-        (KitInfo("kit-a", "d", ["v1"], "v1"),
-         _applicability(languages=["python"], frameworks=["fastapi"])),
-        (KitInfo("kit-b", "d", ["v1"], "v1"),
-         _applicability(languages=["python"], frameworks=["django"])),
+        (
+            KitInfo("kit-a", "d", ["v1"], "v1"),
+            _applicability(languages=["python"], frameworks=["fastapi"]),
+        ),
+        (
+            KitInfo("kit-b", "d", ["v1"], "v1"),
+            _applicability(languages=["python"], frameworks=["django"]),
+        ),
     ]
     monkeypatch.setattr("app.kits.iter_catalog", lambda: catalog)
     result = ls.structural_overlap()
@@ -340,8 +353,7 @@ def test_init_migrates_pre_existing_db_missing_subject_columns(
     s.init()
 
     cols = {
-        r["name"]
-        for r in s._conn.execute("PRAGMA table_info(resolve_events)")
+        r["name"] for r in s._conn.execute("PRAGMA table_info(resolve_events)")
     }
     assert "subject" in cols
     assert "traits_json" in cols
@@ -403,14 +415,24 @@ def test_record_kit_version_use_and_adoption_series(
     store: ls.LocalMetricsStore,
 ) -> None:
     store.record_kit_version_use(
-        kit="kit-alpha", version="v1", pinned=False, advisory_shown=True,
-        subject="alice", project_id="qm_1",
+        kit="kit-alpha",
+        version="v1",
+        pinned=False,
+        advisory_shown=True,
+        subject="alice",
+        project_id="qm_1",
     )
     store.record_kit_version_use(
-        kit="kit-alpha", version="v1", pinned=True, subject="bob",
+        kit="kit-alpha",
+        version="v1",
+        pinned=True,
+        subject="bob",
     )
     store.record_kit_version_use(
-        kit="kit-alpha", version="v2", pinned=True, project_id="qm_1",
+        kit="kit-alpha",
+        version="v2",
+        pinned=True,
+        project_id="qm_1",
     )
     # A different kit must not leak into kit-alpha's series.
     store.record_kit_version_use(kit="kit-beta", version="v1")
@@ -476,8 +498,7 @@ def test_init_migrates_pre_existing_db_adds_project_id_and_uses_table(
     s.init()
 
     cols = {
-        r["name"]
-        for r in s._conn.execute("PRAGMA table_info(resolve_events)")
+        r["name"] for r in s._conn.execute("PRAGMA table_info(resolve_events)")
     }
     assert "project_id" in cols
     assert "suppressed_tokens" in cols
@@ -495,8 +516,13 @@ def test_init_migrates_pre_existing_db_adds_project_id_and_uses_table(
     }
     # A resolve carrying suppressed_tokens records against the migrated column.
     s.record_resolve(
-        engine="lexical", confidence="high", coverage=1.0, broadening=False,
-        deliveries=[], delivered_tokens=0, offered_tokens=0,
+        engine="lexical",
+        confidence="high",
+        coverage=1.0,
+        broadening=False,
+        deliveries=[],
+        delivered_tokens=0,
+        offered_tokens=0,
         suppressed_tokens=42,
     )
     total = s._conn.execute(
@@ -509,9 +535,15 @@ def test_record_resolve_persists_project_id(
     store: ls.LocalMetricsStore,
 ) -> None:
     store.record_resolve(
-        engine="lexical", confidence="high", coverage=0.9, broadening=False,
-        deliveries=[], delivered_tokens=0, offered_tokens=0,
-        subject="alice", project_id="qm_proj",
+        engine="lexical",
+        confidence="high",
+        coverage=0.9,
+        broadening=False,
+        deliveries=[],
+        delivered_tokens=0,
+        offered_tokens=0,
+        subject="alice",
+        project_id="qm_proj",
     )
     row = store._conn.execute(
         "SELECT project_id FROM resolve_events"

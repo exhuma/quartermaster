@@ -26,6 +26,7 @@ def _bake_image_channel(body: str) -> str:
         return body
     return body.replace(_DEFAULT_IMAGE, f"{_IMAGE_BASE}:{channel}")
 
+
 # Registry of canned prompts. ``template_file`` is a basename under
 # ``app/assets/prompts/``; the body is loaded on access.
 _PROMPTS: list[dict[str, str]] = [

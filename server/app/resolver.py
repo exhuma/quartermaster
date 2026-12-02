@@ -89,9 +89,7 @@ class TraitEngine(Protocol):
 
     name: str
 
-    def infer(
-        self, task: str, vocab: TraitVocabulary
-    ) -> InferredTraits | None:
+    def infer(self, task: str, vocab: TraitVocabulary) -> InferredTraits | None:
         """Infer traits, or return ``None`` to fall through to the next."""
         ...
 
@@ -144,9 +142,7 @@ class LexicalTraitEngine:
 
     name = "lexical"
 
-    def infer(
-        self, task: str, vocab: TraitVocabulary
-    ) -> InferredTraits:
+    def infer(self, task: str, vocab: TraitVocabulary) -> InferredTraits:
         normalized = _normalize(task)
         per_cat: dict[str, list[str]] = {k: [] for k in _TRAIT_KEYS}
         provenance: list[InferredTrait] = []
@@ -154,9 +150,7 @@ class LexicalTraitEngine:
             for token in values:
                 if _phrase_present(token, normalized):
                     per_cat[category].append(token)
-                    provenance.append(
-                        InferredTrait(category, token, self.name)
-                    )
+                    provenance.append(InferredTrait(category, token, self.name))
         return InferredTraits(
             languages=per_cat["languages"],
             frameworks=per_cat["frameworks"],
@@ -558,9 +552,9 @@ def resolve_kits(
             rest = [r for r in refs if not r.always_load]
 
             ranked = ranker.rank_sections(task, rest)
-            relevant = [
-                (r, score) for r, score in ranked if score > 0
-            ][:max_sections_per_kit]
+            relevant = [(r, score) for r, score in ranked if score > 0][
+                :max_sections_per_kit
+            ]
 
             # Inline only the always_load sections not already delivered this
             # session; the rest are surfaced as re-fetchable pointers.
@@ -570,9 +564,7 @@ def resolve_kits(
             )
 
             markdown = (
-                read_kit(name, version, sections=fresh_ids)
-                if fresh_ids
-                else ""
+                read_kit(name, version, sections=fresh_ids) if fresh_ids else ""
             )
             # Record only what was actually inlined, so a section can be
             # suppressed later only if it was delivered at least once here.
@@ -622,9 +614,7 @@ def resolve_kits(
                     tokens=suppressed_tokens,
                     section_ids=already_ids,
                 )
-                local_deliveries.append(
-                    (name, "suppressed", suppressed_tokens)
-                )
+                local_deliveries.append((name, "suppressed", suppressed_tokens))
 
             kit_out = {
                 "name": name,

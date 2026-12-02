@@ -62,8 +62,9 @@ def mount_docs(app: FastAPI) -> None:
         return
 
     # Starlette's ``Mount("/docs")`` only matches ``/docs/…`` (its regex is
-    # ``^/docs/(?P<path>.*)$``), so a bare ``/docs`` would otherwise fall through
-    # to the SPA history fallback in ``app.webui`` and return the app shell.
+    # ``^/docs/(?P<path>.*)$``), so a bare ``/docs`` would otherwise fall
+    # through to the SPA history fallback in ``app.webui`` and return the app
+    # shell.
     # Register an explicit redirect for the bare path (before the mount, and
     # before ``mount_webui``) so ``/docs`` reaches the docs index.
     async def _docs_root_redirect() -> RedirectResponse:

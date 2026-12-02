@@ -167,9 +167,7 @@ def build_trait_docs() -> list[TraitDoc]:
     :returns: A list of :class:`TraitDoc`, one per (category, token).
     """
     # category -> token -> set of phrase strings
-    phrases: dict[str, dict[str, set[str]]] = {
-        key: {} for key in _TRAIT_KEYS
-    }
+    phrases: dict[str, dict[str, set[str]]] = {key: {} for key in _TRAIT_KEYS}
     vocab = load_vocabulary()
     for key, values in vocab.all_by_category().items():
         for value in values:

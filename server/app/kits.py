@@ -67,9 +67,7 @@ class KitVersionNotFoundError(CatalogVersionNotFoundError):
         :param name: Kit name.
         :param version: Requested version string.
         """
-        super().__init__(
-            f"Version {version!r} not found for kit {name!r}"
-        )
+        super().__init__(f"Version {version!r} not found for kit {name!r}")
         self.name = name
         self.version = version
 
@@ -83,9 +81,7 @@ class KitSectionNotFoundError(CatalogNotFoundError):
     :param valid: The valid section ids available for the kit.
     """
 
-    def __init__(
-        self, name: str, unknown: list[str], valid: list[str]
-    ) -> None:
+    def __init__(self, name: str, unknown: list[str], valid: list[str]) -> None:
         """
         Initialise the error with the kit name and section ids.
 
@@ -604,10 +600,10 @@ def _kit_version_paths(root: Path) -> dict[str, dict[str, Path]]:
     result: dict[str, dict[str, Path]] = {}
     for p in sorted(root.glob("*/v*/instructions/index.toml")):
         # p = <root>/<kit-name>/v<N>/instructions/index.toml
-        version = p.parent.parent.name   # v<N>
+        version = p.parent.parent.name  # v<N>
         if not re.fullmatch(r"v\d+", version):
             continue
-        kit_name = p.parent.parent.parent.name   # <kit-name>
+        kit_name = p.parent.parent.parent.name  # <kit-name>
         result.setdefault(kit_name, {})[version] = p
     return {
         name: dict(
@@ -808,9 +804,7 @@ def _parse_changelog(content: str) -> dict[str, str]:
         m = re.match(r"^## (v[\w.+-]+)", line)
         if m:
             if current_version is not None:
-                result[current_version] = "".join(
-                    current_lines
-                ).strip()
+                result[current_version] = "".join(current_lines).strip()
             current_version = m.group(1)
             current_lines = []
         elif current_version is not None:
@@ -886,10 +880,12 @@ def _catalog_entries(
                 raise ValueError(
                     f"kit {info.name!r} has an invalid index: {info.error}"
                 )
-            warnings.append({
-                "kit": info.name,
-                "error": info.error or "invalid kit index",
-            })
+            warnings.append(
+                {
+                    "kit": info.name,
+                    "error": info.error or "invalid kit index",
+                }
+            )
             continue
         # Resolve the kit's owning layer root from the source_layer tag
         layer = layer_by_name.get(info.source_layer or "")
@@ -898,10 +894,12 @@ def _catalog_entries(
             try:
                 root, _ = _resolve_kit_root(info.name, subject=subject)
             except KitNotFoundError:
-                warnings.append({
-                    "kit": info.name,
-                    "error": "could not resolve kit layer",
-                })
+                warnings.append(
+                    {
+                        "kit": info.name,
+                        "error": "could not resolve kit layer",
+                    }
+                )
                 continue
         else:
             root = layer.path
@@ -950,8 +948,7 @@ def _evaluate_candidate(
         # kit is good at"; the selector intentionally pools them rather than
         # distinguishing a primary domain from a weak hint at match time.
         "capabilities": (
-            set(applicability.domains)
-            | set(applicability.optional_signals)
+            set(applicability.domains) | set(applicability.optional_signals)
         ),
         "contexts": set(applicability.contexts),
     }
@@ -1255,36 +1252,27 @@ def select_kits_v2(
         if values
     ]
     covered = {
-        dim
-        for candidate in selected
-        for dim in candidate["matched_dimensions"]
+        dim for candidate in selected for dim in candidate["matched_dimensions"]
     }
     coverage = (
-        len(covered) / len(provided_dimensions)
-        if provided_dimensions
-        else 0.0
+        len(covered) / len(provided_dimensions) if provided_dimensions else 0.0
     )
 
     top_score = selected[0]["score"] if selected else 0
     if top_score >= SELECT_HIGH_SCORE and coverage >= SELECT_HIGH_COVERAGE:
         confidence = "high"
     elif (
-        top_score >= SELECT_MEDIUM_SCORE
-        and coverage >= SELECT_MEDIUM_COVERAGE
+        top_score >= SELECT_MEDIUM_SCORE and coverage >= SELECT_MEDIUM_COVERAGE
     ):
         confidence = "medium"
     else:
         confidence = "low"
 
-    broadening_recommended = (
-        not broaden
-        and (
-            len(provided_dimensions) <= 1
-            or
-            confidence == "low"
-            or coverage < BROADEN_COVERAGE_FLOOR
-            or any(candidate["uncertain"] for candidate in selected)
-        )
+    broadening_recommended = not broaden and (
+        len(provided_dimensions) <= 1
+        or confidence == "low"
+        or coverage < BROADEN_COVERAGE_FLOOR
+        or any(candidate["uncertain"] for candidate in selected)
     )
 
     # ``always_select`` kits bypass score-based ranking and the ``limit``
@@ -1349,8 +1337,7 @@ def explain_kit_v2(
     )
     catalog, _warnings = _catalog_entries()
     entries = {
-        info.name: (info, applicability)
-        for info, applicability in catalog
+        info.name: (info, applicability) for info, applicability in catalog
     }
     if name not in entries:
         raise KitNotFoundError(name)
@@ -1524,7 +1511,10 @@ def read_kit(
     """
     logger.debug(
         "read_kit: name=%r version=%r sections=%r root=%r",
-        name, version, sections, root,
+        name,
+        version,
+        sections,
+        root,
     )
 
     if root is not None:
@@ -1572,8 +1562,7 @@ def read_kit(
         merged = [(s, d) for s, d in merged if s.id in wanted]
 
     bodies = [
-        (d / s.file).read_text(encoding="utf-8").strip("\n")
-        for s, d in merged
+        (d / s.file).read_text(encoding="utf-8").strip("\n") for s, d in merged
     ]
     return "\n\n".join(bodies) + "\n"
 
@@ -1716,25 +1705,29 @@ def search_catalog(
                     if snippet is None:
                         snippet = _search_snippet(body, term)
             if sec_score > 0:
-                section_hits.append({
-                    "id": section.id,
-                    "title": section.title,
-                    "snippet": snippet or "",
-                    "score": sec_score,
-                })
+                section_hits.append(
+                    {
+                        "id": section.id,
+                        "title": section.title,
+                        "snippet": snippet or "",
+                        "score": sec_score,
+                    }
+                )
                 score += sec_score
 
         if score <= 0:
             continue
         section_hits.sort(key=lambda s: s["score"], reverse=True)
-        results.append({
-            "name": info.name,
-            "version": resolved_version,
-            "score": score,
-            "summary": applicability.summary,
-            "matched_fields": matched_fields[:_SEARCH_MAX_MATCHED_FIELDS],
-            "sections": section_hits[:_SEARCH_MAX_SECTIONS_PER_KIT],
-        })
+        results.append(
+            {
+                "name": info.name,
+                "version": resolved_version,
+                "score": score,
+                "summary": applicability.summary,
+                "matched_fields": matched_fields[:_SEARCH_MAX_MATCHED_FIELDS],
+                "sections": section_hits[:_SEARCH_MAX_SECTIONS_PER_KIT],
+            }
+        )
 
     results.sort(key=lambda r: r["score"], reverse=True)
     return {"query": query, "results": results[:limit]}
@@ -1791,13 +1784,9 @@ def compare_kit_versions(
         raise KitNotFoundError(name)
     changelog_path = kit_dir / "CHANGELOG.md"
     if not changelog_path.exists():
-        raise FileNotFoundError(
-            f"No CHANGELOG.md found for kit {name!r}"
-        )
+        raise FileNotFoundError(f"No CHANGELOG.md found for kit {name!r}")
 
-    sections = _parse_changelog(
-        changelog_path.read_text(encoding="utf-8")
-    )
+    sections = _parse_changelog(changelog_path.read_text(encoding="utf-8"))
 
     from_tuple = _parse_version_tuple(from_version)
     to_tuple = _parse_version_tuple(to_version)
@@ -1825,14 +1814,12 @@ def compare_kit_versions(
     )
 
     user_facing = any(
-        bool(_USER_FACING_RE.search(body))
-        for body in ordered.values()
+        bool(_USER_FACING_RE.search(body)) for body in ordered.values()
     )
 
     return {
         "changes": [
-            {"version": v, "summary": body}
-            for v, body in ordered.items()
+            {"version": v, "summary": body} for v, body in ordered.items()
         ],
         "user_facing_warning": user_facing,
     }
@@ -1886,9 +1873,7 @@ def _read_changelog_sections(
     for layer in reversed(_caller_layers(subject)):
         changelog_path = layer.path / name / "CHANGELOG.md"
         if changelog_path.exists():
-            return _parse_changelog(
-                changelog_path.read_text(encoding="utf-8")
-            )
+            return _parse_changelog(changelog_path.read_text(encoding="utf-8"))
     return {}
 
 
@@ -2052,23 +2037,23 @@ def resolve_effective_version(
     # Operator policy floor: never serve below a declared minimum major.
     policy = _version_policy_for(name)
     min_version = policy.get("min_version")
-    if (
-        min_version in versions
-        and _version_key(served) < _version_key(min_version)
+    if min_version in versions and _version_key(served) < _version_key(
+        min_version
     ):
         served = min_version
         reason = "policy-min-version"
 
     # Nothing to advise when latest is served for a non-pin, non-policy reason.
-    if (
-        served == latest
-        and not pin_invalid
-        and reason != "policy-min-version"
-    ):
+    if served == latest and not pin_invalid and reason != "policy-min-version":
         return served, None
 
     advisory = _build_version_advisory(
-        name, served, latest, versions,
-        reason=reason, policy=policy, subject=subject,
+        name,
+        served,
+        latest,
+        versions,
+        reason=reason,
+        policy=policy,
+        subject=subject,
     )
     return served, advisory

@@ -96,7 +96,6 @@ def test_router_mint_list_revoke(token_client) -> None:
     assert "token" not in listed[0]  # never list the secret
 
     assert (
-        token_client.delete(f"/api/app-tokens/{body['id']}").status_code
-        == 204
+        token_client.delete(f"/api/app-tokens/{body['id']}").status_code == 204
     )
     assert token_client.get("/api/app-tokens").json() == []

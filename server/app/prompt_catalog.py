@@ -174,8 +174,7 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
             continue
         if ":" not in line:
             raise PromptValidationError(
-                f"Malformed frontmatter line (expected 'key: value'): "
-                f"{line!r}"
+                f"Malformed frontmatter line (expected 'key: value'): {line!r}"
             )
         key, _, value = line.partition(":")
         key = key.strip()
