@@ -347,6 +347,28 @@ def test_listing_all_lists_every_visible_major(catalog) -> None:
     ]
 
 
+def test_listed_skill_md_is_named_after_the_skill(catalog) -> None:
+    """
+    Ensure a listed SKILL.md carries the skill name and description.
+
+    SEP-2640 recommends both come from the frontmatter; the listing must
+    describe a resource the same way a single read does.
+    """
+    catalog.settings.skills_listing = "all"
+
+    async def go() -> list[Any]:
+        async with _modern() as client:
+            return list(await client.list_resources())
+
+    listed = {str(r.uri): r for r in _as(None, go())}
+    skill_md = listed["skill://v2/kit-alpha/SKILL.md"]
+
+    assert (skill_md.name, skill_md.description) == (
+        "kit-alpha",
+        "kit-alpha v2.",
+    )
+
+
 def test_listing_all_hides_other_owners_private_kits(catalog) -> None:
     """
     Ensure a listing never shows another caller's private kit.

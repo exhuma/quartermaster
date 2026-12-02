@@ -49,7 +49,12 @@ from app.config import get_settings
 from app.identity import current_sub
 from app.mcp_protocol import mcp_session_id
 from app.skills.catalog import KitSkill, kit_skill, visible_kit_majors
-from app.skills.generate import SKILL_FILE, file_uri, parse_file_uri
+from app.skills.generate import (
+    SKILL_FILE,
+    SKILL_SCHEME,
+    file_uri,
+    parse_file_uri,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -165,9 +170,20 @@ class KitSkillProvider(SkillManifestProvider):
     # -----------------------------------------------------------------
 
     async def _list_resources(self) -> Sequence[Resource]:
+        # Built by _get_resource, not FastMCP's listing, so a listed
+        # resource carries the same metadata as a read one (SKILL.md named
+        # after the skill, as SEP-2640 recommends).
         if not _listing_enabled():
             return []
-        return await super()._list_resources()
+        resources: list[Resource] = []
+        for path, manifest in (await self.load_manifests()).items():
+            for file in [*manifest.files, _MANIFEST_FILE]:
+                resource = await self._get_resource(
+                    f"{SKILL_SCHEME}{path}/{file}"
+                )
+                if resource is not None:
+                    resources.append(resource)
+        return resources
 
     async def _get_resource(
         self, uri: str, version: VersionSpec | None = None
