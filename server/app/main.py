@@ -1001,7 +1001,11 @@ async def resolve_kits(
         awaits a decision. Each kit carries ``name``,
         ``version``, ``summary``, ``always_load_markdown`` and
         ``fetch_on_demand``
-        (``[{id, title, gloss}]``). ``always_load`` sections already inlined
+        (``[{id, title, gloss}]``), plus ``skill`` (``{uri, resources:
+        [{uri, digest}]}``): the same major as an MCP skill, readable with
+        ``resources/read``; skip a file whose digest you already hold.
+        Reading a skill file in an MCP session counts as delivering its
+        sections there. ``always_load`` sections already inlined
         earlier in the same MCP session are omitted from
         ``always_load_markdown`` and listed under the kit's
         ``already_delivered`` (each with a ``get_kit`` re-fetch note) — this is

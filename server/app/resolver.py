@@ -13,7 +13,13 @@ already inlined earlier are omitted from ``always_load_markdown`` and listed
 under each kit's ``already_delivered`` instead (see :mod:`app.session_ledger`),
 so a repeat resolve does not re-occupy the caller's context window with content
 it already holds. Such a section is re-fetchable via ``get_kit`` if it was
-compacted away, keeping the response self-healing.
+compacted away, keeping the response self-healing. Sections the session read
+as skill files (``resources/read`` on a ``skill://`` URI, see
+:mod:`app.skills.provider`) count as delivered too.
+
+Each kit also carries its ``skill`` pointer: the ``skill://`` URI of the
+served major's ``SKILL.md`` and the URI and ``sha256`` digest of every file of
+that skill, so a client without a session can skip what it already holds.
 
 Trait inference runs a fallback chain — optional LLM, then local embeddings,
 then a lexical floor that is always available, so the tool never hard-fails.
@@ -39,6 +45,7 @@ from app.kits import read_kit, resolve_effective_version, select_kits_v2
 from app.notifications import gap_tools_enabled
 from app.observability import local_store
 from app.personalization import apply_memory_nudge
+from app.skills.catalog import kit_skill_reference
 from app.storage import user_memory
 from app.tokens import count_tokens, estimate_tokens_from_bytes
 from app.traits import (
@@ -638,6 +645,12 @@ def resolve_kits(
             }
             if candidate.get("requires_tools"):
                 kit_out["requires_tools"] = candidate["requires_tools"]
+            # The same kit major as an MCP skill: its SKILL.md URI and every
+            # file's digest, so a skills-aware client can read (or skip
+            # what it already holds) without get_kit.
+            skill_ref = kit_skill_reference(name, version)
+            if skill_ref is not None:
+                kit_out["skill"] = skill_ref
             if already_refs:
                 kit_out["already_delivered"] = [
                     _already_delivered_entry(name, r) for r in already_refs

@@ -380,3 +380,89 @@ def test_get_result_matches_the_extension_schema(catalog) -> None:
     result = _as(None, _get("skill://v2/kit-alpha/SKILL.md"))
 
     _schema_validator("GetSkillResult").validate(result)
+
+
+# ---------------------------------------------------------------------------
+# resolve_kits
+# ---------------------------------------------------------------------------
+
+
+async def _resolve(
+    client: Client, *calls: dict[str, Any], read: str | None = None
+) -> list[dict[str, Any]]:
+    """Optionally read *read*, then call resolve_kits once per *calls*."""
+    out = []
+    async with client:
+        if read is not None:
+            await client.read_resource(read)
+        for arguments in calls:
+            result = await client.call_tool("resolve_kits", arguments)
+            out.append(result.data)
+    return out
+
+
+def _alpha(payload: dict[str, Any]) -> dict[str, Any]:
+    return {k["name"]: k for k in payload["kits"]}["kit-alpha"]
+
+
+def test_resolve_kits_points_at_the_served_major(catalog) -> None:
+    """
+    Ensure resolve_kits returns the skill URI and digests of its major.
+    """
+    task = {"task": "add a fastapi endpoint"}
+    [payload] = _as(None, _resolve(_modern(), task))
+    entry = _as(None, _get("skill://v1/kit-alpha/SKILL.md"))["skill"]
+
+    assert _alpha(payload)["skill"] == {
+        "uri": entry["uri"],
+        "resources": [
+            {"uri": r["uri"], "digest": r["digest"]} for r in entry["resources"]
+        ],
+    }
+
+
+def test_resolve_kits_skill_follows_the_pin(catalog) -> None:
+    """
+    Ensure a pin selects which major's skill URI resolve_kits returns.
+    """
+    task = {"task": "add a fastapi endpoint", "pins": {"kit-alpha": "v2"}}
+    [payload] = _as(None, _resolve(_modern(), task))
+
+    assert _alpha(payload)["skill"]["uri"] == "skill://v2/kit-alpha/SKILL.md"
+
+
+def test_skill_read_counts_as_delivered_in_a_session(catalog) -> None:
+    """
+    Ensure resolve_kits skips sections the session already read as a skill.
+    """
+    task = {"task": "add a fastapi endpoint"}
+    [payload] = _as(
+        None,
+        _resolve(
+            Client(mcp, mode="legacy"),
+            task,
+            read="skill://v1/kit-alpha/SKILL.md",
+        ),
+    )
+
+    kit = _alpha(payload)
+    assert (kit["always_load_markdown"], kit["already_delivered"][0]["id"]) == (
+        "",
+        "invariant",
+    )
+
+
+def test_skill_read_is_not_deduplicated_without_a_session(catalog) -> None:
+    """
+    Ensure a sessionless read leaves later resolves inlining in full.
+    """
+    task = {"task": "add a fastapi endpoint"}
+    [payload] = _as(
+        None,
+        _resolve(_modern(), task, read="skill://v1/kit-alpha/SKILL.md"),
+    )
+
+    assert (
+        "Keep it layered (alpha one)."
+        in (_alpha(payload)["always_load_markdown"])
+    )
