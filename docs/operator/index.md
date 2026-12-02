@@ -8,6 +8,8 @@ published one and run it.
   to mount, what to set, and how to verify.
 - **[Observability](observability.md)** — metrics, traces, KPIs, and the
   suggested Grafana dashboard.
+- **[Upgrading](../upgrading.md)** — settings, mounts and checks to change
+  when you move to a new release.
 
 ```{toctree}
 :hidden:

@@ -38,6 +38,8 @@ loads the right kits on its own.
   team maintains, straight from your agent.
 - **[Kits as MCP skills](skills.md)** — read kits as Agent Skills over the MCP
   Skills extension, and import existing skill folders as kits.
+- **[Upgrading](../upgrading.md)** — what a repository, an agent or a kit
+  catalog must change for a new release.
 
 ## Kit and prompt authors
 
