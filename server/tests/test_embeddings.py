@@ -302,7 +302,8 @@ def test_fastembed_embedder_forwards_threads(
         def embed(self, texts: list[str]) -> list[list[float]]:
             return [[0.0] for _ in texts]
 
-    import fastembed
+    # The stub replaces the real class, but the module must still import.
+    fastembed = pytest.importorskip("fastembed")
 
     monkeypatch.setattr(fastembed, "TextEmbedding", _StubTextEmbedding)
 
