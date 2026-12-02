@@ -135,6 +135,7 @@ persist; `/data` itself must be writable by uid 1001.
 | `/data/client_registry.json` | Registered non-browser client User-Agents. | Recommended | `QM_CLIENT_REGISTRY_PATH` |
 | `/data/app_tokens.json` | Hashed WebDAV app tokens. | Recommended (if you use `/dav`) | `QM_APP_TOKENS_PATH` |
 | `/data/logging.toml` | Optional `dictConfig` logging file, if you set `QM_LOG_CONFIG`. | Optional | unset |
+| `/data/pin-profiles.toml`, `/data/version-policy.toml`, `/data/known-tools.txt`, `/data/mcp-instructions.md` | Optional configuration files for `QM_PIN_PROFILES_FILE`, `QM_VERSION_POLICY_FILE`, `QM_KNOWN_TOOLS_FILE` and `QM_MCP_INSTRUCTIONS_FILE`. Read at startup: restart after an edit. A missing or malformed file stops startup. Any path inside the container works; a read-only bind mount is enough. | Optional | unset |
 
 A simple, durable layout is to mount **one named volume at `/data`** (so the
 catalog and the small JSON state files persist together) and, if your catalog
@@ -357,6 +358,7 @@ volumes:
 | `llm` | LLM mapped the task to traits | — |
 | `embedding` | local embeddings did | `QM_LLM_PROVIDER` set? logs for `LLM inference failed` |
 | `lexical` | the always-on floor did | logs for `embeddings unavailable, degrading`; cache dir writable? |
+| `explicit` | the caller passed `traits`; nothing was inferred | — |
 
 The fallback order is always **LLM → embeddings → lexical**; the first layer
 that yields any in-vocabulary trait wins. The lexical floor needs no
