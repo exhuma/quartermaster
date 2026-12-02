@@ -106,9 +106,7 @@ def _configure_default_logging() -> None:
     # Stamp the correlation ID onto every record passing through the root
     # handlers (idempotent — never add the filter twice).
     for handler in root.handlers:
-        if not any(
-            isinstance(f, CorrelationIdFilter) for f in handler.filters
-        ):
+        if not any(isinstance(f, CorrelationIdFilter) for f in handler.filters):
             handler.addFilter(CorrelationIdFilter())
     # Tame the very chatty SSE keep-alive logger; only meaningful for the
     # default config (a full dictConfig is respected verbatim).

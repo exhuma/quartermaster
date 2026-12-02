@@ -77,9 +77,14 @@ def test_overview_reflects_recorded_usage(client: TestClient) -> None:
 def test_overview_reports_suppressed_tokens(client: TestClient) -> None:
     store = local_store.get_store()
     store.record_resolve(
-        engine="lexical", confidence="high", coverage=1.0, broadening=False,
+        engine="lexical",
+        confidence="high",
+        coverage=1.0,
+        broadening=False,
         deliveries=[("kit-a", "suppressed", 64)],
-        delivered_tokens=0, offered_tokens=0, suppressed_tokens=64,
+        delivered_tokens=0,
+        offered_tokens=0,
+        suppressed_tokens=64,
     )
     body = client.get("/api/metrics/overview?window=24h").json()
     assert sum(p["suppressed"] for p in body["tokens_timeseries"]) == 64

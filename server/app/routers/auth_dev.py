@@ -34,7 +34,5 @@ def dev_token(username: str = "dev") -> dict[str, Any]:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="DEV_SHARED_SECRET is not configured.",
         )
-    token = mint_dev_token(
-        settings, sub=f"dev:{username}", username=username
-    )
+    token = mint_dev_token(settings, sub=f"dev:{username}", username=username)
     return {"access_token": token, "token_type": "Bearer"}

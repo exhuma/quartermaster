@@ -28,7 +28,7 @@ def _write_kit_version(
             f'file = "{s["file"]}"',
             f'title = "{s["title"]}"',
             f'gloss = "{s.get("gloss", s["title"])}"',
-            f'always_load = {"true" if s.get("always_load") else "false"}',
+            f"always_load = {'true' if s.get('always_load') else 'false'}",
             "",
         ]
     (instr / "index.toml").write_text("\n".join(lines), encoding="utf-8")
@@ -170,7 +170,9 @@ def test_matches_by_applicability_field(
     names = [r["name"] for r in result["results"]]
     assert names == ["kit-alpha"]
     alpha = result["results"][0]
-    assert any(f.startswith("frameworks:fastapi") for f in alpha["matched_fields"])
+    assert any(
+        f.startswith("frameworks:fastapi") for f in alpha["matched_fields"]
+    )
 
 
 def test_matches_by_section_body_only(

@@ -157,9 +157,7 @@ def get_outline(name: str, version: str) -> dict[str, Any]:
 
 
 @router.get("/kits/{name}/versions/{version}/sections/{section_id}")
-def get_section(
-    name: str, version: str, section_id: str
-) -> dict[str, Any]:
+def get_section(name: str, version: str, section_id: str) -> dict[str, Any]:
     """Return one section's metadata and body."""
     return svc.get_section(name, version, section_id)
 
@@ -191,9 +189,7 @@ def put_section(
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(require_editor)],
 )
-def delete_section(
-    name: str, version: str, section_id: str
-) -> Response:
+def delete_section(name: str, version: str, section_id: str) -> Response:
     """Delete a section from a version (idempotent, 204 no body)."""
     svc.delete_section(name, version, section_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

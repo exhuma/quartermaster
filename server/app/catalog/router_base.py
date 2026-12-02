@@ -16,9 +16,7 @@ from fastapi import APIRouter, Depends
 from app.media_types import VendorJSONResponse, require_vendor_accept
 
 
-def new_api_router(
-    *, prefix: str, tags: list[str | Enum]
-) -> APIRouter:
+def new_api_router(*, prefix: str, tags: list[str | Enum]) -> APIRouter:
     """
     Build an ``/api`` router with the standard vendor-media-type wiring.
 

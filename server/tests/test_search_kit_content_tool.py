@@ -23,33 +23,39 @@ def _write_kit(base: Path, name: str, summary: str) -> None:
     )
     (instr / "index.toml").write_text(
         f'summary = "{summary}"\n\n'
-        '[[sections]]\n'
+        "[[sections]]\n"
         'file = "overview.md"\n'
         'title = "Overview"\n'
         'gloss = "What this kit is"\n'
-        'always_load = false\n',
+        "always_load = false\n",
         encoding="utf-8",
     )
     (base / name / "applicability.json").write_text(
-        json.dumps({
-            "kit_type": "module",
-            "summary": summary,
-            "domains": [],
-            "languages": [],
-            "frameworks": [],
-            "contexts": [],
-            "requires": {
-                "languages": [], "frameworks": [], "capabilities": [],
+        json.dumps(
+            {
+                "kit_type": "module",
+                "summary": summary,
+                "domains": [],
+                "languages": [],
+                "frameworks": [],
                 "contexts": [],
-            },
-            "excludes": {
-                "languages": [], "frameworks": [], "capabilities": [],
-                "contexts": [],
-            },
-            "optional_signals": [],
-            "related_kits": [],
-            "priority": 50,
-        }),
+                "requires": {
+                    "languages": [],
+                    "frameworks": [],
+                    "capabilities": [],
+                    "contexts": [],
+                },
+                "excludes": {
+                    "languages": [],
+                    "frameworks": [],
+                    "capabilities": [],
+                    "contexts": [],
+                },
+                "optional_signals": [],
+                "related_kits": [],
+                "priority": 50,
+            }
+        ),
         encoding="utf-8",
     )
 

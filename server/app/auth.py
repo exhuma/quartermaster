@@ -85,20 +85,23 @@ def _select_token_validation_mode(token: str, settings: Settings) -> str:
         return "oidc-jwks"
     raise jwt.InvalidTokenError(f"Unsupported token algorithm: {alg!r}")
 
+
 # Paths that are exempt from authentication.
-_PUBLIC_PATHS: frozenset[str] = frozenset({
-    "/health",
-    "/livez",
-    "/readyz",
-    "/healthz",
-    "/.well-known/oauth-protected-resource",
-    "/.well-known/oauth-authorization-server",
-    # Swagger UI + its schema. They live under ``/api`` (so the root ``/docs``
-    # is free for the rendered docs site) but stay public — the API contract
-    # is discoverable exactly as it was when Swagger served from ``/docs``.
-    "/api/docs",
-    "/api/openapi.json",
-})
+_PUBLIC_PATHS: frozenset[str] = frozenset(
+    {
+        "/health",
+        "/livez",
+        "/readyz",
+        "/healthz",
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-authorization-server",
+        # Swagger UI + its schema. They live under ``/api`` (so the root ``/docs``
+        # is free for the rendered docs site) but stay public — the API contract
+        # is discoverable exactly as it was when Swagger served from ``/docs``.
+        "/api/docs",
+        "/api/openapi.json",
+    }
+)
 
 # Only data surfaces are protected: the REST API, the MCP mount, and the
 # WebDAV authoring endpoint. The web-UI shell (index.html, built assets,
@@ -134,6 +137,7 @@ def _requires_auth(path: str) -> bool:
         path == prefix or path.startswith(prefix + "/")
         for prefix in _PROTECTED_PREFIXES
     )
+
 
 _COPILOT_CLIENT_ID_HEADER = "X-Client-Id"
 _COPILOT_CLIENT_SECRET_HEADER = "X-Client-Secret"
@@ -357,9 +361,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             # roles key on the stable ``sub``; the label is for UIs/logs only.
             sub = decoded.get("sub") or ""
             label = (
-                decoded.get("preferred_username")
-                or decoded.get("email")
-                or sub
+                decoded.get("preferred_username") or decoded.get("email") or sub
             )
             _set_identity(request, sub, label)
             return await call_next(request)
@@ -415,9 +417,8 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         if record:
             subject = record["user"]
             _set_identity(request, subject, subject)
-            if (
-                request.method.upper() in _DAV_WRITE_METHODS
-                and not is_editor(subject)
+            if request.method.upper() in _DAV_WRITE_METHODS and not is_editor(
+                subject
             ):
                 return JSONResponse(
                     status_code=403,
@@ -466,9 +467,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         if header.lower().startswith("basic "):
             token = self._basic_app_token(header)
             if token is not None:
-                return app_tokens.verify(
-                    self._settings.app_tokens_path, token
-                )
+                return app_tokens.verify(self._settings.app_tokens_path, token)
         return None
 
     @staticmethod
@@ -480,9 +479,9 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         :returns: The decoded password, or ``None`` if malformed.
         """
         try:
-            raw = base64.b64decode(
-                header.split(" ", 1)[1].strip()
-            ).decode("utf-8")
+            raw = base64.b64decode(header.split(" ", 1)[1].strip()).decode(
+                "utf-8"
+            )
         except (IndexError, binascii.Error, UnicodeDecodeError):
             return None
         _, sep, password = raw.partition(":")
@@ -500,9 +499,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                     "one in the web UI)."
                 )
             },
-            headers={
-                "WWW-Authenticate": 'Basic realm="Instructions WebDAV"'
-            },
+            headers={"WWW-Authenticate": 'Basic realm="Instructions WebDAV"'},
         )
 
     def _validate_bearer_token(self, token: str) -> dict:
@@ -620,9 +617,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         if www_authenticate:
             logger.debug("WWW-Authenticate: %s", www_authenticate)
         headers = (
-            {"WWW-Authenticate": www_authenticate}
-            if www_authenticate
-            else {}
+            {"WWW-Authenticate": www_authenticate} if www_authenticate else {}
         )
         return JSONResponse(
             {"detail": detail}, status_code=401, headers=headers

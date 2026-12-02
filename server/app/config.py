@@ -56,9 +56,7 @@ class KitLayerConfig(BaseModel):
     def rest_readonly(self) -> bool:
         """Effective read-only state for the REST surface."""
         return (
-            self.readonly
-            if self.readonly_rest is None
-            else self.readonly_rest
+            self.readonly if self.readonly_rest is None else self.readonly_rest
         )
 
     @property
@@ -129,16 +127,13 @@ def load_layers_from_toml(file_path: Path) -> list[KitLayerConfig]:
     for pos, entry in enumerate(entries):
         if not isinstance(entry, dict):
             raise ValueError(
-                f"Kit layers file {file_path}: [[layer]] #{pos} must be "
-                f"a table"
+                f"Kit layers file {file_path}: [[layer]] #{pos} must be a table"
             )
         name = str(entry.get("name", "")).strip()
         path_str = str(entry.get("path", "")).strip()
         readonly = bool(entry.get("readonly", False))
         readonly_rest = (
-            bool(entry["readonly_rest"])
-            if "readonly_rest" in entry
-            else None
+            bool(entry["readonly_rest"]) if "readonly_rest" in entry else None
         )
         readonly_webdav = (
             bool(entry["readonly_webdav"])
@@ -152,8 +147,7 @@ def load_layers_from_toml(file_path: Path) -> list[KitLayerConfig]:
             )
         if name in seen_names:
             raise ValueError(
-                f"Kit layers file {file_path}: duplicate layer name "
-                f"{name!r}"
+                f"Kit layers file {file_path}: duplicate layer name {name!r}"
             )
         seen_names.add(name)
         layer_path = Path(path_str)
@@ -207,12 +201,9 @@ def load_version_policy_from_toml(
             min_version = entry.get("min_version")
             deprecated = entry.get("deprecated", [])
             policy[str(name)] = {
-                "min_version": (
-                    str(min_version) if min_version else None
-                ),
+                "min_version": (str(min_version) if min_version else None),
                 "deprecated": [
-                    str(v) for v in deprecated
-                    if isinstance(deprecated, list)
+                    str(v) for v in deprecated if isinstance(deprecated, list)
                 ],
             }
     return policy
@@ -747,9 +738,7 @@ class Settings(BaseSettings):
         if self._prompt_file_layers is not None:
             return self._prompt_file_layers
         if self.prompts_root is not None:
-            return [
-                KitLayerConfig(name="default", path=self.prompts_root)
-            ]
+            return [KitLayerConfig(name="default", path=self.prompts_root)]
         return []
 
     def version_policy(self) -> dict[str, dict[str, Any]]:
@@ -781,8 +770,7 @@ class Settings(BaseSettings):
             return ""
         base = self.keycloak_url.rstrip("/")
         return (
-            f"{base}/realms/{self.keycloak_realm}"
-            "/protocol/openid-connect/certs"
+            f"{base}/realms/{self.keycloak_realm}/protocol/openid-connect/certs"
         )
 
     @computed_field  # type: ignore[prop-decorator]
@@ -853,6 +841,7 @@ class Settings(BaseSettings):
         if not self.keycloak_issuer:
             return ""
         return f"{self.keycloak_issuer}/protocol/openid-connect/token"
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

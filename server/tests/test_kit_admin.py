@@ -411,9 +411,7 @@ def test_api_delete_section_returns_204(client) -> None:
             "body": "# Extra\n",
         },
     )
-    deleted = client.delete(
-        "/api/kits/module-test/versions/v1/sections/extra"
-    )
+    deleted = client.delete("/api/kits/module-test/versions/v1/sections/extra")
     assert deleted.status_code == 204
     assert deleted.content == b""
 
@@ -459,9 +457,7 @@ def test_api_traits_endpoint(client) -> None:
 
 def test_api_outline_changelog_applicability(client) -> None:
     client.post("/api/kits", json=_create_payload())
-    outline = client.get(
-        "/api/kits/module-test/versions/v1/outline"
-    ).json()
+    outline = client.get("/api/kits/module-test/versions/v1/outline").json()
     assert [s["id"] for s in outline["sections"]] == ["invariant"]
     cl = client.get("/api/kits/module-test/changelog").json()
     assert "changelog" in cl

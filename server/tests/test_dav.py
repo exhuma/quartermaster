@@ -107,7 +107,9 @@ def test_dav_consumer_read_allowed_write_denied(dav) -> None:
         auth=("bob", bob_token),
     )
     assert write.status_code == 403
-    assert not (_kits / "module-x" / "v1" / "instructions" / "sneaky.md").exists()
+    assert not (
+        _kits / "module-x" / "v1" / "instructions" / "sneaky.md"
+    ).exists()
 
 
 def test_dav_propfind_lists_collection(dav) -> None:

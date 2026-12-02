@@ -53,7 +53,9 @@ class SessionDeliveryLedger:
     """
 
     def __init__(
-        self, *, ttl_seconds: int = DEFAULT_TTL_SECONDS,
+        self,
+        *,
+        ttl_seconds: int = DEFAULT_TTL_SECONDS,
         max_sessions: int = DEFAULT_MAX_SESSIONS,
     ) -> None:
         self._ttl_seconds = ttl_seconds
@@ -62,8 +64,12 @@ class SessionDeliveryLedger:
         self._lock = threading.Lock()
 
     def filter_already_delivered(
-        self, session_id: str | None, kit: str, version: str,
-        section_ids: list[str], now: float | None = None,
+        self,
+        session_id: str | None,
+        kit: str,
+        version: str,
+        section_ids: list[str],
+        now: float | None = None,
     ) -> tuple[list[str], list[str]]:
         """Split *section_ids* into (fresh, already-delivered) for a session.
 
@@ -95,8 +101,12 @@ class SessionDeliveryLedger:
             return list(section_ids), []
 
     def record_delivered(
-        self, session_id: str | None, kit: str, version: str,
-        section_ids: list[str], now: float | None = None,
+        self,
+        session_id: str | None,
+        kit: str,
+        version: str,
+        section_ids: list[str],
+        now: float | None = None,
     ) -> None:
         """Record that *section_ids* were inlined for *session_id* just now.
 
@@ -127,7 +137,8 @@ class SessionDeliveryLedger:
             return
         cutoff = now - self._ttl_seconds
         stale = [
-            sid for sid, entry in self._sessions.items()
+            sid
+            for sid, entry in self._sessions.items()
             if entry.last_seen < cutoff
         ]
         for sid in stale:
@@ -164,7 +175,8 @@ def get_ledger(settings: Any) -> SessionDeliveryLedger | None:
                     settings, "resolve_dedup_ttl_seconds", DEFAULT_TTL_SECONDS
                 ),
                 max_sessions=getattr(
-                    settings, "resolve_dedup_max_sessions",
+                    settings,
+                    "resolve_dedup_max_sessions",
                     DEFAULT_MAX_SESSIONS,
                 ),
             )

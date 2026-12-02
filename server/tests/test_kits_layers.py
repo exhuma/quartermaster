@@ -192,9 +192,7 @@ def test_load_layers_relative_paths_resolved_against_file_dir(
     cfg_dir.mkdir()
     toml_file = cfg_dir / "layers.toml"
     toml_file.write_text(
-        "[[layer]]\n"
-        'name = "base"\n'
-        'path = "catalogs/base"\n',
+        '[[layer]]\nname = "base"\npath = "catalogs/base"\n',
         encoding="utf-8",
     )
     layers = load_layers_from_toml(toml_file)
@@ -218,9 +216,7 @@ def test_load_layers_empty_raises(tmp_path: Path) -> None:
 def test_load_layers_missing_fields_raises(tmp_path: Path) -> None:
     """A [[layer]] missing name or path raises ValueError."""
     toml_file = tmp_path / "layers.toml"
-    toml_file.write_text(
-        '[[layer]]\nname = "base"\n', encoding="utf-8"
-    )
+    toml_file.write_text('[[layer]]\nname = "base"\n', encoding="utf-8")
     with pytest.raises(ValueError):
         load_layers_from_toml(toml_file)
 
@@ -245,9 +241,7 @@ def test_settings_kit_layers_file_precedence(
     file_layer_dir.mkdir()
     toml_file = tmp_path / "layers.toml"
     toml_file.write_text(
-        "[[layer]]\n"
-        'name = "from-file"\n'
-        'path = "from-file"\n',
+        '[[layer]]\nname = "from-file"\npath = "from-file"\n',
         encoding="utf-8",
     )
     # Required base settings for a constructable Settings object.
@@ -271,10 +265,7 @@ def test_settings_kit_layers_file_all_readonly_rejected(
 
     toml_file = tmp_path / "layers.toml"
     toml_file.write_text(
-        "[[layer]]\n"
-        'name = "ro"\n'
-        'path = "/a"\n'
-        "readonly = true\n",
+        '[[layer]]\nname = "ro"\npath = "/a"\nreadonly = true\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("QM_KEYCLOAK_URL", "https://auth.example.com")
@@ -417,7 +408,9 @@ def test_binding_section_contributed_from_base(
     # Overlay also has this kit but with its own (non-binding) section
     overlay_instr = overlay / "guarded-kit" / "v1" / "instructions"
     overlay_instr.mkdir(parents=True)
-    (overlay_instr / "extra.md").write_text("# Extra\n\nNew content.", encoding="utf-8")
+    (overlay_instr / "extra.md").write_text(
+        "# Extra\n\nNew content.", encoding="utf-8"
+    )
     (overlay_instr / "index.toml").write_text(
         'summary = "Overlay guarded-kit"\n\n'
         "[[sections]]\n"
@@ -458,7 +451,9 @@ def test_binding_section_contributed_from_base(
     assert "extra" in section_ids
 
     # The binding section should be marked as such
-    binding_section = next(s for s in outline["sections"] if s["id"] == "invariant")
+    binding_section = next(
+        s for s in outline["sections"] if s["id"] == "invariant"
+    )
     assert binding_section["binding"] is True
 
 
@@ -583,9 +578,7 @@ def test_layer_path_unknown_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """_layer_path raises KitLayerNotFoundError for an unknown layer name."""
-    layers = [
-        KitLayerConfig(name="base", path=tmp_path, readonly=True)
-    ]
+    layers = [KitLayerConfig(name="base", path=tmp_path, readonly=True)]
     monkeypatch.setattr(
         "app.kits.get_settings",
         lambda: type(
@@ -605,9 +598,7 @@ def test_layer_write_path_blocks_readonly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """_layer_write_path raises KitLayerReadonlyError for readonly layers."""
-    layers = [
-        KitLayerConfig(name="company", path=tmp_path, readonly=True)
-    ]
+    layers = [KitLayerConfig(name="company", path=tmp_path, readonly=True)]
     monkeypatch.setattr(
         "app.kits.get_settings",
         lambda: type(
@@ -641,9 +632,7 @@ def test_layer_write_path_blocks_rest_readonly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A rest-readonly layer is refused for REST writes."""
-    layers = [
-        KitLayerConfig(name="locked", path=tmp_path, readonly_rest=True)
-    ]
+    layers = [KitLayerConfig(name="locked", path=tmp_path, readonly_rest=True)]
     _settings_with_layers(layers, monkeypatch)
     with pytest.raises(KitLayerReadonlyError):
         _layer_write_path("locked")
@@ -1110,9 +1099,7 @@ def test_rest_unknown_layer_404(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """GET /api/kits/layers/{unknown} returns 404."""
-    layers = [
-        KitLayerConfig(name="base", path=tmp_path, readonly=True)
-    ]
+    layers = [KitLayerConfig(name="base", path=tmp_path, readonly=True)]
     client = _make_client(monkeypatch, tmp_path, layers)
     resp = client.get(
         "/api/kits/layers/nonexistent",

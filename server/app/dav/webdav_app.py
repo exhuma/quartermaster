@@ -58,8 +58,7 @@ def _resolve_layers() -> list[tuple[str, Path, bool]]:
     if layers_file:
         layers = load_layers_from_toml(Path(layers_file))
         return [
-            (layer.name, layer.path, layer.webdav_readonly)
-            for layer in layers
+            (layer.name, layer.path, layer.webdav_readonly) for layer in layers
         ]
 
     kits_root = os.environ.get("QM_KITS_ROOT")

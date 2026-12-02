@@ -202,9 +202,7 @@ def render_diff(diff: dict[str, Any], console: Console) -> None:
         diff["kits"]["newly_resolving"],
         "green",
     )
-    _section(
-        "Kits newly false-excluded", diff["kits"]["newly_excluded"], "red"
-    )
+    _section("Kits newly false-excluded", diff["kits"]["newly_excluded"], "red")
     _section(
         "Kits recovered from false-exclusion",
         diff["kits"]["newly_recovered"],

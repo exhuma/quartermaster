@@ -355,9 +355,7 @@ class EmbeddingTraitEngine:
         self._min_score = min_score
         self._top_k = top_k
 
-    def infer(
-        self, task: str, vocab: TraitVocabulary
-    ) -> InferredTraits | None:
+    def infer(self, task: str, vocab: TraitVocabulary) -> InferredTraits | None:
         trait_embeddings = build_trait_embeddings(
             self._embedder, self._cache_dir
         )

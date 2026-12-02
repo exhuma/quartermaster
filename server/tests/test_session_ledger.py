@@ -108,9 +108,7 @@ def test_concurrent_record_is_thread_safe() -> None:
         t.join()
 
     ids = [f"sec-{i}" for i in range(50)]
-    _, already = ledger.filter_already_delivered(
-        "s", "kit", "v1", ids, now=2.0
-    )
+    _, already = ledger.filter_already_delivered("s", "kit", "v1", ids, now=2.0)
     assert sorted(already) == sorted(ids)
 
 

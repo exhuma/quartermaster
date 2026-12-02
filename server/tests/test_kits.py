@@ -61,7 +61,7 @@ def _write_kit_version(
             f'file = "{s["file"]}"',
             f'title = "{s["title"]}"',
             f'gloss = "{s.get("gloss", s["title"])}"',
-            f'always_load = {"true" if s.get("always_load") else "false"}',
+            f"always_load = {'true' if s.get('always_load') else 'false'}",
             "",
         ]
     (instr / "index.toml").write_text("\n".join(lines), encoding="utf-8")
@@ -95,8 +95,7 @@ def kit_root(tmp_path: Path) -> Path:
                     "gloss": "Non-negotiables",
                     "always_load": True,
                     "body": (
-                        f"## Architecture invariants\n\n"
-                        f"Keep {ver} layered.\n"
+                        f"## Architecture invariants\n\nKeep {ver} layered.\n"
                     ),
                 },
                 {
@@ -368,9 +367,7 @@ def test_version_key_invalid_returns_zero() -> None:
         ("1.0.0", (1, 0, 0)),
     ],
 )
-def test_parse_version_tuple(
-    version: str, expected: tuple[int, ...]
-) -> None:
+def test_parse_version_tuple(version: str, expected: tuple[int, ...]) -> None:
     assert _parse_version_tuple(version) == expected
 
 
@@ -545,9 +542,11 @@ def test_read_kit_full_concatenates_sections(
     )
     content = read_kit("kit-alpha", "v1")
     # All three sections appear, in document order.
-    assert content.index("kit-alpha v1") < content.index(
-        "Architecture invariants"
-    ) < content.index("Tooling")
+    assert (
+        content.index("kit-alpha v1")
+        < content.index("Architecture invariants")
+        < content.index("Tooling")
+    )
 
 
 def test_read_kit_sections_subset_in_order(
@@ -964,9 +963,7 @@ def test_always_select_kit_appears_beyond_limit(
     matched kit."""
     monkeypatch.setattr(
         "app.kits.get_settings",
-        lambda: type(
-            "S", (), {"kits_root": kit_root_with_always_select}
-        )(),
+        lambda: type("S", (), {"kits_root": kit_root_with_always_select})(),
     )
     result = select_kits_v2(
         languages=["python"],
@@ -991,9 +988,7 @@ def test_always_select_kit_dropped_when_excluded(
     ``always_select`` bypasses ranking, not hard constraints."""
     monkeypatch.setattr(
         "app.kits.get_settings",
-        lambda: type(
-            "S", (), {"kits_root": kit_root_with_always_select}
-        )(),
+        lambda: type("S", (), {"kits_root": kit_root_with_always_select})(),
     )
     result = select_kits_v2(
         languages=["python"],
@@ -1015,9 +1010,7 @@ def test_always_select_kit_does_not_inflate_coverage(
     values from what kit-alpha alone would produce."""
     monkeypatch.setattr(
         "app.kits.get_settings",
-        lambda: type(
-            "S", (), {"kits_root": kit_root_with_always_select}
-        )(),
+        lambda: type("S", (), {"kits_root": kit_root_with_always_select})(),
     )
     result = select_kits_v2(
         languages=["python"],
@@ -1037,9 +1030,7 @@ def test_explain_kit_v2_surfaces_always_select(
 ) -> None:
     monkeypatch.setattr(
         "app.kits.get_settings",
-        lambda: type(
-            "S", (), {"kits_root": kit_root_with_always_select}
-        )(),
+        lambda: type("S", (), {"kits_root": kit_root_with_always_select})(),
     )
     result = explain_kit_v2(name="kit-gamma")
     assert result["always_select"] is True

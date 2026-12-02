@@ -26,9 +26,7 @@ def test_count_tokens_falls_back_when_tiktoken_unavailable(
     # Force the lazy encoder to report unavailable.
     monkeypatch.setattr(tokens, "_ENCODER", None)
     monkeypatch.setattr(tokens, "_ENCODER_TRIED", False)
-    monkeypatch.setattr(
-        tokens, "_load_encoder", lambda: None
-    )
+    monkeypatch.setattr(tokens, "_load_encoder", lambda: None)
     text = "x" * 40  # 40 bytes -> 10 estimated tokens
     assert tokens.count_tokens(text) == 10
 

@@ -54,9 +54,7 @@ def _public(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def mint(
-    path: Path, user: str, label: str = ""
-) -> tuple[dict[str, Any], str]:
+def mint(path: Path, user: str, label: str = "") -> tuple[dict[str, Any], str]:
     """
     Create a new app token for *user*.
 

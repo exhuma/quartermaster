@@ -21,7 +21,11 @@ import pytest
 
 # server/tests/ -> repo root -> webui/src/docs/claude-code/
 _HOOKS_DIR = (
-    Path(__file__).resolve().parents[2] / "webui" / "src" / "docs" / "claude-code"
+    Path(__file__).resolve().parents[2]
+    / "webui"
+    / "src"
+    / "docs"
+    / "claude-code"
 )
 _EDIT = _HOOKS_DIR / "qm-edit-reminder.sh"
 _RECORD = _HOOKS_DIR / "qm-record-resolve.sh"
@@ -34,14 +38,20 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _run(script: Path, payload: str, cache_home: Path) -> subprocess.CompletedProcess:
+def _run(
+    script: Path, payload: str, cache_home: Path
+) -> subprocess.CompletedProcess:
     """Run a hook script with *payload* on stdin and an isolated cache dir."""
     return subprocess.run(
         ["bash", str(script)],
         input=payload,
         capture_output=True,
         text=True,
-        env={"HOME": str(cache_home), "XDG_CACHE_HOME": str(cache_home), "PATH": _path()},
+        env={
+            "HOME": str(cache_home),
+            "XDG_CACHE_HOME": str(cache_home),
+            "PATH": _path(),
+        },
         check=True,
     )
 
@@ -92,7 +102,9 @@ def test_prompt_reminder_mentions_resolve_kits(tmp_path: Path) -> None:
 def test_settings_json_is_valid_and_wires_three_hooks() -> None:
     hooks = json.loads(_SETTINGS.read_text())["hooks"]
     assert set(hooks) == {"UserPromptSubmit", "PreToolUse", "PostToolUse"}
-    assert hooks["PreToolUse"][0]["matcher"] == "Edit|Write|MultiEdit|NotebookEdit"
+    assert (
+        hooks["PreToolUse"][0]["matcher"] == "Edit|Write|MultiEdit|NotebookEdit"
+    )
     assert (
         hooks["PostToolUse"][0]["matcher"] == "mcp__quartermaster__resolve_kits"
     )

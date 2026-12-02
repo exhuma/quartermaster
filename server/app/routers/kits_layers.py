@@ -64,13 +64,15 @@ def list_kits_in_layer(layer_id: str) -> list[dict[str, Any]]:
     for name, versions in all_versions.items():
         latest = max(versions, key=kits_mod._version_key)
         index = kits_mod._load_kit_index(versions[latest], name)
-        kits.append({
-            "name": name,
-            "description": index.summary,
-            "versions": list(versions.keys()),
-            "latest_version": latest,
-            "layer": layer_id,
-        })
+        kits.append(
+            {
+                "name": name,
+                "description": index.summary,
+                "versions": list(versions.keys()),
+                "latest_version": latest,
+                "layer": layer_id,
+            }
+        )
     return kits
 
 
@@ -93,9 +95,7 @@ def create_kit_in_layer(
         version=payload.version,
         root=root,
     )
-    response.headers["Location"] = (
-        f"/api/kits/layers/{layer_id}/{payload.name}"
-    )
+    response.headers["Location"] = f"/api/kits/layers/{layer_id}/{payload.name}"
     return detail
 
 
@@ -124,9 +124,7 @@ def delete_kit_from_layer(layer_id: str, name: str) -> Response:
 
 
 @router.get("/{layer_id}/{name}/applicability")
-def get_applicability_in_layer(
-    layer_id: str, name: str
-) -> dict[str, Any]:
+def get_applicability_in_layer(layer_id: str, name: str) -> dict[str, Any]:
     """Return a kit's applicability manifest from a specific layer."""
     root = _layer_path(layer_id)
     return svc.get_applicability(name, root=root)
@@ -210,9 +208,7 @@ def get_outline_in_layer(
 # ---------------------------------------------------------------------------
 
 
-@router.get(
-    "/{layer_id}/{name}/versions/{version}/sections/{section_id}"
-)
+@router.get("/{layer_id}/{name}/versions/{version}/sections/{section_id}")
 def get_section_in_layer(
     layer_id: str, name: str, version: str, section_id: str
 ) -> dict[str, Any]:

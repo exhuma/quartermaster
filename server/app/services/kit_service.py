@@ -382,9 +382,7 @@ def get_section(
     :raises KitSectionNotFoundError: If the section id is unknown.
     """
     outline = kits_mod.read_kit_outline(name, version, root=root)
-    meta = next(
-        (s for s in outline["sections"] if s["id"] == section_id), None
-    )
+    meta = next((s for s in outline["sections"] if s["id"] == section_id), None)
     body = kits_mod.read_kit(name, version, sections=[section_id], root=root)
     return {
         "id": section_id,
@@ -548,7 +546,9 @@ def create_version(
     return list_versions(name, root=effective_root)
 
 
-def delete_version(name: str, version: str, root: Path | None = None) -> list[str]:
+def delete_version(
+    name: str, version: str, root: Path | None = None
+) -> list[str]:
     """
     Delete one major version of a kit. Idempotent.
 

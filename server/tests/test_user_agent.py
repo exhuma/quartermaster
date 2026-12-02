@@ -140,9 +140,7 @@ def test_registration_route_exempt_from_ua_gate(
     ua_client: TestClient,
 ) -> None:
     # A brand-new custom client can self-register without being known yet.
-    resp = ua_client.post(
-        "/api/clients", headers={"User-Agent": CUSTOM_UA}
-    )
+    resp = ua_client.post("/api/clients", headers={"User-Agent": CUSTOM_UA})
     assert resp.status_code == 200
 
 

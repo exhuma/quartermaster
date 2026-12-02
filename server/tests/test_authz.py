@@ -62,7 +62,11 @@ def _as(sub: str) -> dict[str, str]:
 def test_me_reports_consumer_by_default(client: TestClient) -> None:
     resp = client.get("/api/me", headers=_as("nobody"))
     assert resp.status_code == 200
-    assert resp.json() == {"sub": "nobody", "label": "nobody", "role": "consumer"}
+    assert resp.json() == {
+        "sub": "nobody",
+        "label": "nobody",
+        "role": "consumer",
+    }
 
 
 def test_me_reports_bootstrap_editor(client: TestClient) -> None:

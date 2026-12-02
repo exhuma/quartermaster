@@ -49,9 +49,7 @@ class LLMBackend(Protocol):
 
     name: str
 
-    def complete_json(
-        self, *, system: str, user: str, timeout: float
-    ) -> dict:
+    def complete_json(self, *, system: str, user: str, timeout: float) -> dict:
         """Return the model's response parsed as a JSON object."""
         ...
 
@@ -80,9 +78,7 @@ class OpenAICompatBackend:
         self._model = model
         self._api_key = api_key
 
-    def complete_json(
-        self, *, system: str, user: str, timeout: float
-    ) -> dict:
+    def complete_json(self, *, system: str, user: str, timeout: float) -> dict:
         headers = {"Content-Type": "application/json"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
@@ -121,9 +117,7 @@ class AnthropicBackend:
         self._api_key = api_key
         self._model = model
 
-    def complete_json(
-        self, *, system: str, user: str, timeout: float
-    ) -> dict:
+    def complete_json(self, *, system: str, user: str, timeout: float) -> dict:
         headers = {
             "x-api-key": self._api_key,
             "anthropic-version": _ANTHROPIC_VERSION,
@@ -264,9 +258,7 @@ class LLMTraitEngine:
         self._timeout = timeout
         self._section_ranker: Any = section_ranker or LexicalTraitEngine()
 
-    def infer(
-        self, task: str, vocab: TraitVocabulary
-    ) -> InferredTraits | None:
+    def infer(self, task: str, vocab: TraitVocabulary) -> InferredTraits | None:
         user = _build_user_prompt(task, vocab)
         try:
             data = self._backend.complete_json(

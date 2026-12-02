@@ -34,8 +34,7 @@ def default_write_root(layers: list[KitLayerConfig]) -> Path:
         if not layer.rest_readonly:
             return layer.path
     raise RuntimeError(
-        "No writable layer configured: every configured layer is "
-        "REST-readonly."
+        "No writable layer configured: every configured layer is REST-readonly."
     )
 
 

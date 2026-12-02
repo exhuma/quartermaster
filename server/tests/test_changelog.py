@@ -62,7 +62,9 @@ def test_changelog_shape(monkeypatch, tmp_path) -> None:
     seen_dated = False
     for release in body:
         if release["meta"]["date"] is None:
-            assert not seen_dated, "an undated group must precede all dated releases"
+            assert not seen_dated, (
+                "an undated group must precede all dated releases"
+            )
         else:
             seen_dated = True
     # At least one entry is flagged as a highlight (the important MCP-behaviour
