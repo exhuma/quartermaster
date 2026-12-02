@@ -64,3 +64,13 @@ def test_auth_disabled_defaults_off() -> None:
         keycloak_realm="master",
     )
     assert settings.auth_disabled is False
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["pin_profiles_file", "version_policy_file", "mcp_instructions_file"],
+)
+def test_blank_optional_path_is_unset(field: str) -> None:
+    """Ensure an empty ``QM_*_FILE=`` value means unset, not the cwd."""
+    settings = _settings(auth_disabled=True, **{field: ""})
+    assert getattr(settings, field) is None

@@ -750,6 +750,29 @@ class Settings(BaseSettings):
     # Same caching, for the separate prompts catalog's ``prompt_layers_file``.
     _prompt_file_layers: list[KitLayerConfig] | None = PrivateAttr(default=None)
 
+    @field_validator(
+        "tls_ca_bundle",
+        "kits_root",
+        "kit_layers_file",
+        "prompts_root",
+        "prompt_layers_file",
+        "pin_profiles_file",
+        "version_policy_file",
+        "mcp_instructions_file",
+        mode="before",
+    )
+    @classmethod
+    def _blank_path_is_unset(cls, value: object) -> object:
+        """
+        Treat an empty value (``QM_X_FILE=`` in ``.env``) as unset.
+
+        Without this, ``Path("")`` is the current directory, which a reader
+        then tries to open as a file.
+        """
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     @field_validator("initial_editors", mode="before")
     @classmethod
     def _split_initial_editors(cls, value: object) -> object:
