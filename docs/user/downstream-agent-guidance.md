@@ -19,8 +19,8 @@ server-side without every repo drifting out of date.
 
 :::{important}
 **Default to the one-shot path.** Quartermaster exposes `resolve_kits`,
-which takes a plain-language task and returns the matching kits with their
-core sections already inlined — discovery in a single call. We saw agents skip
+which takes a plain-language task and returns the matching kits, the best
+one with its core sections already inlined — discovery in a single call. We saw agents skip
 `resolve_kits` when it was framed as optional, so lead with it.
 :::
 
@@ -57,10 +57,11 @@ against.
 
 ### 4. Load lean
 
-`fetch_on_demand` pointers, read from the kit's skill files or with
-section-scoped `get_kit`, defer the largest payload (full kit text) until the
-agent is implementing that specific aspect. Each required section needs
-delivering only once per session.
+Only the first kit comes inline. The other kits are pointers (a description
+and a skill URI), and `fetch_on_demand` lists the inlined kit's other relevant
+sections; reading them from the kit's skill files or with `get_kit` defers
+the largest payload until the agent is implementing that specific aspect.
+Each required section needs delivering only once per session.
 
 ## Recommended `AGENTS.md` block
 
@@ -105,12 +106,15 @@ capability:
    subsequent user-prompts requesting planning or edits, and whenever you
    transition to plan or make edits during your agentic loop. Pass a
    plain-language task description; it ranks kits by their descriptions and
-   returns the recommendation with each kit's `always_load` sections inlined.
+   returns them best first, the first with its `always_load` sections
+   inlined.
 2. If nothing matches, or `broadening_recommended` is set, add detail to the
    description (stack, concern, kind of change) and retry, or pass
    `broaden=true`, before deciding no kit applies.
-3. Load the sections under `fetch_on_demand` from the kit's skill files (or
-   with section-scoped `get_kit`) when you reach them, not full kits up front. To preserve token space, deliver each required section's contents
+3. Read another listed kit's skill (`SKILL.md`, or `get_kit(name)`) when its
+   description fits the work, and the first kit's `fetch_on_demand` sections
+   from its skill files (or with section-scoped `get_kit`) when you reach
+   them, not full kits up front. Read every kit marked `always_select` once. To preserve token space, deliver each required section's contents
    only once per session/conversation. Keep optional section offerings minimal,
    as they do not consume much context. If previous sections were cleared or
    "compacted away" from your context by environment policies, you are permitted
@@ -120,7 +124,7 @@ capability:
 What each step is trying to achieve:
 
 - **Step 1 (default to `resolve_kits`).** The one-shot path does the selection
-  server-side and returns core content inlined, so a well-formed call is all
+  server-side and returns the best kit's core content inline, so a well-formed call is all
   the discovery an agent needs. Calling it whenever a change is planned or
   initiated keeps the agent aligned with the latest instruction guardrails
   throughout the session.

@@ -118,16 +118,17 @@ the sessionless `2026-07-28` protocol only, `resources/read` on both eras.
   every visible kit major. `skills/get` and `resources/read` serve every
   visible kit major regardless. Results carry `ttlMs: 0` and
   `cacheScope: "private"`.
-- **`resolve_kits`.** Each returned kit carries
-  `skill: {uri, resources: [{uri, digest}]}` for the major it selected
+- **`resolve_kits`.** Each returned kit carries `skill`, the `SKILL.md` URI
+  of the major it selected
   ([Kit version resolution](#kit-version-resolution)); omitted when that
-  major is not servable as a skill.
+  major is not servable as a skill. Digests stay out of the response (it is
+  model context); `skills/get` lists them.
 - **Dedup.** On a handshake-era session, a `resources/read` of a skill file
   records the sections it carries (`SKILL.md`: every `always_load` section;
   `<id>.md`: that section) in the session ledger, so a later `resolve_kits`
   in the same session lists them under `already_delivered`. The read itself
   is always served in full. Sessionless requests get no server-side dedup;
-  clients compare the digests instead.
+  clients compare the digests `skills/get` lists instead.
 
 ## REST API (`/api`)
 

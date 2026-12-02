@@ -231,7 +231,7 @@ top-level **`engine`** field reports how the kits were retrieved.
 ```text
 {
   "engine": "hybrid",             // <- local embeddings are active
-  "kits": [ { "name": "...", "always_load_markdown": "…", "fetch_on_demand": ["…"] } ]
+  "kits": [ { "name": "...", "description": "…", "skill": "skill://v1/…/SKILL.md", "always_load_markdown": "…" } ]
 }
 ```
 

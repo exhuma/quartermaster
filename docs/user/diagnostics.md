@@ -6,16 +6,23 @@ from the same tools your agent already uses — no special access.
 
 ## Which kits a task resolved to
 
-Every `resolve_kits` response already reports how it decided:
+Every `resolve_kits` response lists the kits best first: each with its
+`description` and `skill` URI, the first one with its core sections inlined.
+Kits marked `always_select` apply to any task and come last.
+
+With `include_diagnostics=true` the response also reports how it decided:
 
 - **`engine`** — how the kits were retrieved: `hybrid` (keyword search and
   local semantic matching, fused) or `bm25` (keyword search only). `bm25`
   means embeddings were unavailable and matching was coarser. With a
   language model configured, `+rerank` is appended when it reordered the top
   candidates.
-- **`kits`** — the ranked recommendations, each with a `score` and the
-  `reasons` it matched, such as `bm25:#1`, `embedding:#3`, `rerank:#1`, or
-  `always-select`.
+- **`candidates`** — how many kits retrieval found before the `limit` cut.
+- **`rerank`** — `null` without a language model, else its latency (`ms`)
+  and `outcome`: `changed` (it reordered or dropped kits), `unchanged`, or
+  `failed` (the retrieval order was kept).
+- **`kits`** — each with a `score` and the `reasons` it matched, such as
+  `bm25:#1`, `embedding:#3`, `rerank:#1`, or `always-select`.
 
 Kits are matched on their descriptions only: the kit name, its summary and
 the title and gloss of each section.
@@ -61,13 +68,14 @@ For the complete picture, request diagnostics explicitly:
 resolve_kits(task="<describe your task>", include_diagnostics=true)
 ```
 
-This adds a `_diagnostics` block with the engine, per-kit scores,
-coverage, and whether a clarification round ran — the evidence behind the
+This adds a `_diagnostics` block with the engine, the candidates, the
+rerank outcome, per-kit scores, coverage, and whether a clarification round
+ran — the evidence behind the
 recommendation.
 
 ## Instance-wide metrics
 
 The above is scoped to a single task or to you. Aggregate usage across the
-whole instance — which kits earn their place, how much content is delivered,
-selection health — is an operator concern; see
+whole instance — which kits are offered and then fetched, how many tokens a
+response costs, selection health — is an operator concern; see
 [Observability](../operator/observability.md).

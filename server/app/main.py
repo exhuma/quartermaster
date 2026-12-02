@@ -113,7 +113,7 @@ from app.prompt_catalog import list_all_prompts as list_all_catalog_prompts
 from app.prompt_catalog import read_prompt as read_catalog_prompt
 from app.prompts import get_canned_prompt as _get_canned_prompt
 from app.prompts import list_canned_prompts as _list_canned_prompts
-from app.resolver import empty_task_result
+from app.resolver import empty_task_result, slim_response
 from app.resolver import resolve_kits as _resolve_kits
 from app.routers import (
     app_tokens,
@@ -746,29 +746,6 @@ def _build_diagnostics(result: dict, *, clarification_used: bool) -> dict:
     }
 
 
-# Fields returned only under ``include_diagnostics`` (they are redundant with
-# the ``_diagnostics`` block); stripped from the lean default response.
-_DIAGNOSTIC_TOP_KEYS = ("engine", "candidates", "rerank", "coverage")
-_DIAGNOSTIC_KIT_KEYS = ("score", "confidence", "reasons")
-
-
-def _slim_payload(result: dict) -> dict:
-    """Drop diagnostics-only fields from the default resolve response.
-
-    Keeps the payload focused on what changes a coding agent's decisions
-    (summaries, inlined content, fetch/already-delivered pointers).
-    Everything removed here is available via ``include_diagnostics=True``.
-    Mutates and returns *result*.
-    """
-    for key in _DIAGNOSTIC_TOP_KEYS:
-        result.pop(key, None)
-    for kit in result.get("kits", []):
-        if isinstance(kit, dict):
-            for key in _DIAGNOSTIC_KIT_KEYS:
-                kit.pop(key, None)
-    return result
-
-
 def _may_elicit(ctx: Context | None, *, interactive: bool) -> bool:
     """
     Return whether this ``resolve_kits`` call may ask the user anything.
@@ -798,13 +775,16 @@ async def resolve_kits(
     ctx: Context | None = None,
 ) -> dict:
     """
-    Resolve a free-text task to ranked kits with core content inlined.
+    Resolve a free-text task to ranked kits, the best one inlined.
 
     **Start here for kit discovery.** Describe the task and the server
-    selects the kits whose descriptions match it and returns them with each
-    kit's ``always_load`` sections already inlined. Other relevant sections
-    are listed under ``fetch_on_demand``; read them from the kit's ``skill``
-    files, or with ``get_kit(name, sections=[…])``.
+    selects the kits whose descriptions match it, best first. The first kit
+    comes with its ``always_load`` sections inlined and its other relevant
+    sections listed under ``fetch_on_demand``. Every other kit is a pointer:
+    when the work reaches it, read its ``skill`` (the ``SKILL.md`` holds its
+    core sections and links the rest), or call ``get_kit(name)`` if your
+    client cannot read resources. Read every kit marked ``always_select``
+    once per conversation: it applies to any task.
 
     Re-call this whenever the work changes shape — a new change/plan request, a
     new subsystem or aspect, a direction shift, or right after a context
@@ -823,14 +803,14 @@ async def resolve_kits(
         ``always_select`` in their manifest are appended after this cut, so
         the response may contain more than *limit* kits.
     :param max_sections_per_kit: Cap on non-``always_load`` sections offered
-        per kit for on-demand fetching.
+        for on-demand fetching from the inlined kit.
     :param include_diagnostics: When true, attach a ``_diagnostics`` block
         (selection engine, per-kit scores and retrieval reasons, whether a
         clarification round ran) plus a directive asking the agent to report
         Quartermaster's impact after the task. Off by default.
     :param pins: Per-kit major-version pins (``{"module-auth-oidc": "v2"}``),
         from wherever your pins come from: your system prompt, or a repo's
-        ``.quartermaster.toml`` when you work in one. A pinned kit is inlined
+        ``.quartermaster.toml`` when you work in one. A pinned kit is served
         at that major. An unpinned kit that has shipped a breaking change is
         served per the server's policy (by default its earliest major) and,
         when that is below its latest major, carries a ``version_advisory`` —
@@ -862,21 +842,24 @@ async def resolve_kits(
         whose ``version_advisory`` awaits a decision. ``gap`` is ``null``
         unless no kit matched, then ``{detected, reason, suggested_title,
         suggested_summary, file_hint}``. Each kit carries ``name``,
-        ``version``, ``summary``, ``always_load_markdown`` and
-        ``fetch_on_demand``
-        (``[{id, title, gloss}]``), plus ``skill`` (``{uri, resources:
-        [{uri, digest}]}``): the same major as an MCP skill, readable with
-        ``resources/read``; skip a file whose digest you already hold.
-        Reading a skill file in an MCP session counts as delivering its
-        sections there. ``always_load`` sections already inlined
-        earlier in the same MCP session are omitted from
-        ``always_load_markdown`` and listed under the kit's
-        ``already_delivered`` (each with a ``get_kit`` re-fetch note) — this is
-        skipped when dedup is disabled or the request belongs to no MCP
-        session (the sessionless 2026-07-28 protocol). When
-        *include_diagnostics* is set, the response also carries ``_diagnostics``
-        and restores the diagnostic fields (``engine``, ``coverage``,
-        per-kit ``score``/``confidence``/``reasons``).
+        ``version``, ``description`` and ``skill`` (the ``skill://`` URI of
+        the served major's ``SKILL.md``, readable with ``resources/read``;
+        ``skills/get`` lists its files with digests), plus
+        ``always_select: true``, ``requires_tools`` and
+        ``version_advisory`` when they apply. The first kit also carries
+        ``always_load_markdown`` and ``fetch_on_demand``
+        (``[{id, title}]``; fetch with ``get_kit(name, sections=[id])`` or
+        the skill file ``<id>.md``). Reading a skill file in an MCP session
+        counts as delivering its sections there: ``always_load`` sections
+        already delivered earlier in the session are omitted from
+        ``always_load_markdown`` and their ids listed under
+        ``already_delivered`` — re-fetch one with ``get_kit`` if it is no
+        longer in your context. There is no dedup when it is disabled or
+        the request belongs to no MCP session (the sessionless 2026-07-28
+        protocol). When *include_diagnostics* is set, the response also
+        carries ``_diagnostics`` and the diagnostic fields (``engine``,
+        ``candidates``, ``rerank``, ``coverage``, per-kit
+        ``score``/``confidence``/``reasons``).
     """
     can_elicit = _may_elicit(ctx, interactive=interactive)
     # The MCP session id scopes per-conversation dedup. Sessionless requests
@@ -926,21 +909,21 @@ async def resolve_kits(
     # Full detail on request; otherwise strip the diagnostics-only fields so
     # the default payload stays lean (all values remain available under
     # include_diagnostics). _build_diagnostics must run on the full result.
-    full = dict(result)
     if include_diagnostics:
-        result["_diagnostics"] = _build_diagnostics(
-            result, clarification_used=clarification_used
-        )
+        payload = {
+            **result,
+            "_diagnostics": _build_diagnostics(
+                result, clarification_used=clarification_used
+            ),
+        }
     else:
-        result = _slim_payload(
-            {**result, "kits": [dict(k) for k in result["kits"]]}
-        )
+        payload = slim_response(result)
     selection_metrics.record_resolve(
-        full,
-        response_tokens=count_tokens(json.dumps(result)),
+        result,
+        response_tokens=count_tokens(json.dumps(payload)),
         session_id=session_id,
     )
-    return result
+    return payload
 
 
 @mcp.tool

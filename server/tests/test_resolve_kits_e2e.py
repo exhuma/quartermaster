@@ -289,8 +289,7 @@ def test_dedup_omits_already_delivered_sections_on_legacy(
     client = Client(mcp, mode="legacy")
     _first, second = _run(_resolve_twice(client, "add a fastapi endpoint"))
 
-    delivered = [d["id"] for d in _alpha(second)["already_delivered"]]
-    assert delivered == ["invariant"]
+    assert _alpha(second)["already_delivered"] == ["invariant"]
 
 
 def test_dedup_is_scoped_to_one_legacy_session(

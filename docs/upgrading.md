@@ -24,7 +24,7 @@ per-user memory, and replaces some settings. In short:
 | Settings | `QM_CONSERVATIVE_DEFAULT_ENABLED=false` passed as a container variable is ignored: multi-version kits switch from latest to earliest. |
 | Selection | `resolve_kits` matches the task against each kit's description (the `summary` of its `index.toml` and its section titles and glosses). A kit with a vague summary is selected less often. |
 | MCP tools | Calls to `list_kits`, `select_kits`, `explain_kit_candidate`, `get_kit_outline`, `list_available_traits`, `list_kit_versions`, `get_my_memory` and `reset_my_memory` fail. The gap tools reject `discovered_traits`. |
-| `resolve_kits` | `inferred_traits` is gone; `needs_clarification` loses `missing`; `version_advisory.pin_file_hint` is gone (now `pin_hint`); an empty task no longer raises. |
+| `resolve_kits` | Only the first kit is inlined; the others are pointers (`description` replaces `summary`, `skill` is a URI string without digests), and `fetch_on_demand` and `already_delivered` hold ids and titles only. `inferred_traits` is gone; `needs_clarification` loses `missing`; `version_advisory.pin_file_hint` is gone (now `pin_hint`); an empty task no longer raises. |
 | Kit catalog | The trait keys of `applicability.json` have no effect and raise a catalog warning; the file is optional. A few kits may not be served as skills (see below). |
 | Metrics | The delivery and trait-era selection metrics are replaced by offer and fetch metrics; dashboards and alerts on the old names go empty. The in-app Metrics history restarts. |
 
@@ -120,7 +120,7 @@ curl -fsS https://qm.example.com/readyz                       # HTTP 200
 ```
 
 Then let an agent call `resolve_kits` with a short task. The response lists
-kits, and each kit carries a `skill` block with a `skill://` URI.
+kits, and each kit carries a `skill://` URI under `skill`.
 
 #### Step 5: Know what clients and dashboards see differently
 
@@ -539,7 +539,7 @@ and `skill://v1/release-notes/template.md` with the text of `template.md`.
 | --- | --- |
 | `select_kits(traits…)` | `resolve_kits(task="…")`: describe the task in plain words, naming the language, framework or capability you know. |
 | `explain_kit_candidate` | `resolve_kits(…, include_diagnostics=true)`: per-kit score and reasons. |
-| `get_kit_outline` | The `fetch_on_demand` list of `resolve_kits`, and the kit's skill files. The `version_advisory` is on the `resolve_kits` kit entry. |
+| `get_kit_outline` | The kit's `SKILL.md` (it links every section with its gloss), or the `fetch_on_demand` list of the inlined `resolve_kits` kit. The `version_advisory` is on the `resolve_kits` kit entry. |
 | `list_kit_versions` | `skills/list` when the operator sets `QM_SKILLS_LISTING=all`, or `version_advisory.available_versions`. |
 | `list_kits` | `resolve_kits` or `search_kit_content`. |
 | `list_available_traits` | None: there is no trait vocabulary. |
@@ -635,8 +635,18 @@ Only relevant for your own MCP client code or agent platforms:
   `embedding:#1`, `rerank:#1`). `broadening_recommended` means the server's
   similarity floor dropped every kit; retry with `broaden=true`. A `gap`
   block appears when no kit matched, without `discovered_traits` and
-  `recall_score`. Each kit's `summary` is the served major's `index.toml`
-  summary.
+  `recall_score`.
+- **A smaller response.** A default response shrinks from about 12 800 to
+  about 1 700 tokens. Each kit carries `name`, `version`, `description`
+  (was `summary`: the served major's `index.toml` summary) and `skill`,
+  plus `always_select: true`, `requires_tools` and `version_advisory` when
+  they apply. Only the first kit also carries `always_load_markdown` and
+  `fetch_on_demand`; code that read those fields from every kit must read
+  the other kits' `SKILL.md` (or call `get_kit(name)`) when it needs them.
+  `fetch_on_demand` entries are `{id, title}` (no `gloss`: `SKILL.md` has
+  it), and `already_delivered` is a list of section ids (no `title` or
+  `note`). `always_select` kits are appended as pointers and never inlined
+  unless retrieval ranks them first; read them once per conversation.
 - **Open questions as data.** Every response carries `needs_clarification`
   (`null`, or `{reason, question}` with reason `empty_task` or
   `low_confidence`) and `pending_decisions` (one `{kit, action_required}` per
@@ -645,15 +655,16 @@ Only relevant for your own MCP client code or agent platforms:
 - **Non-interactive calls.** Pass `interactive=false` so the server never asks
   the user during that call. A call can only turn asking off, never on.
 - **Deduplication.** On the sessionless protocol `already_delivered` never
-  appears. Compare the `sha256:` digests in each kit's
-  `skill.resources` with the files you already hold instead.
-- **Skills.** Each kit carries `skill: {uri, resources: [{uri, digest}]}`.
-  Clients that support MCP resources can read those URIs instead of calling
-  `get_kit`. Reading a skill file in a session counts as delivered for later
-  `resolve_kits` calls in that session.
+  appears. Compare the `sha256:` digests `skills/get` lists for a kit's
+  skill with the files you already hold instead.
+- **Skills.** Each kit carries `skill`, the URI of its `SKILL.md`, as a
+  string. Clients that support MCP resources can read it (and the section
+  files it links) instead of calling `get_kit`; `skills/get` lists every
+  file with its digest. Reading a skill file in a session counts as
+  delivered for later `resolve_kits` calls in that session.
 - **Sampling.** The server no longer asks the client's LLM for anything.
   Nothing to change in the client.
 
 **Check:** a `resolve_kits` call from your client returns kits with a `skill`
-block and no `inferred_traits`, and `resolve_kits(task="")` returns
+URI, `always_load_markdown` on the first kit only, and no `inferred_traits`, and `resolve_kits(task="")` returns
 `needs_clarification` instead of an error.

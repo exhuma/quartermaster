@@ -459,7 +459,7 @@ def test_instructions_point_at_one_shot_tool() -> None:
 
 def test_slim_payload_keeps_requires_tools() -> None:
     """Required tools are not diagnostics, so the slim payload keeps them."""
-    from app.main import _slim_payload
+    from app.resolver import slim_response
 
     result = {
         "engine": "hybrid",
@@ -469,7 +469,7 @@ def test_slim_payload_keeps_requires_tools() -> None:
             {"name": "k", "score": 1, "requires_tools": ["mail.send"]},
         ],
     }
-    slim = _slim_payload(result)
+    slim = slim_response(result)
     assert slim["requires_tools"] == ["mail.send"]
     assert slim["kits"][0]["requires_tools"] == ["mail.send"]
     assert "score" not in slim["kits"][0]
@@ -479,11 +479,11 @@ def test_slim_payload_keeps_open_questions() -> None:
     """
     Ensure the lean payload keeps what the caller must still decide.
     """
-    from app.main import _slim_payload
+    from app.resolver import slim_response
 
     question = {"reason": "low_confidence", "question": "?"}
     decisions = [{"kit": "k", "action_required": "confirm_and_pin"}]
-    slim = _slim_payload(
+    slim = slim_response(
         {
             "engine": "hybrid",
             "kits": [],

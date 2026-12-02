@@ -193,11 +193,12 @@ def test_hybrid_assembly_inlines_always_load_and_lists_rest() -> None:
     offered = {s["id"]: s for s in alpha["fetch_on_demand"]}
     # ...and the always_load section is not offered for on-demand fetch.
     assert "invariant" not in offered
-    # the relevant non-always_load section ("endpoints") is offered, carrying
-    # a title and gloss so the agent can decide without fetching it first.
-    assert "endpoints" in offered
-    assert offered["endpoints"]["title"]
-    assert offered["endpoints"]["gloss"]
+    # the relevant non-always_load section ("endpoints") is offered by id
+    # and title only: the gloss stays in the skill's SKILL.md.
+    assert offered["endpoints"] == {
+        "id": "endpoints",
+        "title": "REST endpoints",
+    }
     # the slim shape drops the standalone descriptor list.
     assert "sections" not in alpha
 
@@ -389,13 +390,8 @@ def test_dedup_suppresses_always_load_on_repeat_same_session(
     second = _alpha(resolver.resolve_kits(task=_TASK, session_id="s-1"))
     # Already delivered this session -> not re-inlined...
     assert second["always_load_markdown"] == ""
-    # ...surfaced as a self-healing re-fetch pointer instead.
-    delivered = {e["id"]: e for e in second["already_delivered"]}
-    assert "invariant" in delivered
-    assert (
-        'get_kit("kit-alpha", sections=["invariant"])'
-        in delivered["invariant"]["note"]
-    )
+    # ...its id listed instead, re-fetchable with get_kit.
+    assert second["already_delivered"] == ["invariant"]
 
 
 def test_dedup_different_session_still_inlines(

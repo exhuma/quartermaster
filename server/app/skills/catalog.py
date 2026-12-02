@@ -115,23 +115,6 @@ class KitSkill:
             return file_uri(self.name, self.version, file)
         return None
 
-    def reference(self) -> dict[str, Any]:
-        """
-        Return the compact pointer ``resolve_kits`` attaches to a kit.
-
-        :returns: ``{uri, resources: [{uri, digest}]}`` covering every file.
-        """
-        return {
-            "uri": self.uri,
-            "resources": [
-                {
-                    "uri": file_uri(self.name, self.version, path),
-                    "digest": digest,
-                }
-                for path, digest in self.digests.items()
-            ],
-        }
-
 
 class _SkillCache:
     """A bounded LRU of generated skills, validated by stat signature."""
@@ -380,19 +363,23 @@ def visible_kit_majors(subject: Any = CTX_SUBJECT) -> list[tuple[str, str]]:
     ]
 
 
-def kit_skill_reference(
+def kit_skill_uri(
     name: str, version: str, subject: Any = CTX_SUBJECT
-) -> dict[str, Any] | None:
+) -> str | None:
     """
-    Return the skill pointer for ``resolve_kits``, if the kit is a skill.
+    Return the ``SKILL.md`` URI ``resolve_kits`` points a kit at.
+
+    File digests stay out of the ``resolve_kits`` response: they cost more
+    tokens than the rest of a kit entry and serve client software, which
+    gets them from ``skills/get`` or the skill's ``_manifest``.
 
     :param name: Kit name.
     :param version: The major ``resolve_kits`` serves.
     :param subject: As for :func:`kit_skill`.
-    :returns: ``{uri, resources: [{uri, digest}]}``, or ``None``.
+    :returns: The URI, or ``None`` when the kit major is not a skill.
     """
     skill = kit_skill(name, version, subject)
-    return None if skill is None else skill.reference()
+    return None if skill is None else skill.uri
 
 
 def link_search_results(

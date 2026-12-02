@@ -48,6 +48,9 @@ The cosine-floor row adds `QM_SELECTION_MIN_SCORE=0.55 --pipeline hybrid`.
 so its numbers check the wiring and say nothing about a real model. No
 LLM was available for this measurement.
 
+The `tokens` column measures the response shape of that time, which
+inlined every kit; [Response budget](#response-budget) below replaces it.
+
 ## Observations
 
 - On realistic tasks, hybrid retrieval alone beats the trait baseline:
@@ -55,9 +58,8 @@ LLM was available for this measurement.
 - Self-probes are trivial for hybrid (1.000): they are derived from the
   summaries it indexes. Judge on `realistic`.
 - Response size barely moves: both deliver `limit=8` kits plus the three
-  `always_select` kits. Smaller responses need a smaller `limit`, a score
-  floor or the LLM rerank dropping candidates; the ranking quality above
-  is what makes a smaller `limit` safe (recall@3 0.664).
+  `always_select` kits, all inlined. The ranking quality above is what
+  makes inlining fewer kits safe; see [Response budget](#response-budget).
 - Negatives are never empty: the `always_select` kits are appended to
   every response, as with `traits`.
 
@@ -105,3 +107,76 @@ about a third of the kits for unrelated tasks at no recall cost and is
 available as `QM_SELECTION_MIN_SCORE`, unset by default: the value is
 specific to the embedding model and this catalog. Dropping unrelated
 candidates is the LLM rerank's job.
+
+## Response budget
+
+Same catalog, corpus and command, after `resolve_kits` stopped inlining
+every kit (2026-12-02). Selection is unchanged (the recall and MRR above
+hold); only the response shape changed. `tokens` is the mean size of the
+default response (diagnostics stripped, no session dedup), assembled by
+the resolver itself (`app.eval.runner.response_tokens`).
+
+Where the tokens went, per kit entry, in the old shape (mean over the
+kits the realistic cases retrieve):
+
+| part | tokens |
+|---|---:|
+| `skill`: URI plus the URI and `sha256` digest of every file | 585 |
+| `fetch_on_demand` with glosses (up to 8 sections) | 293 |
+| `always_load_markdown` | 236 |
+| `name`, `version`, `summary` | 45 |
+
+The digests are for client software, not the model, and `skills/get`
+lists them; `SKILL.md` already links every section with its gloss. So
+each kit is now a pointer (`name`, `version`, `description`, `skill` as
+the `SKILL.md` URI), and only the top `N` retrieved kits carry
+`always_load_markdown` and `fetch_on_demand` as `{id, title}`.
+
+How often the kit at each rank is an expected one (realistic positives):
+
+| rank | 1 | 2 | 3 | 4 | 5 |
+|---|---:|---:|---:|---:|---:|
+| P(expected) | 0.657 | 0.119 | 0.060 | 0.030 | 0.045 |
+
+Recall and mean response tokens by `limit` (retrieved kits) and `N`
+(inlined kits), realistic subset; `always_select` kits are appended as
+pointers:
+
+| limit | recall@limit | kits | N=0 | N=1 | N=2 | N=3 | N=1, negatives |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3 | 0.664 | 5.8 | 705 | 1 122 | 1 393 | 1 698 | 948 |
+| 5 | 0.709 | 7.8 | 1 010 | 1 427 | 1 698 | 2 003 | 1 230 |
+| 6 | 0.746 | 8.7 | 1 118 | 1 535 | 1 805 | 2 111 | 1 476 |
+| 8 | 0.791 | 10.6 | 1 319 | 1 736 | 2 007 | 2 313 | 1 838 |
+| 10 | 0.806 | 12.5 | 1 509 | 1 926 | 2 196 | 2 502 | 2 095 |
+
+Chosen: `limit=8` (unchanged), `N=1`.
+
+- **N=1.** The top kit is an expected one two times in three; inlining
+  it costs about 420 tokens. The second kit is expected one time in
+  eight for another 270, the third one time in sixteen. The agent fetches
+  the others from their pointers when it needs them.
+- **limit=8.** A pointer costs about 100 tokens. Going from 5 to 8 kits
+  costs about 310 tokens and lifts recall from 0.709 to 0.791; past 8 the
+  curve flattens (0.806 at 10). One knob (`limit`) and one constant
+  (`N`) stay simpler than a token budget, which would also make the
+  number of kits depend on how long their descriptions are.
+- **`always_select` kits.** Inlining their `always_load` sections costs
+  1 174 tokens on every response, negatives included; as pointers they
+  cost about 300 for the three and are still named in every response,
+  marked `always_select: true` so the agent reads them once per
+  conversation. On a session-based connection the old behaviour inlined
+  them once per session thanks to dedup, but sessionless clients paid on
+  every call.
+
+| subset | recall@5 | MRR | kits | tokens before | tokens after |
+|---|---:|---:|---:|---:|---:|
+| realistic | 0.709 | 0.729 | 10.6 | 12 767 | 1 736 |
+| all | 0.829 | 0.841 | 10.7 | 12 919 | 1 720 |
+| self-probe | 1.000 | 1.000 | 10.8 | 12 956 | 1 653 |
+| negative | – | – | 10.8 | 13 412 | 1 838 |
+
+The rank and curve tables were produced with a scratch script over the
+same cases, calling `select_hybrid` and `app.resolver.assemble` with each
+`limit` and `inline_kits`.
+

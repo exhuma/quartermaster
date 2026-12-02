@@ -48,25 +48,24 @@ protocol. Clients on the older, session-based protocol read the same URIs with
 
 ## From `resolve_kits` to skills
 
-Every kit `resolve_kits` returns carries a `skill` block for the major it
-selected (pins and the server's version policy decide which):
+Every kit `resolve_kits` returns carries `skill`, the `SKILL.md` URI of the
+major it selected (pins and the server's version policy decide which):
 
 ```json
 {
   "name": "module-fastapi",
   "version": "v2",
-  "skill": {
-    "uri": "skill://v2/module-fastapi/SKILL.md",
-    "resources": [
-      {"uri": "skill://v2/module-fastapi/SKILL.md", "digest": "sha256:…"},
-      {"uri": "skill://v2/module-fastapi/testing.md", "digest": "sha256:…"}
-    ]
-  }
+  "description": "FastAPI backend architecture and implementation rules.",
+  "skill": "skill://v2/module-fastapi/SKILL.md"
 }
 ```
 
-A file's digest changes only when its content changes. A client that keeps
-files it read earlier can compare digests and skip what it already holds.
+Only the first kit of a response comes with its core sections inlined; for
+the others, reading `SKILL.md` is how the agent loads the kit. File digests
+are not part of the `resolve_kits` response, which goes into the model's
+context: `skills/get` lists every file with its digest. A file's digest
+changes only when its content changes, so a client that keeps files it read
+earlier can compare digests and skip what it already holds.
 
 On the session-based protocol the server also remembers what a session read:
 after a client reads `SKILL.md`, the next `resolve_kits` in the same session

@@ -39,6 +39,7 @@ from typing import Any
 from app import telemetry
 from app.identity import current_sub
 from app.observability import local_store
+from app.retrieval import ALWAYS_SELECT_REASON
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +140,7 @@ def record_resolve(
         forced: set[str] = set()
         for rank, kit in enumerate(result.get("kits", []), start=1):
             ranks[kit["name"]] = rank
-            if kit.get("reasons") == ["always-select"]:
+            if kit.get("reasons") == [ALWAYS_SELECT_REASON]:
                 forced.add(kit["name"])
         key = _key(session_id)
         if key is not None and ranks:

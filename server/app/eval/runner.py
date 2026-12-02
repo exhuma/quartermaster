@@ -15,21 +15,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from app import kits as kits_mod
-from app.kits import (
-    iter_catalog,
-    read_kit,
-    read_kit_outline,
-    resolve_effective_version,
-)
-from app.resolver import _section_descriptor
+from app.kits import iter_catalog, read_kit_outline
+from app.resolver import assemble, slim_response
 from app.retrieval import select_hybrid
-from app.sections import build_section_refs
-from app.skills.catalog import kit_skill_reference
 from app.tokens import count_tokens
 
 from .corpus import Case, build_cases, derive_self_probes, load_cases_file
@@ -43,8 +35,6 @@ from .selection import (
 
 # ``resolve_kits``' default candidate limit (always_select kits come on top).
 RESOLVE_LIMIT = 8
-# ``resolve_kits``' default cap on offered on-demand sections per kit.
-_MAX_OFFERED_SECTIONS = 8
 
 
 def _settings_or_none() -> Any:
@@ -128,7 +118,8 @@ class HybridPipeline:
         self._settings = _settings_or_none()
 
     def rank(self, task: str) -> Ranking:
-        """Return the kits hybrid selection would deliver for *task*."""
+        """Return the kits hybrid selection would deliver for *task*, and
+        the tokens of the ``resolve_kits`` response that delivers them."""
         engine, selection = select_hybrid(
             task,
             limit=RESOLVE_LIMIT,
@@ -137,7 +128,11 @@ class HybridPipeline:
             backend=self._backend,
         )
         names = [str(c["name"]) for c in selection["candidates"]]
-        return Ranking(kits=names, engine=engine)
+        return Ranking(
+            kits=names,
+            engine=engine,
+            tokens=response_tokens(task, engine, selection, self._settings),
+        )
 
 
 class _EchoRerankBackend:
@@ -174,37 +169,19 @@ PIPELINES: dict[str, Callable[[], SelectionPipeline]] = {
 }
 
 
-@lru_cache(maxsize=512)
-def _kit_payload(name: str) -> str:
-    """Return one kit's ``resolve_kits``-style entry as JSON.
-
-    Same fields as the real response (served version, summary, inlined
-    ``always_load`` sections, on-demand descriptors, skill pointer). The
-    on-demand sections are the first eight in kit order rather than ranked
-    against the task, so their count, not their choice, is approximated.
+def response_tokens(
+    task: str, engine: str, selection: dict[str, Any], settings: Any
+) -> int:
     """
-    version, advisory, _pinned = resolve_effective_version(name)
-    refs = build_section_refs([name], version)
-    always = [r.section_id for r in refs if r.always_load]
-    rest = [r for r in refs if not r.always_load][:_MAX_OFFERED_SECTIONS]
-    entry: dict[str, Any] = {
-        "name": name,
-        "version": version,
-        "summary": read_kit_outline(name, version)["summary"],
-        "always_load_markdown": (
-            read_kit(name, version, sections=always) if always else ""
-        ),
-        "fetch_on_demand": [_section_descriptor(r) for r in rest],
-        "skill": kit_skill_reference(name, version),
-    }
-    if advisory is not None:
-        entry["version_advisory"] = advisory
-    return json.dumps(entry)
+    Return the tokens of the ``resolve_kits`` response for a selection.
 
-
-def response_tokens(kits: list[str]) -> int:
-    """Approximate tokens of a ``resolve_kits`` response delivering *kits*."""
-    return sum(count_tokens(_kit_payload(k)) for k in kits)
+    The response is assembled by the resolver itself (without a session, so
+    nothing is deduplicated) and measured as the tool returns it by
+    default: diagnostics stripped, ``needs_clarification`` added.
+    """
+    result = assemble(task, engine, selection, settings=settings)
+    payload = {**slim_response(result), "needs_clarification": None}
+    return count_tokens(json.dumps(payload))
 
 
 def _catalog_majors() -> list[tuple[str, str, str]]:
@@ -247,7 +224,6 @@ def run_selection_eval(
         cases.extend(derive_self_probes(_catalog_majors()))
     if cases_file:
         cases.extend(load_cases_file(cases_file, source="realistic"))
-    _kit_payload.cache_clear()
 
     total = len(cases) * len(names)
     done = 0
@@ -266,7 +242,7 @@ def run_selection_eval(
                     expected=case.kits_include,
                     kits=ranking.kits,
                     engine=ranking.engine,
-                    tokens=response_tokens(ranking.kits),
+                    tokens=ranking.tokens,
                 )
             )
             done += 1

@@ -15,10 +15,10 @@ initial user-prompt, whenever any subsequent user-prompt requests to make or
 plan changes, and whenever you need to make changes during an internally-driven
 agentic loop. Pass a plain-language description of the work
 (`resolve_kits(task="…")`), naming the language, framework or capability when
-you know them. The server selects the kits whose descriptions match the task
-and returns them with each kit's `always_load` sections already inlined —
-collapsing the whole discovery sequence into one call and keeping it out of
-your context. Re-run it whenever the task's direction shifts or a new aspect
+you know them. The server selects the kits whose descriptions match the task,
+best first, and inlines the core (`always_load`) sections of the first one —
+collapsing the whole discovery sequence into one call while keeping the
+response small. Re-run it whenever the task's direction shifts or a new aspect
 comes into scope.
 
 **Re-run triggers — this is a standing behavior, not one-time setup.** Call
@@ -36,24 +36,27 @@ integration, wire that enforcement — see the **Integrate** page in the
 Quartermaster web UI for copy-pasteable Claude Code hooks and equivalents for
 other agents.
 
-**Load lean and handle session state.** Each kit in a `resolve_kits`
-response also carries `skill`: the kit major served as an MCP skill, with the
-URI of its `SKILL.md` and the URI and `digest` of every file
-(`skill://v<N>/<kit>/<section-id>.md`). When you reach an aspect listed under
-`fetch_on_demand` (each `{id, title, gloss}`), read that section's skill file
-with `resources/read` if your client supports resources, skipping any file
-whose digest you already hold; otherwise pull it with
-`get_kit(name, sections=[…])`. To preserve token space, the server dedups per
-MCP session: `always_load` sections it already inlined (or you read as skill
-files) earlier this session are omitted from `always_load_markdown` and listed
-under the kit's `already_delivered` instead — you already hold them, so do not
-re-request them by default. A connection on the sessionless MCP protocol
-(2026-07-28) has no session, so every `resolve_kits` call there inlines
-`always_load` in full. Because this server cannot know whether an already
-delivered section was "compacted away" by any context-compression actions,
-each `already_delivered` entry carries a `get_kit(name, sections=[…])`
-re-fetch note; use it (or the kit's `SKILL.md`) to re-deliver a section if it
-is no longer in your context.
+**Load lean and handle session state.** Every kit in a `resolve_kits`
+response carries `name`, `version`, `description` and `skill`: the URI of the
+kit major's `SKILL.md`, served as an MCP skill. Only the first kit also
+carries its `always_load` sections inline (`always_load_markdown`) and the
+ids and titles of its other sections relevant to the task
+(`fetch_on_demand`). For every other kit, judge from its description whether
+the work needs it, and when it does, read its `SKILL.md` with
+`resources/read` (it holds the kit's core sections and links the others as
+`<section-id>.md`), or call `get_kit(name)` if your client does not support
+resources. Pull single sections with `get_kit(name, sections=[…])` or their
+skill files. A kit marked `always_select` applies to any task: read it once
+per conversation. To preserve token space, the server dedups per MCP session:
+`always_load` sections it already inlined (or you read as skill files)
+earlier this session are omitted from `always_load_markdown` and their ids
+listed under `already_delivered` — you already hold them, so do not re-request
+them by default. A connection on the sessionless MCP protocol (2026-07-28)
+has no session, so the first kit's `always_load` comes inline on every call.
+Because this server cannot know whether an already delivered section was
+"compacted away" by any context-compression actions, re-fetch a section with
+`get_kit(name, sections=[…])` (or the kit's `SKILL.md`) if it is no longer in
+your context.
 
 **Open questions come back as data.** `resolve_kits` may ask the user to
 clarify an empty or vague task directly, when your client supports MCP

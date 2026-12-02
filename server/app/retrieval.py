@@ -51,6 +51,9 @@ logger = logging.getLogger(__name__)
 ENGINE_HYBRID = "hybrid"
 ENGINE_BM25 = "bm25"
 RERANK_SUFFIX = "+rerank"
+#: The only ``reasons`` entry of an ``always_select`` kit appended after the
+#: ``limit`` cut.
+ALWAYS_SELECT_REASON = "always-select"
 RETRIEVAL_ENGINES = frozenset(
     {
         ENGINE_HYBRID,
@@ -476,6 +479,8 @@ def _entry(
         "reasons": reasons,
         "summary": doc.summary,
     }
+    if doc.always_select:
+        entry["always_select"] = True
     if doc.requires_tools:
         entry["requires_tools"] = list(doc.requires_tools)
     return entry
@@ -538,7 +543,9 @@ def select_hybrid(
         *selection* is ``{candidates, retrieved, rerank, confidence,
         coverage, broadening_recommended, warnings}``: each candidate
         ``{name, latest_version, score, confidence, reasons, summary}``
-        (plus ``requires_tools``); *retrieved* is the number of fused
+        (plus ``always_select`` and ``requires_tools`` when set); an
+        appended ``always_select`` kit has the reasons
+        ``[ALWAYS_SELECT_REASON]``; *retrieved* is the number of fused
         candidates before the rerank and the *limit* cut; *rerank* is
         ``None`` when no LLM ran, else ``{ms, outcome}`` with *outcome*
         ``changed``, ``unchanged`` or ``failed`` (the fused order was
@@ -585,7 +592,7 @@ def select_hybrid(
     for doc in docs:
         if doc.always_select and doc.name not in chosen:
             forced.setdefault(
-                doc.name, _entry(doc, 0.0, "low", ["always-select"])
+                doc.name, _entry(doc, 0.0, "low", [ALWAYS_SELECT_REASON])
             )
     return engine, {
         "candidates": selected + list(forced.values()),
@@ -601,6 +608,7 @@ def select_hybrid(
 
 
 __all__ = [
+    "ALWAYS_SELECT_REASON",
     "ENGINE_BM25",
     "ENGINE_HYBRID",
     "RERANK_SUFFIX",

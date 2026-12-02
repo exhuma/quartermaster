@@ -48,10 +48,12 @@ class Ranking:
     :param kits: Kit names, best first: everything the pipeline would deliver.
     :param engine: What produced the ranking (e.g. ``hybrid`` or ``bm25``),
         so a silent degrade is visible in the report.
+    :param tokens: Tokens of the response that delivers *kits*.
     """
 
     kits: list[str]
     engine: str
+    tokens: int = 0
 
 
 class SelectionPipeline(Protocol):

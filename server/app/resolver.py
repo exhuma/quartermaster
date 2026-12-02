@@ -2,23 +2,30 @@
 One-shot kit resolution: task description in, recommendation + content out.
 
 ``resolve_kits`` is the single server-side discovery call. It selects kits
-for a task by their descriptions (:func:`app.retrieval.select_hybrid`), then
-assembles the response: the recommendation, the ``always_load`` sections
-inlined, and the other sections relevant to the task left for the client to
-fetch on demand (ranked by :func:`app.sections.rank_sections`).
+for a task by their descriptions (:func:`app.retrieval.select_hybrid`) and
+answers within a small token budget:
+
+- every kit carries ``name``, ``version``, ``description`` and ``skill``
+  (the ``skill://`` URI of the served major's ``SKILL.md``), plus
+  ``requires_tools``, ``version_advisory`` and ``always_select`` when they
+  apply. That is all the agent needs to fetch the kit when the work reaches
+  it: the ``SKILL.md`` holds the ``always_load`` sections and links the rest,
+  and ``get_kit`` serves the same text to clients without resources.
+- only the top :data:`INLINE_KITS` retrieved kits also carry their
+  ``always_load`` sections inline (``always_load_markdown``) and the ids and
+  titles of their other sections relevant to the task (``fetch_on_demand``,
+  ranked by :func:`app.sections.rank_sections`).
+
+``always_select`` kits come after the ``limit`` cut as plain entries: they
+are named in every response but never inlined, unless retrieval ranks them
+first.
 
 Within one MCP session (passed as ``session_id``), ``always_load`` sections
-already inlined earlier are omitted from ``always_load_markdown`` and listed
-under each kit's ``already_delivered`` instead (see :mod:`app.session_ledger`),
-so a repeat resolve does not re-occupy the caller's context window with content
-it already holds. Such a section is re-fetchable via ``get_kit`` if it was
-compacted away, keeping the response self-healing. Sections the session read
-as skill files (``resources/read`` on a ``skill://`` URI, see
-:mod:`app.skills.provider`) count as delivered too.
-
-Each kit also carries its ``skill`` pointer: the ``skill://`` URI of the
-served major's ``SKILL.md`` and the URI and ``sha256`` digest of every file of
-that skill, so a client without a session can skip what it already holds.
+already inlined earlier are omitted from ``always_load_markdown`` and their
+ids listed under ``already_delivered`` instead (see
+:mod:`app.session_ledger`). Sections the session read as skill files
+(``resources/read`` on a ``skill://`` URI, see :mod:`app.skills.provider`)
+count as delivered too.
 
 When retrieval finds no kit for the task, the response carries a ``gap``
 block, so the agent can file the missing capability with the gap tools.
@@ -27,6 +34,7 @@ block, so the agent can file the missing capability with the gap tools.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from app import embeddings, session_ledger, telemetry
@@ -35,13 +43,23 @@ from app.identity import current_sub
 from app.kits import read_kit, read_kit_outline, resolve_effective_version
 from app.notifications import gap_tools_enabled
 from app.observability import local_store
-from app.retrieval import select_hybrid
+from app.retrieval import ALWAYS_SELECT_REASON, select_hybrid
 from app.sections import SectionRef, rank_sections, refs_from_outline
-from app.skills.catalog import kit_skill_reference
+from app.skills.catalog import kit_skill_uri
 
 logger = logging.getLogger(__name__)
 
 _MAX_GAP_TITLE_LEN = 80
+
+#: How many of the top retrieved kits are inlined. The eval
+#: (``tests/fixtures/eval/RESULTS.md``) puts an expected kit at rank 1 for
+#: two tasks in three and at rank 2 for one in eight, while inlining a kit
+#: costs about 420 tokens: one is the best trade.
+INLINE_KITS = 1
+
+# Fields returned only under ``include_diagnostics``; see slim_response.
+_DIAGNOSTIC_TOP_KEYS = ("engine", "candidates", "rerank", "coverage")
+_DIAGNOSTIC_KIT_KEYS = ("score", "confidence", "reasons")
 
 
 def _settings_or_none() -> Any:
@@ -81,28 +99,7 @@ def _rank_offered(
 
 def _section_descriptor(ref: SectionRef) -> dict[str, Any]:
     """Return the public descriptor for an on-demand (fetchable) section."""
-    return {
-        "id": ref.section_id,
-        "title": ref.title,
-        "gloss": ref.gloss,
-    }
-
-
-def _already_delivered_entry(kit: str, ref: SectionRef) -> dict[str, Any]:
-    """Describe an ``always_load`` section suppressed as already delivered.
-
-    Carries a self-healing pointer: the section can be re-fetched with
-    ``get_kit`` if it was compacted out of the caller's context.
-    """
-    return {
-        "id": ref.section_id,
-        "title": ref.title,
-        "note": (
-            "Delivered earlier this session (always_load); omitted to "
-            "preserve context. If it was compacted out, re-fetch with "
-            f'get_kit("{kit}", sections=["{ref.section_id}"]).'
-        ),
-    }
+    return {"id": ref.section_id, "title": ref.title}
 
 
 def _suggest_gap_title(task: str) -> str:
@@ -230,6 +227,190 @@ def empty_task_result() -> dict[str, Any]:
     }
 
 
+@dataclass(frozen=True)
+class _Request:
+    """What the caller asked for, beyond the selection itself."""
+
+    task: str
+    pins: dict[str, str]
+    max_sections_per_kit: int
+    session_id: str | None
+    project_id: str | None
+
+
+class _Inliner:
+    """Inline a kit's ``always_load`` and rank its other sections."""
+
+    def __init__(self, request: _Request, settings: Any) -> None:
+        self._request = request
+        self._embedder = _section_embedder(settings)
+        self._min_score = getattr(settings, "embeddings_min_score", 0.30)
+        self._ledger = _dedup_ledger(request.session_id)
+
+    def content(self, name: str, version: str, outline: Any) -> dict[str, Any]:
+        """Return ``always_load_markdown``, ``fetch_on_demand`` and, when
+        the session already holds some sections, ``already_delivered``."""
+        request = self._request
+        refs = refs_from_outline(name, outline)
+        always_ids = [r.section_id for r in refs if r.always_load]
+        relevant = _rank_offered(
+            request.task,
+            [r for r in refs if not r.always_load],
+            request.max_sections_per_kit,
+            embedder=self._embedder,
+            min_score=self._min_score,
+        )
+        # Inline only the always_load sections not already delivered this
+        # session; the rest are listed as already delivered.
+        fresh_ids, already_ids = _split_always(
+            self._ledger, request.session_id, name, version, always_ids
+        )
+        markdown = (
+            read_kit(name, version, sections=fresh_ids) if fresh_ids else ""
+        )
+        # Record only what was actually inlined, so a section can be
+        # suppressed later only if it was delivered at least once here.
+        _record_delivered(
+            self._ledger, request.session_id, name, version, fresh_ids
+        )
+        out: dict[str, Any] = {
+            "always_load_markdown": markdown,
+            "fetch_on_demand": [_section_descriptor(r) for r, _ in relevant],
+        }
+        if already_ids:
+            out["already_delivered"] = already_ids
+        return out
+
+
+def _kit_entry(
+    candidate: dict[str, Any], *, inline: _Inliner | None, request: _Request
+) -> dict[str, Any]:
+    """Assemble one kit of the response, inlined when *inline* is given."""
+    name = candidate["name"]
+    # Serve the pinned major (or the unpinned policy's pick for a
+    # multi-version kit) and describe that version.
+    version, advisory, pinned = resolve_effective_version(
+        name, pin=request.pins.get(name)
+    )
+    outline = read_kit_outline(name, version)
+    entry: dict[str, Any] = {
+        "name": name,
+        "version": version,
+        "score": candidate["score"],
+        "confidence": candidate["confidence"],
+        "reasons": candidate["reasons"],
+        "description": outline["summary"],
+    }
+    skill = kit_skill_uri(name, version)
+    if skill is not None:
+        entry["skill"] = skill
+    if inline is not None:
+        entry.update(inline.content(name, version, outline))
+    if candidate.get("always_select"):
+        entry["always_select"] = True
+    if candidate.get("requires_tools"):
+        entry["requires_tools"] = candidate["requires_tools"]
+    if advisory is not None:
+        entry["version_advisory"] = advisory
+    local_store.record_kit_version_use(
+        kit=name,
+        version=version,
+        pinned=pinned,
+        advisory_shown=advisory is not None,
+        subject=current_sub(),
+        project_id=request.project_id,
+    )
+    return entry
+
+
+def assemble(
+    task: str,
+    engine: str,
+    selection: dict[str, Any],
+    *,
+    settings: Any = None,
+    pins: dict[str, str] | None = None,
+    max_sections_per_kit: int = 8,
+    inline_kits: int = INLINE_KITS,
+    session_id: str | None = None,
+    project_id: str | None = None,
+) -> dict[str, Any]:
+    """
+    Build the ``resolve_kits`` response for a selection.
+
+    Split from :func:`resolve_kits` so the eval harness can measure the
+    response of any selection pipeline without recording anything.
+
+    :param task: The task text; ranks the inlined kits' on-demand sections.
+    :param engine: The selection engine that ran.
+    :param selection: The selection from :func:`app.retrieval.select_hybrid`.
+    :param settings: Application settings, or ``None`` (word overlap ranks
+        the sections).
+    :param pins: As for :func:`resolve_kits`.
+    :param max_sections_per_kit: As for :func:`resolve_kits`.
+    :param inline_kits: How many of the top retrieved kits to inline.
+    :param session_id: As for :func:`resolve_kits`.
+    :param project_id: As for :func:`resolve_kits`.
+    :returns: The full response, diagnostic fields included.
+    """
+    request = _Request(
+        task=task,
+        pins=pins or {},
+        max_sections_per_kit=max_sections_per_kit,
+        session_id=session_id,
+        project_id=project_id,
+    )
+    inliner = _Inliner(request, settings)
+    kits_out = [
+        _kit_entry(
+            candidate,
+            inline=(
+                inliner
+                if rank <= inline_kits
+                and candidate["reasons"] != [ALWAYS_SELECT_REASON]
+                else None
+            ),
+            request=request,
+        )
+        for rank, candidate in enumerate(selection["candidates"], start=1)
+    ]
+    return {
+        "engine": engine,
+        "candidates": selection["retrieved"],
+        "rerank": selection["rerank"],
+        "confidence": selection["confidence"],
+        "coverage": selection["coverage"],
+        "broadening_recommended": selection["broadening_recommended"],
+        "kits": kits_out,
+        "requires_tools": sorted(
+            {t for kit in kits_out for t in kit.get("requires_tools", [])}
+        ),
+        "pending_decisions": _pending_decisions(kits_out),
+        "warnings": selection["warnings"],
+        "gap": _gap_block(task, selection),
+    }
+
+
+def slim_response(result: dict[str, Any]) -> dict[str, Any]:
+    """
+    Return *result* without its diagnostics-only fields.
+
+    The default ``resolve_kits`` payload keeps what changes a coding agent's
+    decisions; ``engine``, ``candidates``, ``rerank``, ``coverage`` and each
+    kit's ``score``, ``confidence`` and ``reasons`` are returned only under
+    ``include_diagnostics``.
+
+    :param result: A full resolve result; not modified.
+    :returns: A copy without the diagnostic fields.
+    """
+    slim = {k: v for k, v in result.items() if k not in _DIAGNOSTIC_TOP_KEYS}
+    slim["kits"] = [
+        {k: v for k, v in kit.items() if k not in _DIAGNOSTIC_KIT_KEYS}
+        for kit in result.get("kits", [])
+    ]
+    return slim
+
+
 def resolve_kits(
     *,
     task: str,
@@ -244,15 +425,15 @@ def resolve_kits(
     Resolve a natural-language task to recommended kits and content.
 
     :param task: Natural-language description of the work to be done. It
-        selects the kits and ranks their on-demand sections.
+        selects the kits and ranks the inlined kits' on-demand sections.
     :param broaden: Ignore the ``QM_SELECTION_MIN_SCORE`` floor.
     :param limit: Maximum number of retrieved kits to return. Kits marked
         ``always_select`` in their manifest are appended after this cut, so
         the response may contain more than *limit* kits.
     :param max_sections_per_kit: Cap on non-``always_load`` sections offered
-        for on-demand fetch per kit.
+        for on-demand fetch per inlined kit.
     :param pins: The caller's per-kit major-version pins. A pinned kit is
-        inlined at its pinned major; other kits follow
+        served at its pinned major; other kits follow
         :func:`~app.kits.resolve_effective_version` (profile pin, then the
         unpinned policy, with a ``version_advisory`` when served below
         latest).
@@ -261,11 +442,11 @@ def resolve_kits(
     :param session_id: The caller's MCP session id. When present (and dedup is
         enabled), ``always_load`` sections already inlined in this session are
         omitted and listed under ``already_delivered`` instead. ``None`` (e.g.
-        the eval runner or a client without a session) inlines everything.
-    :returns: The response described in this module's docstring.
+        a client without a session) inlines them every time.
+    :returns: The response described in this module's docstring, with the
+        diagnostic fields :func:`slim_response` removes.
     :raises ValueError: If *task* is empty.
     """
-    pins = pins or {}
     task = (task or "").strip()
     if not task:
         raise ValueError("task must not be empty")
@@ -284,109 +465,19 @@ def resolve_kits(
             },
         )
 
-    gap = _gap_block(task, selection)
-    if gap is not None:
-        telemetry.record_gap_detected()
-
-    embedder = _section_embedder(settings)
-    min_score = getattr(settings, "embeddings_min_score", 0.30)
-
-    # Session-scoped dedup ledger (or None → inline everything, as before).
-    dedup_ledger = _dedup_ledger(session_id)
-
-    kits_out: list[dict[str, Any]] = []
     with telemetry.span("resolve.assemble") as assemble_span:
-        for candidate in selection["candidates"]:
-            name = candidate["name"]
-            # Serve the pinned major (or the unpinned policy's pick for a
-            # multi-version kit) and describe/rank that version's sections.
-            version, advisory, pinned = resolve_effective_version(
-                name, pin=pins.get(name)
-            )
-            outline = read_kit_outline(name, version)
-            refs = refs_from_outline(name, outline)
-            always = [r for r in refs if r.always_load]
-            rest = [r for r in refs if not r.always_load]
-
-            relevant = _rank_offered(
-                task,
-                rest,
-                max_sections_per_kit,
-                embedder=embedder,
-                min_score=min_score,
-            )
-
-            # Inline only the always_load sections not already delivered this
-            # session; the rest are surfaced as re-fetchable pointers.
-            always_ids = [r.section_id for r in always]
-            fresh_ids, already_ids = _split_always(
-                dedup_ledger, session_id, name, version, always_ids
-            )
-
-            markdown = (
-                read_kit(name, version, sections=fresh_ids) if fresh_ids else ""
-            )
-            # Record only what was actually inlined, so a section can be
-            # suppressed later only if it was delivered at least once here.
-            _record_delivered(
-                dedup_ledger, session_id, name, version, fresh_ids
-            )
-
-            fetch_on_demand = [_section_descriptor(r) for r, _ in relevant]
-            already_refs = [
-                r for r in always if r.section_id in set(already_ids)
-            ]
-
-            kit_out = {
-                "name": name,
-                "version": version,
-                "score": candidate["score"],
-                "confidence": candidate["confidence"],
-                "reasons": candidate["reasons"],
-                "summary": outline["summary"],
-                "always_load_markdown": markdown,
-                "fetch_on_demand": fetch_on_demand,
-            }
-            if candidate.get("requires_tools"):
-                kit_out["requires_tools"] = candidate["requires_tools"]
-            # The same kit major as an MCP skill: its SKILL.md URI and every
-            # file's digest, so a skills-aware client can read (or skip
-            # what it already holds) without get_kit.
-            skill_ref = kit_skill_reference(name, version)
-            if skill_ref is not None:
-                kit_out["skill"] = skill_ref
-            if already_refs:
-                kit_out["already_delivered"] = [
-                    _already_delivered_entry(name, r) for r in already_refs
-                ]
-            if advisory is not None:
-                kit_out["version_advisory"] = advisory
-            kits_out.append(kit_out)
-
-            local_store.record_kit_version_use(
-                kit=name,
-                version=version,
-                pinned=pinned,
-                advisory_shown=advisory is not None,
-                subject=current_sub(),
-                project_id=project_id,
-            )
-        telemetry.set_attrs(assemble_span, {"kits": len(kits_out)})
-
+        result = assemble(
+            task,
+            engine,
+            selection,
+            settings=settings,
+            pins=pins,
+            max_sections_per_kit=max_sections_per_kit,
+            session_id=session_id,
+            project_id=project_id,
+        )
+        telemetry.set_attrs(assemble_span, {"kits": len(result["kits"])})
+    if result["gap"] is not None:
+        telemetry.record_gap_detected()
     local_store.maybe_snapshot_catalog()
-
-    return {
-        "engine": engine,
-        "candidates": selection["retrieved"],
-        "rerank": selection["rerank"],
-        "confidence": selection["confidence"],
-        "coverage": selection["coverage"],
-        "broadening_recommended": selection["broadening_recommended"],
-        "kits": kits_out,
-        "requires_tools": sorted(
-            {t for kit in kits_out for t in kit.get("requires_tools", [])}
-        ),
-        "pending_decisions": _pending_decisions(kits_out),
-        "warnings": selection["warnings"],
-        "gap": gap,
-    }
+    return result

@@ -336,9 +336,70 @@ def test_resolve_kits_hybrid_returns_retrieved_kits(
     release = result["kits"][0]
     assert release["requires_tools"] == ["git.tag"]
     assert result["requires_tools"] == ["git.tag"]
-    assert release["skill"]["uri"] == "skill://v1/kit-release/SKILL.md"
+    assert release["skill"] == "skill://v1/kit-release/SKILL.md"
     assert "Rules." in release["always_load_markdown"]
     assert not is_low_confidence(result)
+
+
+def test_resolve_kits_inlines_only_the_top_kit(hybrid_runtime) -> None:
+    """Ensure the first kit is inlined and every other one is a pointer."""
+    result = resolver.slim_response(
+        resolver.resolve_kits(task="tag a release", limit=3)
+    )
+    top, *rest = result["kits"]
+    assert "Rules." in top["always_load_markdown"]
+    assert "fetch_on_demand" in top
+    assert rest
+    for kit in rest:
+        assert set(kit) <= {
+            "name",
+            "version",
+            "description",
+            "skill",
+            "always_select",
+            "requires_tools",
+            "version_advisory",
+        }
+        assert kit["skill"] == f"skill://v1/{kit['name']}/SKILL.md"
+
+
+def test_always_select_kits_are_flagged_pointers(hybrid_runtime) -> None:
+    """Ensure an appended always_select kit is named, flagged, not inlined."""
+    result = resolver.resolve_kits(task="tag a release", limit=1)
+    style = result["kits"][-1]
+    assert (style["name"], style["always_select"]) == ("kit-style", True)
+    assert "always_load_markdown" not in style
+    assert style["description"] == "General code style."
+
+
+def test_always_select_kit_is_not_inlined_without_a_match(
+    hybrid_runtime,
+) -> None:
+    """Ensure a task nothing matches gets the always_select kit uninlined."""
+    hybrid_runtime.selection_min_score = 1.5
+    result = resolver.resolve_kits(task="tag a release")
+    assert [k["name"] for k in result["kits"]] == ["kit-style"]
+    assert "always_load_markdown" not in result["kits"][0]
+    assert result["gap"] is not None
+
+
+@pytest.mark.parametrize("inline_kits", [0, 2])
+def test_assemble_inlines_the_requested_number_of_kits(
+    hybrid_runtime, inline_kits: int
+) -> None:
+    """Ensure assemble inlines exactly the top *inline_kits* retrieved kits."""
+    engine, selection = select_hybrid(
+        "tag a release", limit=3, subject=None, settings=hybrid_runtime
+    )
+    result = resolver.assemble(
+        "tag a release",
+        engine,
+        selection,
+        settings=hybrid_runtime,
+        inline_kits=inline_kits,
+    )
+    inlined = [k for k in result["kits"] if "always_load_markdown" in k]
+    assert inlined == result["kits"][:inline_kits]
 
 
 def test_resolve_kits_hybrid_with_rerank(

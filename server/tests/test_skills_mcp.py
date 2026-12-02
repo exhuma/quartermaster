@@ -421,18 +421,13 @@ def _alpha(payload: dict[str, Any]) -> dict[str, Any]:
 
 def test_resolve_kits_points_at_the_served_major(catalog) -> None:
     """
-    Ensure resolve_kits returns the skill URI and digests of its major.
+    Ensure resolve_kits returns the SKILL.md URI of its major, no digests.
     """
     task = {"task": "test the alpha endpoint"}
     [payload] = _as(None, _resolve(_modern(), task))
     entry = _as(None, _get("skill://v1/kit-alpha/SKILL.md"))["skill"]
 
-    assert _alpha(payload)["skill"] == {
-        "uri": entry["uri"],
-        "resources": [
-            {"uri": r["uri"], "digest": r["digest"]} for r in entry["resources"]
-        ],
-    }
+    assert _alpha(payload)["skill"] == entry["uri"]
 
 
 def test_resolve_kits_skill_follows_the_pin(catalog) -> None:
@@ -442,7 +437,7 @@ def test_resolve_kits_skill_follows_the_pin(catalog) -> None:
     task = {"task": "test the alpha endpoint", "pins": {"kit-alpha": "v2"}}
     [payload] = _as(None, _resolve(_modern(), task))
 
-    assert _alpha(payload)["skill"]["uri"] == "skill://v2/kit-alpha/SKILL.md"
+    assert _alpha(payload)["skill"] == "skill://v2/kit-alpha/SKILL.md"
 
 
 def test_skill_read_counts_as_delivered_in_a_session(catalog) -> None:
@@ -460,9 +455,9 @@ def test_skill_read_counts_as_delivered_in_a_session(catalog) -> None:
     )
 
     kit = _alpha(payload)
-    assert (kit["always_load_markdown"], kit["already_delivered"][0]["id"]) == (
+    assert (kit["always_load_markdown"], kit["already_delivered"]) == (
         "",
-        "invariant",
+        ["invariant"],
     )
 
 

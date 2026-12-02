@@ -81,7 +81,7 @@ transport) and exposes these kit tools:
 
 | Tool | Description |
 |---|---|
-| `resolve_kits(task, broaden?, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Ranks the kits by their descriptions against the task and returns them with their `always_load` sections inlined, the other relevant sections under `fetch_on_demand`, each kit's skill URI and file digests, and a `version_advisory` when a newer major exists than the one served. |
+| `resolve_kits(task, broaden?, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Ranks the kits by their descriptions against the task and returns each with its description, skill URI and a `version_advisory` when a newer major exists than the one served. Only the first kit carries its `always_load` sections inline and its other relevant sections under `fetch_on_demand`; the agent reads the other kits' skills when the work needs them. |
 | `get_kit(name, version?, sections?, pin?)` | Returns Markdown for the named kit, for clients that cannot read the skill files. Pass `sections` to load only specific sections; omit it for the full guide. Without `version` or `pin`, the served major follows the [pin rules](docs/user/version-pins.md). |
 | `search_kit_content(query, limit?)` | Free-text search over kit metadata and section text, for a literal phrase such as a config key or an error message. Each hit names its skill and the skill file of every matched section. |
 | `compare_kit_versions(name, from_version, to_version)` | Summarises changelog entries between two versions and warns when any change would affect end-users. |
@@ -126,9 +126,10 @@ So for each new task an agent should:
 
 1. **Resolve** — call `resolve_kits(task="…")` with a plain description of the
    work; the server matches it against the kit descriptions and returns the
-   matching kits with their core sections inlined.
-2. **Load lean** — pull the sections listed under `fetch_on_demand` when the
-   work reaches them, from the kit's skill files or with
+   matching kits, best first, with the first kit's core sections inlined.
+2. **Load lean** — read another kit's skill (`SKILL.md`, or `get_kit(name)`)
+   and pull the sections listed under `fetch_on_demand` only when the work
+   reaches them, from the kit's skill files or with
    `get_kit(name, sections=[…])`.
 3. **Re-resolve** — call `resolve_kits` again when the work changes shape
    mid-task.
