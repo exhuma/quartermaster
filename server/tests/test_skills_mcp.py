@@ -225,6 +225,20 @@ def test_unknown_skill_is_invalid_params(catalog) -> None:
     assert excinfo.value.error.code == -32602
 
 
+def test_kit_with_invalid_manifest_is_not_a_skill(catalog) -> None:
+    """
+    Ensure a kit left out of selection for a bad manifest is not served.
+    """
+    (catalog.public / "kit-alpha" / "applicability.json").write_text(
+        "{}", encoding="utf-8"
+    )
+
+    with pytest.raises(MCPError) as excinfo:
+        _as(None, _get("skill://v2/kit-alpha/SKILL.md"))
+
+    assert excinfo.value.error.code == -32602
+
+
 def test_get_on_a_section_uri_is_invalid_params(catalog) -> None:
     """
     Ensure skills/get only accepts a skill's SKILL.md URI.

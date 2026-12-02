@@ -251,13 +251,14 @@ def _signature(
 
 
 def _requires_tools(name: str, subject: str | None) -> list[str]:
-    """Return the kit's ``requires_tools``, or ``[]`` without a manifest."""
-    try:
-        root, _layer = kits_mod._resolve_kit_root(name, subject=subject)
-        return list(kits_mod._load_manifest(root, name).requires_tools)
-    except (kits_mod.KitNotFoundError, ValueError, OSError) as exc:
-        logger.debug("kit %r: no requires_tools (%s)", name, exc)
-        return []
+    """
+    Return the kit's ``requires_tools`` from its validated manifest.
+
+    A missing or invalid ``applicability.json`` raises, so the kit major is
+    not served as a skill, just as it is left out of kit selection.
+    """
+    root, _layer = kits_mod._resolve_kit_root(name, subject=subject)
+    return list(kits_mod._load_manifest(root, name).requires_tools)
 
 
 def _source(name: str, version: str, subject: str | None) -> SkillSource:
@@ -303,8 +304,8 @@ def build_kit_skill(
     :param version: Major version label.
     :param subject: The caller's subject (``None`` = public only).
     :returns: The skill, or ``None`` when the kit major cannot be served
-        (unknown, broken index, a section named ``SKILL``, or over the
-        skill file/size limits).
+        (unknown, missing or invalid ``applicability.json``, broken index,
+        a section named ``SKILL``, or over the skill file/size limits).
     """
     try:
         source = _source(name, version, subject)

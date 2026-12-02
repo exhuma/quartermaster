@@ -187,6 +187,9 @@ Every kit major is also an MCP skill
   - a section file is named `SKILL.md` (section id `SKILL`);
   - the skill would have more than 512 files or more than 16 MiB.
 
+  A kit whose `applicability.json` is missing or invalid is neither selected
+  nor served as a skill.
+
 Skill description
 : The skill's `description` is the `summary` of the major's `index.toml` (not
   the one in `applicability.json`), cut to 1024 characters. A longer summary

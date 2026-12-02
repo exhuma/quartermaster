@@ -84,7 +84,8 @@ the sessionless `2026-07-28` protocol only, `resources/read` on both eras.
   `v<N>/<kit>`, its last segment (the skill `name`) is the kit name, and
   `<file>` is `SKILL.md` or `<section-id>.md`. A kit whose name is not a valid
   Agent Skills name (lowercase letters, digits, single hyphens, at most 64
-  characters) is not served as a skill. `skill://v<N>/<kit>/_manifest` is
+  characters), or whose `applicability.json` is missing or invalid, is not
+  served as a skill. `skill://v<N>/<kit>/_manifest` is
   FastMCP's JSON file listing for clients without the extension.
 - **`SKILL.md` generation.** Generated per kit major from the merged kit
   (binding sections and layer shadowing as for `get_kit`). Frontmatter, in this
