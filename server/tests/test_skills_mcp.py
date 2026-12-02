@@ -466,3 +466,33 @@ def test_skill_read_is_not_deduplicated_without_a_session(catalog) -> None:
         "Keep it layered (alpha one)."
         in (_alpha(payload)["always_load_markdown"])
     )
+
+
+# ---------------------------------------------------------------------------
+# search_kit_content
+# ---------------------------------------------------------------------------
+
+
+async def _search(query: str) -> dict[str, Any]:
+    async with _modern() as client:
+        result = await client.call_tool("search_kit_content", {"query": query})
+    return result.data
+
+
+def test_search_points_sections_at_the_files_that_carry_them(
+    catalog,
+) -> None:
+    """
+    Ensure an always-load hit points at SKILL.md, any other at its file,
+    and that both URIs are readable.
+    """
+    [hit] = _as(None, _search("layered pytest"))["results"]
+    uris = {s["id"]: s["uri"] for s in hit["sections"]}
+    assert (hit["skill"], uris) == (
+        f"skill://{hit['version']}/kit-alpha/SKILL.md",
+        {
+            "invariant": f"skill://{hit['version']}/kit-alpha/SKILL.md",
+            "testing": f"skill://{hit['version']}/kit-alpha/testing.md",
+        },
+    )
+    assert "Use pytest" in _as(None, _read(uris["testing"]))

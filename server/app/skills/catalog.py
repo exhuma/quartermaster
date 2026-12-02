@@ -100,6 +100,21 @@ class KitSkill:
             return (file[: -len(".md")],)
         return ()
 
+    def section_uri(self, section_id: str) -> str | None:
+        """
+        Return the URI of the file that carries one kit section.
+
+        :param section_id: A section id of the kit major.
+        :returns: The ``SKILL.md`` URI for an ``always_load`` section, the
+            ``<id>.md`` URI for any other, ``None`` for an unknown id.
+        """
+        if section_id in self.always_load_ids:
+            return self.uri
+        file = f"{section_id}.md"
+        if file in self.files:
+            return file_uri(self.name, self.version, file)
+        return None
+
     def reference(self) -> dict[str, Any]:
         """
         Return the compact pointer ``resolve_kits`` attaches to a kit.
@@ -377,3 +392,30 @@ def kit_skill_reference(
     """
     skill = kit_skill(name, version, subject)
     return None if skill is None else skill.reference()
+
+
+def link_search_results(
+    results: list[dict[str, Any]], subject: Any = CTX_SUBJECT
+) -> list[dict[str, Any]]:
+    """
+    Point ``search_kit_content`` hits at the skill files that hold them.
+
+    Adds ``skill`` (the ``SKILL.md`` URI) to each kit hit and ``uri`` (the
+    file carrying the section) to each of its section hits, for kits that
+    are served as skills; other hits are left as they are.
+
+    :param results: The ``results`` of :func:`app.kits.search_catalog`,
+        each ``{name, version, ..., sections: [{id, ...}]}``; mutated.
+    :param subject: As for :func:`kit_skill`.
+    :returns: *results*.
+    """
+    for hit in results:
+        skill = kit_skill(hit["name"], hit["version"], subject)
+        if skill is None:
+            continue
+        hit["skill"] = skill.uri
+        for section in hit.get("sections", []):
+            uri = skill.section_uri(section["id"])
+            if uri is not None:
+                section["uri"] = uri
+    return results

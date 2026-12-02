@@ -151,6 +151,7 @@ from app.routers import (
     search as search_router,
 )
 from app.services import prompt_catalog_service as prompt_catalog_svc
+from app.skills.catalog import link_search_results
 from app.skills.provider import KitSkillProvider
 from app.storage import user_memory
 from app.storage.kit_writes import KitPathError
@@ -320,10 +321,18 @@ def search_kit_content(query: str, limit: int = 8) -> dict:
 
     :param query: Free-text search phrase.
     :param limit: Maximum number of matching kits to return.
-    :returns: Ranked kits with matched applicability fields and matched
-        section snippets.
+    :returns: ``{query, results}``; each result is a kit ``{name, version,
+        score, summary, matched_fields, sections, skill}`` with its
+        matched sections ``{id, title, snippet, score, uri}``. ``skill`` is
+        the kit major's ``SKILL.md`` URI and a section's ``uri`` the skill
+        file that carries it (``SKILL.md`` for an ``always_load``
+        section); read them with ``resources/read``, or pass the section
+        ids to ``get_kit``. Both are absent for a kit not served as a
+        skill.
     """
-    return search_catalog(query, limit=limit)
+    result = search_catalog(query, limit=limit)
+    link_search_results(result["results"])
+    return result
 
 
 @mcp.tool
