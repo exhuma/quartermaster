@@ -11,7 +11,7 @@ requires-python = ">=3.12"
 dependencies = [
     "a2wsgi>=1.10.10",
     "fastapi>=0.115",
-    "fastmcp>=3.1.1",
+    "fastmcp>=4.2,<5",
     "gouge>=2.2.5",
     "httpx>=0.28",
     "limits>=3.13",

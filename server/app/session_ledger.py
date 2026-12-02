@@ -13,6 +13,9 @@ not persist across restarts (a restart harmlessly re-inlines once) and gates a
 hot path, so it is a plain dict + lock rather than a persisted store. It is
 keyed on the session id, *not* the user subject — a subject spans conversations,
 so subject-keying would wrongly suppress content in a fresh context window.
+Only session-based (handshake-era) MCP connections have such an id; a request
+on the sessionless 2026-07-28 protocol reaches the resolver without one and is
+never deduplicated (see :func:`app.mcp_protocol.mcp_session_id`).
 
 Every operation is best-effort and never raises: on any error the ledger reports
 "nothing already delivered", which degrades to the previous inline-everything

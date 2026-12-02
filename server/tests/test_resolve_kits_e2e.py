@@ -1,21 +1,31 @@
 """
-End-to-end tests of ``resolve_kits`` over a real FastMCP session.
+End-to-end tests of ``resolve_kits`` over a real FastMCP connection.
 
 Drives the actual MCP wire protocol with an in-memory client, proving the
-deterministic inference chain and elicitation work through FastMCP (not just
-the unit-level fakes).
+deterministic inference chain, elicitation and per-session dedup work through
+FastMCP (not just the unit-level fakes). Both protocol eras are covered: the
+handshake era (``mode="legacy"``), which has sessions and a back-channel, and
+the sessionless modern era (``2026-07-28``), which a default client negotiates
+and which has neither.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 
 import pytest
 from fastmcp import Client
+from fastmcp.client.elicitation import ElicitResult
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
+from app import resolver
 from app.main import mcp
+from app.session_ledger import SessionDeliveryLedger
+
+_VAGUE_TASK = "make it better somehow"
 
 
 def _run(coro):
@@ -72,9 +82,36 @@ def _use_kit_root(kit_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: type("S", (), {"kits_root": kit_root})(),
     )
     # No embeddings / configured LLM: inference runs on the lexical floor.
-    import app.resolver as resolver
-
     monkeypatch.setattr(resolver, "_build_trait_engines", lambda: [])
+
+
+@pytest.fixture()
+def session_ids(monkeypatch: pytest.MonkeyPatch) -> list[str | None]:
+    """
+    Enable dedup with a private ledger and record the session id of each
+    resolve, as the resolver sees it.
+    """
+    fresh = SessionDeliveryLedger(ttl_seconds=3600, max_sessions=16)
+    seen: list[str | None] = []
+
+    def _ledger(sid: str | None) -> SessionDeliveryLedger | None:
+        seen.append(sid)
+        return fresh if sid else None
+
+    monkeypatch.setattr(resolver, "_dedup_ledger", _ledger)
+    return seen
+
+
+async def _resolve_twice(client: Client, task: str) -> tuple[dict, dict]:
+    """Call ``resolve_kits`` twice on one connection; return both payloads."""
+    async with client:
+        first = await client.call_tool("resolve_kits", {"task": task})
+        second = await client.call_tool("resolve_kits", {"task": task})
+    return first.data, second.data
+
+
+def _alpha(payload: dict) -> dict:
+    return {k["name"]: k for k in payload["kits"]}["kit-alpha"]
 
 
 def test_resolve_kits_infers_traits_lexically() -> None:
@@ -96,7 +133,21 @@ def test_resolve_kits_infers_traits_lexically() -> None:
     assert "fastapi" in data["inferred_traits"]["frameworks"]
 
 
-def test_resolve_kits_elicits_on_low_confidence() -> None:
+def test_default_client_negotiates_the_modern_protocol() -> None:
+    """
+    Ensure the default client speaks the sessionless era.
+
+    The modern-era tests below rely on this default.
+    """
+
+    async def _go():
+        async with Client(mcp) as client:
+            return client.protocol_version
+
+    assert _run(_go()) in MODERN_PROTOCOL_VERSIONS
+
+
+def test_resolve_kits_elicits_on_low_confidence_on_legacy() -> None:
     # A task with no vocabulary overlap → empty traits → low confidence →
     # the server elicits clarification; the handler supplies "fastapi", which
     # the re-resolve picks up lexically and matches kit-alpha.
@@ -104,11 +155,9 @@ def test_resolve_kits_elicits_on_low_confidence() -> None:
         return {"value": "it uses fastapi"}
 
     async def _go():
-        client = Client(mcp, elicitation_handler=_elicit)
+        client = Client(mcp, mode="legacy", elicitation_handler=_elicit)
         async with client:
-            return await client.call_tool(
-                "resolve_kits", {"task": "make it better somehow"}
-            )
+            return await client.call_tool("resolve_kits", {"task": _VAGUE_TASK})
 
     data = _run(_go()).data
     assert "fastapi" in data["inferred_traits"]["frameworks"]
@@ -116,18 +165,116 @@ def test_resolve_kits_elicits_on_low_confidence() -> None:
 
 
 def test_resolve_kits_returns_best_effort_when_user_declines() -> None:
-    from fastmcp.client.elicitation import ElicitResult
-
     async def _decline(message, response_type, params, context):
         return ElicitResult(action="decline")
 
     async def _go():
-        client = Client(mcp, elicitation_handler=_decline)
+        client = Client(mcp, mode="legacy", elicitation_handler=_decline)
         async with client:
-            return await client.call_tool(
-                "resolve_kits", {"task": "make it better somehow"}
-            )
+            return await client.call_tool("resolve_kits", {"task": _VAGUE_TASK})
 
     data = _run(_go()).data
     # No clarification → best-effort (empty) traits, no crash.
     assert data["inferred_traits"]["frameworks"] == []
+
+
+def test_resolve_kits_never_elicits_on_modern_protocol() -> None:
+    """
+    Ensure a modern-era request is never sent an elicitation.
+
+    The client offers an elicitation handler, but the sessionless protocol
+    has no back-channel, so the server must return its best-effort result
+    without asking.
+    """
+    asked: list[str] = []
+
+    async def _elicit(message, response_type, params, context):
+        asked.append(message)
+        return {"value": "it uses fastapi"}
+
+    async def _go():
+        client = Client(mcp, elicitation_handler=_elicit)
+        async with client:
+            return await client.call_tool("resolve_kits", {"task": _VAGUE_TASK})
+
+    data = _run(_go()).data
+    assert (asked, data["inferred_traits"]["frameworks"]) == ([], [])
+
+
+def test_resolve_kits_does_not_attempt_elicitation_on_modern_protocol(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    Ensure the server does not even try to elicit on a modern-era request.
+
+    FastMCP refuses ``ctx.elicit`` there; attempting it anyway would log a
+    failed elicitation on every vague resolve.
+    """
+
+    async def _elicit(message, response_type, params, context):
+        return {"value": "it uses fastapi"}
+
+    async def _go():
+        client = Client(mcp, elicitation_handler=_elicit)
+        async with client:
+            await client.call_tool("resolve_kits", {"task": _VAGUE_TASK})
+
+    with caplog.at_level(logging.WARNING, logger="app.main"):
+        _run(_go())
+
+    assert "elicitation failed" not in caplog.text
+
+
+def test_dedup_omits_already_delivered_sections_on_legacy(
+    session_ids: list[str | None],
+) -> None:
+    """
+    Ensure a repeat resolve in one legacy session skips delivered sections.
+    """
+    client = Client(mcp, mode="legacy")
+    _first, second = _run(_resolve_twice(client, "add a fastapi endpoint"))
+
+    delivered = [d["id"] for d in _alpha(second)["already_delivered"]]
+    assert delivered == ["invariant"]
+
+
+def test_dedup_is_scoped_to_one_legacy_session(
+    session_ids: list[str | None],
+) -> None:
+    """
+    Ensure a new legacy session gets the always-load content again.
+    """
+    _run(_resolve_twice(Client(mcp, mode="legacy"), "add a fastapi endpoint"))
+    fresh, _second = _run(
+        _resolve_twice(Client(mcp, mode="legacy"), "add a fastapi endpoint")
+    )
+
+    assert "Keep it layered." in _alpha(fresh)["always_load_markdown"]
+
+
+def test_modern_protocol_resolves_without_a_session_id(
+    session_ids: list[str | None],
+) -> None:
+    """
+    Ensure sessionless requests reach the resolver with no session id.
+
+    FastMCP mints a fresh id for every modern-era request; passing it on
+    would fill the dedup ledger with one-request "sessions".
+    """
+    _run(_resolve_twice(Client(mcp), "add a fastapi endpoint"))
+
+    assert session_ids == [None, None]
+
+
+def test_modern_protocol_inlines_everything_on_every_call(
+    session_ids: list[str | None],
+) -> None:
+    """
+    Ensure sessionless requests are never deduplicated.
+
+    Without a session there is no conversation to dedup within, so every
+    resolve inlines the always-load content in full.
+    """
+    _first, second = _run(_resolve_twice(Client(mcp), "add a fastapi endpoint"))
+
+    assert "Keep it layered." in _alpha(second)["always_load_markdown"]

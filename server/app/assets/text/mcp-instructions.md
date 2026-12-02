@@ -37,11 +37,12 @@ other agents.
 
 **Load lean and handle session state.** Pull any extra sections listed under
 `fetch_on_demand` (each `{id, title, gloss}`) with `get_kit(name, sections=[…])`
-when you reach that aspect. To preserve token space, the server now dedups per
+when you reach that aspect. To preserve token space, the server dedups per
 MCP session: `always_load` sections it already inlined earlier this session are
 omitted from `always_load_markdown` and listed under the kit's
 `already_delivered` instead — you already hold them, so do not re-request them by
-default. Note that because this server cannot know whether an already delivered
+default. A connection on the sessionless MCP protocol (2026-07-28) has no
+session, so every `resolve_kits` call there inlines `always_load` in full. Note that because this server cannot know whether an already delivered
 section was "compacted away" by any context-compression actions, each
 `already_delivered` entry carries a `get_kit(name, sections=[…])` re-fetch note;
 use it to re-deliver a section if it is no longer in your context.

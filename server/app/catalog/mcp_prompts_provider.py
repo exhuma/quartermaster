@@ -21,7 +21,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from fastmcp.prompts.prompt import Prompt
+from fastmcp.prompts import Prompt
+from fastmcp.server.providers import Provider
+from fastmcp.utilities.versions import VersionSpec
 
 from app.prompt_catalog import (
     PromptNotFoundError,
@@ -29,11 +31,6 @@ from app.prompt_catalog import (
     list_all_prompts,
     read_prompt,
 )
-
-try:  # pragma: no cover - import path is stable in the pinned fastmcp version
-    from fastmcp.server.providers.base import Provider
-except ImportError:  # pragma: no cover
-    from fastmcp.server.providers import Provider  # type: ignore[no-redef]
 
 
 class PromptsCatalogProvider(Provider):
@@ -66,12 +63,12 @@ class PromptsCatalogProvider(Provider):
         return prompts
 
     async def _get_prompt(
-        self, name: str, version: object = None
+        self, name: str, version: VersionSpec | None = None
     ) -> Prompt | None:
         """Return a single prompt by name, or ``None`` when not found.
 
         ``None`` tells FastMCP "I don't have it" so it can keep searching
-        other providers, per :class:`~fastmcp.server.providers.base.Provider`
+        other providers, per :class:`~fastmcp.server.providers.Provider`
         semantics — this covers both a genuinely unknown name and a broken
         (malformed frontmatter) one.
         """

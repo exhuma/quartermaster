@@ -88,7 +88,7 @@ from app.kits import (
 )
 from app.mcp_identity import MCPIdentityASGI
 from app.mcp_logging import ToolCallAuditMiddleware
-from app.mcp_protocol import client_supports_elicitation
+from app.mcp_protocol import client_supports_elicitation, mcp_session_id
 from app.middleware import (
     RequestLoggingMiddleware,
     SecurityHeadersMiddleware,
@@ -362,7 +362,7 @@ def _register_canned_prompts() -> None:
     autonomous agents through the ``list_prompts``/``get_prompt`` tools above;
     :mod:`app.prompts` is the single source of truth for both surfaces.
     """
-    from fastmcp.prompts.prompt import Prompt
+    from fastmcp.prompts import Prompt
 
     for canned in _list_canned_prompts():
         template = canned["prompt_template"]
@@ -947,12 +947,14 @@ async def resolve_kits(
         earlier in the same MCP session are omitted from
         ``always_load_markdown`` and listed under the kit's
         ``already_delivered`` (each with a ``get_kit`` re-fetch note) — this is
-        skipped when dedup is disabled or no session id is available. When
+        skipped when dedup is disabled or the request belongs to no MCP
+        session (the sessionless 2026-07-28 protocol). When
         *include_diagnostics* is set, the response also carries ``_diagnostics``
         and restores the diagnostic fields (``engine``, ``coverage``, trait
         ``provenance``, per-kit ``score``/``confidence``/``reasons``).
     :raises ValueError: If *task* is empty and the client cannot be asked to
-        clarify (no elicitation support).
+        clarify (no elicitation support, or a 2026-07-28 request, which has no
+        channel for elicitation).
     """
     settings = _settings_or_none()
     elicitation_on = settings is None or getattr(
@@ -961,8 +963,9 @@ async def resolve_kits(
     can_elicit = (
         ctx is not None and elicitation_on and client_supports_elicitation(ctx)
     )
-    # The MCP session id scopes per-conversation dedup; absent → inline all.
-    session_id = getattr(ctx, "session_id", None) if ctx is not None else None
+    # The MCP session id scopes per-conversation dedup. Sessionless requests
+    # (the modern protocol) have none, so everything is inlined.
+    session_id = mcp_session_id(ctx)
 
     task = (task or "").strip()
     # Disambiguate an empty task up front rather than failing outright.

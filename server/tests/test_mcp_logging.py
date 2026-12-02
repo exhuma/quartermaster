@@ -20,11 +20,19 @@ from app import telemetry
 from app.mcp_logging import ToolCallAuditMiddleware
 
 
-def _ctx(*, session_id="sess-1", client_id="vscode", tool_name="select_kits"):
+def _ctx(
+    *,
+    session_id="sess-1",
+    client_id="vscode",
+    tool_name="select_kits",
+    protocol_version="2025-11-25",
+):
     """Build a minimal MiddlewareContext-like stub."""
     return SimpleNamespace(
         fastmcp_context=SimpleNamespace(
-            session_id=session_id, client_id=client_id
+            session_id=session_id,
+            client_id=client_id,
+            request_context=SimpleNamespace(protocol_version=protocol_version),
         ),
         message=SimpleNamespace(name=tool_name),
     )
@@ -69,6 +77,27 @@ def test_sequence_is_per_session(caplog):
     lines = [r.getMessage() for r in caplog.records]
     assert any("session=a" in m and "seq=1" in m for m in lines)
     assert any("session=b" in m and "seq=1" in m for m in lines)
+
+
+def test_sessionless_calls_get_no_session_or_sequence(caplog):
+    """
+    Ensure modern-protocol calls are not counted as one session.
+
+    FastMCP mints a fresh id per sessionless request; logging it would make
+    every call look like a new session.
+    """
+    mw = ToolCallAuditMiddleware()
+
+    async def call_next(ctx):
+        return None
+
+    with caplog.at_level(logging.INFO, logger="app.mcp_audit"):
+        for request_id in ("r-1", "r-2"):
+            ctx = _ctx(session_id=request_id, protocol_version="2026-07-28")
+            asyncio.run(mw.on_call_tool(ctx, call_next))
+
+    lines = [r.getMessage() for r in caplog.records]
+    assert all("session=None seq=-" in m for m in lines)
 
 
 def test_on_initialize_logs_session_start(caplog):

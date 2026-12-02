@@ -381,14 +381,17 @@ class Settings(BaseSettings):
         timeout the resolver falls back to embeddings, then lexical.
     :param elicitation_enabled: When true (default), ``resolve_kits`` asks the
         user (via MCP elicitation) to disambiguate an empty or low-confidence
-        task when the client supports it, instead of silently degrading. Set
-        false to preserve the legacy empty-task ``ValueError`` / best-effort
-        behaviour.
+        task when the client supports it, instead of silently degrading. Only
+        session-based (handshake-era) connections can be asked; requests on
+        the sessionless 2026-07-28 protocol never are. Set false to preserve
+        the legacy empty-task ``ValueError`` / best-effort behaviour.
     :param resolve_dedup_enabled: When true (default), ``resolve_kits`` avoids
         re-inlining ``always_load`` sections already delivered earlier in the
         same MCP session (see ``app/session_ledger.py``), listing them under
         each kit's ``already_delivered`` instead. Reduces context-window
-        occupancy on repeat resolves. Set false to always inline in full.
+        occupancy on repeat resolves. Requests on the sessionless 2026-07-28
+        protocol belong to no session and always inline in full. Set false to
+        always inline in full.
     :param resolve_dedup_ttl_seconds: How long a session's delivery record is
         retained before expiry; approximates a conversation lifetime.
     :param resolve_dedup_max_sessions: Upper bound on tracked sessions in the
@@ -548,8 +551,9 @@ class Settings(BaseSettings):
     llm_api_key: str | None = None
     llm_timeout_seconds: float = 8.0
     # MCP elicitation for the one-shot ``resolve_kits`` tool: when the client
-    # supports it, disambiguates empty/low-confidence tasks. Degrades to the
-    # deterministic result when the client cannot service it.
+    # supports it (session-based protocol only), disambiguates
+    # empty/low-confidence tasks. Degrades to the deterministic result when
+    # the client cannot service it.
     elicitation_enabled: bool = True
     # Session-scoped resolve dedup: on repeat ``resolve_kits`` within one MCP
     # session (~ one conversation / context window), suppress re-inlining
