@@ -603,3 +603,54 @@ def test_slim_payload_keeps_open_questions() -> None:
         question,
         decisions,
     )
+
+
+# ---------------------------------------------------------------------------
+# Explicit traits
+# ---------------------------------------------------------------------------
+
+
+def test_traits_are_passed_to_the_resolver(monkeypatch) -> None:
+    """
+    Ensure explicit traits reach the resolver unchanged.
+    """
+    tool = _get_tool("resolve_kits")
+    captured: dict = {}
+
+    def _fake_resolve(**kwargs):
+        captured.update(kwargs)
+        return _weak_but_inferred("high")
+
+    monkeypatch.setattr("app.main._resolve_kits", _fake_resolve)
+    traits = {"frameworks": ["fastapi"]}
+    _run(tool.fn(task="add an endpoint", traits=traits))
+    assert captured["traits"] == traits
+
+
+def test_traits_with_empty_task_resolve_without_asking(monkeypatch) -> None:
+    """
+    Ensure explicit traits resolve an empty task and never elicit.
+    """
+    tool = _get_tool("resolve_kits")
+    prompts: list[str] = []
+    captured: dict = {}
+
+    async def _fake_elicit(ctx, message):
+        prompts.append(message)
+        return "python"
+
+    def _fake_resolve(**kwargs):
+        captured.update(kwargs)
+        return _weak_but_inferred("low")
+
+    monkeypatch.setattr("app.main._elicit_text", _fake_elicit)
+    monkeypatch.setattr("app.main._resolve_kits", _fake_resolve)
+    result = _run(
+        tool.fn(
+            task="",
+            traits={"languages": ["python"]},
+            ctx=_FakeCtx(elicitation=True),
+        )
+    )
+    assert (prompts, captured["task"]) == ([], "")
+    assert result["needs_clarification"]["reason"] == "low_confidence"

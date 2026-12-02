@@ -770,6 +770,7 @@ def _settings_or_none() -> Any:
 async def _resolve_once(
     task: str,
     *,
+    traits: dict[str, list[str]] | None = None,
     broaden: bool,
     limit: int,
     max_sections_per_kit: int,
@@ -786,6 +787,7 @@ async def _resolve_once(
     return await asyncio.to_thread(
         _resolve_kits,
         task=task,
+        traits=traits,
         broaden=broaden,
         limit=limit,
         max_sections_per_kit=max_sections_per_kit,
@@ -922,6 +924,7 @@ def _may_elicit(ctx: Context | None, *, interactive: bool) -> bool:
 @mcp.tool
 async def resolve_kits(
     task: str,
+    traits: dict[str, list[str]] | None = None,
     broaden: bool = False,
     limit: int = 8,
     max_sections_per_kit: int = 8,
@@ -934,14 +937,11 @@ async def resolve_kits(
     """
     Resolve a free-text task to ranked kits with core content inlined.
 
-    **Start here for kit discovery.** This is the default, one-shot path:
-    instead of running the discovery loop (``list_available_traits`` →
-    ``select_kits`` → ``explain_kit_candidate`` → ``get_kit_outline`` →
-    ``get_kit``) yourself, describe the task and the server infers the
-    traits, ranks kits, and returns the recommendation with each kit's
-    ``always_load`` sections already inlined. Other relevant section ids are
-    returned under ``fetch_on_demand`` to pull later via
-    ``get_kit(name, sections=[…])``.
+    **Start here for kit discovery.** Describe the task and the server
+    infers the traits, ranks kits, and returns the recommendation with each
+    kit's ``always_load`` sections already inlined. Other relevant sections
+    are listed under ``fetch_on_demand``; read them from the kit's ``skill``
+    files, or with ``get_kit(name, sections=[…])``.
 
     Re-call this whenever the work changes shape — a new change/plan request, a
     new subsystem or aspect, a direction shift, or right after a context
@@ -950,13 +950,19 @@ async def resolve_kits(
 
     Trait inference uses a configured server-side LLM when there is one, then
     degrades to local embeddings and a lexical floor; the ``engine`` field
-    (under *include_diagnostics*) reports which produced the result. Use
-    ``select_kits`` directly when you have already mapped the task to
-    explicit traits.
+    (under *include_diagnostics*) reports which produced the result. Pass
+    *traits* when you have already mapped the task to explicit traits.
 
     :param task: Natural-language description of the work to be done. An
-        empty task is not an error: the response carries no kits and a
-        ``needs_clarification`` with reason ``"empty_task"``.
+        empty task is not an error: without *traits* the response carries
+        no kits and a ``needs_clarification`` with reason ``"empty_task"``.
+    :param traits: Explicit traits, ``{"languages": [...], "frameworks":
+        [...], "capabilities": [...], "contexts": [...]}`` (any category may
+        be left out). When given, the server infers nothing, never asks the
+        user, and selects kits by exactly these traits; the
+        ``inferred_traits`` of an earlier response show the vocabulary.
+        *task* then only ranks ``fetch_on_demand`` and may be empty, in
+        which case each kit offers its other sections in kit order.
     :param broaden: Lower the selection threshold to widen recall.
     :param limit: Maximum number of score-ranked candidate kits to return.
         Kits marked ``always_select`` in their manifest are appended after
@@ -1015,7 +1021,9 @@ async def resolve_kits(
         and restores the diagnostic fields (``engine``, ``coverage``, trait
         ``provenance``, per-kit ``score``/``confidence``/``reasons``).
     """
-    can_elicit = _may_elicit(ctx, interactive=interactive)
+    explicit = traits is not None
+    # Explicit traits fully determine the selection: nothing to ask about.
+    can_elicit = not explicit and _may_elicit(ctx, interactive=interactive)
     # The MCP session id scopes per-conversation dedup. Sessionless requests
     # (the modern protocol) have none, so everything is inlined.
     session_id = mcp_session_id(ctx)
@@ -1025,11 +1033,12 @@ async def resolve_kits(
         task = await _elicit_text(ctx, EMPTY_TASK_QUESTION) or ""
 
     clarification_used = False
-    if not task:
+    if not task and not explicit:
         result = empty_task_result()
     else:
         result = await _resolve_once(
             task,
+            traits=traits,
             broaden=broaden,
             limit=limit,
             max_sections_per_kit=max_sections_per_kit,
@@ -1057,7 +1066,7 @@ async def resolve_kits(
     # Whatever is still open is returned as data, so a caller that could not
     # be asked (or declined) can act on it or route it to a human.
     result["needs_clarification"] = needs_clarification(
-        result, task_given=bool(task)
+        result, task_given=bool(task) or explicit
     )
 
     # Full detail on request; otherwise strip the diagnostics-only fields so

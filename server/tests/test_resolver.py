@@ -806,3 +806,98 @@ def test_requires_tools_is_per_kit_and_a_sorted_union(kit_root: Path) -> None:
     assert kits["kit-alpha"]["requires_tools"] == ["mail.send", "files/read"]
     assert kits["kit-gamma"]["requires_tools"] == ["files/read", "calendar.add"]
     assert out["requires_tools"] == ["calendar.add", "files/read", "mail.send"]
+
+
+# ---------------------------------------------------------------------------
+# Explicit traits
+# ---------------------------------------------------------------------------
+
+
+def test_explicit_traits_skip_inference_and_gap_detection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Ensure given traits select kits without inference or gap detection.
+    """
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("must not run with explicit traits")
+
+    monkeypatch.setattr(resolver, "_infer", _boom)
+    monkeypatch.setattr(resolver, "detect_gap", _boom)
+    out = resolver.resolve_kits(
+        task="add a REST endpoint", traits={"frameworks": ["fastapi"]}
+    )
+    assert [k["name"] for k in out["kits"]] == ["kit-alpha"]
+    assert out["engine"] == "explicit"
+    assert out["inferred_traits"]["frameworks"] == ["fastapi"]
+    assert out["inferred_traits"]["provenance"] == [
+        {"category": "frameworks", "value": "fastapi", "source": "explicit"}
+    ]
+
+
+def test_explicit_traits_select_only_by_those_traits() -> None:
+    """
+    Ensure the task text does not add traits when traits are given.
+    """
+    out = resolver.resolve_kits(
+        task="add a FastAPI REST endpoint", traits={"languages": ["rust"]}
+    )
+    traits = out["inferred_traits"]
+    assert (traits["languages"], traits["frameworks"]) == (["rust"], [])
+
+
+def test_explicit_traits_rank_sections_by_task() -> None:
+    """
+    Ensure a task still ranks the on-demand sections under explicit traits.
+    """
+    out = resolver.resolve_kits(
+        task="add a REST endpoint route", traits={"frameworks": ["fastapi"]}
+    )
+    alpha = out["kits"][0]
+    assert [s["id"] for s in alpha["fetch_on_demand"]] == ["endpoints"]
+
+
+def test_explicit_traits_without_task_offer_sections_in_kit_order() -> None:
+    """
+    Ensure an empty task with traits offers every other section in order.
+    """
+    out = resolver.resolve_kits(
+        task="", traits={"frameworks": ["fastapi"]}, max_sections_per_kit=8
+    )
+    alpha = out["kits"][0]
+    assert "Keep it layered." in alpha["always_load_markdown"]
+    assert [s["id"] for s in alpha["fetch_on_demand"]] == [
+        "endpoints",
+        "testing",
+    ]
+
+
+def test_explicit_traits_are_cleaned() -> None:
+    """
+    Ensure blank and duplicate trait values are dropped.
+    """
+    traits = resolver.explicit_traits(
+        {"frameworks": [" fastapi ", "fastapi", ""], "contexts": []}
+    )
+    assert (traits.frameworks, traits.contexts, traits.languages) == (
+        ["fastapi"],
+        [],
+        [],
+    )
+
+
+@pytest.mark.parametrize(
+    "traits",
+    [
+        {"runtimes": ["python"]},
+        {"languages": "python"},
+        {"languages": [1]},
+    ],
+)
+def test_malformed_traits_raise(traits: dict) -> None:
+    """
+    Ensure an unknown category or a non-list-of-strings value is rejected.
+    """
+    with pytest.raises(ValueError, match="trait"):
+        resolver.resolve_kits(task="x", traits=traits)

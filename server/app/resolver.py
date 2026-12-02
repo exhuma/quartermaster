@@ -1,12 +1,12 @@
 """
 One-shot kit resolution: task description in, recommendation + content out.
 
-``resolve_kits`` collapses the client-side discovery dance (list traits →
-select → explain → outline → get) into a single server-side call. It infers
-the project traits a task touches, feeds them to the existing deterministic
-scorer :func:`app.kits.select_kits_v2` (unchanged), then assembles a hybrid
-response: the recommendation, the ``always_load`` sections inlined, and the
-other relevant sections left for the client to fetch on demand.
+``resolve_kits`` is the single server-side discovery call. It infers the
+project traits a task touches (or takes them from the caller, see
+:func:`explicit_traits`), feeds them to the deterministic scorer
+:func:`app.kits.select_kits_v2`, then assembles a hybrid response: the
+recommendation, the ``always_load`` sections inlined, and the other relevant
+sections left for the client to fetch on demand.
 
 Within one MCP session (passed as ``session_id``), ``always_load`` sections
 already inlined earlier are omitted from ``always_load_markdown`` and listed
@@ -23,6 +23,7 @@ that skill, so a client without a session can skip what it already holds.
 
 Trait inference runs a fallback chain — optional LLM, then local embeddings,
 then a lexical floor that is always available, so the tool never hard-fails.
+Explicit traits skip the chain; its best engine still ranks sections.
 This module wires the chain and the assembly; the LLM and embedding engines
 live in :mod:`app.llm` and :mod:`app.embeddings` and are appended ahead of
 the floor by :func:`_build_trait_engines` when configured.
@@ -34,6 +35,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -67,7 +69,7 @@ class InferredTrait:
 
     category: str
     value: str
-    provenance: str  # "llm" | "embedding" | "lexical"
+    provenance: str  # "llm" | "embedding" | "lexical" | "explicit"
 
 
 @dataclass(frozen=True)
@@ -268,6 +270,77 @@ def _infer(
     return chosen_engine, chosen
 
 
+EXPLICIT_ENGINE = "explicit"
+
+
+def explicit_traits(traits: Mapping[str, Any]) -> InferredTraits:
+    """
+    Turn caller-given traits into the shape inference would return.
+
+    Values are stripped, empty ones dropped and duplicates removed (first
+    occurrence wins); the selector normalizes them further. Unknown values
+    are kept: they simply match no kit.
+
+    :param traits: Up to the four categories ``languages``, ``frameworks``,
+        ``capabilities`` and ``contexts``, each a list of strings. A missing
+        category is empty.
+    :returns: The traits with ``explicit`` provenance and engine.
+    :raises ValueError: On an unknown category or a value that is not a
+        list of strings.
+    """
+    unknown = sorted(set(traits) - set(_TRAIT_KEYS))
+    if unknown:
+        raise ValueError(
+            f"unknown trait categories {unknown}; expected any of "
+            f"{list(_TRAIT_KEYS)}"
+        )
+    per_cat: dict[str, list[str]] = {}
+    provenance: list[InferredTrait] = []
+    for category in _TRAIT_KEYS:
+        values = traits.get(category) or []
+        if not isinstance(values, list) or not all(
+            isinstance(v, str) for v in values
+        ):
+            raise ValueError(f"traits[{category!r}] must be a list of strings")
+        cleaned = list(dict.fromkeys(v.strip() for v in values if v.strip()))
+        per_cat[category] = cleaned
+        provenance.extend(
+            InferredTrait(category, value, EXPLICIT_ENGINE) for value in cleaned
+        )
+    return InferredTraits(
+        languages=per_cat["languages"],
+        frameworks=per_cat["frameworks"],
+        capabilities=per_cat["capabilities"],
+        contexts=per_cat["contexts"],
+        provenance=provenance,
+        engine=EXPLICIT_ENGINE,
+    )
+
+
+def _section_ranker() -> TraitEngine:
+    """Return the engine that ranks sections when traits were given.
+
+    The same engine that would have won inference ranks sections: the
+    highest-priority configured engine, else the lexical floor.
+    """
+    return [*_build_trait_engines(), LexicalTraitEngine()][0]
+
+
+def _rank_offered(
+    ranker: TraitEngine, task: str, rest: list[SectionRef], cap: int
+) -> list[tuple[SectionRef, float]]:
+    """Pick the on-demand sections to offer for one kit.
+
+    With a task, the sections relevant to it, best first. Without one
+    (explicit traits only) there is nothing to rank by, so the sections
+    are offered in kit order.
+    """
+    if not task:
+        return [(ref, 0.0) for ref in rest][:cap]
+    ranked = ranker.rank_sections(task, rest)
+    return [(r, score) for r, score in ranked if score > 0][:cap]
+
+
 def _section_descriptor(ref: SectionRef) -> dict[str, Any]:
     """Return the public descriptor for an on-demand (fetchable) section."""
     return {
@@ -464,6 +537,7 @@ def _maybe_apply_memory_nudge(
 def resolve_kits(
     *,
     task: str,
+    traits: Mapping[str, Any] | None = None,
     broaden: bool = False,
     limit: int = 8,
     max_sections_per_kit: int = 8,
@@ -474,7 +548,14 @@ def resolve_kits(
     """
     Resolve a natural-language task to recommended kits and content.
 
-    :param task: Natural-language description of the work to be done.
+    :param task: Natural-language description of the work to be done. It
+        drives trait inference, section ranking and gap detection. May be
+        empty only when *traits* is given.
+    :param traits: Explicit traits (see :func:`explicit_traits`). When
+        given, inference and gap detection are skipped and kits are
+        selected by exactly these traits; *task*, if any, still ranks the
+        ``fetch_on_demand`` sections, and without it every other section
+        of a kit is offered in kit order (up to *max_sections_per_kit*).
     :param broaden: Forwarded to :func:`select_kits_v2` to widen recall.
     :param limit: Maximum number of score-ranked candidate kits to return.
         Kits marked ``always_select`` in their manifest are appended after
@@ -494,16 +575,21 @@ def resolve_kits(
         omitted and listed under ``already_delivered`` instead. ``None`` (e.g.
         the eval runner or a client without a session) inlines everything.
     :returns: The hybrid response described in this module's docstring.
-    :raises ValueError: If *task* is empty.
+    :raises ValueError: If *task* is empty and no *traits* are given, or
+        *traits* is malformed.
     """
     pins = pins or {}
     task = (task or "").strip()
-    if not task:
+    if traits is None and not task:
         raise ValueError("task must not be empty")
 
     with telemetry.span("resolve.infer") as infer_span:
-        vocab = load_vocabulary()
-        ranker, inferred = _infer(task, vocab)
+        ranker: TraitEngine
+        if traits is not None:
+            inferred = explicit_traits(traits)
+            ranker = _section_ranker()
+        else:
+            ranker, inferred = _infer(task, load_vocabulary())
         telemetry.set_attrs(
             infer_span,
             {
@@ -541,7 +627,7 @@ def resolve_kits(
     # catalog-recall pass before treating it as a genuine gap (a real match
     # here means the miss was in wording/inference, not catalog coverage).
     gap_signal = None
-    if not inferred.has_any():
+    if traits is None and not inferred.has_any():
         gap_signal = detect_gap(task=task)
         if gap_signal is not None:
             telemetry.record_gap_detected()
@@ -568,10 +654,7 @@ def resolve_kits(
             always = [r for r in refs if r.always_load]
             rest = [r for r in refs if not r.always_load]
 
-            ranked = ranker.rank_sections(task, rest)
-            relevant = [(r, score) for r, score in ranked if score > 0][
-                :max_sections_per_kit
-            ]
+            relevant = _rank_offered(ranker, task, rest, max_sections_per_kit)
 
             # Inline only the always_load sections not already delivered this
             # session; the rest are surfaced as re-fetchable pointers.
