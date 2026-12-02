@@ -57,10 +57,13 @@ def test_instructions_point_to_bootstrap_prompt_registry() -> None:
 
 
 def test_instructions_cover_version_pinning() -> None:
-    """The description tells agents how to remember a kit's pinned major."""
+    """The description tells agents how to pass and record kit pins."""
     text = MCP_INSTRUCTIONS
+    # Pins are tool arguments first; the repo file is one place to keep them.
+    assert "pins={" in text
+    assert 'pin="' in text
     assert ".quartermaster.toml" in text
     assert "version_advisory" in text
-    assert "pin" in text.lower()
-    # Points at the canonical pin-file prompt for the full workflow.
+    assert "pin_hint" in text
+    # Points at the canonical pin-file prompt for the file's schema.
     assert "quartermaster_pin_file" in text

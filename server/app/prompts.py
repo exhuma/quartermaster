@@ -122,8 +122,8 @@ _PROMPTS: list[dict[str, str]] = [
         "title": "Quartermaster Version-Pin File",
         "intent": (
             "The canonical `.quartermaster.toml` schema plus the read/pass/"
-            "write workflow for remembering which major version of a kit a "
-            "repo follows across breaking changes."
+            "write workflow for keeping a repo's kit pins in a file, for "
+            "coding agents that work in a repository."
         ),
         "template_file": "quartermaster-toml.md",
     },

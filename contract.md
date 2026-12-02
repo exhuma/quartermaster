@@ -37,10 +37,37 @@ into, the front-end bundle and never read by the server's `Settings`.
 | `QM_TLS_CA_BUNDLE` / `QM_TLS_INSECURE_SKIP_VERIFY` | no | TLS verification for outbound Keycloak calls. |
 | `QM_GITHUB_OWNER` / `QM_GITHUB_REPO` / `QM_GITHUB_TOKEN` / `QM_GITHUB_DEFAULT_ASSIGNEE` | no | Enable GitHub issue materialization for gap requests. |
 | `QM_DEV_AUTH_ENABLED` / `QM_DEV_SHARED_SECRET` | no | **Dev only** — local auth bypass. Never set in production. |
+| `QM_UNPINNED_POLICY` | no | `earliest` (default) or `latest`: how a multi-version kit no pin covers is served. |
+| `QM_PIN_PROFILES_FILE` | no | TOML file of server-side pin profiles matched by a token claim; invalid file fails startup. |
+| `QM_VERSION_POLICY_FILE` | no | Per-kit `min_version` / `deprecated` majors; `min_version` lifts unpinned picks. |
 | `QM_MCP_INSTRUCTIONS_FILE` | no | Markdown file served verbatim as the MCP `instructions`, replacing the bundled text; invalid file fails startup. |
 | `QM_LOG_LEVEL` / `QM_LOG_CONFIG` | no | Runtime-configurable logging. |
 
 `server/.env.example` enumerates every variable with inline guidance.
+
+## Kit version resolution
+
+The MCP kit tools (`resolve_kits`, `get_kit_outline`, `get_kit`) serve one
+major version per kit, chosen by the first rule that applies
+(`app.kits.resolve_effective_version`):
+
+1. An explicit `version` argument.
+2. The caller's pin: the `pins` entry (`resolve_kits`) or `pin` argument.
+3. The pin of the first server-side pin profile whose `match` claim the
+   caller's validated token carries (`QM_PIN_PROFILES_FILE`).
+4. The unpinned policy: the matching profile's `unpinned`, else
+   `QM_UNPINNED_POLICY` (`earliest` or `latest`).
+
+A pin (rule 2 or 3) to a major that does not exist falls through to rule 4
+with a `pin-invalid` advisory; a caller pin, valid or not, shadows the profile
+pin. The `min_version` floor of `QM_VERSION_POLICY_FILE` lifts a rule-4 pick
+only. A multi-version kit served below its latest major without a valid pin
+carries a `version_advisory`. The server stores no per-caller pins: callers
+pass them on every call, from their prompt or a repo's `.quartermaster.toml`.
+
+Claims reach the MCP tools through `app.identity.current_claims()`: the full
+claim set of a validated JWT, `{"sub", "azp"}` set to the client id for
+fixed-header clients, and `{"sub"}` for app tokens and auth-less mode.
 
 ## REST API (`/api`)
 

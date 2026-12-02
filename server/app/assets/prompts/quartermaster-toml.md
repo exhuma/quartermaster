@@ -2,10 +2,11 @@ Remember which major version of each Quartermaster kit this repository follows,
 so future agents keep applying consistent conventions instead of silently
 jumping to a new major when a kit ships a breaking change.
 
-Quartermaster is stateless about this: the server never writes to your repo and
-never stores per-project state. The pin lives in a small `.quartermaster.toml`
-file in the repo root, which YOU (the coding agent) read and write with your own
-file tools.
+Quartermaster never writes to your repo and never stores per-project state.
+Pins are arguments you pass on each call; in a repository, keep them in a small
+`.quartermaster.toml` file in the repo root, which YOU (the coding agent) read
+and write with your own file tools. (Agents without a repository get their pins
+from their system prompt instead and pass them the same way.)
 
 ## File schema
 
@@ -34,9 +35,10 @@ module-auth-oidc = "v2"
    - `get_kit_outline(name, pin="v2")` / `get_kit(name, pin="v2", project_id="…")`
    A pinned kit is served at that major with no advisory.
 3. **Handle a `version_advisory`.** When a kit has more than one major and you
-   passed no pin, Quartermaster serves the **earliest** major (an unpinned repo
-   predates the split) and attaches a `version_advisory` listing the newer
-   version's breaking changes. Surface it to the user:
+   passed no pin, Quartermaster serves the major its policy picks (by default
+   the **earliest**: an unpinned repo predates the split) and, when that is
+   below the latest, attaches a `version_advisory` listing the newer version's
+   breaking changes. Surface it to the user:
    - present `breaking_changes` (and heed `user_facing_warning`);
    - ask whether to stay on `served_version` or upgrade to `latest_version`;
    - on their decision, **write the pin** back to `.quartermaster.toml`
@@ -54,5 +56,5 @@ module-auth-oidc = "v2"
 - Keep entries only for kits that actually have multiple majors; prune stale
   entries for kits that were removed.
 - If a pin references a version that no longer exists, Quartermaster falls back
-  to the conservative default and returns a `pin-invalid` advisory — treat that
-  as a prompt to re-confirm and rewrite the pin.
+  to its unpinned policy and returns a `pin-invalid` advisory — treat that as a
+  prompt to re-confirm and rewrite the pin.

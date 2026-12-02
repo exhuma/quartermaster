@@ -26,8 +26,11 @@ loads the right kits on its own.
 - **[Downstream agent guidance](downstream-agent-guidance.md)** — the short
   `AGENTS.md` briefing to add to a Quartermaster-backed repo so agents discover
   kits reliably.
-- **[Per-repo kit pinning (`.quartermaster.toml`)](quartermaster-toml.md)** —
-  remember which kit version a repository follows.
+- **[Kit version pins](version-pins.md)** — keep following the kit major you
+  chose: pins in a system prompt, server-side pin profiles, and which version
+  is served.
+- **[Pins in a repository (`.quartermaster.toml`)](quartermaster-toml.md)** —
+  keep a repository's kit pins in a file next to its code.
 - **[See what Quartermaster did](diagnostics.md)** — inspect which kits and
   traits a task resolved to, and the per-user memory it keeps for you.
 - **[The prompts catalog](prompts-catalog.md)** — invoke reusable prompts your
@@ -53,6 +56,7 @@ serves.
 
 connecting-an-agent
 downstream-agent-guidance
+version-pins
 quartermaster-toml
 diagnostics
 authoring-kits

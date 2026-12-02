@@ -83,8 +83,8 @@ transport) and exposes these kit tools (plus the trait-selection tools
 | Tool | Description |
 |---|---|
 | `list_kits()` | Returns names, one-line descriptions, available versions, and the latest version of all kits. |
-| `get_kit_outline(name, version?)` | Returns a cheap section map (titles, glosses, `always_load` flags, byte sizes) so an agent can pick which sections to load. |
-| `get_kit(name, version?, sections?)` | Returns Markdown for the named kit. Pass `sections` to load only specific sections; omit it for the full guide. Defaults to the latest major version. |
+| `get_kit_outline(name, version?, pin?)` | Returns a cheap section map (titles, glosses, `always_load` flags, byte sizes) so an agent can pick which sections to load, plus a `version_advisory` when a newer major exists than the one served. |
+| `get_kit(name, version?, sections?, pin?)` | Returns Markdown for the named kit. Pass `sections` to load only specific sections; omit it for the full guide. Without `version` or `pin`, the served major follows the [pin rules](docs/user/version-pins.md). |
 | `list_kit_versions(name)` | Returns the sorted list of available major versions for a single kit. |
 | `compare_kit_versions(name, from_version, to_version)` | Summarises changelog entries between two versions and warns when any change would affect end-users. |
 
@@ -135,12 +135,13 @@ clients surface it automatically on connect. Hard-coding kits is acceptable
 only when a project's relevant kits are genuinely stable.
 
 When a kit ships a **breaking change** it gains a new major (`v2`) alongside
-`v1`. So a repo keeps following the conventions it was built with, the agent
-records the major it follows per kit in a repo-side `.quartermaster.toml` file
-(the server stays stateless about pins and never writes to your repo). Requesting
-a multi-version kit without a pin serves the earliest major plus an upgrade
-advisory the agent surfaces before writing the chosen pin. See
-[QUARTERMASTER_TOML.md](docs/user/quartermaster-toml.md) for the schema and workflow.
+`v1`. Agents keep following the major they chose by passing **pins** on each
+call (`resolve_kits(task, pins={…})`, `get_kit(name, pin=…)`): from their
+system prompt, or, for a coding agent in a repository, from a
+`.quartermaster.toml` file. An operator can add server-side pin profiles
+matched by a token claim. An unpinned multi-version kit is served per
+`QM_UNPINNED_POLICY` (by default its earliest major, with an upgrade advisory).
+See [Kit version pins](docs/user/version-pins.md).
 
 A recurring failure mode is querying with generic or invented traits (`auth`,
 `internal-service`, or `kubernetes` as a *context*) that miss the published
@@ -593,6 +594,8 @@ to `.env`, but the table below is the authoritative reference.
 | `QM_LLM_TIMEOUT_SECONDS` | No | Per-request LLM timeout; on timeout the resolver falls back to embeddings, then lexical. | `8.0` |
 | `QM_DEV_AUTH_ENABLED` | No | **Dev only — never set in production.** Local auth bypass / token-minting routes. | `false` |
 | `QM_DEV_SHARED_SECRET` | No | **Dev only — never set in production.** HS256 signing secret for dev tokens. | unset (HS256 rejected) |
+| `QM_UNPINNED_POLICY` | No | How a multi-version kit is served when no pin covers it: `earliest` (with an upgrade advisory) or `latest`. A matching pin profile can override it. | `earliest` |
+| `QM_PIN_PROFILES_FILE` | No | TOML file of server-side pin profiles: per-kit pins and an unpinned policy for callers whose token carries a given claim. Read at startup; a missing or malformed file aborts startup. See [Kit version pins](docs/user/version-pins.md). | unset (no profiles) |
 | `QM_MCP_INSTRUCTIONS_FILE` | No | Path to a Markdown file served verbatim as the MCP `instructions` instead of the bundled text. Read at startup; a missing, unreadable or empty file aborts startup. Bundled closing sentences (including the gap-tools hint) are not appended. | unset (bundled text) |
 | `QM_LOG_LEVEL` | No | Console log level when `QM_LOG_CONFIG` is unset. | `INFO` |
 | `QM_LOG_CONFIG` | No | Path to a TOML `dictConfig` file for full logging control. | unset (colored console) |
