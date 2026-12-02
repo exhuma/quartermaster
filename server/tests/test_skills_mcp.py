@@ -97,7 +97,7 @@ def catalog(
 
     qm = SimpleNamespace(skills_listing="none", resolve_dedup_enabled=True)
     monkeypatch.setattr("app.skills.provider.get_settings", lambda: qm)
-    monkeypatch.setattr(resolver, "_build_trait_engines", lambda: [])
+    monkeypatch.setattr(resolver, "_settings_or_none", lambda: None)
     skills_catalog.clear_cache()
     session_ledger.reset_for_tests()
     yield SimpleNamespace(public=public, settings=qm)
@@ -445,7 +445,7 @@ def test_resolve_kits_points_at_the_served_major(catalog) -> None:
     """
     Ensure resolve_kits returns the skill URI and digests of its major.
     """
-    task = {"task": "add a fastapi endpoint"}
+    task = {"task": "test the alpha endpoint"}
     [payload] = _as(None, _resolve(_modern(), task))
     entry = _as(None, _get("skill://v1/kit-alpha/SKILL.md"))["skill"]
 
@@ -461,7 +461,7 @@ def test_resolve_kits_skill_follows_the_pin(catalog) -> None:
     """
     Ensure a pin selects which major's skill URI resolve_kits returns.
     """
-    task = {"task": "add a fastapi endpoint", "pins": {"kit-alpha": "v2"}}
+    task = {"task": "test the alpha endpoint", "pins": {"kit-alpha": "v2"}}
     [payload] = _as(None, _resolve(_modern(), task))
 
     assert _alpha(payload)["skill"]["uri"] == "skill://v2/kit-alpha/SKILL.md"
@@ -471,7 +471,7 @@ def test_skill_read_counts_as_delivered_in_a_session(catalog) -> None:
     """
     Ensure resolve_kits skips sections the session already read as a skill.
     """
-    task = {"task": "add a fastapi endpoint"}
+    task = {"task": "test the alpha endpoint"}
     [payload] = _as(
         None,
         _resolve(
@@ -492,7 +492,7 @@ def test_skill_read_is_not_deduplicated_without_a_session(catalog) -> None:
     """
     Ensure a sessionless read leaves later resolves inlining in full.
     """
-    task = {"task": "add a fastapi endpoint"}
+    task = {"task": "test the alpha endpoint"}
     [payload] = _as(
         None,
         _resolve(_modern(), task, read="skill://v1/kit-alpha/SKILL.md"),

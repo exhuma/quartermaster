@@ -1,25 +1,27 @@
 Use this runbook to evaluate how well a Quartermaster kit catalog *resolves* —
-whether each kit is reachable for the tasks it should serve, and whether kits
+whether each kit is selected for the tasks it should serve, and whether kits
 interfere with one another. It works for any catalog in any domain; the kits
 themselves define the domain.
 
 ## When to run it
 
-- You authored or edited a kit and want to know if resolution improved or broke.
+- You authored or edited a kit and want to know if selection improved or broke.
 - You are reviewing an existing catalog for coverage and hit rate.
-- You suspect one kit is shadowing another (a task resolves to the wrong kit).
+- You suspect one kit is shadowing another (a task selects the wrong kit).
 
 ## Why you evaluate the local folder
 
-Resolution is *relative to the catalog being evaluated*: trait inference scores a
-task against every kit in the catalog. A kit that is not in the catalog cannot be
-inferred or selected. So evaluate against the folder that actually contains the
-kits — including not-yet-deployed ones — not a remote server that lacks them.
+Selection is *relative to the catalog being evaluated*: a task is matched
+against the description of every kit in the catalog (kit name, the summary in
+each major's `index.toml`, and every section's title and gloss). A kit that is
+not in the catalog cannot be selected. So evaluate against the folder that
+actually contains the kits — including not-yet-deployed ones — not a remote
+server that lacks them.
 
 ## Steps
 
-1. Locate the kit-catalog root: the folder whose subdirectories each hold an
-   `applicability.json` and a `v<N>/instructions/` directory.
+1. Locate the kit-catalog root: the folder whose subdirectories each hold a
+   `v<N>/instructions/` directory.
 2. Run the evaluation over that folder **with the published container image**.
    Do NOT assume `python` or a Quartermaster checkout exists in your
    environment — run it via `docker` (or `podman`), which needs neither:
@@ -32,89 +34,70 @@ kits — including not-yet-deployed ones — not a remote server that lacks them
 
    The run is resource-heavy; `--cpus 2 --memory 2g` caps it (drop the flags for
    full power). Add `--json` to capture the report, `--limit N` for a quick
-   smoke run. The first case loads the embedding model, so expect a pause of
+   smoke run. The run first loads the embedding model, so expect a pause of
    tens of seconds before results appear — that is the model warming up, not a
    hang.
 3. Read the report and interpret it — do not just restate the section titles.
+   Every kit major gets a *self-probe*: a task written from its summary, which
+   should select that kit.
 
-   **The finding kinds, by severity.** Only four kinds *fail* a case; the rest
-   are advisory. Do not report an advisory finding as a failure.
-   - Fatal (a case with any of these is a failure):
-     - `missing-kit` — a kit's own probe did not surface the kit itself.
-     - `forbidden-kit` — a kit that must *not* be recommended was.
-     - `contamination` — a must-not-infer trait was inferred anyway.
-     - `engine-drift` — inference fell off the embedding engine to the lexical
-       floor (usually a setup problem: the embedding model is unavailable).
-   - Advisory (never fail a case; mention only as context):
-     - `recall-miss` — an expected trait was not inferred. It weakens a kit's
-       score and often *contributes* to a `missing-kit`, but on its own it is
-       not a failure.
-     - non-determinism — repeated runs disagreed on inferred traits.
+   **The finding kinds.** Each fails its case:
+   - `missing-kit` — a kit the case expects was not among the kits
+     `resolve_kits` would deliver (for a self-probe: the kit's own probe did
+     not select it).
+   - `forbidden-kit` — a kit the case says must *not* be recommended was.
+   - `engine-drift` — selection ran without embeddings (engine `bm25`),
+     usually a setup problem: the embedding model is unavailable.
 
-   **The catalog-wide tables** (they surface problems the pass/fail count hides
-   — a "19/21 passed" catalog can still be fragile):
-   - **False-exclusions** — kits knocked out because an over-inferred trait
-     matched their `excludes`; those kits will *never* resolve while that trait
-     leaks. Usually the highest-impact finding. Each row shows the offending
-     trait and a *confirmed spurious* count: how many of those exclusions are
-     *proven* wrong (the trait was labelled must-not-infer in that case). A
-     trait that excludes many kits across the catalog is a runaway trait —
-     prioritise it even if only a few exclusions are confirmed.
-   - **Cross-kit interference** — one kit out-ranking another on the other
-     kit's own probe: how a new or broad kit steals resolution from a sibling.
-   - **Trait contamination** — per category, how often a forbidden trait was
-     inferred across the probes that forbade it.
+   **Cross-kit interference** — one kit out-ranking another on the other kit's
+   own probe: how a new or broad kit steals selection from a sibling. A
+   "19/21 passed" catalog can still be fragile; this table shows where.
 
-   **Triage order — explain and fix in this order:** (1) runaway / confirmed
-   false-exclusions and over-inferred traits, (2) `missing-kit` (from
-   recall-misses and/or a displacer out-ranking the kit), (3) `contamination`,
-   (4) interference; treat `recall-miss` and non-determinism as advisory
-   signals that inform 1–3, not as items to fix on their own.
+   **Triage order — explain and fix in this order:** (1) `engine-drift`, which
+   invalidates everything else, (2) `missing-kit`, (3) `forbidden-kit`,
+   (4) interference.
 
-   **Map each finding to a fix** (all edits land in a kit's
-   `applicability.json` or `summary`):
-   - not resolving to itself (`missing-kit` / `recall-miss`) → add the missing
-     `requires` traits' vocabulary to the kit's `summary`/`optional_signals`,
-     or narrow an over-broad `requires`.
-   - false-excluding others → an over-inferred trait; tighten the *source*
-     kit's `summary`/`optional_signals` so the trait stops leaking, or
-     reconsider the excluded kit's `excludes`.
-   - interference → sharpen both kits' `summary` so their traits diverge; lower
-     a too-broad "reference"/"project" kit's `priority`.
-   - `engine-drift` → not a manifest problem; the embedding model is
-     unavailable — fix the environment (install the `embeddings` extra / use
-     the container image), then re-run.
+   **Map each finding to a fix** (all edits land in a major's
+   `instructions/index.toml`: its `summary` and the sections' `title`/`gloss`):
+   - not selected by its own probe or a task it should serve (`missing-kit`)
+     → say in the kit's `summary` what it is for, in the words a user would
+     use for such a task; give sections purpose-written glosses.
+   - selected where it must not be (`forbidden-kit`) → make the `summary`
+     say what the kit does *not* cover, or narrow it to its real scope.
+   - interference → sharpen both kits' summaries so they describe distinct
+     tasks; a broad "reference" or "project" kit should not claim the
+     vocabulary of the specific kits next to it.
+   - `engine-drift` → not a kit problem; the embedding model is unavailable —
+     fix the environment (install the `embeddings` extra / use the container
+     image), then re-run.
 
    Then **explain the findings to the author** in these terms — what failed,
-   why, and the concrete manifest edits you recommend — and offer to apply an
-   edit and re-run (capture a baseline first, per step 5, so you can diff the
-   effect).
+   why, and the concrete description edits you recommend — and offer to apply
+   an edit and re-run (capture a baseline first, per step 5, so you can diff
+   the effect).
 4. To exercise real user phrasing, add an `eval-cases.yaml` at the catalog root
-   with natural-language tasks in *your* domain and the kits/traits you expect,
-   then re-run. Schema:
+   with natural-language tasks in *your* domain and the kits you expect, then
+   re-run. Schema:
    ```
    cases:
      - task: <a natural task in your domain>
-       expect:
-         include: { capabilities: [<trait the task should infer>] }
-         forbid:  { capabilities: [<trait it must not infer>] }
        kits_include: [<kit that should be recommended>]
+       kits_forbid: [<kit that must not be recommended>]
    ```
 5. To evaluate a *change*, capture a baseline first, edit, then diff. Mount the
    current directory too (`-v "$PWD:/work"`) so the baseline file is reachable
    inside the container on the second run:
    ```
    docker run --rm -v "<catalog-root>:/data/kits" -v "$PWD:/work" -e QM_KITS_ROOT=/data/kits ghcr.io/exhuma/quartermaster:alpha python -m app.eval --json > before.json
-   # …edit a kit's applicability.json (requires / excludes / optional_signals) or summary…
+   # …edit a kit's summary or section glosses…
    docker run --rm -v "<catalog-root>:/data/kits" -v "$PWD:/work" -e QM_KITS_ROOT=/data/kits ghcr.io/exhuma/quartermaster:alpha python -m app.eval --baseline /work/before.json
    ```
    (With a local checkout: `python -m app.eval --kits-root <root> --json >
-   before.json`, then `… --baseline before.json`.) The diff names kits that
-   started or stopped resolving, new false-exclusions, and rank shifts — the
-   side effects of your edit.
-6. Iterate: tighten a kit's `requires` / `excludes`, and sharpen its `summary`
-   and `optional_signals` so its traits are inferred for the right tasks and not
-   the wrong ones. Re-run until failing cases and false-exclusions are gone.
+   before.json`, then `… --baseline before.json`.) The diff names cases that
+   started or stopped failing, kits their own probe started or stopped
+   selecting, and rank shifts — the side effects of your edit.
+6. Iterate: sharpen the summaries and glosses until the failing cases and the
+   interference you care about are gone.
 
 A running Quartermaster instance can also evaluate the catalog it currently
 serves — via the `evaluate_catalog` tool (one call returns the report) or the

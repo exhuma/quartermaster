@@ -51,7 +51,7 @@ def test_resolve_kits_without_ctx_delegates_to_resolver(
     monkeypatch,
 ) -> None:
     tool = _get_tool("resolve_kits")
-    sentinel = {"engine": "lexical", "kits": []}
+    sentinel = {"engine": "hybrid", "kits": []}
     captured: dict = {}
 
     def _fake_resolve(**kwargs):
@@ -91,16 +91,10 @@ def test_empty_task_elicits_when_supported(monkeypatch) -> None:
     def _fake_resolve(**kwargs):
         captured.update(kwargs)
         return {
-            "engine": "lexical",
+            "engine": "hybrid",
             "kits": [],
             "confidence": "high",
             "broadening_recommended": False,
-            "inferred_traits": {
-                "languages": [],
-                "frameworks": ["fastapi"],
-                "capabilities": [],
-                "contexts": [],
-            },
         }
 
     monkeypatch.setattr("app.main._elicit_text", _fake_elicit)
@@ -143,7 +137,6 @@ def test_empty_task_declined_needs_clarification(monkeypatch) -> None:
     assert result["needs_clarification"] == {
         "reason": "empty_task",
         "question": EMPTY_TASK_QUESTION,
-        "missing": ["languages", "frameworks", "capabilities", "contexts"],
     }
 
 
@@ -155,7 +148,7 @@ def test_non_interactive_call_never_elicits(monkeypatch) -> None:
     prompts: list[str] = []
 
     async def _fake_resolve_once(task, **kwargs):
-        return _weak_but_inferred("low")
+        return _weak_result("low")
 
     async def _fake_elicit(ctx, message):
         prompts.append(message)
@@ -208,14 +201,13 @@ def test_low_confidence_without_elicitation_needs_clarification(
     tool = _get_tool("resolve_kits")
 
     async def _fake_resolve_once(task, **kwargs):
-        return _weak_but_inferred("low")
+        return _weak_result("low")
 
     monkeypatch.setattr("app.main._resolve_once", _fake_resolve_once)
     result = _run(tool.fn(task="do stuff", interactive=False))
     assert result["needs_clarification"] == {
         "reason": "low_confidence",
         "question": LOW_CONFIDENCE_QUESTION,
-        "missing": ["frameworks", "capabilities", "contexts"],
     }
 
 
@@ -238,28 +230,16 @@ def test_low_confidence_elicits_and_reresolves(monkeypatch) -> None:
         calls.append(task)
         if len(calls) == 1:
             return {
-                "engine": "lexical",
+                "engine": "hybrid",
                 "kits": [],
                 "confidence": "low",
                 "broadening_recommended": True,
-                "inferred_traits": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
             }
         return {
-            "engine": "lexical",
+            "engine": "hybrid",
             "kits": [{"name": "kit-alpha"}],
             "confidence": "high",
             "broadening_recommended": False,
-            "inferred_traits": {
-                "languages": ["python"],
-                "frameworks": ["fastapi"],
-                "capabilities": [],
-                "contexts": [],
-            },
         }
 
     async def _fake_elicit(ctx, message):
@@ -283,16 +263,10 @@ def test_low_confidence_no_reresolve_when_user_declines(monkeypatch) -> None:
     async def _fake_resolve_once(task, **kwargs):
         calls.append(task)
         return {
-            "engine": "lexical",
+            "engine": "hybrid",
             "kits": [],
             "confidence": "low",
             "broadening_recommended": True,
-            "inferred_traits": {
-                "languages": [],
-                "frameworks": [],
-                "capabilities": [],
-                "contexts": [],
-            },
         }
 
     async def _decline(ctx, message):
@@ -308,65 +282,13 @@ def test_low_confidence_no_reresolve_when_user_declines(monkeypatch) -> None:
     assert result["needs_clarification"]["reason"] == "low_confidence"
 
 
-def _weak_but_inferred(confidence: str) -> dict:
+def _weak_result(confidence: str) -> dict:
     return {
-        "engine": "lexical",
-        "kits": [{"name": "kit-alpha"}],
+        "engine": "hybrid",
+        "kits": [] if confidence == "low" else [{"name": "kit-alpha"}],
         "confidence": confidence,
-        "broadening_recommended": True,
-        "inferred_traits": {
-            "languages": ["python"],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
+        "broadening_recommended": False,
     }
-
-
-def test_low_label_with_traits_elicits(monkeypatch) -> None:
-    """
-    Ensure a "low" selection with inferred traits triggers clarification.
-    """
-    tool = _get_tool("resolve_kits")
-    calls: list[str] = []
-    prompts: list[str] = []
-
-    async def _fake_resolve_once(task, **kwargs):
-        calls.append(task)
-        return _weak_but_inferred("low")
-
-    async def _fake_elicit(ctx, message):
-        prompts.append(message)
-        return None
-
-    monkeypatch.setattr("app.main._resolve_once", _fake_resolve_once)
-    monkeypatch.setattr("app.main._elicit_text", _fake_elicit)
-    _run(tool.fn(task="do stuff", ctx=_FakeCtx(elicitation=True)))
-    assert len(prompts) == 1
-
-
-def test_medium_label_with_traits_does_not_elicit(monkeypatch) -> None:
-    """
-    Ensure a "medium" selection is returned without clarifying.
-
-    The selector reports confidence as a label; comparing it against a
-    numeric threshold used to raise ``TypeError`` on this path.
-    """
-    tool = _get_tool("resolve_kits")
-    prompts: list[str] = []
-
-    async def _fake_resolve_once(task, **kwargs):
-        return _weak_but_inferred("medium")
-
-    async def _fake_elicit(ctx, message):
-        prompts.append(message)
-        return None
-
-    monkeypatch.setattr("app.main._resolve_once", _fake_resolve_once)
-    monkeypatch.setattr("app.main._elicit_text", _fake_elicit)
-    result = _run(tool.fn(task="do stuff", ctx=_FakeCtx(elicitation=True)))
-    assert prompts == []
-    assert result["confidence"] == "medium"
 
 
 # ---------------------------------------------------------------------------
@@ -376,22 +298,9 @@ def test_medium_label_with_traits_does_not_elicit(monkeypatch) -> None:
 
 def _full_result() -> dict:
     return {
-        "engine": "llm",
-        "inferred_traits": {
-            "languages": ["python"],
-            "frameworks": ["fastapi"],
-            "capabilities": ["authentication"],
-            "contexts": [],
-            "provenance": [
-                {
-                    "category": "capabilities",
-                    "value": "authentication",
-                    "source": "llm",
-                }
-            ],
-        },
-        "confidence": 0.82,
-        "coverage": 0.75,
+        "engine": "hybrid+rerank",
+        "confidence": "medium",
+        "coverage": 1.0,
         "broadening_recommended": False,
         "kits": [
             {
@@ -399,7 +308,7 @@ def _full_result() -> dict:
                 "version": "v1",
                 "score": 92,
                 "confidence": "high",
-                "reasons": ["match:capabilities"],
+                "reasons": ["bm25:#1", "rerank:#1"],
                 "summary": "OIDC auth",
                 "sections": [],
                 "always_load_markdown": "",
@@ -417,23 +326,16 @@ def test_include_diagnostics_attaches_diagnostics_block(monkeypatch) -> None:
     result = _run(tool.fn(task="add JWT auth", include_diagnostics=True))
 
     diag = result["_diagnostics"]
-    assert diag["engine"] == "llm"
-    assert diag["coverage"] == 0.75
-    assert diag["selection_confidence"] == 0.82
+    assert diag["engine"] == "hybrid+rerank"
+    assert diag["coverage"] == 1.0
+    assert diag["selection_confidence"] == "medium"
     assert diag["clarification_used"] is False
-    assert diag["trait_provenance"] == [
-        {
-            "category": "capabilities",
-            "value": "authentication",
-            "source": "llm",
-        }
-    ]
     assert diag["kit_scores"] == [
         {
             "name": "module-auth-oidc",
             "score": 92,
             "confidence": "high",
-            "reasons": ["match:capabilities"],
+            "reasons": ["bm25:#1", "rerank:#1"],
         }
     ]
     assert "Quartermaster Insights" in diag["report_instruction"]
@@ -453,7 +355,6 @@ def test_default_payload_is_slim(monkeypatch) -> None:
     # Diagnostics-only fields are stripped from the default response.
     assert "engine" not in result
     assert "coverage" not in result
-    assert "provenance" not in result["inferred_traits"]
     assert "_diagnostics" not in result
     kit = result["kits"][0]
     assert "score" not in kit
@@ -464,8 +365,7 @@ def test_default_payload_is_slim(monkeypatch) -> None:
     assert kit["summary"] == "OIDC auth"
     assert "always_load_markdown" in kit
     assert "fetch_on_demand" in kit
-    assert result["inferred_traits"]["languages"] == ["python"]
-    assert result["confidence"] == 0.82
+    assert result["confidence"] == "medium"
     assert result["broadening_recommended"] is False
 
 
@@ -476,9 +376,8 @@ def test_include_diagnostics_keeps_full_detail(monkeypatch) -> None:
     result = _run(tool.fn(task="add JWT auth", include_diagnostics=True))
 
     # Nothing is stripped when diagnostics are requested.
-    assert result["engine"] == "llm"
-    assert result["coverage"] == 0.75
-    assert result["inferred_traits"]["provenance"]
+    assert result["engine"] == "hybrid+rerank"
+    assert result["coverage"] == 1.0
     assert result["kits"][0]["score"] == 92
     assert "_diagnostics" in result
 
@@ -533,13 +432,6 @@ def test_diagnostics_reports_clarification_used(monkeypatch) -> None:
                 **_full_result(),
                 "confidence": "low",
                 "broadening_recommended": True,
-                "inferred_traits": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                    "provenance": [],
-                },
             }
         return _full_result()
 
@@ -570,7 +462,7 @@ def test_slim_payload_keeps_requires_tools() -> None:
     from app.main import _slim_payload
 
     result = {
-        "engine": "lexical",
+        "engine": "hybrid",
         "coverage": 1.0,
         "requires_tools": ["mail.send"],
         "kits": [
@@ -589,11 +481,11 @@ def test_slim_payload_keeps_open_questions() -> None:
     """
     from app.main import _slim_payload
 
-    question = {"reason": "low_confidence", "question": "?", "missing": []}
+    question = {"reason": "low_confidence", "question": "?"}
     decisions = [{"kit": "k", "action_required": "confirm_and_pin"}]
     slim = _slim_payload(
         {
-            "engine": "lexical",
+            "engine": "hybrid",
             "kits": [],
             "needs_clarification": question,
             "pending_decisions": decisions,
@@ -603,57 +495,6 @@ def test_slim_payload_keeps_open_questions() -> None:
         question,
         decisions,
     )
-
-
-# ---------------------------------------------------------------------------
-# Explicit traits
-# ---------------------------------------------------------------------------
-
-
-def test_traits_are_passed_to_the_resolver(monkeypatch) -> None:
-    """
-    Ensure explicit traits reach the resolver unchanged.
-    """
-    tool = _get_tool("resolve_kits")
-    captured: dict = {}
-
-    def _fake_resolve(**kwargs):
-        captured.update(kwargs)
-        return _weak_but_inferred("high")
-
-    monkeypatch.setattr("app.main._resolve_kits", _fake_resolve)
-    traits = {"frameworks": ["fastapi"]}
-    _run(tool.fn(task="add an endpoint", traits=traits))
-    assert captured["traits"] == traits
-
-
-def test_traits_with_empty_task_resolve_without_asking(monkeypatch) -> None:
-    """
-    Ensure explicit traits resolve an empty task and never elicit.
-    """
-    tool = _get_tool("resolve_kits")
-    prompts: list[str] = []
-    captured: dict = {}
-
-    async def _fake_elicit(ctx, message):
-        prompts.append(message)
-        return "python"
-
-    def _fake_resolve(**kwargs):
-        captured.update(kwargs)
-        return _weak_but_inferred("low")
-
-    monkeypatch.setattr("app.main._elicit_text", _fake_elicit)
-    monkeypatch.setattr("app.main._resolve_kits", _fake_resolve)
-    result = _run(
-        tool.fn(
-            task="",
-            traits={"languages": ["python"]},
-            ctx=_FakeCtx(elicitation=True),
-        )
-    )
-    assert (prompts, captured["task"]) == ([], "")
-    assert result["needs_clarification"]["reason"] == "low_confidence"
 
 
 _REMOVED_TOOLS = (

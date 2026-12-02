@@ -4,8 +4,8 @@ auth, OIDC, a FastAPI + Vuetify stack). Kits are loaded on demand as extra
 context; their files are never copied into the target project.
 
 **Use kits per task, not once per project.** Avoid hard-coding a fixed kit
-list in CLAUDE.md / AGENTS.md — a fixed list loads too much or too little. The
-traits a task touches often only emerge during the conversation: a request to
+list in CLAUDE.md / AGENTS.md — a fixed list loads too much or too little.
+What a task touches often only emerges during the conversation: a request to
 "add authentication" may resolve to OIDC after some discussion, bringing OIDC
 kits into scope that were irrelevant before. A static list cannot react to
 that.
@@ -14,18 +14,19 @@ that.
 initial user-prompt, whenever any subsequent user-prompt requests to make or
 plan changes, and whenever you need to make changes during an internally-driven
 agentic loop. Pass a plain-language description of the work
-(`resolve_kits(task="…")`). The server maps the task onto its trait vocabulary,
-ranks the matching kits, and returns the recommendation with each kit's
-`always_load` sections already inlined — collapsing the whole discovery
-sequence into one call and keeping it out of your context. Re-run it whenever
-the task's direction shifts or new traits come into scope.
+(`resolve_kits(task="…")`), naming the language, framework or capability when
+you know them. The server selects the kits whose descriptions match the task
+and returns them with each kit's `always_load` sections already inlined —
+collapsing the whole discovery sequence into one call and keeping it out of
+your context. Re-run it whenever the task's direction shifts or a new aspect
+comes into scope.
 
 **Re-run triggers — this is a standing behavior, not one-time setup.** Call
 `resolve_kits` again whenever any of these occur, even mid-session:
 - the user asks you to make or plan a change;
 - you begin a new subsystem, feature, or aspect of the work;
-- the task's direction shifts or new traits come into scope (e.g. "add login"
-  becoming OIDC);
+- the task's direction shifts or a new aspect comes into scope (e.g. "add
+  login" becoming OIDC);
 - you resume editing after a context compaction/summarization (re-resolve
   before your next edit).
 Left to model discretion this behavior *decays over a long session*: agents
@@ -59,31 +60,21 @@ clarify an empty or vague task directly, when your client supports MCP
 elicitation on a session. Pass `interactive=false` when no human can answer
 (an unattended agent): the server then never asks. Either way, every response
 carries `needs_clarification` — `null` when nothing is open, else
-`{reason, question, missing}` with `reason` `empty_task` or `low_confidence`,
-a suggested `question` and the trait categories nothing was inferred for.
-Ask the user that question (or route it to whoever can answer), then call
+`{reason, question}` with `reason` `empty_task` or `low_confidence` (no kit
+matched) and a suggested `question`. Ask the user that question (or route it to whoever can answer), then call
 `resolve_kits` again with the task plus the answer. `pending_decisions` lists
 `{kit, action_required}` for each kit whose `version_advisory` awaits a
 version decision (see below).
 
-**Steer selection with explicit traits when you know them.** If you have
-already mapped the task to traits, pass them:
-`resolve_kits(task="…", traits={"languages": […], "frameworks": […],
-"capabilities": […], "contexts": […]})` (leave out any category). The server
-then infers nothing and selects kits by exactly those traits; `task` only
-ranks the `fetch_on_demand` sections and may be empty. This server's
-vocabulary is authoritative, so normalize the developer's wording onto it
-(the `inferred_traits` of earlier responses show it) instead of inventing
-trait names, which match nothing. When `broadening_recommended` is set, retry with
-`broaden=true` or adjacent supported traits before concluding that no kit
-applies.
+**When nothing matches, say more.** A task that matches no kit comes back
+with `confidence` `low` and no kits; describe it in more detail (the stack,
+the capability, the kind of change) and call again before concluding that no
+kit applies. When `broadening_recommended` is set, the server's similarity
+floor dropped every kit: retry with `broaden=true`.
 
 **Look up a literal phrase with `search_kit_content`.** It finds the kits
 that document a specific config key, error message or code pattern; each hit
 names its skill and the skill file of every matched section.
-
-For a compact, operational version of this routine, fetch the
-`trait_selection_bootstrap` prompt (`list_prompts` → `get_prompt`).
 
 **Version pinning — keep following the kit major you chose.** When a kit ships
 a breaking change it gains a new major (`v2`), and both versions coexist. Pins
@@ -107,5 +98,5 @@ is writing or changing kits (not just consuming them), fetch the
 `catalog_evaluation` prompt (`list_prompts` → `get_prompt`). It is a runbook
 for running the evaluation **locally** against the author's own kit folder —
 including not-yet-deployed kits, via `docker run` — and for interpreting the
-report so you can explain the findings and propose manifest fixes. Do this
-whenever the user asks to check, measure, or improve kit resolution.
+report so you can explain the findings and propose description fixes. Do this
+whenever the user asks to check, measure, or improve kit selection.

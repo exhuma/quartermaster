@@ -2,7 +2,7 @@
 End-to-end tests of ``resolve_kits`` over a real FastMCP connection.
 
 Drives the actual MCP wire protocol with an in-memory client, proving the
-deterministic inference chain, elicitation and per-session dedup work through
+deterministic keyword selection, elicitation and per-session dedup work through
 FastMCP (not just the unit-level fakes). Both protocol eras are covered: the
 handshake era (``mode="legacy"``), which has sessions and a back-channel, and
 the sessionless modern era (``2026-07-28``), which a default client negotiates
@@ -40,7 +40,8 @@ def kit_root(tmp_path: Path) -> Path:
         "## Invariants\n\nKeep it layered.\n", encoding="utf-8"
     )
     (instr / "index.toml").write_text(
-        'summary = "Alpha."\n\n[[sections]]\nfile = "invariant.md"\n'
+        'summary = "FastAPI backend guidance."\n\n'
+        '[[sections]]\nfile = "invariant.md"\n'
         'title = "Inv"\ngloss = "g"\nalways_load = true\n',
         encoding="utf-8",
     )
@@ -81,8 +82,8 @@ def _use_kit_root(kit_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "app.kits.get_settings",
         lambda: type("S", (), {"kits_root": kit_root})(),
     )
-    # No embeddings / configured LLM: inference runs on the lexical floor.
-    monkeypatch.setattr(resolver, "_build_trait_engines", lambda: [])
+    # No embeddings / configured LLM: selection runs on keywords only.
+    monkeypatch.setattr(resolver, "_settings_or_none", lambda: None)
 
 
 @pytest.fixture()
@@ -114,7 +115,7 @@ def _alpha(payload: dict) -> dict:
     return {k["name"]: k for k in payload["kits"]}["kit-alpha"]
 
 
-def test_resolve_kits_infers_traits_lexically() -> None:
+def test_resolve_kits_selects_by_keyword() -> None:
     async def _go():
         client = Client(mcp)
         async with client:
@@ -127,10 +128,10 @@ def test_resolve_kits_infers_traits_lexically() -> None:
             )
 
     data = _run(_go()).data
-    # No LLM or embeddings configured: the deterministic lexical floor wins
+    # No LLM or embeddings configured: keyword retrieval alone selects
     # (engine is diagnostics-only).
-    assert data["engine"] == "lexical"
-    assert "fastapi" in data["inferred_traits"]["frameworks"]
+    assert data["engine"] == "bm25"
+    assert [k["name"] for k in data["kits"]] == ["kit-alpha"]
 
 
 def test_default_client_negotiates_the_modern_protocol() -> None:
@@ -150,7 +151,7 @@ def test_default_client_negotiates_the_modern_protocol() -> None:
 def test_resolve_kits_elicits_on_low_confidence_on_legacy() -> None:
     # A task with no vocabulary overlap → empty traits → low confidence →
     # the server elicits clarification; the handler supplies "fastapi", which
-    # the re-resolve picks up lexically and matches kit-alpha.
+    # the re-resolve matches kit-alpha by keyword.
     async def _elicit(message, response_type, params, context):
         return {"value": "it uses fastapi"}
 
@@ -160,7 +161,7 @@ def test_resolve_kits_elicits_on_low_confidence_on_legacy() -> None:
             return await client.call_tool("resolve_kits", {"task": _VAGUE_TASK})
 
     data = _run(_go()).data
-    assert "fastapi" in data["inferred_traits"]["frameworks"]
+    assert [k["name"] for k in data["kits"]] == ["kit-alpha"]
     assert {k["name"] for k in data["kits"]} == {"kit-alpha"}
     assert data["needs_clarification"] is None
 
@@ -176,7 +177,7 @@ def test_resolve_kits_returns_best_effort_when_user_declines() -> None:
 
     data = _run(_go()).data
     # No clarification → best-effort (empty) traits and the open question.
-    assert data["inferred_traits"]["frameworks"] == []
+    assert data["kits"] == []
     assert data["needs_clarification"]["reason"] == "low_confidence"
 
 
@@ -200,7 +201,7 @@ def test_resolve_kits_never_elicits_on_modern_protocol() -> None:
             return await client.call_tool("resolve_kits", {"task": _VAGUE_TASK})
 
     data = _run(_go()).data
-    assert (asked, data["inferred_traits"]["frameworks"]) == ([], [])
+    assert (asked, data["kits"]) == ([], [])
 
 
 def test_resolve_kits_does_not_attempt_elicitation_on_modern_protocol(

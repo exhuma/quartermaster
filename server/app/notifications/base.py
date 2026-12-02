@@ -19,7 +19,6 @@ class GapReport:
 
     title: str
     summary: str
-    discovered_traits: list[str] = field(default_factory=list)
     missing_tools: list[str] = field(default_factory=list)
     details: str | None = None
 
@@ -74,7 +73,6 @@ def normalize_report(
     *,
     title: str,
     summary: str,
-    discovered_traits: list[str] | None,
     missing_tools: list[str] | None,
     details: str | None,
 ) -> GapReport:
@@ -89,7 +87,6 @@ def normalize_report(
     return GapReport(
         title=normalized_title,
         summary=normalized_summary,
-        discovered_traits=normalize_list(discovered_traits),
         missing_tools=normalize_list(missing_tools),
         details=(details or "").strip() or None,
     )
@@ -102,11 +99,6 @@ def build_issue_title(title: str) -> str:
 
 def build_issue_body(report: GapReport) -> str:
     """Build a deterministic issue body from a normalized report."""
-    traits_line = (
-        ", ".join(report.discovered_traits)
-        if report.discovered_traits
-        else "none"
-    )
     tools_line = (
         ", ".join(report.missing_tools) if report.missing_tools else "none"
     )
@@ -117,7 +109,6 @@ def build_issue_body(report: GapReport) -> str:
     return (
         "## Kit Extension Request\n\n"
         f"**Summary**\n{report.summary}\n\n"
-        f"**Discovered Traits**\n{traits_line}\n\n"
         f"**Missing Tools**\n{tools_line}\n\n"
         f"**Details**\n{details_block}"
     )

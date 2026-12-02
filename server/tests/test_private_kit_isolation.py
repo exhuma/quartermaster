@@ -4,8 +4,8 @@ The core guarantees:
 
 - A private kit is visible to its owner across list / catalog / select /
   read, and invisible (404) to any other caller and to the public path.
-- The shared public catalog fingerprint (which keys the on-disk embedding
-  cache) never changes when a private kit is added — no cache poisoning.
+- The shared public catalog fingerprint (which keys the catalog metrics)
+  never changes when a private kit is added — no cache poisoning.
 - On a name collision, the private kit shadows the public one FOR THE OWNER
   ONLY; everyone else still sees the public kit.
 - The identity contextvar makes the default (argument-free) calls owner-aware,
@@ -141,7 +141,7 @@ def test_list_private_kits_helper(catalog) -> None:
 
 def test_fingerprint_unchanged_by_private_kit(catalog) -> None:
     """The shared (public-only) fingerprint must ignore private kits."""
-    from app.traits import catalog_fingerprint
+    from app.telemetry import _catalog_fingerprint as catalog_fingerprint
 
     baseline = catalog_fingerprint()
     # Add another private kit for alice; the public fingerprint must not move.

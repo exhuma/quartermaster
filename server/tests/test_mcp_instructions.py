@@ -12,13 +12,13 @@ def test_server_ships_instructions() -> None:
 
 def test_instructions_describe_per_task_reflection() -> None:
     text = MCP_INSTRUCTIONS.lower()
-    # The intended workflow: per-task trait reflection, not a hard-coded list.
+    # The intended workflow: per-task reflection, not a hard-coded list.
     assert "per task" in text
     assert "claude.md" in text  # discourages hard-coding a fixed kit list
     # The discovery and loading tools.
     for tool in ("resolve_kits", "get_kit", "search_kit_content"):
         assert tool in MCP_INSTRUCTIONS
-    assert "traits=" in MCP_INSTRUCTIONS
+    assert "traits" not in text
 
 
 def test_instructions_lead_with_one_shot_tool() -> None:
@@ -34,16 +34,12 @@ def test_instructions_lead_with_one_shot_tool() -> None:
     assert text.index("resolve_kits") < text.index("search_kit_content")
 
 
-def test_instructions_carry_normalization_invariant() -> None:
-    """The description holds the tiny trait-normalization invariant.
-
-    This is what steers an agent away from generic/invented traits and toward
-    the server's authoritative vocabulary, broadening before giving up.
-    """
-    text = " ".join(MCP_INSTRUCTIONS.lower().split())
-    assert "authoritative" in text
-    assert "normalize" in text
-    assert "adjacent supported traits" in text
+def test_instructions_say_how_to_retry_when_nothing_matches() -> None:
+    """The description tells agents to add detail before giving up, and
+    when to broaden."""
+    text = " ".join(MCP_INSTRUCTIONS.split())
+    assert "When nothing matches, say more." in text
+    assert "broaden=true" in text
 
 
 def test_instructions_point_to_bootstrap_prompt_registry() -> None:

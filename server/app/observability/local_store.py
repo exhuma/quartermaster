@@ -53,8 +53,7 @@ CREATE TABLE IF NOT EXISTS resolve_events (
     delivered_tokens INTEGER NOT NULL DEFAULT 0,
     offered_tokens INTEGER NOT NULL DEFAULT 0,
     suppressed_tokens INTEGER NOT NULL DEFAULT 0,
-    subject TEXT,
-    traits_json TEXT
+    subject TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_resolve_ts ON resolve_events (ts);
 
@@ -191,7 +190,6 @@ class LocalMetricsStore:
         suppressed_tokens: int = 0,
         subject: str | None = None,
         project_id: str | None = None,
-        traits_json: str | None = None,
     ) -> None:
         """Record one ``resolve_kits`` call plus its per-kit deliveries.
 
@@ -204,8 +202,6 @@ class LocalMetricsStore:
             ``None`` for unattributed/anonymous resolves.
         :param project_id: Optional stable label the caller passes (e.g. a
             ``.quartermaster.toml`` ``project_id``); telemetry grouping only.
-        :param traits_json: The four inferred trait lists, JSON-encoded, for
-            per-user language/framework affinity derivation.
         """
         now = time.time()
         try:
@@ -217,8 +213,8 @@ class LocalMetricsStore:
                     "INSERT INTO resolve_events "
                     "(ts, engine, confidence, coverage, broadening, "
                     " delivered_tokens, offered_tokens, suppressed_tokens, "
-                    " subject, project_id, traits_json) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " subject, project_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         now,
                         engine,
@@ -230,7 +226,6 @@ class LocalMetricsStore:
                         int(suppressed_tokens),
                         subject,
                         project_id,
-                        traits_json,
                     ),
                 )
                 resolve_id = cur.lastrowid
@@ -438,10 +433,6 @@ class LocalMetricsStore:
         }
         if "subject" not in cols:
             conn.execute("ALTER TABLE resolve_events ADD COLUMN subject TEXT")
-        if "traits_json" not in cols:
-            conn.execute(
-                "ALTER TABLE resolve_events ADD COLUMN traits_json TEXT"
-            )
         if "project_id" not in cols:
             conn.execute(
                 "ALTER TABLE resolve_events ADD COLUMN project_id TEXT"

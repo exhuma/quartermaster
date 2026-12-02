@@ -279,59 +279,8 @@ class KitApplicability:
     requires_tools: list[str] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
-class ProjectTraits:
-    """Normalized project traits used by the V2 selector."""
-
-    languages: list[str]
-    frameworks: list[str]
-    capabilities: list[str]
-    contexts: list[str]
-
-
 _TRAIT_KEYS = ("languages", "frameworks", "capabilities", "contexts")
 _KIT_TYPES = {"module", "stack", "release"}
-
-
-# ---------------------------------------------------------------------------
-# V2 selector scoring model
-# ---------------------------------------------------------------------------
-#
-# A candidate's score starts at the kit's declared ``priority`` and accrues a
-# fixed weight for every project trait dimension that overlaps the kit. The
-# weights are ordered by how strongly each dimension predicts a good fit: a
-# shared *language* is the strongest signal, *frameworks* next, capability /
-# domain signals weaker, and *contexts* weakest. A satisfied hard ``requires``
-# constraint is also a strong positive signal. Hard constraints still gate
-# eligibility independently: any ``excludes`` overlap or unmet ``requires``
-# makes a candidate ineligible, and a required-but-unprovided trait makes it
-# uncertain. Keeping these as named constants (rather than inline literals)
-# documents the model and keeps tuning in one place.
-WEIGHT_LANGUAGES = 24
-WEIGHT_FRAMEWORKS = 22
-WEIGHT_CAPABILITIES = 16  # domains + optional_signals (see _evaluate_candidate)
-WEIGHT_CONTEXTS = 10
-WEIGHT_REQUIRE_SATISFIED = 18
-
-WEIGHT_BY_DIMENSION = {
-    "languages": WEIGHT_LANGUAGES,
-    "frameworks": WEIGHT_FRAMEWORKS,
-    "capabilities": WEIGHT_CAPABILITIES,
-    "contexts": WEIGHT_CONTEXTS,
-}
-
-# Per-candidate confidence thresholds (used in ``_evaluate_candidate``).
-CANDIDATE_HIGH_SCORE = 75  # eligible, no uncertainty, score >= this -> "high"
-CANDIDATE_UNCERTAIN_MEDIUM = 55  # uncertain but score >= this -> "medium"
-
-# Aggregate selection thresholds (used in ``select_kits_v2``).
-SELECT_THRESHOLD_DEFAULT = 60
-SELECT_THRESHOLD_BROADEN = 40
-SELECT_HIGH_SCORE = 80
-SELECT_HIGH_COVERAGE = 0.75
-SELECT_MEDIUM_SCORE = 60
-SELECT_MEDIUM_COVERAGE = 0.4
-BROADEN_COVERAGE_FLOOR = 0.5
 
 
 # ---------------------------------------------------------------------------
@@ -890,22 +839,6 @@ _USER_FACING_RE = re.compile(
 )
 
 
-def _normalize_traits(
-    *,
-    languages: list[str] | None,
-    frameworks: list[str] | None,
-    capabilities: list[str] | None,
-    contexts: list[str] | None,
-) -> ProjectTraits:
-    """Build normalized project traits from selector input lists."""
-    return ProjectTraits(
-        languages=_normalize_values(languages or []),
-        frameworks=_normalize_values(frameworks or []),
-        capabilities=_normalize_values(capabilities or []),
-        contexts=_normalize_values(contexts or []),
-    )
-
-
 def _unknown_tools(applicability: KitApplicability) -> list[str]:
     """Return the kit's ``requires_tools`` missing from ``QM_KNOWN_TOOLS_FILE``.
 
@@ -998,99 +931,6 @@ def _catalog_entries(
     return entries, warnings
 
 
-def _evaluate_candidate(
-    kit: KitInfo,
-    applicability: KitApplicability,
-    traits: ProjectTraits,
-) -> dict[str, Any]:
-    """
-    Evaluate one kit against project traits for selector ranking.
-
-    :param kit: Kit metadata.
-    :param applicability: Structured applicability manifest.
-    :param traits: Normalized project traits.
-    :returns: Candidate score and diagnostics.
-    """
-    reasons: list[str] = []
-    score = applicability.priority
-    uncertain = False
-    ineligible = False
-    matched_dimensions: set[str] = set()
-
-    provided = {
-        "languages": set(traits.languages),
-        "frameworks": set(traits.frameworks),
-        "capabilities": set(traits.capabilities),
-        "contexts": set(traits.contexts),
-    }
-    known = {
-        "languages": set(applicability.languages),
-        "frameworks": set(applicability.frameworks),
-        # Capabilities are matched against the union of declared problem
-        # ``domains`` and weak ``optional_signals``. Both describe "what the
-        # kit is good at"; the selector intentionally pools them rather than
-        # distinguishing a primary domain from a weak hint at match time.
-        "capabilities": (
-            set(applicability.domains) | set(applicability.optional_signals)
-        ),
-        "contexts": set(applicability.contexts),
-    }
-
-    for key in _TRAIT_KEYS:
-        overlap = provided[key].intersection(known[key])
-        if overlap:
-            matched_dimensions.add(key)
-            reasons.append(f"match:{key}")
-            score += WEIGHT_BY_DIMENSION[key]
-
-    for key in _TRAIT_KEYS:
-        excluded = provided[key].intersection(set(applicability.excludes[key]))
-        if excluded:
-            ineligible = True
-            reasons.append(f"exclude:{key}")
-
-    for key in _TRAIT_KEYS:
-        required = set(applicability.requires[key])
-        if not required:
-            continue
-        if provided[key]:
-            if provided[key].intersection(required):
-                score += WEIGHT_REQUIRE_SATISFIED
-                matched_dimensions.add(key)
-                reasons.append(f"require-ok:{key}")
-            else:
-                ineligible = True
-                reasons.append(f"require-miss:{key}")
-        else:
-            uncertain = True
-            reasons.append(f"need-trait:{key}")
-
-    if ineligible:
-        confidence = "low"
-    elif uncertain:
-        confidence = "medium" if score >= CANDIDATE_UNCERTAIN_MEDIUM else "low"
-    else:
-        confidence = "high" if score >= CANDIDATE_HIGH_SCORE else "medium"
-
-    if applicability.always_select and not ineligible:
-        reasons.append("always-select")
-
-    return {
-        "name": kit.name,
-        "latest_version": kit.latest_version,
-        "kit_type": applicability.kit_type,
-        "score": score,
-        "confidence": confidence,
-        "ineligible": ineligible,
-        "uncertain": uncertain,
-        "reasons": reasons,
-        "summary": applicability.summary,
-        "matched_dimensions": sorted(matched_dimensions),
-        "always_select": applicability.always_select,
-        "requires_tools": applicability.requires_tools,
-    }
-
-
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -1100,19 +940,15 @@ def iter_catalog() -> list[tuple[KitInfo, KitApplicability]]:
     """
     Return all kits paired with their validated applicability metadata.
 
-    This is the public, additive accessor over :func:`_catalog_entries`
-    used by the server-side inference layer (``app.traits``) to derive
-    the trait vocabulary and per-trait pseudo-documents. Kits whose
-    manifest is missing or malformed are skipped (the same lenient
-    behaviour as the V2 selector), so a single bad manifest never aborts
-    discovery.
+    The public catalog accessor over :func:`_catalog_entries`, used by the
+    metrics and the evaluation. Kits whose manifest is malformed are skipped
+    (the same lenient behaviour as kit selection), so a single bad manifest
+    never aborts discovery.
 
     :returns: List of ``(KitInfo, KitApplicability)`` tuples sorted by
         kit name.
     """
-    # Public catalog only: this feeds the trait vocabulary and the shared,
-    # on-disk embedding cache, which must never contain per-caller private
-    # kits (see app.traits / app.embeddings).
+    # Public catalog only: never per-caller private kits.
     entries, _warnings = _catalog_entries(subject=None)
     return entries
 
@@ -1191,36 +1027,6 @@ def list_private_kits(subject: str) -> list[KitInfo]:
     ]
 
 
-def list_catalog_v2() -> list[dict[str, Any]]:
-    """
-    Return compact V2 applicability metadata for all kits.
-
-    This endpoint is intentionally terse and optimized for candidate
-    narrowing before loading full kit content.
-
-    :returns: List of compact kit metadata objects.
-    """
-    entries, _warnings = _catalog_entries()
-    catalog: list[dict[str, Any]] = []
-    for info, applicability in entries:
-        catalog.append(
-            {
-                "name": info.name,
-                "latest_version": info.latest_version,
-                "kit_type": applicability.kit_type,
-                "summary": applicability.summary,
-                "top_signals": applicability.optional_signals[:3],
-                "requires": {
-                    k: v for k, v in applicability.requires.items() if v
-                },
-                "excludes": {
-                    k: v for k, v in applicability.excludes.items() if v
-                },
-            }
-        )
-    return catalog
-
-
 def list_available_traits_v2() -> dict[str, Any]:
     """
     Return normalized trait vocabularies observed across all kit manifests.
@@ -1272,129 +1078,6 @@ def list_available_traits_v2() -> dict[str, Any]:
         "contexts": sorted(contexts),
         "domains": sorted(domains),
         "optional_signals": sorted(optional_signals),
-        "warnings": warnings,
-    }
-
-
-def select_kits_v2(
-    *,
-    languages: list[str] | None = None,
-    frameworks: list[str] | None = None,
-    capabilities: list[str] | None = None,
-    contexts: list[str] | None = None,
-    broaden: bool = False,
-    limit: int = 8,
-) -> dict[str, Any]:
-    """
-    Rank candidate kits from structured project traits.
-
-    :param languages: Project language hints, e.g. ``["python"]``.
-    :param frameworks: Framework hints, e.g. ``["fastapi"]``.
-    :param capabilities: Capability hints, e.g. ``["auth", "rest-api"]``.
-    :param contexts: Context hints, e.g. ``["docs", "hosting"]``.
-    :param broaden: When true, lower the score threshold to widen recall.
-    :param limit: Max number of score-ranked candidates to return. Kits
-        with the manifest's ``always_select`` flag set are appended after
-        this cut when eligible, so the response may contain more than
-        *limit* candidates.
-    :returns: Ranked candidates and selection diagnostics.
-    """
-    traits = _normalize_traits(
-        languages=languages,
-        frameworks=frameworks,
-        capabilities=capabilities,
-        contexts=contexts,
-    )
-    max_items = max(1, min(limit, 30))
-
-    entries, warnings = _catalog_entries()
-    evaluated = [
-        _evaluate_candidate(info, applicability, traits)
-        for info, applicability in entries
-    ]
-    eligible = [c for c in evaluated if not c["ineligible"]]
-    eligible.sort(key=lambda c: (-c["score"], c["name"]))
-
-    threshold = (
-        SELECT_THRESHOLD_BROADEN if broaden else SELECT_THRESHOLD_DEFAULT
-    )
-    selected = [c for c in eligible if c["score"] >= threshold]
-
-    if not selected and eligible:
-        selected = eligible[:max_items]
-
-    selected = selected[:max_items]
-
-    provided_dimensions = [
-        key
-        for key, values in {
-            "languages": traits.languages,
-            "frameworks": traits.frameworks,
-            "capabilities": traits.capabilities,
-            "contexts": traits.contexts,
-        }.items()
-        if values
-    ]
-    covered = {
-        dim for candidate in selected for dim in candidate["matched_dimensions"]
-    }
-    coverage = (
-        len(covered) / len(provided_dimensions) if provided_dimensions else 0.0
-    )
-
-    top_score = selected[0]["score"] if selected else 0
-    if top_score >= SELECT_HIGH_SCORE and coverage >= SELECT_HIGH_COVERAGE:
-        confidence = "high"
-    elif (
-        top_score >= SELECT_MEDIUM_SCORE and coverage >= SELECT_MEDIUM_COVERAGE
-    ):
-        confidence = "medium"
-    else:
-        confidence = "low"
-
-    broadening_recommended = not broaden and (
-        len(provided_dimensions) <= 1
-        or confidence == "low"
-        or coverage < BROADEN_COVERAGE_FLOOR
-        or any(candidate["uncertain"] for candidate in selected)
-    )
-
-    # ``always_select`` kits bypass score-based ranking and the ``limit``
-    # truncation entirely: append them here, after ``coverage``/
-    # ``confidence``/``broadening_recommended`` are computed from the
-    # genuinely trait-matched selection, so a kit that carries no relevance
-    # signal of its own does not inflate those diagnostics. The
-    # ``excludes``/``requires`` eligibility gate above still applies — this
-    # only skips the *score* competition, not the hard constraints.
-    already_selected = {c["name"] for c in selected}
-    forced = [
-        c
-        for c in eligible
-        if c["always_select"] and c["name"] not in already_selected
-    ]
-    output_candidates = selected + forced
-
-    return {
-        "candidates": [
-            {
-                "name": candidate["name"],
-                "latest_version": candidate["latest_version"],
-                "kit_type": candidate["kit_type"],
-                "score": candidate["score"],
-                "confidence": candidate["confidence"],
-                "reasons": candidate["reasons"],
-                "summary": candidate["summary"],
-                **(
-                    {"requires_tools": candidate["requires_tools"]}
-                    if candidate["requires_tools"]
-                    else {}
-                ),
-            }
-            for candidate in output_candidates
-        ],
-        "confidence": confidence,
-        "coverage": round(coverage, 3),
-        "broadening_recommended": broadening_recommended,
         "warnings": warnings,
     }
 
@@ -1645,17 +1328,15 @@ def search_catalog(
     """
     Free-text search across kit applicability metadata and instruction content.
 
-    Complements the trait-based selector (:func:`select_kits_v2`) for
-    literal-phrase lookups that don't map cleanly onto the trait
-    vocabulary — e.g. finding which kit documents a specific config key,
+    Complements description-based kit selection
+    (:func:`app.retrieval.select_hybrid`) for literal-phrase lookups — e.g.
+    finding which kit documents a specific config key,
     error message, or code pattern. Scans every visible kit's name,
     summary, applicability fields, and every section's title/gloss/body
     (latest version only; broken kits are skipped, same as the selector).
 
     This reads every candidate kit's full section content on every call —
-    there is no index or cache. That is deliberately simple for now; if
-    catalog size makes it slow, ``catalog_fingerprint()`` (see
-    ``app.traits``) is the natural cache key to add later.
+    there is no index or cache.
 
     :param query: Free-text search phrase. A blank/whitespace-only query
         returns no results.

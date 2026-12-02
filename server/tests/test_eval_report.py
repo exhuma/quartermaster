@@ -1,9 +1,8 @@
 """
 Tests for the pure eval scoring layer (``app.eval.report``).
 
-These use synthetic resolution records — no catalog, resolver, or model — so
-they pin the verdict logic, false-exclusion computation, and aggregate report
-shape deterministically.
+These use synthetic selection records — no catalog, retrieval, or model — so
+they pin the verdict logic and the aggregate report shape deterministically.
 """
 
 from __future__ import annotations
@@ -12,199 +11,85 @@ from typing import Any
 
 from app.eval.report import (
     build_report,
-    false_exclusions,
+    diff_reports,
+    format_diff_text,
+    format_text,
     verdict_for,
 )
-
-# A tiny catalog: one kit that excludes js/ts.
-_CATALOG = [
-    {"name": "mod-py", "excludes": {}},
-    {
-        "name": "mod-style",
-        "excludes": {"languages": ["javascript", "typescript"]},
-    },
-]
 
 
 def _record(**over: Any) -> dict[str, Any]:
     base = {
-        "id": "curated::case",
-        "source": "curated",
-        "engine": "embedding",
+        "id": "authored::case",
+        "source": "authored",
+        "engine": "hybrid",
         "task": "do a python thing",
-        "inferred_traits": {
-            "languages": ["python"],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        "kits": [{"name": "mod-py", "score": 100}],
-        "expect": {
-            "include": {"languages": ["python"]},
-            "forbid": {"languages": ["javascript", "typescript"]},
-            "kits_include": ["mod-py"],
-            "kits_forbid": [],
-        },
+        "kits": [{"name": "mod-py", "score": 0.03}],
+        "expect": {"kits_include": ["mod-py"], "kits_forbid": []},
     }
     base.update(over)
     return base
 
 
+def _probe(own: str, ranked: list[str]) -> dict[str, Any]:
+    return _record(
+        id=f"self-probe::{own}@v1",
+        source="self-probe",
+        kits=[{"name": k, "score": 0.0} for k in ranked],
+        expect={"kits_include": [own], "kits_forbid": []},
+    )
+
+
 def test_clean_record_passes() -> None:
+    """Ensure a record that selects what it expects has no findings."""
     assert verdict_for(_record()) == []
 
 
-def test_contamination_detected() -> None:
+def test_missing_forbidden_and_engine_drift() -> None:
+    """Ensure each failing kind is reported."""
     rec = _record(
-        inferred_traits={
-            "languages": ["python", "javascript"],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        }
-    )
-    findings = verdict_for(rec)
-    kinds = {f["kind"] for f in findings}
-    assert "contamination" in kinds
-    contam = next(f for f in findings if f["kind"] == "contamination")
-    assert contam["traits"] == ["javascript"]
-
-
-def test_missing_and_recall_and_engine_drift() -> None:
-    rec = _record(
-        engine="lexical",
-        inferred_traits={
-            "languages": [],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        kits=[],
+        engine="bm25",
+        kits=[{"name": "mod-js", "score": 0.03}],
+        expect={"kits_include": ["mod-py"], "kits_forbid": ["mod-js"]},
     )
     kinds = {f["kind"] for f in verdict_for(rec)}
-    assert {"recall-miss", "missing-kit", "engine-drift"} <= kinds
+    assert kinds == {"missing-kit", "forbidden-kit", "engine-drift"}
 
 
-def test_false_exclusion_confirmed_vs_incidental() -> None:
-    from app.eval.report import _excludes_by_kit
-
-    excludes_by_kit = _excludes_by_kit(_CATALOG)
-    # js is both inferred AND labelled forbidden -> confirmed spurious.
-    rec = _record(
-        inferred_traits={
-            "languages": ["python", "javascript"],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        }
-    )
-    fx = false_exclusions(rec, excludes_by_kit)
-    assert len(fx) == 1
-    assert fx[0]["kit"] == "mod-style"
-    assert fx[0]["confirmed_spurious"] is True
-
-    # A record with no forbid label -> exclusion still found, not "confirmed".
-    rec2 = _record(
-        expect={
-            "include": {},
-            "forbid": {},
-            "kits_include": [],
-            "kits_forbid": [],
-        },
-        inferred_traits={
-            "languages": ["typescript"],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-    )
-    fx2 = false_exclusions(rec2, excludes_by_kit)
-    assert fx2[0]["confirmed_spurious"] is False
+def test_rerank_engine_is_not_drift() -> None:
+    """Ensure the reranked hybrid engine counts as expected."""
+    assert verdict_for(_record(engine="hybrid+rerank")) == []
 
 
 def test_build_report_aggregates() -> None:
-    clean = _record(id="curated::ok")
-    dirty = _record(
-        id="curated::leak",
-        inferred_traits={
-            "languages": ["python", "javascript"],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-    )
-    report = build_report([clean, dirty], _CATALOG)
-    assert report["totals"] == {"cases": 2, "passed": 1, "failed": 1}
-    # mod-style excluded once (by the leaking case), confirmed spurious.
-    tally = report["false_exclusion_tally"]["mod-style"]
-    assert tally["count"] == 1
-    assert tally["confirmed_spurious"] == 1
-    # both cases forbid js -> js leaked in 1 of 2 (nested by category).
-    assert report["contamination"]["languages"]["javascript"] == {
-        "forbidden": 2,
-        "leaked": 1,
+    """Ensure totals, interference and engine drift are tallied."""
+    records = [
+        _record(),
+        _probe("mod-a", ["mod-b", "mod-a"]),
+        _probe("mod-c", ["mod-b", "mod-d"]),
+        _record(id="authored::slow", engine="bm25"),
+    ]
+    report = build_report(records)
+    assert report["totals"] == {"cases": 4, "passed": 2, "failed": 2}
+    assert report["interference_tally"]["mod-b"] == {
+        "count": 2,
+        "displaces": {"mod-a": 1, "mod-c": 1},
     }
-
-
-def _catalog_probe(kit: str, ranked: list[str]) -> dict[str, Any]:
-    """A catalog self-probe record where `ranked` is the resolved kit order."""
-    return {
-        "id": f"catalog::{kit}",
-        "source": "catalog",
-        "engine": "embedding",
-        "task": f"work on {kit}",
-        "inferred_traits": {
-            "languages": [],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        "kits": [{"name": n, "score": 100 - i} for i, n in enumerate(ranked)],
-        "expect": {
-            "include": {},
-            "forbid": {},
-            "kits_include": [kit],
-            "kits_forbid": [],
-        },
-    }
-
-
-def test_interference_attribution() -> None:
-    # kit-b's own probe is topped by kit-a -> kit-a displaces kit-b.
-    rec = _catalog_probe("kit-b", ["kit-a", "kit-b"])
-    report = build_report([rec], catalog=[])
-    case = report["cases"][0]
-    assert case["self_rank"] == 1
-    assert case["displaced_by"] == ["kit-a"]
-    assert report["interference_tally"]["kit-a"]["displaces"] == {"kit-b": 1}
-    # a kit that tops its own probe records no interference.
-    clean = build_report([_catalog_probe("kit-a", ["kit-a", "kit-b"])], [])
-    assert clean["interference_tally"] == {}
-    assert clean["cases"][0]["displaced_by"] == []
+    assert report["engine_drift"] == ["authored::slow"]
+    by_id = {c["id"]: c for c in report["cases"]}
+    assert by_id["self-probe::mod-a@v1"]["self_rank"] == 1
+    assert by_id["self-probe::mod-c@v1"]["self_rank"] is None
+    assert "KIT-SELECTION EVAL" in format_text(report)
 
 
 def test_diff_reports_surfaces_regression() -> None:
-    from app.eval.report import diff_reports
-
-    baseline = build_report([_catalog_probe("kit-b", ["kit-b"])], [])
-    # candidate: kit-b no longer resolves to itself (only kit-a returned).
-    candidate = build_report([_catalog_probe("kit-b", ["kit-a"])], [])
-    diff = diff_reports(baseline, candidate)
-    assert "catalog::kit-b" in diff["newly_failing"]
-    assert "kit-b" in diff["kits"]["newly_missing"]
-    assert diff["newly_passing"] == []
-
-
-def test_build_report_flags_nondeterminism() -> None:
-    a = _record(id="curated::x")
-    b = _record(
-        id="curated::x",
-        inferred_traits={
-            "languages": ["python", "go"],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-    )
-    report = build_report([a, b], _CATALOG)
-    assert "curated::x" in report["nondeterministic"]
+    """Ensure a kit its own probe stops selecting shows as a regression."""
+    before = build_report([_probe("mod-a", ["mod-a"])])
+    after = build_report([_probe("mod-a", ["mod-b"])])
+    diff = diff_reports(before, after)
+    assert diff["newly_failing"] == ["self-probe::mod-a@v1"]
+    assert diff["kits"]["newly_missing"] == ["mod-a"]
+    assert diff["rank_shifts"] == [
+        {"kit": "mod-a", "baseline_rank": 0, "candidate_rank": None}
+    ]
+    assert "STOPPED" in format_diff_text(diff)

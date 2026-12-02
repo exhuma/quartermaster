@@ -1,10 +1,10 @@
 """
-Tests for the one-shot ``resolve_kits`` pipeline (lexical baseline).
+Tests for the one-shot ``resolve_kits`` pipeline (keyword baseline).
 
-These cover the deterministic floor: turning a task string into trait
-lists with no embeddings/LLM, feeding the existing ``select_kits_v2``
-scorer unchanged, and assembling the hybrid response (recommendation +
-inlined ``always_load`` content + on-demand section ids).
+These run selection without embeddings or an LLM (BM25 over the kit
+descriptions, word overlap for sections) and cover the response assembly:
+recommendation, inlined ``always_load`` content, on-demand section ids,
+gap reporting, pins and session dedup.
 """
 
 from __future__ import annotations
@@ -124,8 +124,8 @@ def _use_kit_root(
     # Authenticated-caller resolves also consult the private-kit overlay,
     # which reads settings independently of app.kits.get_settings.
     monkeypatch.setattr("app.private_kits.get_settings", lambda: fake_settings)
-    # No embeddings, no LLM: force the lexical floor for these tests.
-    monkeypatch.setattr(resolver, "_build_trait_engines", lambda: [])
+    # No embeddings, no LLM: keyword selection only.
+    monkeypatch.setattr(resolver, "_settings_or_none", lambda: None)
     # Isolate the in-memory session dedup ledger between tests.
     session_ledger.reset_for_tests()
 
@@ -144,139 +144,61 @@ def test_empty_task_result_has_the_response_shape() -> None:
 
 
 def test_response_has_full_schema() -> None:
+    """Ensure a resolve returns every documented top-level field."""
     out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
-    assert out["engine"] == "lexical"
-    assert set(out) >= {
+    assert out["engine"] == "bm25"
+    assert set(out) == {
         "engine",
-        "inferred_traits",
         "confidence",
         "coverage",
         "broadening_recommended",
         "kits",
+        "requires_tools",
+        "pending_decisions",
         "warnings",
         "gap",
     }
-    traits = out["inferred_traits"]
-    assert set(traits) >= {
-        "languages",
-        "frameworks",
-        "capabilities",
-        "contexts",
-        "provenance",
+    assert out["gap"] is None
+    assert out["kits"][0]["reasons"] == ["bm25:#1"]
+
+
+def test_gap_reported_when_no_kit_matches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ensure a task that retrieves no kit carries a gap block."""
+    calls: list[str] = []
+    monkeypatch.setattr(
+        resolver.telemetry, "record_gap_detected", lambda: calls.append("x")
+    )
+
+    out = resolver.resolve_kits(task="train a pytorch model on GPUs")
+    assert out["kits"] == []
+    assert out["confidence"] == "low"
+    assert out["gap"] == {
+        "detected": True,
+        "reason": "no-catalog-match",
+        "suggested_title": "train a pytorch model on GPUs",
+        "suggested_summary": "train a pytorch model on GPUs",
+        "file_hint": "No issue backend configured.",
     }
-
-
-def test_gap_is_none_when_traits_were_inferred() -> None:
-    # A task with a real trait match must never even reach the catalog-recall
-    # check (no wasted cost on the normal, well-covered path).
-    def _boom(**kwargs):
-        raise AssertionError(
-            "detect_gap must not run when traits were inferred"
-        )
-
-    import app.gap as gap_module
-
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(gap_module, "detect_gap", _boom)
-        mp.setattr(resolver, "detect_gap", _boom)
-        out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
-    assert out["gap"] is None
-
-
-def test_gap_detected_surfaces_in_response(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from app.gap import GapSignal
-
-    signal = GapSignal(
-        task="train a pytorch model on GPUs",
-        best_recall_score=0.05,
-        matched_traits=["python"],
-        reason="no-catalog-match",
-    )
-    monkeypatch.setattr(resolver, "detect_gap", lambda **_: signal)
-
-    calls: list[str] = []
-    monkeypatch.setattr(
-        resolver.telemetry, "record_gap_detected", lambda: calls.append("x")
-    )
-
-    out = resolver.resolve_kits(task="train a pytorch model on GPUs")
-    assert out["gap"] is not None
-    assert out["gap"]["detected"] is True
-    assert out["gap"]["reason"] == "no-catalog-match"
-    assert out["gap"]["discovered_traits"] == ["python"]
-    assert out["gap"]["recall_score"] == 0.05
-    assert out["gap"]["suggested_summary"] == "train a pytorch model on GPUs"
     assert calls == ["x"]
-
-
-def test_gap_none_when_detect_gap_finds_a_real_match(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The catalog-recall pass found a real match -> not a gap, and the
-    # telemetry counter must not fire.
-    monkeypatch.setattr(resolver, "detect_gap", lambda **_: None)
-
-    calls: list[str] = []
-    monkeypatch.setattr(
-        resolver.telemetry, "record_gap_detected", lambda: calls.append("x")
-    )
-
-    out = resolver.resolve_kits(task="train a pytorch model on GPUs")
-    assert out["gap"] is None
-    assert calls == []
 
 
 def test_gap_file_hint_reflects_backend_availability(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.gap import GapSignal
-
-    signal = GapSignal(
-        task="train a pytorch model on GPUs",
-        best_recall_score=0.0,
-        matched_traits=[],
-        reason="no-catalog-match",
-    )
-    monkeypatch.setattr(resolver, "detect_gap", lambda **_: signal)
-
-    monkeypatch.setattr(resolver, "gap_tools_enabled", lambda: False)
-    out = resolver.resolve_kits(task="train a pytorch model on GPUs")
-    assert "No issue backend configured" in out["gap"]["file_hint"]
-
+    """Ensure the gap hint names the gap tool only when it exists."""
     monkeypatch.setattr(resolver, "gap_tools_enabled", lambda: True)
     out = resolver.resolve_kits(task="train a pytorch model on GPUs")
     assert "request_clarification_or_addition" in out["gap"]["file_hint"]
 
 
-def test_gap_suggested_title_is_truncated_for_long_tasks(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from app.gap import GapSignal
-
+def test_gap_suggested_title_is_truncated_for_long_tasks() -> None:
+    """Ensure a long task is cut to a short issue title."""
     long_task = "train a pytorch model on GPUs " * 10
-    signal = GapSignal(
-        task=long_task,
-        best_recall_score=0.0,
-        matched_traits=[],
-        reason="no-catalog-match",
-    )
-    monkeypatch.setattr(resolver, "detect_gap", lambda **_: signal)
-
     out = resolver.resolve_kits(task=long_task)
     assert len(out["gap"]["suggested_title"]) <= 80
-    assert out["gap"]["suggested_summary"] == long_task
-
-
-def test_lexical_infers_framework_from_task_text() -> None:
-    out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
-    assert "fastapi" in out["inferred_traits"]["frameworks"]
-    # provenance records the source for each inferred trait
-    sources = {p["source"] for p in out["inferred_traits"]["provenance"]}
-    assert sources == {"lexical"}
-    values = {p["value"] for p in out["inferred_traits"]["provenance"]}
-    assert "fastapi" in values
+    assert out["gap"]["suggested_summary"] == long_task.strip()
 
 
 def test_hybrid_assembly_inlines_always_load_and_lists_rest() -> None:
@@ -299,7 +221,7 @@ def test_hybrid_assembly_inlines_always_load_and_lists_rest() -> None:
 
 
 def test_irrelevant_sections_are_not_offered() -> None:
-    # "testing" has no lexical overlap with the task -> not surfaced.
+    # "testing" shares no word with the task -> not surfaced.
     out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
     alpha = {k["name"]: k for k in out["kits"]}["kit-alpha"]
     offered_ids = [s["id"] for s in alpha["fetch_on_demand"]]
@@ -314,25 +236,10 @@ def test_max_sections_per_kit_bounds_on_demand_list() -> None:
     assert len(alpha["fetch_on_demand"]) <= 1
 
 
-def test_scorer_is_called_with_inferred_traits(
+def test_local_store_records_authenticated_subject(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    captured: dict = {}
-
-    real = resolver.select_kits_v2
-
-    def _spy(**kwargs):
-        captured.update(kwargs)
-        return real(**kwargs)
-
-    monkeypatch.setattr(resolver, "select_kits_v2", _spy)
-    resolver.resolve_kits(task="add a FastAPI REST endpoint")
-    assert "fastapi" in captured["frameworks"]
-
-
-def test_local_store_records_authenticated_subject_and_traits(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+    """Ensure a resolve is attributed to the authenticated caller."""
     from app.identity import reset_identity, set_identity
 
     captured: dict = {}
@@ -349,8 +256,7 @@ def test_local_store_records_authenticated_subject_and_traits(
         reset_identity(tokens)
 
     assert captured["subject"] == "alice"
-    traits = json.loads(captured["traits_json"])
-    assert "fastapi" in traits["frameworks"]
+    assert captured["engine"] == "bm25"
 
 
 def test_local_store_records_no_subject_when_unauthenticated(
@@ -677,98 +583,3 @@ def test_requires_tools_is_per_kit_and_a_sorted_union(kit_root: Path) -> None:
     assert kits["kit-alpha"]["requires_tools"] == ["mail.send", "files/read"]
     assert kits["kit-gamma"]["requires_tools"] == ["files/read", "calendar.add"]
     assert out["requires_tools"] == ["calendar.add", "files/read", "mail.send"]
-
-
-# ---------------------------------------------------------------------------
-# Explicit traits
-# ---------------------------------------------------------------------------
-
-
-def test_explicit_traits_skip_inference_and_gap_detection(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """
-    Ensure given traits select kits without inference or gap detection.
-    """
-
-    def _boom(*args, **kwargs):
-        raise AssertionError("must not run with explicit traits")
-
-    monkeypatch.setattr(resolver, "_infer", _boom)
-    monkeypatch.setattr(resolver, "detect_gap", _boom)
-    out = resolver.resolve_kits(
-        task="add a REST endpoint", traits={"frameworks": ["fastapi"]}
-    )
-    assert [k["name"] for k in out["kits"]] == ["kit-alpha"]
-    assert out["engine"] == "explicit"
-    assert out["inferred_traits"]["frameworks"] == ["fastapi"]
-    assert out["inferred_traits"]["provenance"] == [
-        {"category": "frameworks", "value": "fastapi", "source": "explicit"}
-    ]
-
-
-def test_explicit_traits_select_only_by_those_traits() -> None:
-    """
-    Ensure the task text does not add traits when traits are given.
-    """
-    out = resolver.resolve_kits(
-        task="add a FastAPI REST endpoint", traits={"languages": ["rust"]}
-    )
-    traits = out["inferred_traits"]
-    assert (traits["languages"], traits["frameworks"]) == (["rust"], [])
-
-
-def test_explicit_traits_rank_sections_by_task() -> None:
-    """
-    Ensure a task still ranks the on-demand sections under explicit traits.
-    """
-    out = resolver.resolve_kits(
-        task="add a REST endpoint route", traits={"frameworks": ["fastapi"]}
-    )
-    alpha = out["kits"][0]
-    assert [s["id"] for s in alpha["fetch_on_demand"]] == ["endpoints"]
-
-
-def test_explicit_traits_without_task_offer_sections_in_kit_order() -> None:
-    """
-    Ensure an empty task with traits offers every other section in order.
-    """
-    out = resolver.resolve_kits(
-        task="", traits={"frameworks": ["fastapi"]}, max_sections_per_kit=8
-    )
-    alpha = out["kits"][0]
-    assert "Keep it layered." in alpha["always_load_markdown"]
-    assert [s["id"] for s in alpha["fetch_on_demand"]] == [
-        "endpoints",
-        "testing",
-    ]
-
-
-def test_explicit_traits_are_cleaned() -> None:
-    """
-    Ensure blank and duplicate trait values are dropped.
-    """
-    traits = resolver.explicit_traits(
-        {"frameworks": [" fastapi ", "fastapi", ""], "contexts": []}
-    )
-    assert (traits.frameworks, traits.contexts, traits.languages) == (
-        ["fastapi"],
-        [],
-        [],
-    )
-
-
-@pytest.mark.parametrize(
-    "traits",
-    [
-        {"runtimes": ["python"]},
-        {"languages": "python"},
-        {"languages": [1]},
-    ],
-)
-def test_malformed_traits_raise(traits: dict) -> None:
-    """
-    Ensure an unknown category or a non-list-of-strings value is rejected.
-    """
-    with pytest.raises(ValueError, match="trait"):
-        resolver.resolve_kits(task="x", traits=traits)

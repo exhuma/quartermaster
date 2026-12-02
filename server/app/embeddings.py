@@ -1,27 +1,25 @@
 """
-Local-embedding inference engine for ``resolve_kits``.
+Local text embeddings for kit selection and section ranking.
 
-This is the deterministic baseline: it embeds the task text and the per-trait
-pseudo-documents (and candidate sections) with a local model and ranks by
-cosine similarity. It needs no network and, given a fixed model, is
-reproducible. The real model is loaded lazily via ``fastembed`` (ONNX, no
-torch); when the dependency or model is unavailable :func:`get_embedder`
-returns ``None`` and the resolver degrades to the lexical floor.
-
-Trait-document embeddings are cached on disk keyed by the embedding model id
-and the catalog fingerprint, so editing a kit invalidates them automatically
-and a warm process never re-embeds the vocabulary.
+The embedder is deterministic: given a fixed model, the same text always
+gives the same vector, and it needs no network. :mod:`app.retrieval` embeds
+one document per kit major to select kits for a task, and
+:mod:`app.sections` embeds section titles and glosses to rank the sections
+offered on demand. The real model is loaded lazily via ``fastembed`` (ONNX,
+no torch); when the dependency or model is unavailable :func:`get_embedder`
+returns ``None`` and both degrade to keyword matching.
 
 :func:`warm_up` runs from a dedicated background thread at startup (see
 ``app.main``), not on the request path: it caps onnxruntime's thread count
 (``embeddings_threads``) so a single embed burst can't claim every core on
 the host, lowers that thread's OS scheduling priority
-(``embeddings_warmup_niceness``), and only flips :func:`is_ready` once
-warmed — until then, callers degrade to the lexical floor rather than race
-the background thread into a second, concurrent model load.
+(``embeddings_warmup_niceness``), embeds the public kit documents, and only
+flips :func:`is_ready` once warmed — until then, callers run without
+embeddings rather than race the background thread into a second, concurrent
+model load.
 
 :func:`warmup_progress` and :func:`warmup_thread_niceness` expose the
-in-flight state (docs embedded so far, and the warmup thread's actual OS
+in-flight state (documents embedded so far, and the warmup thread's actual OS
 niceness read back live) so operators can watch warmup progress and verify
 the niceness setting took effect — see ``app.telemetry``'s ``qm.embeddings.*``
 gauges, served over ``/metrics`` when Prometheus is enabled.
@@ -29,28 +27,16 @@ gauges, served over ``/metrics`` when Prometheus is enabled.
 
 from __future__ import annotations
 
-import json
 import logging
 import math
 import os
-import re
 import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from app.resolver import InferredTrait, InferredTraits
-from app.traits import (
-    SectionRef,
-    TraitVocabulary,
-    build_trait_docs,
-    catalog_fingerprint,
-)
-
 logger = logging.getLogger(__name__)
-
-_TRAIT_KEYS = ("languages", "frameworks", "capabilities", "contexts")
 
 
 class Embedder(Protocol):
@@ -147,7 +133,7 @@ def _reset_embedder_cache_for_tests() -> None:
 
 def get_embedder(settings: Any) -> Embedder | None:
     """
-    Return a configured embedder, or ``None`` to degrade to lexical.
+    Return a configured embedder, or ``None`` to run without one.
 
     Returns ``None`` when embeddings are disabled or the dependency/model
     cannot be loaded, so the resolver never fails because of embeddings.
@@ -177,24 +163,9 @@ def cosine(a: list[float], b: list[float]) -> float:
     return dot / (na * nb)
 
 
-_SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
-
-
-def _cache_path(cache_dir: Path, model_id: str, fingerprint: str) -> Path:
-    safe_model = _SAFE_NAME_RE.sub("_", model_id)
-    return cache_dir / f"{safe_model}-{fingerprint}.json"
-
-
-# Chunk size for the vocabulary batch-encode on a cache miss. Keeps each
-# embedder.encode() call small enough that _warmup_progress advances visibly
-# (see app.telemetry's qm.embeddings.warmup_docs_done gauge) instead of
-# jumping from 0 to the full catalog in one opaque call.
-_EMBED_PROGRESS_CHUNK = 32
-
-
 @dataclass
 class _WarmupProgress:
-    """Docs embedded so far / total for the current or last warmup pass."""
+    """Documents embedded so far / total for the current or last warmup."""
 
     done: int = 0
     total: int = 0
@@ -206,56 +177,6 @@ _warmup_progress = _WarmupProgress()
 def warmup_progress() -> tuple[int, int]:
     """Return ``(docs_done, docs_total)`` for the current/last warmup pass."""
     return (_warmup_progress.done, _warmup_progress.total)
-
-
-def build_trait_embeddings(
-    embedder: Embedder, cache_dir: Path
-) -> dict[str, list[float]]:
-    """
-    Return ``{"category::value": vector}`` for every trait pseudo-document.
-
-    Results are cached on disk keyed by the embedder's ``model_id`` and the
-    current catalog fingerprint; a matching cache is reused without calling
-    the embedder, and a stale one (any manifest/section edit) is replaced.
-    Either way, :func:`warmup_progress` reflects the outcome: an immediate
-    ``(n, n)`` on a cache hit, or an incrementing ``(done, total)`` as a miss
-    is embedded in small chunks.
-
-    :param embedder: The embedding backend.
-    :param cache_dir: Directory holding the on-disk cache.
-    :returns: Mapping of ``"category::value"`` to embedding vector.
-    """
-    fingerprint = catalog_fingerprint()
-    path = _cache_path(cache_dir, embedder.model_id, fingerprint)
-    if path.is_file():
-        try:
-            cached = json.loads(path.read_text(encoding="utf-8"))
-            _warmup_progress.total = len(cached)
-            _warmup_progress.done = len(cached)
-            return cached
-        except (ValueError, OSError) as exc:
-            logger.warning("ignoring unreadable embedding cache: %s", exc)
-
-    docs = build_trait_docs()
-    keys = [f"{doc.category}::{doc.value}" for doc in docs]
-    texts = [doc.text for doc in docs]
-    _warmup_progress.total = len(texts)
-    _warmup_progress.done = 0
-    vectors: list[list[float]] = []
-    for start in range(0, len(texts), _EMBED_PROGRESS_CHUNK):
-        chunk = texts[start : start + _EMBED_PROGRESS_CHUNK]
-        vectors.extend(embedder.encode(chunk))
-        _warmup_progress.done = len(vectors)
-    embeddings = dict(zip(keys, vectors, strict=True))
-
-    try:
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(embeddings), encoding="utf-8")
-        tmp.replace(path)
-    except OSError as exc:  # caching is best-effort
-        logger.warning("could not write embedding cache: %s", exc)
-    return embeddings
 
 
 _ready_event = threading.Event()
@@ -323,33 +244,33 @@ def _apply_warmup_niceness(settings: Any) -> None:
 
 
 def _warm_documents(embedder: Embedder, cache_dir: Path) -> None:
-    """Embed the public kit documents of hybrid selection; best-effort."""
+    """Embed the public kit documents of :mod:`app.retrieval`; best-effort.
+
+    Updates :func:`warmup_progress`: ``(0, n)`` before, ``(n, n)`` after.
+    """
     from app.retrieval import build_documents, document_vectors
 
     try:
         docs, _warnings = build_documents(None)
+        _warmup_progress.total = len(docs)
+        _warmup_progress.done = 0
         document_vectors(embedder, docs, cache_dir)
+        _warmup_progress.done = len(docs)
     except Exception as exc:  # noqa: BLE001 - warmup must not fail on it
         logger.warning("could not warm kit document embeddings: %s", exc)
 
 
 def warm_up(settings: Any) -> bool:
     """
-    Eagerly load the embedding model and build the trait-embedding cache.
+    Eagerly load the embedding model and embed the public kit documents.
 
     Called from a dedicated background thread at startup so the first
-    ``resolve_kits`` request does not pay the lazy model-load +
-    vocabulary-embedding cost (the cold start that, unmitigated, times out
-    the first request in a fresh pod). Builds the on-disk trait-embedding
-    cache (loading the model on a cache miss) and then forces one encode so
-    the in-memory ONNX session is live even when the disk cache was
-    already warm. On success, flips the readiness flag :func:`is_ready`
-    reports, so the resolver only starts using the embedding engine once
-    this returns — a request racing an in-progress warmup falls back to
-    lexical instead of triggering its own concurrent model load.
-
-    With ``QM_SELECTION=hybrid`` it also embeds the public kit documents
-    of :mod:`app.retrieval`.
+    ``resolve_kits`` request does not pay the lazy model load and the
+    catalog embedding (the cold start that, unmitigated, times out the first
+    request in a fresh pod). It then forces one encode so the in-memory ONNX
+    session is live even when every document vector came from the disk
+    cache. On success, flips the readiness flag :func:`is_ready` reports, so
+    the resolver only starts using embeddings once this returns.
 
     :param settings: Application settings (reads ``embeddings_cache_dir``).
     :returns: ``True`` if the embedder was warmed, ``False`` when embeddings
@@ -360,99 +281,15 @@ def warm_up(settings: Any) -> bool:
     if embedder is None:
         return False
     cache_dir = Path(getattr(settings, "embeddings_cache_dir", "."))
-    build_trait_embeddings(embedder, cache_dir)
-    if getattr(settings, "selection", "traits") == "hybrid":
-        _warm_documents(embedder, cache_dir)
-    # Guarantee the model is resident even on a trait-embedding cache hit,
-    # where build_trait_embeddings returns without touching the embedder.
+    _warm_documents(embedder, cache_dir)
     embedder.encode(["warmup"])
     _ready_event.set()
     return True
 
 
-class EmbeddingTraitEngine:
-    """
-    Trait inference and section ranking via cosine similarity.
-
-    Implements the resolver's ``TraitEngine`` protocol. Trait-document
-    embeddings come from :func:`build_trait_embeddings` (cached); the task
-    and sections are embedded per call.
-    """
-
-    name = "embedding"
-
-    def __init__(
-        self,
-        embedder: Embedder,
-        *,
-        cache_dir: Path,
-        min_score: float = 0.30,
-        top_k: int = 4,
-    ) -> None:
-        self._embedder = embedder
-        self._cache_dir = cache_dir
-        self._min_score = min_score
-        self._top_k = top_k
-
-    def infer(self, task: str, vocab: TraitVocabulary) -> InferredTraits | None:
-        trait_embeddings = build_trait_embeddings(
-            self._embedder, self._cache_dir
-        )
-        task_vec = self._embedder.encode([task])[0]
-
-        known = vocab.flat()
-        per_cat: dict[str, list[tuple[str, float]]] = {
-            key: [] for key in _TRAIT_KEYS
-        }
-        for combined, vector in trait_embeddings.items():
-            category, _, value = combined.partition("::")
-            if category not in per_cat or value not in known:
-                continue
-            score = cosine(task_vec, vector)
-            if score >= self._min_score:
-                per_cat[category].append((value, score))
-
-        selected: dict[str, list[str]] = {}
-        provenance: list[InferredTrait] = []
-        for key in _TRAIT_KEYS:
-            ranked = sorted(per_cat[key], key=lambda vs: (-vs[1], vs[0]))
-            chosen = ranked[: self._top_k]
-            selected[key] = [value for value, _ in chosen]
-            provenance += [
-                InferredTrait(key, value, self.name) for value, _ in chosen
-            ]
-
-        return InferredTraits(
-            languages=selected["languages"],
-            frameworks=selected["frameworks"],
-            capabilities=selected["capabilities"],
-            contexts=selected["contexts"],
-            provenance=provenance,
-            engine=self.name,
-        )
-
-    def rank_sections(
-        self, task: str, refs: list[SectionRef]
-    ) -> list[tuple[SectionRef, float]]:
-        if not refs:
-            return []
-        task_vec = self._embedder.encode([task])[0]
-        vectors = self._embedder.encode([ref.text for ref in refs])
-        scored: list[tuple[SectionRef, float]] = []
-        for ref, vector in zip(refs, vectors, strict=True):
-            score = cosine(task_vec, vector)
-            # Below-threshold sections score 0.0 so the resolver drops them,
-            # keeping the on-demand list lean rather than offering weak hits.
-            scored.append((ref, score if score >= self._min_score else 0.0))
-        scored.sort(key=lambda rs: (-rs[1], rs[0].section_id))
-        return scored
-
-
 __all__ = [
     "Embedder",
-    "EmbeddingTraitEngine",
     "FastEmbedEmbedder",
-    "build_trait_embeddings",
     "cosine",
     "get_embedder",
     "is_ready",

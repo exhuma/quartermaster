@@ -49,17 +49,6 @@ _PROMPTS: list[dict[str, str]] = [
         "template_file": "integrate-project.md",
     },
     {
-        "name": "trait_selection_bootstrap",
-        "title": "Quartermaster Trait-Selection Bootstrap",
-        "intent": (
-            "How to drive Quartermaster's own trait-selection workflow "
-            "efficiently and correctly. This is guidance for *using* "
-            "Quartermaster to find kits — not implementation work on the "
-            "target project."
-        ),
-        "template_file": "trait-selection-bootstrap.md",
-    },
-    {
         "name": "legacy_assessment",
         "title": "Legacy Project Diagnostic",
         "intent": (

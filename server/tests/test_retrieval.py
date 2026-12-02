@@ -260,7 +260,6 @@ def test_rerank_may_reject_every_candidate(catalog) -> None:
 
 def _settings(cache: Path, **extra: Any) -> SimpleNamespace:
     return SimpleNamespace(
-        selection="hybrid",
         selection_candidates=25,
         selection_min_score=None,
         embeddings_enabled=True,
@@ -272,10 +271,9 @@ def _settings(cache: Path, **extra: Any) -> SimpleNamespace:
 
 @pytest.fixture()
 def hybrid_runtime(catalog, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """Configure ``QM_SELECTION=hybrid`` with the stub embedder, no LLM."""
+    """Configure selection with the stub embedder, no LLM."""
     settings = _settings(catalog.cache)
     monkeypatch.setattr(resolver, "get_settings", lambda: settings)
-    monkeypatch.setattr(resolver, "_build_trait_engines", lambda: [])
     monkeypatch.setattr("app.embeddings.is_ready", lambda: True)
     monkeypatch.setattr(
         "app.embeddings.get_embedder", lambda _s: _StubEmbedder()
@@ -315,7 +313,7 @@ def test_select_hybrid_falls_back_to_fused_order_on_llm_failure(
 def test_resolve_kits_hybrid_returns_retrieved_kits(
     hybrid_runtime,
 ) -> None:
-    """Ensure QM_SELECTION=hybrid drives resolve_kits end to end."""
+    """Ensure hybrid selection drives resolve_kits end to end."""
     result = resolver.resolve_kits(task="tag a release", limit=2)
     assert result["engine"] == "hybrid"
     names = [k["name"] for k in result["kits"]]
@@ -327,7 +325,6 @@ def test_resolve_kits_hybrid_returns_retrieved_kits(
     assert result["requires_tools"] == ["git.tag"]
     assert release["skill"]["uri"] == "skill://v1/kit-release/SKILL.md"
     assert "Rules." in release["always_load_markdown"]
-    assert result["inferred_traits"]["languages"] == []
     assert not is_low_confidence(result)
 
 
@@ -357,28 +354,19 @@ def test_resolve_kits_hybrid_dedups_within_a_session(
     assert second["kits"][0]["already_delivered"]
 
 
-def test_resolve_kits_hybrid_empty_retrieval_is_low_confidence(
-    hybrid_runtime, monkeypatch: pytest.MonkeyPatch
+def test_resolve_kits_hybrid_empty_retrieval_is_a_gap(
+    hybrid_runtime,
 ) -> None:
-    """Ensure no retrieved kit is reported as weak and checked for a gap."""
+    """Ensure no retrieved kit is reported as weak, as a gap and as
+    floor-dropped."""
     hybrid_runtime.selection_min_score = 0.99
-    monkeypatch.setattr(resolver, "detect_gap", lambda **_: None)
     result = resolver.resolve_kits(task="bake sourdough bread", limit=3)
     assert [k["name"] for k in result["kits"]] == ["kit-style"]
     assert result["confidence"] == "low"
+    assert result["broadening_recommended"] is True
+    assert result["gap"]["reason"] == "no-catalog-match"
     assert is_low_confidence(result)
-
-
-def test_explicit_traits_ignore_hybrid_selection(hybrid_runtime) -> None:
-    """Ensure explicit traits still go to the trait scorer."""
-    result = resolver.resolve_kits(task="", traits={"languages": ["python"]})
-    assert result["engine"] == "explicit"
-
-
-def test_traits_selection_is_the_default(
-    hybrid_runtime,
-) -> None:
-    """Ensure QM_SELECTION=traits keeps trait inference."""
-    hybrid_runtime.selection = "traits"
-    result = resolver.resolve_kits(task="python", limit=2)
-    assert result["engine"] == "lexical"
+    broad = resolver.resolve_kits(
+        task="bake sourdough bread", limit=3, broaden=True
+    )
+    assert broad["gap"] is None

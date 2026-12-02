@@ -1,18 +1,14 @@
 """
-Optional, pluggable LLM inference for ``resolve_kits``.
+Optional, pluggable LLM backends for ``resolve_kits``.
 
-When configured, an LLM does the fuzzy task→traits step (the highest-value
-inference) constrained to the server's closed trait vocabulary and returning
-strict JSON. Two backends sit behind one protocol: an OpenAI-compatible HTTP
-endpoint (covering Ollama/vLLM/llama.cpp and cloud) and the Anthropic
-Messages API. The factory :func:`get_llm_backend` returns ``None`` when the
-LLM is unconfigured, and every failure mode (network, timeout, malformed
-output, out-of-vocabulary) makes the engine return ``None`` so the resolver
-falls back to embeddings, then to the lexical floor — the LLM can never break
-resolution.
-
-Section ranking is delegated to a cheaper deterministic ranker (embeddings or
-lexical), so a resolve costs at most one LLM call.
+When configured, an LLM reranks the kits hybrid retrieval found for a task
+(:func:`app.retrieval.rerank`), returning strict JSON. Two backends sit
+behind one protocol: an OpenAI-compatible HTTP endpoint (covering
+Ollama/vLLM/llama.cpp and cloud) and the Anthropic Messages API. The factory
+:func:`get_llm_backend` returns ``None`` when the LLM is unconfigured, and
+every failure mode (network, timeout, malformed output) raises
+:class:`LLMError`, on which the caller keeps the retrieval order — the LLM
+can never break resolution.
 """
 
 from __future__ import annotations
@@ -23,18 +19,8 @@ from typing import Any, Protocol
 
 import httpx
 
-from app.resolver import (
-    InferredTrait,
-    InferredTraits,
-    LexicalTraitEngine,
-    SectionRef,
-    TraitEngine,
-    TraitVocabulary,
-)
-
 logger = logging.getLogger(__name__)
 
-_TRAIT_KEYS = ("languages", "frameworks", "capabilities", "contexts")
 _ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 _ANTHROPIC_VERSION = "2023-06-01"
 _MAX_TOKENS = 512
@@ -173,113 +159,10 @@ def get_llm_backend(settings: Any) -> LLMBackend | None:
     return None
 
 
-_SYSTEM_PROMPT = (
-    "You map a software development task onto a CLOSED vocabulary of project "
-    "traits. Respond with a single JSON object whose keys are 'languages', "
-    "'frameworks', 'capabilities' and 'contexts', each a list of strings. "
-    "Use ONLY values from the provided allowed lists; omit a category if "
-    "none apply. Output JSON only, no prose."
-)
-
-
-def _build_user_prompt(task: str, vocab: TraitVocabulary) -> str:
-    lines = [f"Task:\n{task}", "", "Allowed values:"]
-    for key, values in vocab.all_by_category().items():
-        lines.append(f"- {key}: {', '.join(sorted(values)) or '(none)'}")
-    return "\n".join(lines)
-
-
-def _constrain_to_vocab(
-    data: Any, vocab: TraitVocabulary, *, engine: str
-) -> InferredTraits | None:
-    """
-    Constrain a model's raw trait object to the closed vocabulary.
-
-    The model is never trusted, so each emitted value must match a known
-    vocabulary token (case-insensitive) and is de-duplicated. Returns
-    ``None`` when *data* is not an object or nothing in-vocabulary survives,
-    so the caller falls through to the next engine.
-
-    :param data: The model's parsed JSON (expected to be an object).
-    :param vocab: The closed trait vocabulary to constrain against.
-    :param engine: Provenance/engine label to stamp on the result.
-    :returns: The constrained :class:`InferredTraits`, or ``None``.
-    """
-    if not isinstance(data, dict):
-        return None
-
-    known_by_cat = vocab.all_by_category()
-    selected: dict[str, list[str]] = {}
-    provenance: list[InferredTrait] = []
-    for key in _TRAIT_KEYS:
-        raw = data.get(key, [])
-        if not isinstance(raw, list):
-            raw = []
-        allowed = set(known_by_cat[key])
-        kept: list[str] = []
-        for value in raw:
-            token = str(value).strip().lower()
-            if token in allowed and token not in kept:
-                kept.append(token)
-        selected[key] = kept
-        provenance += [InferredTrait(key, v, engine) for v in kept]
-
-    result = InferredTraits(
-        languages=selected["languages"],
-        frameworks=selected["frameworks"],
-        capabilities=selected["capabilities"],
-        contexts=selected["contexts"],
-        provenance=provenance,
-        engine=engine,
-    )
-    return result if result.has_any() else None
-
-
-class LLMTraitEngine:
-    """
-    Trait inference via an LLM, with deterministic section ranking.
-
-    Implements the resolver's ``TraitEngine`` protocol. Returns ``None`` from
-    :meth:`infer` on any failure or when nothing in-vocabulary survives, so
-    the resolver falls through to the next engine.
-    """
-
-    name = "llm"
-
-    def __init__(
-        self,
-        backend: LLMBackend,
-        *,
-        timeout: float,
-        section_ranker: TraitEngine | None = None,
-    ) -> None:
-        self._backend = backend
-        self._timeout = timeout
-        self._section_ranker: Any = section_ranker or LexicalTraitEngine()
-
-    def infer(self, task: str, vocab: TraitVocabulary) -> InferredTraits | None:
-        user = _build_user_prompt(task, vocab)
-        try:
-            data = self._backend.complete_json(
-                system=_SYSTEM_PROMPT, user=user, timeout=self._timeout
-            )
-        except LLMError as exc:
-            logger.warning("LLM inference failed: %s", exc)
-            return None
-
-        return _constrain_to_vocab(data, vocab, engine=self.name)
-
-    def rank_sections(
-        self, task: str, refs: list[SectionRef]
-    ) -> list[tuple[SectionRef, float]]:
-        return self._section_ranker.rank_sections(task, refs)
-
-
 __all__ = [
     "AnthropicBackend",
     "LLMBackend",
     "LLMError",
-    "LLMTraitEngine",
     "OpenAICompatBackend",
     "get_llm_backend",
 ]

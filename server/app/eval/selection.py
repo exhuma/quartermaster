@@ -2,8 +2,8 @@
 Retrieval-quality metrics for "task -> expected kits" selection pipelines.
 
 A *selection pipeline* is anything that turns a free-text task into a ranked
-list of kit names: the trait-based ``resolve_kits`` path today, description
-retrieval (BM25, embeddings, a rerank) later. Every pipeline runs over the same
+list of kit names: ``resolve_kits``' hybrid retrieval, with or without its
+rerank step, or a variant under study. Every pipeline runs over the same
 cases and is scored here, so their numbers sit in one comparison table.
 
 This module is pure: it scores rankings, it does not produce them (see
@@ -46,9 +46,8 @@ class Ranking:
     One pipeline's answer for one task.
 
     :param kits: Kit names, best first: everything the pipeline would deliver.
-    :param engine: What produced the ranking (for the traits pipeline the
-        inference engine that won, e.g. ``embedding`` or ``lexical``), so a
-        silent degrade is visible in the report.
+    :param engine: What produced the ranking (e.g. ``hybrid`` or ``bm25``),
+        so a silent degrade is visible in the report.
     """
 
     kits: list[str]

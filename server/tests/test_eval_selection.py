@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from app import resolver
 from app.eval.corpus import (
     derive_self_probes,
     load_cases_file,
@@ -156,7 +155,6 @@ def selection_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "app.kits.get_settings",
         lambda: type("S", (), {"kits_root": kits})(),
     )
-    monkeypatch.setattr(resolver, "_build_trait_engines", lambda: [])
     cases = tmp_path / "cases.yaml"
     cases.write_text(
         "cases:\n"
@@ -167,35 +165,12 @@ def selection_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return cases
 
 
-def test_run_selection_eval_scores_traits_pipeline(
-    selection_catalog: Path,
-) -> None:
-    """Ensure the traits pipeline runs over probes and file cases."""
-    report = run_selection_eval(selection_catalog)
-    assert report["corpus"]["by_source"] == {
-        "negative": 1,
-        "realistic": 2,
-        "self-probe": 2,
-    }
-    traits = report["pipelines"]["traits"]["overall"]
-    assert traits["engines"] == {"lexical": 5}
-    realistic = report["pipelines"]["traits"]["by_source"]["realistic"]
-    assert realistic["recall@1"] == 1.0
-    assert traits["mean_tokens"] > 0
-    assert "traits" in format_selection_text(report)
-
-
 def test_run_selection_eval_rejects_unknown_pipeline(
     selection_catalog: Path,
 ) -> None:
     """Ensure a typo in a pipeline name fails loudly."""
     with pytest.raises(ValueError, match="unknown pipelines"):
         run_selection_eval(selection_catalog, pipelines=["nope"])
-
-
-def test_pipeline_registry_holds_traits(selection_catalog: Path) -> None:
-    """Ensure the production selection is registered as ``traits``."""
-    assert PIPELINES["traits"]().name == "traits"
 
 
 def test_cli_selection_prints_json(
@@ -229,6 +204,18 @@ def test_hybrid_pipelines_rank_by_description(
     rerank = report["pipelines"]["hybrid+rerank"]["overall"]
     # No warmed embedder in tests: BM25 alone.
     assert hybrid["engines"] == {"bm25": 5}
+    assert report["corpus"]["by_source"] == {
+        "negative": 1,
+        "realistic": 2,
+        "self-probe": 2,
+    }
+    assert hybrid["mean_tokens"] > 0
+    assert "hybrid+rerank" in format_selection_text(report)
     # The negative case retrieves nothing, so there is nothing to rerank.
     assert rerank["engines"] == {"bm25": 1, "bm25+rerank": 4}
     assert hybrid["recall@1"] == rerank["recall@1"] == 1.0
+
+
+def test_pipeline_registry_holds_the_production_selection() -> None:
+    """Ensure the registry offers hybrid selection with and without rerank."""
+    assert set(PIPELINES) == {"hybrid", "hybrid+rerank"}

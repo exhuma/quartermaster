@@ -88,13 +88,13 @@ def _write_kit(base: Path) -> None:
 
 @pytest.fixture()
 def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """Wire a catalog + in-memory OTEL providers and the lexical floor."""
+    """Wire a catalog + in-memory OTEL providers and keyword selection."""
     _write_kit(tmp_path)
     monkeypatch.setattr(
         "app.kits.get_settings",
         lambda: type("S", (), {"kits_root": tmp_path})(),
     )
-    monkeypatch.setattr(resolver, "_build_trait_engines", lambda: [])
+    monkeypatch.setattr(resolver, "_settings_or_none", lambda: None)
 
     telemetry.reset_for_test()
     reader = InMemoryMetricReader()
@@ -133,7 +133,7 @@ def test_resolve_emits_core_metrics(harness: Any) -> None:
     # Call-level metrics.
     assert points["qm.resolve.calls"][0].value == 1
     engine_pts = points["qm.resolve.engine"]
-    assert any(p.attributes.get("engine") == "lexical" for p in engine_pts)
+    assert any(p.attributes.get("engine") == "bm25" for p in engine_pts)
 
     # Headline delivered-tokens histogram.
     delivered = points["qm.resolve.delivered_tokens"][0]
@@ -214,7 +214,7 @@ def test_resolve_emits_pipeline_spans(harness: Any) -> None:
     _reader, exporter = harness
     resolver.resolve_kits(task="add a FastAPI REST endpoint")
     names = {span.name for span in exporter.get_finished_spans()}
-    assert {"resolve.infer", "resolve.select", "resolve.assemble"} <= names
+    assert {"resolve.select", "resolve.assemble"} <= names
 
 
 def test_no_task_text_in_metrics_or_spans(harness: Any) -> None:

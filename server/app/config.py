@@ -220,8 +220,6 @@ UnpinnedPolicy = Literal["earliest", "latest"]
 # What ``skills/list`` advertises (see app.skills.provider).
 SkillsListing = Literal["none", "all"]
 
-Selection = Literal["traits", "hybrid"]
-
 #: A kit major-version label as it appears in a pin, e.g. ``"v2"``.
 MajorVersion = Annotated[str, StringConstraints(pattern=r"^v[0-9]+$")]
 
@@ -497,49 +495,43 @@ class Settings(BaseSettings):
         permission to create issues in ``gitlab_project_id``.
     :param gitlab_default_assignee_id: Optional default assignee user id
         to attach to created issues.
-    :param embeddings_enabled: When true (default), the ``resolve_kits``
-        tool uses local embeddings to infer traits and rank sections.
-        Degrades to a lexical floor if the embedding dependency or model
-        is unavailable; set false for a slim, lexical-only deployment.
+    :param embeddings_enabled: When true (default), ``resolve_kits`` uses
+        local embeddings, with keyword search, to select kits and rank their
+        sections. Without the embedding dependency or model it selects by
+        keyword only; set false for such a slim deployment.
     :param embeddings_model: Embedding model id loaded by the embedding
         backend (default ``BAAI/bge-small-en-v1.5``).
-    :param embeddings_cache_dir: Directory for cached trait/section
-        embeddings, keyed by model id and catalog fingerprint.
-    :param embeddings_min_score: Minimum cosine similarity for a trait to
-        be inferred by the embedding engine.
-    :param embeddings_top_k_per_category: Maximum traits the embedding
-        engine emits per category.
+    :param embeddings_cache_dir: Directory for the model files and cached
+        kit-document embeddings, keyed by model id and document text.
+    :param embeddings_min_score: Minimum cosine similarity for a section to
+        be offered under ``fetch_on_demand``.
     :param embeddings_threads: Cap on onnxruntime's intra/inter-op thread
         count for embedding inference (``None`` = library default, which
         uses every visible core). Bounds how much CPU a single embed burst
-        — especially the startup vocabulary warmup — can take from the
+        — especially the startup catalog warmup — can take from the
         host.
     :param embeddings_warmup_niceness: POSIX niceness delta applied (via
         ``os.nice``, Linux-only, best-effort) to the dedicated background
         thread that warms the embedding model at startup, so it yields CPU
         to request-handling threads under contention.
-    :param llm_provider: Optional LLM backend selector for ``resolve_kits``
-        trait inference: ``"openai"`` (OpenAI-compatible endpoint) or
+    :param llm_provider: Optional LLM backend that reranks the kits
+        ``resolve_kits`` retrieved: ``"openai"`` (OpenAI-compatible endpoint) or
         ``"anthropic"``. Unset disables the LLM layer entirely.
     :param llm_base_url: Base URL for the OpenAI-compatible endpoint
         (covers Ollama/vLLM/llama.cpp and cloud providers).
     :param llm_model: Model id passed to the configured LLM backend.
     :param llm_api_key: API key/token for the configured LLM backend.
     :param llm_timeout_seconds: Per-request timeout for LLM calls; on
-        timeout the resolver falls back to embeddings, then lexical.
-    :param selection: How ``resolve_kits`` selects kits for a task
-        (``QM_SELECTION``): ``traits`` (default) infers traits and scores
-        manifests, ``hybrid`` retrieves kits by their descriptions (BM25 plus
-        embeddings, reranked by the LLM when one is configured; see
-        :mod:`app.retrieval`). Explicit ``traits`` always use the trait
-        scorer. Read per request.
-    :param selection_candidates: Number of kits hybrid retrieval passes to
-        the LLM rerank (``QM_SELECTION_CANDIDATES``); at least the call's
-        ``limit``.
-    :param selection_min_score: Optional cosine-similarity floor for hybrid
+        timeout the resolver keeps the retrieval order.
+    :param selection_candidates: Number of retrieved kits passed to the LLM
+        rerank (``QM_SELECTION_CANDIDATES``); at least the call's ``limit``.
+        ``resolve_kits`` selects kits by their descriptions (keyword search
+        plus embeddings, reranked by the LLM when one is configured; see
+        :mod:`app.retrieval`). Read per request.
+    :param selection_min_score: Optional cosine-similarity floor for
         retrieval (``QM_SELECTION_MIN_SCORE``): kits below it are dropped, so
-        an unrelated task gets fewer kits. Unset (default) keeps all; a
-        ``broaden`` call ignores it.
+        an unrelated task gets fewer kits, or none and a ``gap`` report.
+        Unset (default) keeps all; a ``broaden`` call ignores it.
     :param elicitation_enabled: When true (default), ``resolve_kits`` may ask
         the user (via MCP elicitation) to clarify an empty or low-confidence
         task, if the call is interactive (its ``interactive`` argument, true
@@ -560,16 +552,6 @@ class Settings(BaseSettings):
         retained before expiry; approximates a conversation lifetime.
     :param resolve_dedup_max_sessions: Upper bound on tracked sessions in the
         in-memory ledger; least-recently-used sessions are evicted past it.
-    :param gap_detection_enabled: When true (default), ``resolve_kits`` runs a
-        catalog-recall check (see ``app/gap.py``) whenever trait inference
-        finds nothing for a task, to confirm the catalog genuinely has no
-        related content before surfacing a ``gap`` in the response.
-    :param gap_recall_min_score: Minimum cosine similarity (embedding recall
-        path) for a trait pseudo-document to count as a real catalog match;
-        below this, the task is treated as a genuine gap.
-    :param gap_lexical_min_overlap: Minimum word-overlap count (lexical
-        recall path, used when no embedder is available) for a trait
-        pseudo-document to count as a real catalog match.
     :param metrics_prometheus_enabled: When true, mount a ``GET /metrics``
         Prometheus pull endpoint (requires the ``telemetry`` extra). OTLP
         push is configured separately via the standard ``OTEL_*`` env vars
@@ -709,16 +691,14 @@ class Settings(BaseSettings):
     gitlab_project_id: str | None = None
     gitlab_token: str | None = None
     gitlab_default_assignee_id: int | None = None
-    # Server-side inference for the one-shot ``resolve_kits`` tool. The
-    # embedding baseline is on by default but degrades to a lexical floor when
-    # the dependency/model is unavailable (so a slim deployment can set
-    # ``QM_EMBEDDINGS_ENABLED=false``). The pluggable LLM is off unless
-    # ``llm_provider`` and its required fields are set.
+    # Kit selection for ``resolve_kits``. Embeddings are on by default; without
+    # the dependency/model, selection runs on keyword search alone (so a slim
+    # deployment can set ``QM_EMBEDDINGS_ENABLED=false``). The LLM rerank is
+    # off unless ``llm_provider`` and its required fields are set.
     embeddings_enabled: bool = True
     embeddings_model: str = "BAAI/bge-small-en-v1.5"
     embeddings_cache_dir: Path = _EMBEDDINGS_CACHE_DEFAULT
     embeddings_min_score: float = 0.30
-    embeddings_top_k_per_category: int = 4
     embeddings_threads: int | None = 2
     embeddings_warmup_niceness: int = 10
     llm_provider: str | None = None  # "openai" | "anthropic"
@@ -726,9 +706,8 @@ class Settings(BaseSettings):
     llm_model: str | None = None
     llm_api_key: str | None = None
     llm_timeout_seconds: float = 8.0
-    # Kit selection for ``resolve_kits``: trait scoring or hybrid retrieval
-    # over skill descriptions (app/retrieval.py). Read per request.
-    selection: Selection = "traits"
+    # Kit selection for ``resolve_kits``: hybrid retrieval over kit
+    # descriptions (app/retrieval.py). Read per request.
     selection_candidates: int = Field(default=25, ge=1, le=100)
     selection_min_score: float | None = None
     # MCP elicitation for the one-shot ``resolve_kits`` tool: the deployment
@@ -743,12 +722,6 @@ class Settings(BaseSettings):
     resolve_dedup_enabled: bool = True
     resolve_dedup_ttl_seconds: int = 3600
     resolve_dedup_max_sessions: int = 2048
-    # Catalog-recall gap detection: when trait inference finds nothing for a
-    # task, confirm it against the whole catalog (not just the inferred
-    # vocabulary) before treating it as a gap worth reporting. See app/gap.py.
-    gap_detection_enabled: bool = True
-    gap_recall_min_score: float = 0.30
-    gap_lexical_min_overlap: int = 1
     # Observability (OpenTelemetry metrics + traces). OTLP push is driven by
     # the standard OTEL_* env vars read by the SDK directly; only the
     # Prometheus pull endpoint and its auth posture are Quartermaster toggles.

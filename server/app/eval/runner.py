@@ -1,14 +1,14 @@
-"""Drive the evaluation corpus through the in-process resolver.
+"""Drive the evaluation corpus through the in-process kit selection.
 
-For each case this reproduces the *real* trait-inference + selection path a
-client hits — ``_infer`` (embedding engine, with the lexical floor) followed by
-``select_kits_v2`` — but deliberately bypasses the ``resolve_kits`` wrapper so
-the per-user memory nudge and metrics attribution never fire. A batch eval has
-no authenticated caller and must not pollute anyone's memory profile.
+For each case this runs the *real* selection a client hits —
+:func:`app.retrieval.select_hybrid` with ``resolve_kits``' default ``limit``
+and the configured LLM rerank — over the public catalog, but deliberately
+bypasses the ``resolve_kits`` wrapper so metrics attribution never fires: a
+batch eval has no caller.
 
-The result is a report (see ``report.build_report``) plus an ``engine`` field
-naming the inference engine that actually ran, so a caller can tell when the
-embedding model silently degraded to the lexical floor.
+The result is a report (see ``report.build_report``); each case carries the
+``engine`` that ran, so a caller can tell when selection silently ran without
+embeddings.
 """
 
 from __future__ import annotations
@@ -22,17 +22,15 @@ from typing import Any
 from app import kits as kits_mod
 from app.kits import (
     iter_catalog,
-    list_catalog_v2,
     read_kit,
     read_kit_outline,
     resolve_effective_version,
-    select_kits_v2,
 )
-from app.resolver import _infer, _section_descriptor
+from app.resolver import _section_descriptor
 from app.retrieval import select_hybrid
+from app.sections import build_section_refs
 from app.skills.catalog import kit_skill_reference
 from app.tokens import count_tokens
-from app.traits import build_section_refs, load_vocabulary
 
 from .corpus import Case, build_cases, derive_self_probes, load_cases_file
 from .report import build_report
@@ -43,39 +41,38 @@ from .selection import (
     build_selection_report,
 )
 
-# Bound the per-case candidate list generously; selection is cheap and the
-# report only cares about which kits survived, not their order past the cut.
-_SELECT_LIMIT = 50
+# ``resolve_kits``' default candidate limit (always_select kits come on top).
+RESOLVE_LIMIT = 8
+# ``resolve_kits``' default cap on offered on-demand sections per kit.
+_MAX_OFFERED_SECTIONS = 8
 
 
-def _resolve_case(case: Case, vocab: Any) -> dict[str, Any]:
-    """Run one case through inference + selection; return a record."""
-    _engine, inferred = _infer(case.task, vocab)
-    selection = select_kits_v2(
-        languages=inferred.languages,
-        frameworks=inferred.frameworks,
-        capabilities=inferred.capabilities,
-        contexts=inferred.contexts,
-        limit=_SELECT_LIMIT,
+def _settings_or_none() -> Any:
+    from pydantic import ValidationError
+
+    from app.config import get_settings
+
+    try:
+        return get_settings()
+    except ValidationError:
+        return None
+
+
+def _resolve_case(case: Case, settings: Any) -> dict[str, Any]:
+    """Run one case through kit selection; return a record."""
+    engine, selection = select_hybrid(
+        case.task, limit=RESOLVE_LIMIT, subject=None, settings=settings
     )
-    kits = [
-        {"name": c.get("name"), "score": c.get("score")}
-        for c in selection.get("candidates", [])
-    ]
-    meta = case.to_meta()
     return {
         "id": case.id,
         "task": case.task,
         "source": case.source,
-        "engine": inferred.engine,
-        "inferred_traits": {
-            "languages": inferred.languages,
-            "frameworks": inferred.frameworks,
-            "capabilities": inferred.capabilities,
-            "contexts": inferred.contexts,
-        },
-        "kits": kits,
-        "expect": meta["expect"],
+        "engine": engine,
+        "kits": [
+            {"name": c["name"], "score": c["score"]}
+            for c in selection["candidates"]
+        ],
+        "expect": case.to_meta()["expect"],
     }
 
 
@@ -93,10 +90,9 @@ def run_resolution_eval(
         Lets an interactive caller (the CLI) drive a progress bar while the
         runner itself stays UI-agnostic. Non-interactive callers omit it.
     """
-    catalog = list_catalog_v2()
-    vocab = load_vocabulary()
+    settings = _settings_or_none()
     kits_root = kits_mod.get_settings().kits_root
-    cases = build_cases(which, catalog, kits_root)
+    cases = build_cases(which, _catalog_majors(), kits_root)
     if limit:
         cases = cases[:limit]
 
@@ -105,65 +101,21 @@ def run_resolution_eval(
         on_progress(0, total)
     records = []
     for i, case in enumerate(cases):
-        records.append(_resolve_case(case, vocab))
+        records.append(_resolve_case(case, settings))
         if on_progress is not None:
             on_progress(i + 1, total)
-    report = build_report(records, catalog)
+    report = build_report(records)
     report["params"] = {"cases": which, "limit": limit}
-    report["catalog_size"] = len(catalog)
+    report["catalog_size"] = len(iter_catalog())
     return report
 
 
 # --- Selection-quality eval ("task -> expected kits") ----------------------
 
-# ``resolve_kits``' default candidate limit (always_select kits come on top).
-RESOLVE_LIMIT = 8
-# ``resolve_kits``' default cap on offered on-demand sections per kit.
-_MAX_OFFERED_SECTIONS = 8
-
-
-class TraitsPipeline:
-    """
-    The production selection: trait inference, then ``select_kits_v2``.
-
-    Mirrors what ``resolve_kits`` returns with its defaults (``limit=8``,
-    ``always_select`` kits appended) minus its side effects: no memory nudge,
-    no metrics, no gap detection, no session ledger.
-    """
-
-    name = "traits"
-
-    def __init__(self) -> None:
-        self._vocab = load_vocabulary()
-
-    def rank(self, task: str) -> Ranking:
-        """Return the kits ``resolve_kits`` would deliver for *task*."""
-        _engine, inferred = _infer(task, self._vocab)
-        selection = select_kits_v2(
-            languages=inferred.languages,
-            frameworks=inferred.frameworks,
-            capabilities=inferred.capabilities,
-            contexts=inferred.contexts,
-            limit=RESOLVE_LIMIT,
-        )
-        names = [str(c["name"]) for c in selection.get("candidates", [])]
-        return Ranking(kits=names, engine=inferred.engine)
-
-
-def _settings_or_none() -> Any:
-    from pydantic import ValidationError
-
-    from app.config import get_settings
-
-    try:
-        return get_settings()
-    except ValidationError:
-        return None
-
 
 class HybridPipeline:
     """
-    ``resolve_kits`` with ``QM_SELECTION=hybrid``: retrieval, no rerank.
+    ``resolve_kits``' selection: hybrid retrieval, no rerank.
 
     Public kits only (no caller); ``always_select`` kits are appended as in
     the real response.
@@ -217,7 +169,6 @@ class HybridRerankPipeline(HybridPipeline):
 
 # Pipeline name -> factory.
 PIPELINES: dict[str, Callable[[], SelectionPipeline]] = {
-    "traits": TraitsPipeline,
     "hybrid": HybridPipeline,
     "hybrid+rerank": HybridRerankPipeline,
 }

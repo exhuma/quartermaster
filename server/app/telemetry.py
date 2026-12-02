@@ -15,14 +15,14 @@ the MCP deliver*, and whether that stays flat per domain as the catalog grows:
 - ``qm.resolve.delivered_tokens`` / ``qm.resolve.offered_tokens`` histograms —
   per-call inlined vs on-demand size.
 - ``qm.kit.*`` / ``qm.section.*`` counters — which kits/sections get delivered.
-- ``qm.resolve.{calls,engine,confidence,coverage,broadening_recommended}`` and
-  ``qm.trait.matched`` — selection health.
+- ``qm.resolve.{calls,engine,confidence,coverage,broadening_recommended}`` —
+  selection health.
 - ``qm.tool.{calls,duration}`` — per-tool latency (every MCP tool).
-- ``qm.embeddings.*`` observable gauges — background warmup readiness, catalog
-  vocabulary embed progress, and the warmup thread's live OS niceness.
+- ``qm.embeddings.*`` observable gauges — background warmup readiness, kit
+  document embed progress, and the warmup thread's live OS niceness.
 
-**Privacy**: no task text is ever recorded. Trait *values*, kit names and
-section ids all come from the catalog vocabulary, not from client input.
+**Privacy**: no task text is ever recorded. Kit names and section ids come
+from the catalog, not from client input.
 
 **Configuration**: OTLP push is driven by the standard ``OTEL_*`` env vars read
 by the SDK directly; the Prometheus pull endpoint is gated by
@@ -35,6 +35,8 @@ thus OpenTelemetry) is not installed.
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 import logging
 import os
 import time
@@ -116,7 +118,6 @@ _resolve_suppressed_tokens: Any = None
 _kit_deliveries: Any = None
 _kit_delivered_tokens: Any = None
 _section_deliveries: Any = None
-_trait_matched: Any = None
 _gap_requested: Any = None
 _gap_detected: Any = None
 
@@ -498,7 +499,7 @@ def _create_instruments(meter: Any) -> None:
     global _resolve_delivered_tokens, _resolve_offered_tokens
     global _resolve_suppressed_tokens
     global _kit_deliveries, _kit_delivered_tokens, _section_deliveries
-    global _trait_matched, _gap_requested, _gap_detected
+    global _gap_requested, _gap_detected
     if _instr_meter is meter:
         return
     _instr_meter = meter
@@ -515,7 +516,7 @@ def _create_instruments(meter: Any) -> None:
     _resolve_engine = meter.create_counter(
         "qm.resolve.engine",
         unit="1",
-        description="Winning trait-inference engine per resolve.",
+        description="Selection engine per resolve.",
     )
     _resolve_confidence = meter.create_counter(
         "qm.resolve.confidence",
@@ -525,7 +526,7 @@ def _create_instruments(meter: Any) -> None:
     _resolve_coverage = meter.create_histogram(
         "qm.resolve.coverage",
         unit="1",
-        description="Fraction of trait dimensions covered per resolve.",
+        description="1.0 when a resolve retrieved a kit, else 0.0.",
     )
     _resolve_broadening = meter.create_counter(
         "qm.resolve.broadening_recommended",
@@ -561,11 +562,6 @@ def _create_instruments(meter: Any) -> None:
         "qm.section.deliveries",
         unit="1",
         description="Section deliveries by kit/section/disposition.",
-    )
-    _trait_matched = meter.create_counter(
-        "qm.trait.matched",
-        unit="1",
-        description="Inferred traits by category/value.",
     )
     _gap_requested = meter.create_counter(
         "qm.gap.requested",
@@ -619,8 +615,8 @@ def _create_instruments(meter: Any) -> None:
         callbacks=[_embeddings_progress_observer("total")],
         unit="1",
         description=(
-            "Trait pseudo-documents to embed in the current/last warmup "
-            "pass (the catalog vocabulary size)."
+            "Kit documents to embed in the current/last warmup pass (one "
+            "per public kit major)."
         ),
     )
     meter.create_observable_gauge(
@@ -628,8 +624,7 @@ def _create_instruments(meter: Any) -> None:
         callbacks=[_embeddings_progress_observer("done")],
         unit="1",
         description=(
-            "Trait pseudo-documents embedded so far in the current/last "
-            "warmup pass."
+            "Kit documents embedded so far in the current/last warmup pass."
         ),
     )
     meter.create_observable_gauge(
@@ -721,13 +716,34 @@ def _embeddings_niceness_observer(_options: Any) -> list[Any]:
         return []
 
 
+def _catalog_fingerprint() -> str:
+    """Return a hash of the public catalog's manifests and outlines.
+
+    Editing any manifest or section (title, gloss or size) changes it, so it
+    keys the catalog-stats cache.
+    """
+    from dataclasses import asdict
+
+    from app.kits import iter_catalog, read_kit_outline
+
+    parts: list[str] = []
+    for info, app in iter_catalog():
+        manifest = asdict(app)
+        manifest["__name__"] = info.name
+        manifest["__latest__"] = info.latest_version
+        parts.append(json.dumps(manifest, sort_keys=True))
+        outline = read_kit_outline(info.name, subject=None)
+        parts.append(json.dumps(outline, sort_keys=True))
+    blob = "\n".join(parts)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
 def _catalog_stats() -> dict[str, _DomainStats]:
     """Return per-domain catalog stats, cached by catalog fingerprint."""
     global _stats_cache
-    from app.traits import catalog_fingerprint
 
     try:
-        fingerprint = catalog_fingerprint()
+        fingerprint = _catalog_fingerprint()
     except Exception:  # noqa: BLE001
         fingerprint = ""
     if (
@@ -852,7 +868,6 @@ def record_resolve(
     delivered_tokens: int,
     offered_tokens: int,
     suppressed_tokens: int = 0,
-    traits: dict[str, list[str]],
 ) -> None:
     """Record per-call ``resolve_kits`` metrics (no task text)."""
     if not _initialized:
@@ -867,9 +882,6 @@ def record_resolve(
         _resolve_delivered_tokens.record(delivered_tokens)
         _resolve_offered_tokens.record(offered_tokens)
         _resolve_suppressed_tokens.record(suppressed_tokens)
-        for category, values in traits.items():
-            for value in values:
-                _trait_matched.add(1, {"category": category, "value": value})
     except Exception:  # noqa: BLE001
         logger.debug("record_resolve failed", exc_info=True)
 

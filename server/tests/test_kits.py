@@ -11,16 +11,10 @@ from pathlib import Path
 import pytest
 
 from app.kits import (
-    WEIGHT_LANGUAGES,
-    WEIGHT_REQUIRE_SATISFIED,
-    KitApplicability,
-    KitInfo,
     KitNotFoundError,
     KitSectionNotFoundError,
     KitVersionNotFoundError,
-    ProjectTraits,
     _catalog_entries,
-    _evaluate_candidate,
     _kit_version_paths,
     _load_kit_index,
     _parse_changelog,
@@ -28,13 +22,12 @@ from app.kits import (
     _validate_manifest,
     _version_key,
     compare_kit_versions,
+    iter_catalog,
     list_all_kits,
     list_available_traits_v2,
-    list_catalog_v2,
     read_kit,
     read_kit_outline,
     resolve_effective_version,
-    select_kits_v2,
 )
 
 
@@ -478,9 +471,6 @@ def test_broken_kit_excluded_from_selection(
     assert "kit-beta" not in entry_names
     assert any(w["kit"] == "kit-beta" for w in warnings)
 
-    catalog = list_catalog_v2()
-    assert all(c["name"] != "kit-beta" for c in catalog)
-
 
 # ---------------------------------------------------------------------------
 # read_kit (via patched settings)
@@ -717,54 +707,6 @@ def test_compare_kit_versions_oldest_first(
 # ---------------------------------------------------------------------------
 
 
-def test_list_catalog_v2_contains_compact_fields(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    result = list_catalog_v2()
-    alpha = next(item for item in result if item["name"] == "kit-alpha")
-    assert alpha["kit_type"] == "module"
-    assert "summary" in alpha
-    assert "requires" in alpha
-
-
-def test_select_kits_v2_prefers_matching_kit(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    result = select_kits_v2(
-        languages=["python"],
-        frameworks=["fastapi"],
-        capabilities=["rest-api"],
-        contexts=["backend"],
-    )
-    names = [item["name"] for item in result["candidates"]]
-    assert names[0] == "kit-alpha"
-    assert "kit-beta" not in names
-
-
-def test_select_kits_v2_recommends_broadening_for_sparse_traits(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    result = select_kits_v2(
-        languages=["python"],
-        frameworks=None,
-        capabilities=None,
-        contexts=None,
-    )
-    assert result["broadening_recommended"] is True
-
-
 def test_list_available_traits_v2_aggregates_vocab(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -818,70 +760,9 @@ def test_catalog_entries_strict_raises(
         _catalog_entries(strict=True)
 
 
-def test_select_kits_v2_skips_broken_manifest(
-    kit_root_with_broken_manifest: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root_with_broken_manifest})(),
-    )
-    result = select_kits_v2(
-        languages=["python"],
-        frameworks=["fastapi"],
-        capabilities=["rest-api"],
-        contexts=["backend"],
-    )
-    names = [item["name"] for item in result["candidates"]]
-    assert "kit-alpha" in names
-    assert any(w["kit"] == "kit-beta" for w in result["warnings"])
-
-
 # ---------------------------------------------------------------------------
 # Selector scoring model
 # ---------------------------------------------------------------------------
-
-
-def test_evaluate_candidate_scoring_constants() -> None:
-    """A language-only match adds the language weight plus the satisfied
-    `requires` weight on top of the kit's base priority."""
-    applicability = KitApplicability(
-        kit_type="module",
-        summary="x",
-        domains=[],
-        languages=["python"],
-        frameworks=[],
-        contexts=[],
-        requires={
-            "languages": ["python"],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        excludes={
-            "languages": [],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        optional_signals=[],
-        related_kits=[],
-        priority=70,
-    )
-    info = KitInfo(
-        name="kit-x",
-        description="x",
-        versions=["v1"],
-        latest_version="v1",
-    )
-    traits = ProjectTraits(
-        languages=["python"],
-        frameworks=[],
-        capabilities=[],
-        contexts=[],
-    )
-    result = _evaluate_candidate(info, applicability, traits)
-    assert result["score"] == 70 + WEIGHT_LANGUAGES + WEIGHT_REQUIRE_SATISFIED
-    assert result["ineligible"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -1034,97 +915,6 @@ def test_no_known_tools_setting_disables_the_check(
     assert warnings == []
 
 
-def test_always_select_kit_appears_beyond_limit(
-    kit_root_with_always_select: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A forced kit is appended after the score-ranked cut, so the
-    response can exceed ``limit``, without displacing the genuinely
-    matched kit."""
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root_with_always_select})(),
-    )
-    result = select_kits_v2(
-        languages=["python"],
-        frameworks=["fastapi"],
-        capabilities=["rest-api"],
-        contexts=["backend"],
-        limit=1,
-    )
-    names = [item["name"] for item in result["candidates"]]
-    assert names[0] == "kit-alpha"
-    assert "kit-gamma" in names
-    assert len(names) == 2  # exceeds limit=1
-
-    gamma = next(c for c in result["candidates"] if c["name"] == "kit-gamma")
-    assert "always-select" in gamma["reasons"]
-
-
-def test_always_select_kit_dropped_when_excluded(
-    kit_root_with_always_select: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The ``excludes`` eligibility gate still applies to a forced kit —
-    ``always_select`` bypasses ranking, not hard constraints."""
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root_with_always_select})(),
-    )
-    result = select_kits_v2(
-        languages=["python"],
-        frameworks=["fastapi"],
-        capabilities=["rest-api", "no-design-principles"],
-        contexts=["backend"],
-    )
-    names = [item["name"] for item in result["candidates"]]
-    assert "kit-gamma" not in names
-
-
-def test_always_select_kit_does_not_inflate_coverage(
-    kit_root_with_always_select: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Aggregate diagnostics (coverage/confidence/broadening) reflect only
-    the score-ranked selection, not the appended forced kit — kit-gamma
-    contributes no matched dimensions of its own (empty
-    requires/languages/frameworks), so its presence must not change these
-    values from what kit-alpha alone would produce."""
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root_with_always_select})(),
-    )
-    result = select_kits_v2(
-        languages=["python"],
-        frameworks=["fastapi"],
-        capabilities=["rest-api"],
-        contexts=["backend"],
-        limit=1,
-    )
-    # kit-alpha alone matches all four provided dimensions.
-    assert result["coverage"] == 1.0
-    assert result["confidence"] == "high"
-    assert result["broadening_recommended"] is False
-
-
-def test_select_kits_v2_without_always_select_kit_unaffected(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A catalog with no ``always_select`` kit at all is unaffected: no
-    forced-append branch fires, output is identical to before this
-    feature existed."""
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    result = select_kits_v2(
-        languages=["python"],
-        frameworks=["fastapi"],
-        capabilities=["rest-api"],
-        contexts=["backend"],
-        limit=1,
-    )
-    names = [item["name"] for item in result["candidates"]]
-    assert names == ["kit-alpha"]
-
-
 # ---------------------------------------------------------------------------
 # Changelog user-facing keyword detection
 # ---------------------------------------------------------------------------
@@ -1228,9 +1018,8 @@ def test_real_catalog_loads(real_kits: Path) -> None:
 
 
 @requires_real_catalog
-def test_real_catalog_v2_loads_without_warnings(real_kits: Path) -> None:
-    catalog = list_catalog_v2()
-    assert len(catalog) >= 26
+def test_real_catalog_manifests_load(real_kits: Path) -> None:
+    assert len(iter_catalog()) >= 26
 
 
 @requires_real_catalog

@@ -277,7 +277,7 @@ def test_structural_overlap_jaccard(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cell["value"] == pytest.approx(0.6)
 
 
-def test_record_resolve_persists_subject_and_traits(
+def test_record_resolve_persists_subject(
     store: ls.LocalMetricsStore,
 ) -> None:
     store.record_resolve(
@@ -289,13 +289,9 @@ def test_record_resolve_persists_subject_and_traits(
         delivered_tokens=0,
         offered_tokens=0,
         subject="alice",
-        traits_json='{"languages": ["python"]}',
     )
-    row = store._conn.execute(
-        "SELECT subject, traits_json FROM resolve_events"
-    ).fetchone()
+    row = store._conn.execute("SELECT subject FROM resolve_events").fetchone()
     assert row["subject"] == "alice"
-    assert row["traits_json"] == '{"languages": ["python"]}'
 
 
 def test_record_resolve_subject_defaults_to_null(
@@ -310,11 +306,8 @@ def test_record_resolve_subject_defaults_to_null(
         delivered_tokens=0,
         offered_tokens=0,
     )
-    row = store._conn.execute(
-        "SELECT subject, traits_json FROM resolve_events"
-    ).fetchone()
+    row = store._conn.execute("SELECT subject FROM resolve_events").fetchone()
     assert row["subject"] is None
-    assert row["traits_json"] is None
 
 
 def test_init_migrates_pre_existing_db_missing_subject_columns(
@@ -356,13 +349,11 @@ def test_init_migrates_pre_existing_db_missing_subject_columns(
         r["name"] for r in s._conn.execute("PRAGMA table_info(resolve_events)")
     }
     assert "subject" in cols
-    assert "traits_json" in cols
 
     row = s._conn.execute(
-        "SELECT subject, traits_json, engine FROM resolve_events"
+        "SELECT subject, engine FROM resolve_events"
     ).fetchone()
     assert row["subject"] is None
-    assert row["traits_json"] is None
     assert row["engine"] == "lexical"
 
 

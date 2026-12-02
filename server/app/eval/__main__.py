@@ -95,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     _prepare_env(args.kits_root)
+    _warm_embeddings()
     if args.selection:
         return _run_selection(args)
 
@@ -108,23 +109,11 @@ def main(argv: list[str] | None = None) -> int:
     # Progress renders to stderr and no-ops when stderr is not a terminal, so
     # stdout (the report / JSON) stays clean and pipeable.
     progress = build_progress(disable=not sys.stderr.isatty())
-    task_id = progress.add_task(
-        "Loading catalog & embedding model…", total=None
-    )
+    task_id = progress.add_task("Loading catalog…", total=None)
 
     def on_progress(done: int, total: int) -> None:
         progress.update(
             task_id, description="Evaluating cases", total=total, completed=done
-        )
-
-    # When stderr is not a terminal the spinner is disabled, so give a plain
-    # one-line heads-up: the first case loads the embedding model, which can
-    # take tens of seconds. To stderr, so stdout (report / JSON) stays clean.
-    if not sys.stderr.isatty():
-        print(
-            "Loading catalog & embedding model (first run may take a while)…",
-            file=sys.stderr,
-            flush=True,
         )
 
     with progress:
@@ -160,19 +149,23 @@ def main(argv: list[str] | None = None) -> int:
     return 1 if report["totals"]["failed"] else 0
 
 
-def _run_selection(args: argparse.Namespace) -> int:
-    """Run the selection comparison and print it (text or JSON)."""
+def _warm_embeddings() -> None:
+    """Load the embedding model, as the server's startup warmup does.
+
+    Until it is ready, selection runs without embeddings (engine ``bm25``).
+    """
     from app import embeddings
     from app.config import get_settings
 
+    print("Loading embedding model…", file=sys.stderr, flush=True)
+    embeddings.warm_up(get_settings())
+
+
+def _run_selection(args: argparse.Namespace) -> int:
+    """Run the selection comparison and print it (text or JSON)."""
     from .runner import run_selection_eval
     from .selection import format_selection_text
 
-    # The server warms the embedding model in a background thread; until it
-    # is ready the resolver uses the lexical floor. Warm it here so the
-    # traits pipeline runs on the production engine (when available).
-    print("Loading embedding model…", file=sys.stderr, flush=True)
-    embeddings.warm_up(get_settings())
     report = run_selection_eval(
         args.selection,
         pipelines=args.pipeline,

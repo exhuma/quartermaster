@@ -240,12 +240,12 @@ def _gap_tools_enabled() -> bool:
 def _warm_embeddings() -> None:
     """Eagerly warm the embedding model in the background (best-effort).
 
-    Moves the fastembed model load + trait-vocabulary embedding off the first
+    Moves the fastembed model load + kit-document embedding off the first
     ``resolve_kits`` request (the cold start that otherwise times out in a
     fresh pod) and onto a dedicated startup thread (see
     :func:`_start_embeddings_warmup`). Any failure is swallowed: the resolver
-    still degrades to lexical inference at request time, so a cold or
-    missing model must never block the app from starting or serving traffic.
+    still selects kits by keyword at request time, so a cold or missing
+    model must never block the app from starting or serving traffic.
     """
     from app import embeddings
 
@@ -294,10 +294,11 @@ def search_kit_content(query: str, limit: int = 8) -> dict:
     """
     Free-text search across kit metadata and instruction content.
 
-    Complements the trait-based ``resolve_kits`` for literal-phrase
-    lookups — e.g. finding which kit documents a specific
-    config key, error message, or code pattern. Searches kit name,
-    summary, applicability fields, and every section's title/gloss/body.
+    Complements ``resolve_kits``, which matches a task against kit
+    descriptions, for literal-phrase lookups — e.g. finding which kit
+    documents a specific config key, error message, or code pattern.
+    Searches kit name, summary, applicability fields, and every section's
+    title/gloss/body.
 
     :param query: Free-text search phrase.
     :param limit: Maximum number of matching kits to return.
@@ -346,10 +347,11 @@ async def evaluate_catalog(cases: str = "all", limit: int = 0) -> dict:
     """
     Evaluate how well THIS instance's kit catalog resolves.
 
-    Runs the resolution-eval corpus (one probe per kit, plus any author-supplied
-    ``eval-cases.yaml`` at the catalog root) against the in-process resolver and
-    returns a scored report: failing cases, catalog-wide false-exclusions,
-    cross-kit interference, and trait contamination. Use this for a deployed
+    Runs the resolution-eval corpus (one probe per kit major, plus any
+    author-supplied ``eval-cases.yaml`` at the catalog root) through the
+    in-process kit selection and returns a scored report: failing cases and
+    cross-kit interference (a kit out-ranking another on its own probe). Use
+    this for a deployed
     catalog's health check; to evaluate not-yet-deployed *local* kits, run the
     eval against that folder instead (see the ``catalog_evaluation`` prompt).
 
@@ -422,7 +424,6 @@ mcp.add_provider(KitSkillProvider())
 def check_existing_gap_issue(
     title: str,
     summary: str,
-    discovered_traits: list[str] | None = None,
     missing_tools: list[str] | None = None,
     details: str | None = None,
 ) -> dict:
@@ -434,7 +435,6 @@ def check_existing_gap_issue(
 
     :param title: Short request title.
     :param summary: Short problem summary.
-    :param discovered_traits: Optional trait labels discovered locally.
     :param missing_tools: Optional missing MCP capability names.
     :param details: Optional free-form details.
     :returns: Match status and existing issue metadata when found.
@@ -444,7 +444,6 @@ def check_existing_gap_issue(
     return _check_existing_kit_extension_issue(
         title=title,
         summary=summary,
-        discovered_traits=discovered_traits,
         missing_tools=missing_tools,
         details=details,
     )
@@ -453,7 +452,6 @@ def check_existing_gap_issue(
 def request_clarification_or_addition(
     title: str,
     summary: str,
-    discovered_traits: list[str] | None = None,
     missing_tools: list[str] | None = None,
     details: str | None = None,
 ) -> dict:
@@ -466,7 +464,6 @@ def request_clarification_or_addition(
 
     :param title: Short request title.
     :param summary: Short problem summary.
-    :param discovered_traits: Optional trait labels discovered locally.
     :param missing_tools: Optional missing MCP capability names.
     :param details: Optional free-form details.
     :returns: Created issue metadata or duplicate-match metadata and
@@ -478,7 +475,6 @@ def request_clarification_or_addition(
     return _request_kit_extension(
         title=title,
         summary=summary,
-        discovered_traits=discovered_traits,
         missing_tools=missing_tools,
         details=details,
     )
@@ -643,7 +639,6 @@ def _settings_or_none() -> Any:
 async def _resolve_once(
     task: str,
     *,
-    traits: dict[str, list[str]] | None = None,
     broaden: bool,
     limit: int,
     max_sections_per_kit: int,
@@ -660,7 +655,6 @@ async def _resolve_once(
     return await asyncio.to_thread(
         _resolve_kits,
         task=task,
-        traits=traits,
         broaden=broaden,
         limit=limit,
         max_sections_per_kit=max_sections_per_kit,
@@ -703,9 +697,8 @@ _REPORT_INSTRUCTION = (
     "Quartermaster diagnostics are active. After completing this task, "
     "present the user with a **Quartermaster Insights report** containing "
     "the following sections:\n"
-    "1. Traits inferred — list the languages, frameworks, capabilities, and "
-    "contexts that were detected from the task description, and note which "
-    "inference engine (LLM / embedding / lexical) identified them. "
+    "1. Selection — name the selection engine (hybrid / bm25, with +rerank "
+    "when an LLM reordered the kits) and each kit's retrieval reasons. "
     "Mention if you were asked to clarify the task before kits could be "
     "matched.\n"
     "2. Kits selected — for each kit loaded, name it and summarise the key "
@@ -732,11 +725,9 @@ def _build_diagnostics(result: dict, *, clarification_used: bool) -> dict:
     :param clarification_used: Whether an elicitation round refined the task.
     :returns: The diagnostics block to attach under ``result["_diagnostics"]``.
     """
-    traits = result.get("inferred_traits", {})
     return {
         "engine": result.get("engine"),
         "clarification_used": clarification_used,
-        "trait_provenance": traits.get("provenance", []),
         "kit_scores": [
             {
                 "name": kit["name"],
@@ -762,15 +753,12 @@ def _slim_payload(result: dict) -> dict:
     """Drop diagnostics-only fields from the default resolve response.
 
     Keeps the payload focused on what changes a coding agent's decisions
-    (traits, summaries, inlined content, fetch/already-delivered pointers).
+    (summaries, inlined content, fetch/already-delivered pointers).
     Everything removed here is available via ``include_diagnostics=True``.
     Mutates and returns *result*.
     """
     for key in _DIAGNOSTIC_TOP_KEYS:
         result.pop(key, None)
-    traits = result.get("inferred_traits")
-    if isinstance(traits, dict):
-        traits.pop("provenance", None)
     for kit in result.get("kits", []):
         if isinstance(kit, dict):
             for key in _DIAGNOSTIC_KIT_KEYS:
@@ -797,7 +785,6 @@ def _may_elicit(ctx: Context | None, *, interactive: bool) -> bool:
 @mcp.tool
 async def resolve_kits(
     task: str,
-    traits: dict[str, list[str]] | None = None,
     broaden: bool = False,
     limit: int = 8,
     max_sections_per_kit: int = 8,
@@ -811,7 +798,7 @@ async def resolve_kits(
     Resolve a free-text task to ranked kits with core content inlined.
 
     **Start here for kit discovery.** Describe the task and the server
-    infers the traits, ranks kits, and returns the recommendation with each
+    selects the kits whose descriptions match it and returns them with each
     kit's ``always_load`` sections already inlined. Other relevant sections
     are listed under ``fetch_on_demand``; read them from the kit's ``skill``
     files, or with ``get_kit(name, sections=[…])``.
@@ -821,31 +808,22 @@ async def resolve_kits(
     compaction — not just once per session. This is a standing behavior that
     decays without harness enforcement.
 
-    Trait inference uses a configured server-side LLM when there is one, then
-    degrades to local embeddings and a lexical floor; the ``engine`` field
-    (under *include_diagnostics*) reports which produced the result. Pass
-    *traits* when you have already mapped the task to explicit traits.
+    Kits are retrieved by keyword and embedding similarity to their
+    descriptions and, when the server has an LLM configured, reranked by it;
+    the ``engine`` field (under *include_diagnostics*) reports which ran.
 
     :param task: Natural-language description of the work to be done. An
-        empty task is not an error: without *traits* the response carries
-        no kits and a ``needs_clarification`` with reason ``"empty_task"``.
-    :param traits: Explicit traits, ``{"languages": [...], "frameworks":
-        [...], "capabilities": [...], "contexts": [...]}`` (any category may
-        be left out). When given, the server infers nothing, never asks the
-        user, and selects kits by exactly these traits; the
-        ``inferred_traits`` of an earlier response show the vocabulary.
-        *task* then only ranks ``fetch_on_demand`` and may be empty, in
-        which case each kit offers its other sections in kit order.
-    :param broaden: Lower the selection threshold to widen recall.
-    :param limit: Maximum number of score-ranked candidate kits to return.
-        Kits marked ``always_select`` in their manifest are appended after
-        this cut when eligible, so the response may contain more than
-        *limit* kits.
+        empty task is not an error: the response carries no kits and a
+        ``needs_clarification`` with reason ``"empty_task"``.
+    :param broaden: Ignore the server's similarity floor for this call.
+    :param limit: Maximum number of retrieved kits to return. Kits marked
+        ``always_select`` in their manifest are appended after this cut, so
+        the response may contain more than *limit* kits.
     :param max_sections_per_kit: Cap on non-``always_load`` sections offered
         per kit for on-demand fetching.
     :param include_diagnostics: When true, attach a ``_diagnostics`` block
-        (inference engine, trait provenance, per-kit scores, coverage, whether
-        a clarification round ran) plus a directive asking the agent to report
+        (selection engine, per-kit scores and retrieval reasons, whether a
+        clarification round ran) plus a directive asking the agent to report
         Quartermaster's impact after the task. Off by default.
     :param pins: Per-kit major-version pins (``{"module-auth-oidc": "v2"}``),
         from wherever your pins come from: your system prompt, or a repo's
@@ -865,19 +843,22 @@ async def resolve_kits(
         the deployment allows it and the client can be asked (a session-based
         client that advertised elicitation); it cannot override a deployment
         that disabled asking.
-    :returns: A lean ``{inferred_traits, confidence, broadening_recommended,
-        kits, requires_tools, pending_decisions, needs_clarification,
-        warnings, gap}``; ``requires_tools`` is the
-        sorted union of the opaque tool IDs the selected kits need (the
-        platform maps them to its own tools), and a kit that needs tools
-        repeats its own under ``requires_tools``. ``needs_clarification`` is
-        ``null`` when nothing is open, else ``{reason, question, missing}``:
-        *reason* is ``"empty_task"`` or ``"low_confidence"``, *question* a
-        suggested question for the user, *missing* the trait categories
-        nothing was inferred for; answer it by calling again with the task
-        plus the user's answer. ``pending_decisions`` lists
-        ``{kit, action_required}`` for every kit whose ``version_advisory``
-        awaits a decision. Each kit carries ``name``,
+    :returns: A lean ``{confidence, broadening_recommended, kits,
+        requires_tools, pending_decisions, needs_clarification, warnings,
+        gap}``. *confidence* is ``"low"`` when no kit matched the task;
+        *broadening_recommended* is set when the server's similarity floor
+        dropped every kit (retry with ``broaden=true``).
+        ``requires_tools`` is the sorted union of the opaque tool IDs the
+        selected kits need (the platform maps them to its own tools), and a
+        kit that needs tools repeats its own under ``requires_tools``.
+        ``needs_clarification`` is ``null`` when nothing is open, else
+        ``{reason, question}``: *reason* is ``"empty_task"`` or
+        ``"low_confidence"``, *question* a suggested question for the user;
+        answer it by calling again with the task plus the user's answer.
+        ``pending_decisions`` lists ``{kit, action_required}`` for every kit
+        whose ``version_advisory`` awaits a decision. ``gap`` is ``null``
+        unless no kit matched, then ``{detected, reason, suggested_title,
+        suggested_summary, file_hint}``. Each kit carries ``name``,
         ``version``, ``summary``, ``always_load_markdown`` and
         ``fetch_on_demand``
         (``[{id, title, gloss}]``), plus ``skill`` (``{uri, resources:
@@ -891,12 +872,10 @@ async def resolve_kits(
         skipped when dedup is disabled or the request belongs to no MCP
         session (the sessionless 2026-07-28 protocol). When
         *include_diagnostics* is set, the response also carries ``_diagnostics``
-        and restores the diagnostic fields (``engine``, ``coverage``, trait
-        ``provenance``, per-kit ``score``/``confidence``/``reasons``).
+        and restores the diagnostic fields (``engine``, ``coverage``,
+        per-kit ``score``/``confidence``/``reasons``).
     """
-    explicit = traits is not None
-    # Explicit traits fully determine the selection: nothing to ask about.
-    can_elicit = not explicit and _may_elicit(ctx, interactive=interactive)
+    can_elicit = _may_elicit(ctx, interactive=interactive)
     # The MCP session id scopes per-conversation dedup. Sessionless requests
     # (the modern protocol) have none, so everything is inlined.
     session_id = mcp_session_id(ctx)
@@ -906,12 +885,11 @@ async def resolve_kits(
         task = await _elicit_text(ctx, EMPTY_TASK_QUESTION) or ""
 
     clarification_used = False
-    if not task and not explicit:
+    if not task:
         result = empty_task_result()
     else:
         result = await _resolve_once(
             task,
-            traits=traits,
             broaden=broaden,
             limit=limit,
             max_sections_per_kit=max_sections_per_kit,
@@ -919,9 +897,9 @@ async def resolve_kits(
             project_id=project_id,
             session_id=session_id,
         )
-        # One clarification round on a weak match: ask for detail, then
-        # re-resolve with the enriched task. Declining keeps the best-effort
-        # first result.
+        # One clarification round when nothing matched: ask for detail, then
+        # re-resolve with the enriched task. Declining keeps the first
+        # result.
         if can_elicit and is_low_confidence(result):
             extra = await _elicit_text(ctx, LOW_CONFIDENCE_QUESTION)
             if extra:
@@ -939,7 +917,7 @@ async def resolve_kits(
     # Whatever is still open is returned as data, so a caller that could not
     # be asked (or declined) can act on it or route it to a human.
     result["needs_clarification"] = needs_clarification(
-        result, task_given=bool(task) or explicit
+        result, task_given=bool(task)
     )
 
     # Full detail on request; otherwise strip the diagnostics-only fields so

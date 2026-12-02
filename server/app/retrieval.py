@@ -1,5 +1,5 @@
 """
-Hybrid kit retrieval over skill descriptions (``QM_SELECTION=hybrid``).
+How ``resolve_kits`` selects kits: hybrid retrieval over kit descriptions.
 
 Every kit major the caller may see becomes one retrieval document: the kit
 name, the major's summary (the ``description`` of its generated
@@ -496,8 +496,8 @@ def _runtime(settings: Any, backend: Any) -> tuple[Any, Path | None, Any]:
 
     if settings is None:
         return None, None, None if backend is CONFIGURED else backend
-    # Like the trait engines: no embedder until the startup warmup is done,
-    # so a request never races it into a second model load.
+    # No embedder until the startup warmup is done, so a request never races
+    # it into a second model load.
     embedder = get_embedder(settings) if is_ready() else None
     if backend is CONFIGURED:
         backend = get_llm_backend(settings)
@@ -516,9 +516,9 @@ def select_hybrid(
     """
     Select kits for *task* by hybrid retrieval (and an optional rerank).
 
-    The result has the shape of :func:`app.kits.select_kits_v2`, so the
-    resolver assembles it the same way. ``always_select`` kits are appended
-    after the *limit* cut, as there.
+    ``always_select`` kits are appended after the *limit* cut.
+    ``broadening_recommended`` is set when the ``selection_min_score`` floor
+    left no kit: ``broaden`` lifts the floor.
 
     :param task: The task text.
     :param limit: Maximum number of retrieved kits.
@@ -530,6 +530,12 @@ def select_hybrid(
         default, ``None`` for no rerank.
     :returns: ``(engine, selection)``; *engine* is ``hybrid`` or ``bm25``
         (no embedder), with ``+rerank`` when an LLM reordered the result.
+        *selection* is ``{candidates, confidence, coverage,
+        broadening_recommended, warnings}``: each candidate ``{name,
+        latest_version, kit_type, score, confidence, reasons, summary}``
+        (plus ``requires_tools``); *confidence* is ``medium`` when any kit
+        was retrieved, else ``low``, and *coverage* ``1.0`` or ``0.0`` to
+        match.
     """
     embedder, cache_dir, backend = _runtime(settings, backend)
     docs, warnings = build_documents(subject)
@@ -570,7 +576,9 @@ def select_hybrid(
         "candidates": selected + list(forced.values()),
         "confidence": "medium" if selected else "low",
         "coverage": 1.0 if selected else 0.0,
-        "broadening_recommended": False,
+        "broadening_recommended": (
+            not selected and embedder is not None and min_cosine is not None
+        ),
         "warnings": warnings,
     }
 

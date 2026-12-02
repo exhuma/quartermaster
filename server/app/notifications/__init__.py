@@ -74,7 +74,6 @@ def _report_dict(report: GapReport) -> dict[str, Any]:
     return {
         "title": report.title,
         "summary": report.summary,
-        "discovered_traits": report.discovered_traits,
         "missing_tools": report.missing_tools,
         "details": report.details,
     }
@@ -96,7 +95,6 @@ def check_existing_kit_extension_issue(
     *,
     title: str,
     summary: str,
-    discovered_traits: list[str] | None = None,
     missing_tools: list[str] | None = None,
     details: str | None = None,
 ) -> dict[str, Any]:
@@ -104,7 +102,6 @@ def check_existing_kit_extension_issue(
     report = normalize_report(
         title=title,
         summary=summary,
-        discovered_traits=discovered_traits,
         missing_tools=missing_tools,
         details=details,
     )
@@ -122,7 +119,6 @@ def request_kit_extension(
     *,
     title: str,
     summary: str,
-    discovered_traits: list[str] | None = None,
     missing_tools: list[str] | None = None,
     details: str | None = None,
 ) -> dict[str, Any]:
@@ -134,7 +130,6 @@ def request_kit_extension(
     report = normalize_report(
         title=title,
         summary=summary,
-        discovered_traits=discovered_traits,
         missing_tools=missing_tools,
         details=details,
     )
