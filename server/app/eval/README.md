@@ -37,7 +37,10 @@ approximate token size of the `resolve_kits`-style response (tiktoken,
 `app/tokens.py`). A pipeline implements `selection.SelectionPipeline`
 (`name` + `rank(task) -> Ranking`) and registers in `runner.PIPELINES`;
 `traits` is the production path (`_infer` + `select_kits_v2` with the
-`resolve_kits` defaults, no side effects). Cases are one self-probe per kit
+`resolve_kits` defaults, no side effects), `hybrid` is `QM_SELECTION=hybrid`
+(`app/retrieval.py`, public kits, no rerank) and `hybrid+rerank` runs the
+same through the rerank step with a stub LLM that keeps the order (it checks
+the wiring; its numbers equal `hybrid`). Cases are one self-probe per kit
 major (`corpus.self_probe_text`) plus a file in the `eval-cases.yaml`
 format; the maintained corpus and its baseline live in
 `server/tests/fixtures/eval/`.

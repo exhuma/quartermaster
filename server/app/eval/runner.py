@@ -29,6 +29,7 @@ from app.kits import (
     select_kits_v2,
 )
 from app.resolver import _infer, _section_descriptor
+from app.retrieval import select_hybrid
 from app.skills.catalog import kit_skill_reference
 from app.tokens import count_tokens
 from app.traits import build_section_refs, load_vocabulary
@@ -149,9 +150,76 @@ class TraitsPipeline:
         return Ranking(kits=names, engine=inferred.engine)
 
 
-# Pipeline name -> factory. Later pipelines (hybrid, rerank) register here.
+def _settings_or_none() -> Any:
+    from pydantic import ValidationError
+
+    from app.config import get_settings
+
+    try:
+        return get_settings()
+    except ValidationError:
+        return None
+
+
+class HybridPipeline:
+    """
+    ``resolve_kits`` with ``QM_SELECTION=hybrid``: retrieval, no rerank.
+
+    Public kits only (no caller); ``always_select`` kits are appended as in
+    the real response.
+    """
+
+    name = "hybrid"
+    _backend: Any = None
+
+    def __init__(self) -> None:
+        self._settings = _settings_or_none()
+
+    def rank(self, task: str) -> Ranking:
+        """Return the kits hybrid selection would deliver for *task*."""
+        engine, selection = select_hybrid(
+            task,
+            limit=RESOLVE_LIMIT,
+            subject=None,
+            settings=self._settings,
+            backend=self._backend,
+        )
+        names = [str(c["name"]) for c in selection["candidates"]]
+        return Ranking(kits=names, engine=engine)
+
+
+class _EchoRerankBackend:
+    """A stub LLM that keeps the candidates in the order it got them."""
+
+    name = "echo"
+
+    def complete_json(self, *, system: str, user: str, timeout: float) -> dict:
+        listing = user.split("Candidate kits:\n", 1)[-1]
+        names = [
+            line.split(". ", 1)[1].split(":", 1)[0]
+            for line in listing.splitlines()
+            if ". " in line
+        ]
+        return {"kits": names}
+
+
+class HybridRerankPipeline(HybridPipeline):
+    """
+    Hybrid selection through the rerank step, with a stub LLM.
+
+    Exercises the wiring only: the stub keeps the fused order, so the
+    numbers equal ``hybrid`` and say nothing about a real model.
+    """
+
+    name = "hybrid+rerank"
+    _backend = _EchoRerankBackend()
+
+
+# Pipeline name -> factory.
 PIPELINES: dict[str, Callable[[], SelectionPipeline]] = {
     "traits": TraitsPipeline,
+    "hybrid": HybridPipeline,
+    "hybrid+rerank": HybridRerankPipeline,
 }
 
 

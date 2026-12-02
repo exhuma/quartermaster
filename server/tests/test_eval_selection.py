@@ -213,3 +213,22 @@ def test_cli_selection_prints_json(
     report = json.loads(capsys.readouterr().out)
     assert code == 0
     assert report["corpus"]["cases"] == 3
+
+
+def test_hybrid_pipelines_rank_by_description(
+    selection_catalog: Path,
+) -> None:
+    """Ensure the hybrid pipelines run; the stub rerank keeps the order."""
+    from app import retrieval
+
+    retrieval.clear_caches()
+    report = run_selection_eval(
+        selection_catalog, pipelines=["hybrid", "hybrid+rerank"]
+    )
+    hybrid = report["pipelines"]["hybrid"]["overall"]
+    rerank = report["pipelines"]["hybrid+rerank"]["overall"]
+    # No warmed embedder in tests: BM25 alone.
+    assert hybrid["engines"] == {"bm25": 5}
+    # The negative case retrieves nothing, so there is nothing to rerank.
+    assert rerank["engines"] == {"bm25": 1, "bm25+rerank": 4}
+    assert hybrid["recall@1"] == rerank["recall@1"] == 1.0
