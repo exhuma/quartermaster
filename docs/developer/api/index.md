@@ -28,6 +28,10 @@ FastAPI app at import time and is covered narratively in the
 ```
 
 ```{eval-rst}
+.. automodule:: app.clarification
+```
+
+```{eval-rst}
 .. automodule:: app.personalization
 ```
 

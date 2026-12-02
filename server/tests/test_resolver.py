@@ -135,6 +135,14 @@ def test_empty_task_raises() -> None:
         resolver.resolve_kits(task="   ")
 
 
+def test_empty_task_result_has_the_response_shape() -> None:
+    """
+    Ensure the empty-task result carries every key of a real resolve.
+    """
+    real = resolver.resolve_kits(task="add a FastAPI REST endpoint")
+    assert set(resolver.empty_task_result()) == set(real)
+
+
 def test_response_has_full_schema() -> None:
     out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
     assert out["engine"] == "lexical"
@@ -545,6 +553,28 @@ def test_unpinned_multi_version_serves_earliest_with_advisory(
     assert advisory["latest_version"] == "v2"
     assert [c["version"] for c in advisory["breaking_changes"]] == ["v2.0.0"]
     assert advisory["user_facing_warning"] is True
+
+
+def test_advisory_is_listed_as_pending_decision(kit_root: Path) -> None:
+    """
+    Ensure a kit whose advisory awaits a decision is summarised top-level.
+    """
+    _add_kit_alpha_v2(kit_root)
+    out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
+    assert out["pending_decisions"] == [
+        {"kit": "kit-alpha", "action_required": "confirm_and_pin"}
+    ]
+
+
+def test_pinned_kit_has_no_pending_decision(kit_root: Path) -> None:
+    """
+    Ensure a pinned kit leaves nothing to decide.
+    """
+    _add_kit_alpha_v2(kit_root)
+    out = resolver.resolve_kits(
+        task="add a FastAPI REST endpoint", pins={"kit-alpha": "v2"}
+    )
+    assert out["pending_decisions"] == []
 
 
 def test_pin_selects_that_version_without_advisory(kit_root: Path) -> None:

@@ -20,6 +20,39 @@ Every `resolve_kits` response already reports how it decided:
 
 Ask your agent to run `resolve_kits` for the task and show you those fields.
 
+## What is still open
+
+Two fields of every `resolve_kits` response say what Quartermaster could not
+settle on its own:
+
+- **`needs_clarification`** — `null` when nothing is open. Otherwise the task
+  was empty or matched too weakly, and the field holds what to ask:
+
+  ```json
+  {
+    "reason": "low_confidence",
+    "question": "I couldn't confidently match kits to that request. Which language, framework, or capability does it involve? Add any detail that would narrow it down.",
+    "missing": ["frameworks", "capabilities", "contexts"]
+  }
+  ```
+
+  `reason` is `empty_task` or `low_confidence`; `missing` lists the trait
+  categories nothing was inferred for. The agent asks you the `question` (or
+  passes it to whoever can answer) and calls `resolve_kits` again with the
+  task plus your answer. An empty task is not an error: the response has no
+  kits and `reason` `empty_task`.
+- **`pending_decisions`** — one `{"kit", "action_required"}` entry for each
+  kit served below its latest major without a pin. The kit's own
+  `version_advisory` explains the choice; see
+  [Kit version pins](version-pins.md).
+
+If your agent connects with a session-based MCP client that supports
+elicitation, Quartermaster may ask you these questions directly instead, and
+`needs_clarification` is `null` once your answer resolved the task. An agent
+that runs with nobody to answer passes `interactive=false` and is never asked;
+an operator can switch asking off for a whole instance with
+`QM_ELICITATION_ENABLED=false`, which no call can override.
+
 ## Full diagnostics
 
 For the complete picture, request diagnostics explicitly:

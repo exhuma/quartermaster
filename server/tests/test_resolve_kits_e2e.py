@@ -162,6 +162,7 @@ def test_resolve_kits_elicits_on_low_confidence_on_legacy() -> None:
     data = _run(_go()).data
     assert "fastapi" in data["inferred_traits"]["frameworks"]
     assert {k["name"] for k in data["kits"]} == {"kit-alpha"}
+    assert data["needs_clarification"] is None
 
 
 def test_resolve_kits_returns_best_effort_when_user_declines() -> None:
@@ -174,8 +175,9 @@ def test_resolve_kits_returns_best_effort_when_user_declines() -> None:
             return await client.call_tool("resolve_kits", {"task": _VAGUE_TASK})
 
     data = _run(_go()).data
-    # No clarification → best-effort (empty) traits, no crash.
+    # No clarification → best-effort (empty) traits and the open question.
     assert data["inferred_traits"]["frameworks"] == []
+    assert data["needs_clarification"]["reason"] == "low_confidence"
 
 
 def test_resolve_kits_never_elicits_on_modern_protocol() -> None:
@@ -223,6 +225,82 @@ def test_resolve_kits_does_not_attempt_elicitation_on_modern_protocol(
         _run(_go())
 
     assert "elicitation failed" not in caplog.text
+
+
+def _never_asked() -> tuple[list[str], object]:
+    """Return a list that records every elicitation, and its handler."""
+    asked: list[str] = []
+
+    async def _elicit(message, response_type, params, context):
+        asked.append(message)
+        return {"value": "it uses fastapi"}
+
+    return asked, _elicit
+
+
+@pytest.mark.parametrize("task", [_VAGUE_TASK, ""])
+def test_non_interactive_call_never_elicits_on_legacy(task: str) -> None:
+    """
+    Ensure ``interactive=False`` never sends an elicitation request, even to
+    a session-based client that can answer one, and reports the open
+    question instead.
+    """
+    asked, handler = _never_asked()
+
+    async def _go():
+        client = Client(mcp, mode="legacy", elicitation_handler=handler)
+        async with client:
+            return await client.call_tool(
+                "resolve_kits", {"task": task, "interactive": False}
+            )
+
+    data = _run(_go()).data
+    reason = "low_confidence" if task else "empty_task"
+    assert (asked, data["needs_clarification"]["reason"]) == ([], reason)
+
+
+def test_disabled_deployment_never_elicits_on_legacy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Ensure a deployment with elicitation disabled never asks a capable
+    client, whatever the call's ``interactive`` argument.
+    """
+    asked, handler = _never_asked()
+    monkeypatch.setattr(
+        "app.main._settings_or_none",
+        lambda: type("S", (), {"elicitation_enabled": False})(),
+    )
+
+    async def _go():
+        client = Client(mcp, mode="legacy", elicitation_handler=handler)
+        async with client:
+            return await client.call_tool(
+                "resolve_kits", {"task": _VAGUE_TASK, "interactive": True}
+            )
+
+    data = _run(_go()).data
+    assert (asked, data["needs_clarification"]["reason"]) == (
+        [],
+        "low_confidence",
+    )
+
+
+def test_empty_task_on_modern_protocol_needs_clarification() -> None:
+    """
+    Ensure an empty task on the sessionless protocol is a normal response
+    asking for the task.
+    """
+
+    async def _go():
+        async with Client(mcp) as client:
+            return await client.call_tool("resolve_kits", {"task": ""})
+
+    data = _run(_go()).data
+    assert (data["kits"], data["needs_clarification"]["reason"]) == (
+        [],
+        "empty_task",
+    )
 
 
 def test_dedup_omits_already_delivered_sections_on_legacy(

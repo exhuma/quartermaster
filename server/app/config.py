@@ -524,12 +524,15 @@ class Settings(BaseSettings):
     :param llm_api_key: API key/token for the configured LLM backend.
     :param llm_timeout_seconds: Per-request timeout for LLM calls; on
         timeout the resolver falls back to embeddings, then lexical.
-    :param elicitation_enabled: When true (default), ``resolve_kits`` asks the
-        user (via MCP elicitation) to disambiguate an empty or low-confidence
-        task when the client supports it, instead of silently degrading. Only
-        session-based (handshake-era) connections can be asked; requests on
-        the sessionless 2026-07-28 protocol never are. Set false to preserve
-        the legacy empty-task ``ValueError`` / best-effort behaviour.
+    :param elicitation_enabled: When true (default), ``resolve_kits`` may ask
+        the user (via MCP elicitation) to clarify an empty or low-confidence
+        task, if the call is interactive (its ``interactive`` argument, true
+        by default) and the client can be asked. Only session-based
+        (handshake-era) connections that advertise elicitation can be;
+        requests on the sessionless 2026-07-28 protocol never are. Set false
+        for a non-interactive deployment (unattended agents): no call is ever
+        asked anything, whatever its ``interactive`` argument. Either way the
+        response reports open questions in ``needs_clarification``.
     :param resolve_dedup_enabled: When true (default), ``resolve_kits`` avoids
         re-inlining ``always_load`` sections already delivered earlier in the
         same MCP session (see ``app/session_ledger.py``), listing them under
@@ -717,10 +720,10 @@ class Settings(BaseSettings):
     llm_model: str | None = None
     llm_api_key: str | None = None
     llm_timeout_seconds: float = 8.0
-    # MCP elicitation for the one-shot ``resolve_kits`` tool: when the client
-    # supports it (session-based protocol only), disambiguates
-    # empty/low-confidence tasks. Degrades to the deterministic result when
-    # the client cannot service it.
+    # MCP elicitation for the one-shot ``resolve_kits`` tool: the deployment
+    # switch for asking the user to clarify empty/low-confidence tasks. Off,
+    # or when the client cannot be asked, open questions are returned as
+    # ``needs_clarification`` instead. Read per call.
     elicitation_enabled: bool = True
     # Session-scoped resolve dedup: on repeat ``resolve_kits`` within one MCP
     # session (~ one conversation / context window), suppress re-inlining

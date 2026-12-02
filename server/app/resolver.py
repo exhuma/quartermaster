@@ -368,6 +368,48 @@ def _gap_block(signal: Any) -> dict[str, Any] | None:
     }
 
 
+def _pending_decisions(kits: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """
+    List the kits whose ``version_advisory`` asks the caller for a decision.
+
+    :param kits: The assembled kit entries of a response.
+    :returns: ``[{kit, action_required}]`` in kit order; the advisory itself
+        stays on the kit.
+    """
+    return [
+        {"kit": kit["name"], "action_required": advisory["action_required"]}
+        for kit in kits
+        if (advisory := kit.get("version_advisory"))
+        and advisory.get("action_required")
+    ]
+
+
+def empty_task_result() -> dict[str, Any]:
+    """
+    Return the response for a task that is empty after clarification.
+
+    It has the full shape of a :func:`resolve_kits` result with nothing
+    inferred or selected, so a caller handles it like any other response.
+
+    :returns: An empty resolve result (no engine ran).
+    """
+    return {
+        "engine": None,
+        "inferred_traits": {
+            **{key: [] for key in _TRAIT_KEYS},
+            "provenance": [],
+        },
+        "confidence": "low",
+        "coverage": 0.0,
+        "broadening_recommended": False,
+        "kits": [],
+        "requires_tools": [],
+        "pending_decisions": [],
+        "warnings": [],
+        "gap": None,
+    }
+
+
 def _maybe_apply_memory_nudge(
     candidates: list[dict[str, Any]], subject: str | None
 ) -> list[dict[str, Any]]:
@@ -687,6 +729,7 @@ def resolve_kits(
         "requires_tools": sorted(
             {t for kit in kits_out for t in kit.get("requires_tools", [])}
         ),
+        "pending_decisions": _pending_decisions(kits_out),
         "warnings": selection["warnings"],
         "gap": _gap_block(gap_signal),
     }

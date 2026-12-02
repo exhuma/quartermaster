@@ -60,6 +60,12 @@ from app.auth import JWTAuthMiddleware, NoAuthMiddleware
 from app.authz import EditorRequiredError, PrivateKitAccessError
 from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
 from app.changelog import load_changelog_json
+from app.clarification import (
+    EMPTY_TASK_QUESTION,
+    LOW_CONFIDENCE_QUESTION,
+    is_low_confidence,
+    needs_clarification,
+)
 from app.config import Settings, get_settings
 from app.dav.webdav_app import mount_dav
 from app.docs_site import mount_docs
@@ -112,6 +118,7 @@ from app.prompt_catalog import list_all_prompts as list_all_catalog_prompts
 from app.prompt_catalog import read_prompt as read_catalog_prompt
 from app.prompts import get_canned_prompt as _get_canned_prompt
 from app.prompts import list_canned_prompts as _list_canned_prompts
+from app.resolver import empty_task_result
 from app.resolver import resolve_kits as _resolve_kits
 from app.routers import (
     app_tokens,
@@ -782,18 +789,6 @@ async def _resolve_once(
     )
 
 
-_EMPTY_TASK_ELICIT = (
-    "What do you want to build or change? Describe the task in a sentence or "
-    "two so I can recommend the right instruction kits (mention the language, "
-    "framework, or capability if you know them)."
-)
-_LOW_CONFIDENCE_ELICIT = (
-    "I couldn't confidently match kits to that request. Which language, "
-    "framework, or capability does it involve? Add any detail that would "
-    "narrow it down."
-)
-
-
 async def _elicit_text(ctx: Context | None, message: str) -> str | None:
     """
     Ask the user a free-text question via MCP elicitation.
@@ -821,26 +816,6 @@ async def _elicit_text(ctx: Context | None, message: str) -> str | None:
         return None
     text = str(data).strip()
     return text or None
-
-
-def _is_low_confidence(result: dict) -> bool:
-    """
-    Return whether a resolve result is too weak to return without clarifying.
-
-    Low confidence means either nothing was inferred at all, or the scorer
-    recommended broadening *and* rated the selection ``"low"`` (the selector
-    reports confidence as ``"high"``/``"medium"``/``"low"``).
-    """
-    traits = result.get("inferred_traits", {})
-    has_traits = any(
-        traits.get(key)
-        for key in ("languages", "frameworks", "capabilities", "contexts")
-    )
-    if not has_traits:
-        return True
-    return bool(result.get("broadening_recommended")) and (
-        result.get("confidence") == "low"
-    )
 
 
 _REPORT_INSTRUCTION = (
@@ -922,6 +897,22 @@ def _slim_payload(result: dict) -> dict:
     return result
 
 
+def _may_elicit(ctx: Context | None, *, interactive: bool) -> bool:
+    """
+    Return whether this ``resolve_kits`` call may ask the user anything.
+
+    All three must allow it: the deployment (``QM_ELICITATION_ENABLED``,
+    read per call), the call itself (*interactive*), and the connected
+    client (a handshake-era session that advertised elicitation).
+    """
+    if not interactive or ctx is None:
+        return False
+    settings = _settings_or_none()
+    if settings is not None and not settings.elicitation_enabled:
+        return False
+    return client_supports_elicitation(ctx)
+
+
 @mcp.tool
 async def resolve_kits(
     task: str,
@@ -931,6 +922,7 @@ async def resolve_kits(
     include_diagnostics: bool = False,
     pins: dict[str, str] | None = None,
     project_id: str | None = None,
+    interactive: bool = True,
     ctx: Context | None = None,
 ) -> dict:
     """
@@ -956,7 +948,9 @@ async def resolve_kits(
     ``select_kits`` directly when you have already mapped the task to
     explicit traits.
 
-    :param task: Natural-language description of the work to be done.
+    :param task: Natural-language description of the work to be done. An
+        empty task is not an error: the response carries no kits and a
+        ``needs_clarification`` with reason ``"empty_task"``.
     :param broaden: Lower the selection threshold to widen recall.
     :param limit: Maximum number of score-ranked candidate kits to return.
         Kits marked ``always_select`` in their manifest are appended after
@@ -979,11 +973,26 @@ async def resolve_kits(
     :param project_id: Optional stable label grouping your calls (e.g. the
         ``project_id`` of a ``.quartermaster.toml``), recorded with adoption
         telemetry only.
+    :param interactive: Set false when no human can answer (an unattended
+        agent): the server then never asks the user a question (MCP
+        elicitation) and reports open questions only as
+        ``needs_clarification``. True (the default) lets the server ask when
+        the deployment allows it and the client can be asked (a session-based
+        client that advertised elicitation); it cannot override a deployment
+        that disabled asking.
     :returns: A lean ``{inferred_traits, confidence, broadening_recommended,
-        kits, requires_tools, warnings, gap}``; ``requires_tools`` is the
+        kits, requires_tools, pending_decisions, needs_clarification,
+        warnings, gap}``; ``requires_tools`` is the
         sorted union of the opaque tool IDs the selected kits need (the
         platform maps them to its own tools), and a kit that needs tools
-        repeats its own under ``requires_tools``. Each kit carries ``name``,
+        repeats its own under ``requires_tools``. ``needs_clarification`` is
+        ``null`` when nothing is open, else ``{reason, question, missing}``:
+        *reason* is ``"empty_task"`` or ``"low_confidence"``, *question* a
+        suggested question for the user, *missing* the trait categories
+        nothing was inferred for; answer it by calling again with the task
+        plus the user's answer. ``pending_decisions`` lists
+        ``{kit, action_required}`` for every kit whose ``version_advisory``
+        awaits a decision. Each kit carries ``name``,
         ``version``, ``summary``, ``always_load_markdown`` and
         ``fetch_on_demand``
         (``[{id, title, gloss}]``). ``always_load`` sections already inlined
@@ -995,64 +1004,51 @@ async def resolve_kits(
         *include_diagnostics* is set, the response also carries ``_diagnostics``
         and restores the diagnostic fields (``engine``, ``coverage``, trait
         ``provenance``, per-kit ``score``/``confidence``/``reasons``).
-    :raises ValueError: If *task* is empty and the client cannot be asked to
-        clarify (no elicitation support, or a 2026-07-28 request, which has no
-        channel for elicitation).
     """
-    settings = _settings_or_none()
-    elicitation_on = settings is None or getattr(
-        settings, "elicitation_enabled", True
-    )
-    can_elicit = (
-        ctx is not None and elicitation_on and client_supports_elicitation(ctx)
-    )
+    can_elicit = _may_elicit(ctx, interactive=interactive)
     # The MCP session id scopes per-conversation dedup. Sessionless requests
     # (the modern protocol) have none, so everything is inlined.
     session_id = mcp_session_id(ctx)
 
     task = (task or "").strip()
-    # Disambiguate an empty task up front rather than failing outright.
     if not task and can_elicit:
-        clarified = await _elicit_text(ctx, _EMPTY_TASK_ELICIT)
-        if clarified:
-            task = clarified
+        task = await _elicit_text(ctx, EMPTY_TASK_QUESTION) or ""
+
+    clarification_used = False
     if not task:
-        # No task and no way (or no willingness) to clarify: preserve the
-        # resolver's empty-task ValueError contract.
-        return await asyncio.to_thread(
-            _resolve_kits,
-            task=task,
+        result = empty_task_result()
+    else:
+        result = await _resolve_once(
+            task,
             broaden=broaden,
             limit=limit,
             max_sections_per_kit=max_sections_per_kit,
+            pins=pins,
+            project_id=project_id,
+            session_id=session_id,
         )
+        # One clarification round on a weak match: ask for detail, then
+        # re-resolve with the enriched task. Declining keeps the best-effort
+        # first result.
+        if can_elicit and is_low_confidence(result):
+            extra = await _elicit_text(ctx, LOW_CONFIDENCE_QUESTION)
+            if extra:
+                clarification_used = True
+                result = await _resolve_once(
+                    f"{task}\n{extra}",
+                    broaden=broaden,
+                    limit=limit,
+                    max_sections_per_kit=max_sections_per_kit,
+                    pins=pins,
+                    project_id=project_id,
+                    session_id=session_id,
+                )
 
-    result = await _resolve_once(
-        task,
-        broaden=broaden,
-        limit=limit,
-        max_sections_per_kit=max_sections_per_kit,
-        pins=pins,
-        project_id=project_id,
-        session_id=session_id,
+    # Whatever is still open is returned as data, so a caller that could not
+    # be asked (or declined) can act on it or route it to a human.
+    result["needs_clarification"] = needs_clarification(
+        result, task_given=bool(task)
     )
-
-    # One clarification round on a weak match: ask for detail, then re-resolve
-    # with the enriched task. Declining keeps the best-effort first result.
-    clarification_used = False
-    if can_elicit and _is_low_confidence(result):
-        extra = await _elicit_text(ctx, _LOW_CONFIDENCE_ELICIT)
-        if extra:
-            clarification_used = True
-            result = await _resolve_once(
-                f"{task}\n{extra}",
-                broaden=broaden,
-                limit=limit,
-                max_sections_per_kit=max_sections_per_kit,
-                pins=pins,
-                project_id=project_id,
-                session_id=session_id,
-            )
 
     # Full detail on request; otherwise strip the diagnostics-only fields so
     # the default payload stays lean (all values remain available under

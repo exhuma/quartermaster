@@ -37,6 +37,7 @@ into, the front-end bundle and never read by the server's `Settings`.
 | `QM_TLS_CA_BUNDLE` / `QM_TLS_INSECURE_SKIP_VERIFY` | no | TLS verification for outbound Keycloak calls. |
 | `QM_GITHUB_OWNER` / `QM_GITHUB_REPO` / `QM_GITHUB_TOKEN` / `QM_GITHUB_DEFAULT_ASSIGNEE` | no | Enable GitHub issue materialization for gap requests. |
 | `QM_DEV_AUTH_ENABLED` / `QM_DEV_SHARED_SECRET` | no | **Dev only** — local auth bypass. Never set in production. |
+| `QM_ELICITATION_ENABLED` | no | `true` (default) lets `resolve_kits` ask the user to clarify when the call is interactive and the client can be asked; `false` never asks. Open questions are returned as `needs_clarification` either way. |
 | `QM_UNPINNED_POLICY` | no | `earliest` (default) or `latest`: how a multi-version kit no pin covers is served. |
 | `QM_PIN_PROFILES_FILE` | no | TOML file of server-side pin profiles matched by a token claim; invalid file fails startup. |
 | `QM_VERSION_POLICY_FILE` | no | Per-kit `min_version` / `deprecated` majors; `min_version` lifts unpinned picks. |

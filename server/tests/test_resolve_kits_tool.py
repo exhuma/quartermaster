@@ -8,9 +8,11 @@ delegates the (synchronous) inference, selection and assembly to
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
+from app.clarification import EMPTY_TASK_QUESTION, LOW_CONFIDENCE_QUESTION
 from app.main import MCP_INSTRUCTIONS, mcp
 
 
@@ -71,7 +73,7 @@ def test_resolve_kits_wrapper_maps_value_error(monkeypatch) -> None:
 
     monkeypatch.setattr("app.main._resolve_kits", _raise)
     with pytest.raises(ValueError, match="task"):
-        _run(tool.fn(task=""))
+        _run(tool.fn(task="add a FastAPI endpoint"))
 
 
 # ---------------------------------------------------------------------------
@@ -108,16 +110,124 @@ def test_empty_task_elicits_when_supported(monkeypatch) -> None:
     assert captured["task"] == "build a fastapi service"
 
 
-def test_empty_task_raises_when_elicitation_unsupported(monkeypatch) -> None:
+def test_empty_task_without_elicitation_needs_clarification(
+    monkeypatch,
+) -> None:
+    """
+    Ensure an empty task that cannot be clarified returns, not raises.
+    """
     tool = _get_tool("resolve_kits")
 
-    def _raise(**kwargs):
-        raise ValueError("task must not be empty")
+    def _must_not_resolve(**kwargs):
+        raise AssertionError("an empty task must not reach the resolver")
 
-    monkeypatch.setattr("app.main._resolve_kits", _raise)
-    # ctx present but client does not support elicitation → legacy behaviour.
-    with pytest.raises(ValueError, match="task"):
-        _run(tool.fn(task="", ctx=_FakeCtx(elicitation=False)))
+    monkeypatch.setattr("app.main._resolve_kits", _must_not_resolve)
+    result = _run(tool.fn(task="  ", ctx=_FakeCtx(elicitation=False)))
+    assert (result["kits"], result["needs_clarification"]["reason"]) == (
+        [],
+        "empty_task",
+    )
+
+
+def test_empty_task_declined_needs_clarification(monkeypatch) -> None:
+    """
+    Ensure a declined empty-task question returns the open question.
+    """
+    tool = _get_tool("resolve_kits")
+
+    async def _decline(ctx, message):
+        return None
+
+    monkeypatch.setattr("app.main._elicit_text", _decline)
+    result = _run(tool.fn(task="", ctx=_FakeCtx(elicitation=True)))
+    assert result["needs_clarification"] == {
+        "reason": "empty_task",
+        "question": EMPTY_TASK_QUESTION,
+        "missing": ["languages", "frameworks", "capabilities", "contexts"],
+    }
+
+
+def test_non_interactive_call_never_elicits(monkeypatch) -> None:
+    """
+    Ensure ``interactive=False`` suppresses elicitation on a capable client.
+    """
+    tool = _get_tool("resolve_kits")
+    prompts: list[str] = []
+
+    async def _fake_resolve_once(task, **kwargs):
+        return _weak_but_inferred("low")
+
+    async def _fake_elicit(ctx, message):
+        prompts.append(message)
+        return "python"
+
+    monkeypatch.setattr("app.main._resolve_once", _fake_resolve_once)
+    monkeypatch.setattr("app.main._elicit_text", _fake_elicit)
+    _run(
+        tool.fn(
+            task="do stuff",
+            interactive=False,
+            ctx=_FakeCtx(elicitation=True),
+        )
+    )
+    assert prompts == []
+
+
+def test_deployment_setting_overrides_interactive_call(monkeypatch) -> None:
+    """
+    Ensure a deployment with elicitation disabled never asks, even when the
+    call asks to be interactive.
+    """
+    tool = _get_tool("resolve_kits")
+    prompts: list[str] = []
+
+    async def _fake_elicit(ctx, message):
+        prompts.append(message)
+        return "python"
+
+    monkeypatch.setattr(
+        "app.main._settings_or_none",
+        lambda: SimpleNamespace(elicitation_enabled=False),
+    )
+    monkeypatch.setattr("app.main._elicit_text", _fake_elicit)
+    result = _run(
+        tool.fn(task="", interactive=True, ctx=_FakeCtx(elicitation=True))
+    )
+    assert (prompts, result["needs_clarification"]["reason"]) == (
+        [],
+        "empty_task",
+    )
+
+
+def test_low_confidence_without_elicitation_needs_clarification(
+    monkeypatch,
+) -> None:
+    """
+    Ensure a weak match nobody can be asked about reports the question.
+    """
+    tool = _get_tool("resolve_kits")
+
+    async def _fake_resolve_once(task, **kwargs):
+        return _weak_but_inferred("low")
+
+    monkeypatch.setattr("app.main._resolve_once", _fake_resolve_once)
+    result = _run(tool.fn(task="do stuff", interactive=False))
+    assert result["needs_clarification"] == {
+        "reason": "low_confidence",
+        "question": LOW_CONFIDENCE_QUESTION,
+        "missing": ["frameworks", "capabilities", "contexts"],
+    }
+
+
+def test_confident_result_needs_no_clarification(monkeypatch) -> None:
+    """
+    Ensure a confident match reports nothing open.
+    """
+    tool = _get_tool("resolve_kits")
+    monkeypatch.setattr("app.main._resolve_kits", lambda **k: _full_result())
+
+    result = _run(tool.fn(task="add JWT auth"))
+    assert result["needs_clarification"] is None
 
 
 def test_low_confidence_elicits_and_reresolves(monkeypatch) -> None:
@@ -163,6 +273,7 @@ def test_low_confidence_elicits_and_reresolves(monkeypatch) -> None:
     assert "do stuff" in calls[1]
     assert "python fastapi" in calls[1]
     assert result["confidence"] == "high"
+    assert result["needs_clarification"] is None
 
 
 def test_low_confidence_no_reresolve_when_user_declines(monkeypatch) -> None:
@@ -190,9 +301,11 @@ def test_low_confidence_no_reresolve_when_user_declines(monkeypatch) -> None:
     monkeypatch.setattr("app.main._resolve_once", _fake_resolve_once)
     monkeypatch.setattr("app.main._elicit_text", _decline)
     result = _run(tool.fn(task="do stuff", ctx=_FakeCtx(elicitation=True)))
-    # No second resolve: best-effort first result is returned.
+    # No second resolve: best-effort first result is returned, with the
+    # question still open.
     assert len(calls) == 1
     assert result["confidence"] == "low"
+    assert result["needs_clarification"]["reason"] == "low_confidence"
 
 
 def _weak_but_inferred(confidence: str) -> dict:
@@ -468,3 +581,25 @@ def test_slim_payload_keeps_requires_tools() -> None:
     assert slim["requires_tools"] == ["mail.send"]
     assert slim["kits"][0]["requires_tools"] == ["mail.send"]
     assert "score" not in slim["kits"][0]
+
+
+def test_slim_payload_keeps_open_questions() -> None:
+    """
+    Ensure the lean payload keeps what the caller must still decide.
+    """
+    from app.main import _slim_payload
+
+    question = {"reason": "low_confidence", "question": "?", "missing": []}
+    decisions = [{"kit": "k", "action_required": "confirm_and_pin"}]
+    slim = _slim_payload(
+        {
+            "engine": "lexical",
+            "kits": [],
+            "needs_clarification": question,
+            "pending_decisions": decisions,
+        }
+    )
+    assert (slim["needs_clarification"], slim["pending_decisions"]) == (
+        question,
+        decisions,
+    )

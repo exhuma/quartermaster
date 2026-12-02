@@ -32,7 +32,8 @@ loads the right kits on its own.
 - **[Pins in a repository (`.quartermaster.toml`)](quartermaster-toml.md)** —
   keep a repository's kit pins in a file next to its code.
 - **[See what Quartermaster did](diagnostics.md)** — inspect which kits and
-  traits a task resolved to, and the per-user memory it keeps for you.
+  traits a task resolved to, what it still needs to know, and the per-user
+  memory it keeps for you.
 - **[The prompts catalog](prompts-catalog.md)** — invoke reusable prompts your
   team maintains, straight from your agent.
 

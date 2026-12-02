@@ -47,6 +47,18 @@ section was "compacted away" by any context-compression actions, each
 `already_delivered` entry carries a `get_kit(name, sections=[…])` re-fetch note;
 use it to re-deliver a section if it is no longer in your context.
 
+**Open questions come back as data.** `resolve_kits` may ask the user to
+clarify an empty or vague task directly, when your client supports MCP
+elicitation on a session. Pass `interactive=false` when no human can answer
+(an unattended agent): the server then never asks. Either way, every response
+carries `needs_clarification` — `null` when nothing is open, else
+`{reason, question, missing}` with `reason` `empty_task` or `low_confidence`,
+a suggested `question` and the trait categories nothing was inferred for.
+Ask the user that question (or route it to whoever can answer), then call
+`resolve_kits` again with the task plus the answer. `pending_decisions` lists
+`{kit, action_required}` for each kit whose `version_advisory` awaits a
+version decision (see below).
+
 Use the manual loop below only when you need finer control: you have already
 mapped the task to explicit traits, you want to inspect ranking diagnostics,
 or you are loading several kits incrementally.
@@ -87,7 +99,8 @@ for its schema). The server may also apply pins its operator configured for
 you. When a kit is served below its latest major without a pin, the response
 carries a `version_advisory` describing the newer version's breaking changes:
 surface it, ask the user whether to stay or upgrade, and record the choice
-where your pins come from (its `pin_hint` says how). A pin only constrains a
+where your pins come from (its `pin_hint` says how). Each such kit is also
+listed under the response's `pending_decisions`. A pin only constrains a
 kit's *version*, never which kits are selected, so it stays compatible with
 per-task `resolve_kits`.
 
