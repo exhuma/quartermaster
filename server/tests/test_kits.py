@@ -1195,7 +1195,7 @@ def test_effective_version_single_version_no_advisory(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _use_root(monkeypatch, kit_root)
-    served, advisory = resolve_effective_version("kit-beta")
+    served, advisory, _pinned = resolve_effective_version("kit-beta")
     assert served == "v1"
     assert advisory is None
 
@@ -1204,14 +1204,14 @@ def test_effective_version_unpinned_multi_serves_earliest_with_advisory(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _use_root(monkeypatch, kit_root)
-    served, advisory = resolve_effective_version("kit-alpha")
+    served, advisory, _pinned = resolve_effective_version("kit-alpha")
     assert served == "v1"
     assert advisory is not None
     assert advisory["reason"] == "unpinned-multi-version"
     assert advisory["served_version"] == "v1"
     assert advisory["latest_version"] == "v2"
     assert advisory["available_versions"] == ["v1", "v2"]
-    assert advisory["pin_file_hint"]["key"] == "kit-alpha"
+    assert advisory["pin_hint"]["key"] == "kit-alpha"
     # kit-alpha has no CHANGELOG in the fixture: degrade to an empty list.
     assert advisory["breaking_changes"] == []
     assert advisory["user_facing_warning"] is False
@@ -1221,16 +1221,17 @@ def test_effective_version_valid_pin_no_advisory(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _use_root(monkeypatch, kit_root)
-    served, advisory = resolve_effective_version("kit-alpha", pin="v2")
+    served, advisory, pinned = resolve_effective_version("kit-alpha", pin="v2")
     assert served == "v2"
     assert advisory is None
+    assert pinned is True
 
 
 def test_effective_version_invalid_pin_falls_back_with_advisory(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _use_root(monkeypatch, kit_root)
-    served, advisory = resolve_effective_version("kit-alpha", pin="v9")
+    served, advisory, _pinned = resolve_effective_version("kit-alpha", pin="v9")
     assert served == "v1"
     assert advisory is not None
     assert advisory["reason"] == "pin-invalid"
@@ -1240,7 +1241,9 @@ def test_effective_version_explicit_version_wins(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _use_root(monkeypatch, kit_root)
-    served, advisory = resolve_effective_version("kit-alpha", version="v1")
+    served, advisory, _pinned = resolve_effective_version(
+        "kit-alpha", version="v1"
+    )
     assert served == "v1"
     assert advisory is None
 
@@ -1277,7 +1280,7 @@ def test_advisory_populates_breaking_changes_from_changelog(
         encoding="utf-8",
     )
     _use_root(monkeypatch, kit_root)
-    _served, advisory = resolve_effective_version("kit-alpha")
+    _served, advisory, _pinned = resolve_effective_version("kit-alpha")
     assert advisory is not None
     versions = [c["version"] for c in advisory["breaking_changes"]]
     assert versions == ["v2.0.0"]

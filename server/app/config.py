@@ -6,14 +6,19 @@ from __future__ import annotations
 
 import json
 import tomllib
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
+    Field,
     PrivateAttr,
+    StringConstraints,
+    ValidationError,
     computed_field,
     field_validator,
     model_validator,
@@ -207,6 +212,123 @@ def load_version_policy_from_toml(
                 ],
             }
     return policy
+
+
+#: How a multi-version kit that no pin covers is served: its earliest major
+#: (the conservative default) or its latest major.
+UnpinnedPolicy = Literal["earliest", "latest"]
+
+#: A kit major-version label as it appears in a pin, e.g. ``"v2"``.
+MajorVersion = Annotated[str, StringConstraints(pattern=r"^v[0-9]+$")]
+
+
+class PinProfileMatch(BaseModel):
+    """
+    The token claim a :class:`PinProfile` applies to.
+
+    :param claim: Name of a claim of the caller's validated token, e.g.
+        ``azp`` (the client the token was issued to) or a custom claim.
+    :param value: The value the claim must have. A list-valued claim
+        (``aud``, ``groups``) matches when it contains *value*.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    claim: str = Field(min_length=1)
+    value: str = Field(min_length=1)
+
+
+class PinProfile(BaseModel):
+    """
+    Server-side kit pins and unpinned policy for one class of callers.
+
+    :param name: Unique profile name, used in error messages and logs.
+    :param match: The claim a caller must carry for the profile to apply.
+    :param unpinned: How kits without a pin are served for these callers.
+        ``None`` keeps the deployment default (``QM_UNPINNED_POLICY``).
+    :param pins: Per-kit major pins, ``{kit_name: "v<N>"}``.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(min_length=1)
+    match: PinProfileMatch
+    unpinned: UnpinnedPolicy | None = None
+    pins: dict[str, MajorVersion] = Field(default_factory=dict)
+
+    def matches(self, claims: Mapping[str, Any]) -> bool:
+        """
+        Return whether a caller with *claims* falls under this profile.
+
+        :param claims: The caller's validated token claims.
+        :returns: True when the configured claim has the configured value.
+        """
+        actual = claims.get(self.match.claim)
+        if isinstance(actual, list):
+            return self.match.value in actual
+        return bool(actual == self.match.value)
+
+
+def load_pin_profiles_from_toml(file_path: Path) -> list[PinProfile]:
+    """
+    Parse the server-side pin profiles file.
+
+    Profiles are listed in priority order; the first one matching a
+    caller applies::
+
+        [[profiles]]
+        name = "assistant-platform"
+        match = { claim = "azp", value = "assistant-platform" }
+        unpinned = "latest"           # earliest | latest (optional)
+
+        [profiles.pins]
+        module-fastapi = "v2"
+
+    :param file_path: Path to the profiles TOML file.
+    :returns: The profiles in file order (empty when the file lists none).
+    :raises ValueError: If the file is missing, is not valid TOML, has
+        unknown keys, or a profile is malformed or duplicates a name.
+    """
+    if not file_path.exists():
+        raise ValueError(
+            f"QM_PIN_PROFILES_FILE points at a missing file: {file_path}"
+        )
+    try:
+        raw = tomllib.loads(file_path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(
+            f"Pin profiles file {file_path} is not valid TOML: {exc}"
+        ) from exc
+
+    unknown = set(raw) - {"profiles"}
+    if unknown:
+        raise ValueError(
+            f"Pin profiles file {file_path}: unknown top-level keys "
+            f"{sorted(unknown)}; only [[profiles]] is allowed"
+        )
+    entries = raw.get("profiles", [])
+    if not isinstance(entries, list):
+        raise ValueError(
+            f"Pin profiles file {file_path}: 'profiles' must be an array "
+            f"of tables ([[profiles]])"
+        )
+
+    profiles: list[PinProfile] = []
+    for pos, entry in enumerate(entries):
+        try:
+            profile = PinProfile.model_validate(entry)
+        except ValidationError as exc:
+            raise ValueError(
+                f"Pin profiles file {file_path}: [[profiles]] #{pos} is "
+                f"invalid: {exc}"
+            ) from exc
+        if any(p.name == profile.name for p in profiles):
+            raise ValueError(
+                f"Pin profiles file {file_path}: duplicate profile name "
+                f"{profile.name!r}"
+            )
+        profiles.append(profile)
+    return profiles
 
 
 # Server package root (server/), used for dev-only default data paths.
@@ -464,6 +586,14 @@ class Settings(BaseSettings):
         everything agents are told. Unset (default) keeps the bundled text.
         A missing, unreadable, non-UTF-8 or empty file stops startup
         (:func:`app.main.build_mcp_instructions`).
+    :param unpinned_policy: How a multi-version kit that no pin covers is
+        served (``QM_UNPINNED_POLICY``): ``earliest`` (default) serves its
+        earliest major with an upgrade advisory, ``latest`` serves its
+        newest major. A matching pin profile can override it.
+    :param pin_profiles_file: Optional TOML file of server-side pin profiles
+        (``QM_PIN_PROFILES_FILE``), matched by a claim of the caller's
+        token (:func:`load_pin_profiles_from_toml`). Parsed at startup; a
+        missing or malformed file stops startup.
     :param private_prompts_root: Owner-scoped root for private prompts (never
         the shared catalog), mirroring ``private_kits_root``. In production,
         point this at a writable data volume.
@@ -598,15 +728,13 @@ class Settings(BaseSettings):
     metrics_local_enabled: bool = True
     metrics_local_db_path: Path = _METRICS_LOCAL_DB_DEFAULT
     metrics_local_retention_days: int = 30
-    # Kit version pinning (see app/kits.py resolve_effective_version). Repos
-    # record their per-kit major in a repo-side .quartermaster.toml; the server
-    # is stateless about pins. These toggles cover the two things the server
-    # *can* own: adoption telemetry and an optional operator version policy.
+    # Kit version pinning (see app/kits.py resolve_effective_version). Callers
+    # pass their pins on each call; the server adds optional pin profiles, the
+    # policy for unpinned kits, an operator version policy and telemetry.
     version_telemetry_enabled: bool = True
-    # When true (default), an unpinned kit that has shipped a breaking change is
-    # served at its earliest major with an upgrade advisory. Set false to revert
-    # to latest-wins for unpinned multi-version kits.
-    conservative_default_enabled: bool = True
+    unpinned_policy: UnpinnedPolicy = "earliest"
+    pin_profiles_file: Path | None = None
+    _pin_profiles: list[PinProfile] = PrivateAttr(default_factory=list)
     # Optional per-kit min_version/deprecated policy, surfaced in the advisory.
     version_policy_file: Path | None = None
     _version_policy: dict[str, dict[str, Any]] | None = PrivateAttr(
@@ -709,6 +837,24 @@ class Settings(BaseSettings):
                     "(not all layers can have readonly=true)."
                 )
         return self
+
+    @model_validator(mode="after")
+    def _load_pin_profiles(self) -> Settings:
+        """Parse ``pin_profiles_file`` once, so a broken file stops startup."""
+        if self.pin_profiles_file is not None:
+            self._pin_profiles = load_pin_profiles_from_toml(
+                Path(self.pin_profiles_file)
+            )
+        return self
+
+    @property
+    def pin_profiles(self) -> list[PinProfile]:
+        """
+        Return the server-side pin profiles, in priority order.
+
+        :returns: The parsed profiles, or ``[]`` when none are configured.
+        """
+        return self._pin_profiles
 
     @property
     def effective_layers(self) -> list[KitLayerConfig]:

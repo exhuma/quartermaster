@@ -203,8 +203,8 @@ class LocalMetricsStore:
         :param subject: The caller's stable IdP subject, when authenticated.
             ``None`` for unattributed/anonymous resolves. Feeds per-user
             memory derivation (see ``app.storage.user_memory``).
-        :param project_id: Optional stable repo label from the caller's
-            ``.quartermaster.toml`` (a telemetry grouping label only).
+        :param project_id: Optional stable label the caller passes (e.g. a
+            ``.quartermaster.toml`` ``project_id``); telemetry grouping only.
         :param traits_json: The four inferred trait lists, JSON-encoded, for
             per-user language/framework affinity derivation.
         """
@@ -290,9 +290,10 @@ class LocalMetricsStore:
 
         :param kit: Kit name.
         :param version: The major version actually served (``v<N>``).
-        :param pinned: Whether the served version came from a valid repo pin.
+        :param pinned: Whether the served version came from a valid pin
+            (the caller's or a server-side pin profile's).
         :param advisory_shown: Whether a ``version_advisory`` was attached
-            (i.e. a conservative default was applied).
+            (a newer major exists than the one served).
         :param subject: The caller's stable IdP subject, when authenticated.
         :param project_id: Optional stable repo label (telemetry grouping).
         :param resolve_id: The owning ``resolve_events`` id, when this use

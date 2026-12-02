@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 
 from app import resolver, session_ledger
+from app.config import PinProfile
+from app.identity import reset_identity, set_identity
 
 
 def _write_kit_version(
@@ -555,6 +557,46 @@ def test_pin_selects_that_version_without_advisory(kit_root: Path) -> None:
     assert "version_advisory" not in alpha
     # v2's always-load content is what gets inlined.
     assert "v2" in alpha["always_load_markdown"]
+
+
+def test_caller_pins_combine_with_profile_policy(
+    kit_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure caller pins win over a matching profile in a full resolve."""
+    _add_kit_alpha_v2(kit_root)
+    profile = PinProfile.model_validate(
+        {
+            "name": "platform",
+            "match": {"claim": "azp", "value": "platform"},
+            "unpinned": "latest",
+        }
+    )
+    settings = type(
+        "S",
+        (),
+        {
+            "kits_root": kit_root,
+            "private_kits_root": tmp_path / "private-kits",
+            "unpinned_policy": "earliest",
+            "pin_profiles": [profile],
+            "version_policy": lambda self: {},
+        },
+    )()
+    monkeypatch.setattr("app.kits.get_settings", lambda: settings)
+    tokens = set_identity(None, None, {"azp": "platform"})
+    try:
+        by_profile = _alpha(resolver.resolve_kits(task=_TASK))
+        by_caller = _alpha(
+            resolver.resolve_kits(task=_TASK, pins={"kit-alpha": "v1"})
+        )
+    finally:
+        reset_identity(tokens)
+    # The profile's "latest" policy serves v2 with nothing to advise...
+    assert by_profile["version"] == "v2"
+    assert "version_advisory" not in by_profile
+    # ...and the caller's own pin holds the kit back on v1.
+    assert by_caller["version"] == "v1"
+    assert "version_advisory" not in by_caller
 
 
 def test_single_version_kit_has_no_advisory(kit_root: Path) -> None:

@@ -433,11 +433,12 @@ def resolve_kits(
         *limit* kits.
     :param max_sections_per_kit: Cap on non-``always_load`` sections offered
         for on-demand fetch per kit.
-    :param pins: Per-kit major-version pins the agent read from the repo's
-        ``.quartermaster.toml``. A pinned kit is inlined at its pinned major;
-        an unpinned multi-version kit is inlined at its earliest major with a
-        ``version_advisory`` attached.
-    :param project_id: Optional stable repo label from ``.quartermaster.toml``,
+    :param pins: The caller's per-kit major-version pins. A pinned kit is
+        inlined at its pinned major; other kits follow
+        :func:`~app.kits.resolve_effective_version` (profile pin, then the
+        unpinned policy, with a ``version_advisory`` when served below
+        latest).
+    :param project_id: Optional stable label grouping the caller's calls,
         recorded with adoption telemetry only.
     :param session_id: The caller's MCP session id. When present (and dedup is
         enabled), ``always_load`` sections already inlined in this session are
@@ -509,10 +510,9 @@ def resolve_kits(
     with telemetry.span("resolve.assemble") as assemble_span:
         for candidate in selection["candidates"]:
             name = candidate["name"]
-            # Serve the pinned major (or the conservative default for an
-            # unpinned multi-version kit) and describe/rank that version's
-            # sections, not the latest.
-            version, advisory = resolve_effective_version(
+            # Serve the pinned major (or the unpinned policy's pick for a
+            # multi-version kit) and describe/rank that version's sections.
+            version, advisory, pinned = resolve_effective_version(
                 name, pin=pins.get(name)
             )
             refs = build_section_refs([name], version)
@@ -605,7 +605,7 @@ def resolve_kits(
             local_store.record_kit_version_use(
                 kit=name,
                 version=version,
-                pinned=name in pins and advisory is None,
+                pinned=pinned,
                 advisory_shown=advisory is not None,
                 subject=current_sub(),
                 project_id=project_id,

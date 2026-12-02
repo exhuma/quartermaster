@@ -12,7 +12,8 @@ import base64
 import binascii
 import logging
 import ssl
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any
 
 import httpx
 import jwt
@@ -144,25 +145,35 @@ _COPILOT_CLIENT_ID_HEADER = "X-Client-Id"
 _COPILOT_CLIENT_SECRET_HEADER = "X-Client-Secret"
 
 
-def _set_identity(request: Request, sub: str, label: str) -> None:
+def _set_identity(
+    request: Request,
+    sub: str,
+    label: str,
+    claims: Mapping[str, Any] | None = None,
+) -> None:
     """
     Record the authenticated caller on the request for downstream consumers.
 
-    Writes three attributes onto ``request.state`` (backed by
+    Writes four attributes onto ``request.state`` (backed by
     ``scope["state"]``, which survives the dispatch into the mounted MCP app):
 
     - ``auth_subject`` — kept for back-compat; now the stable ``sub`` so app
       tokens minted going forward bind to the subject, not the username.
     - ``auth_sub`` — the stable IdP subject; the key for ownership and roles.
     - ``auth_label`` — a human-readable label for UIs and logs.
+    - ``auth_claims`` — the caller's validated claims, which server-side pin
+      profiles match on. Callers without a token get ``{"sub": sub}``.
 
     :param request: The incoming request.
     :param sub: Stable subject identifier for the caller.
     :param label: Human-readable label for the caller.
+    :param claims: Validated token claims; ``None`` when the caller
+        authenticated without a JWT.
     """
     request.state.auth_subject = sub
     request.state.auth_sub = sub
     request.state.auth_label = label
+    request.state.auth_claims = dict(claims) if claims else {"sub": sub}
 
 
 # Synthetic caller used when authentication is disabled (``QM_AUTH_DISABLED``).
@@ -364,7 +375,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             label = (
                 decoded.get("preferred_username") or decoded.get("email") or sub
             )
-            _set_identity(request, sub, label)
+            _set_identity(request, sub, label, decoded)
             return await call_next(request)
 
         if self._copilot_auth_enabled:
@@ -378,7 +389,15 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                         client_id = request.headers.get(
                             _COPILOT_CLIENT_ID_HEADER, ""
                         )
-                        _set_identity(request, client_id, client_id)
+                        # The client id is what Keycloak puts in ``azp`` for
+                        # this client's own tokens, so a pin profile matching
+                        # ``azp`` covers both ways the client authenticates.
+                        _set_identity(
+                            request,
+                            client_id,
+                            client_id,
+                            {"sub": client_id, "azp": client_id},
+                        )
                         return await call_next(request)
                 except IDPUnavailableError:
                     return self._service_unavailable(

@@ -17,7 +17,7 @@ import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from app.catalog import layering as _layering
 from app.catalog.errors import (
@@ -29,7 +29,13 @@ from app.catalog.errors import (
     CatalogVersionNotFoundError,
 )
 from app.catalog.merge import scan_layers_merged
-from app.config import KitLayerConfig, get_settings
+from app.config import (
+    KitLayerConfig,
+    PinProfile,
+    UnpinnedPolicy,
+    get_settings,
+)
+from app.identity import current_claims
 from app.private_kits import owned_private_roots
 
 logger = logging.getLogger(__name__)
@@ -1829,15 +1835,15 @@ def compare_kit_versions(
 # Version pinning: effective-version resolution and upgrade advisories
 # ---------------------------------------------------------------------------
 #
-# A target repo records which *major* version of a kit it follows in a
-# repo-side ``.quartermaster.toml`` file (see the project docs). The server
-# never stores or writes that pin; the calling agent reads the file and passes
-# the pin in. The three agent-facing tools (``get_kit``, ``get_kit_outline``,
-# ``resolve_kits``) resolve an *effective* version conservatively: an explicit
-# version or a valid pin wins; otherwise, when a kit has more than one major,
-# the earliest major is served and an upgrade *advisory* is attached so the
-# agent can prompt the user to confirm or upgrade (and then write the pin).
-# Single-version kits are unaffected — no pin, no advisory.
+# Whoever writes an agent's prompt owns its pins: the agent passes them on each
+# call (from its system prompt, or from a repo's ``.quartermaster.toml`` when
+# it has a workspace). An operator can add server-side pin profiles matched by
+# a token claim. The three agent-facing tools (``get_kit``,
+# ``get_kit_outline``, ``resolve_kits``) resolve an *effective* version: an
+# explicit version, then a caller pin, then a profile pin, then the unpinned
+# policy. When that serves a multi-version kit below its latest major, an
+# upgrade *advisory* is attached so the agent can ask the user and pin the
+# choice. Single-version kits are unaffected — no pin, no advisory.
 
 
 def _available_versions(name: str, subject: Any = _CTX_SUBJECT) -> list[str]:
@@ -1902,12 +1908,25 @@ def _version_policy_for(name: str) -> dict[str, Any]:
     }
 
 
-def _conservative_default_enabled() -> bool:
-    """Whether unpinned multi-version kits serve their earliest major."""
+def _pin_context() -> tuple[PinProfile | None, UnpinnedPolicy]:
+    """
+    Return the caller's matching pin profile and the deployment default.
+
+    The first profile whose claim matches the caller's token wins. Settings
+    access is tolerant of an unconfigured environment (no profiles, the
+    ``earliest`` default); a broken profiles file already failed startup.
+
+    :returns: ``(profile_or_None, deployment_unpinned_policy)``.
+    """
     try:
-        return bool(get_settings().conservative_default_enabled)
-    except Exception:  # noqa: BLE001
-        return True
+        settings = get_settings()
+        profiles = settings.pin_profiles
+        default: UnpinnedPolicy = settings.unpinned_policy
+    except Exception:  # noqa: BLE001 - unconfigured env: plain defaults
+        return None, "earliest"
+    claims = current_claims()
+    profile = next((p for p in profiles if p.matches(claims)), None)
+    return profile, default
 
 
 def _build_version_advisory(
@@ -1931,7 +1950,7 @@ def _build_version_advisory(
     the v2 breaking changes without repeating minor v1.x history.
 
     :param name: Kit name.
-    :param served: The version actually being served (conservative pick).
+    :param served: The version actually being served.
     :param latest: The highest available version.
     :param versions: All available versions, oldest → newest.
     :param reason: Why the advisory fired (``unpinned-multi-version``,
@@ -1970,12 +1989,41 @@ def _build_version_advisory(
         "user_facing_warning": user_facing,
         "policy": policy or _empty_version_policy(),
         "action_required": "confirm_and_pin",
-        "pin_file_hint": {
-            "path": ".quartermaster.toml",
-            "table": "kits",
-            "key": name,
-        },
+        "pin_hint": _pin_hint(name),
     }
+
+
+def _pin_hint(name: str) -> dict[str, Any]:
+    """
+    Describe how a caller pins *name*, whatever its pins come from.
+
+    :param name: Kit name.
+    :returns: ``{key, resolve_kits, get_kit, note}``.
+    """
+    return {
+        "key": name,
+        "resolve_kits": f'pins={{"{name}": "<major>"}}',
+        "get_kit": 'pin="<major>"',
+        "note": (
+            "Pass the chosen major on every call. Record it where this "
+            "agent's pins come from: its system prompt, or the [kits] "
+            "table of .quartermaster.toml when working in a repository."
+        ),
+    }
+
+
+class EffectiveVersion(NamedTuple):
+    """
+    The version a caller is served, and why.
+
+    :param version: The major version to serve.
+    :param advisory: The ``version_advisory`` block, or ``None``.
+    :param pinned: Whether a valid pin (caller or profile) chose *version*.
+    """
+
+    version: str
+    advisory: dict[str, Any] | None
+    pinned: bool
 
 
 def resolve_effective_version(
@@ -1984,22 +2032,27 @@ def resolve_effective_version(
     version: str | None = None,
     pin: str | None = None,
     subject: Any = _CTX_SUBJECT,
-) -> tuple[str, dict[str, Any] | None]:
+) -> EffectiveVersion:
     """
     Resolve the version a caller should be served, plus any advisory.
 
     Decision order:
 
     * an explicit *version* (validated) always wins, no advisory;
-    * a valid *pin* wins, no advisory;
+    * otherwise the pin applies: the caller's *pin*, or failing that the
+      matching pin profile's pin for *name*. A valid pin wins, no
+      advisory;
     * an *invalid* pin (a rolled-back or removed version) falls back to
-      the conservative default with a ``pin-invalid`` advisory — it
-      never raises, so a stale pin cannot brick a resolve;
-    * with no version or pin and a single available version, that
-      version is served with no advisory;
-    * with no version or pin and multiple versions, the **earliest**
-      major is served (an unpinned repo predates the split) with an
-      ``unpinned-multi-version`` advisory.
+      the unpinned policy with a ``pin-invalid`` advisory — it never
+      raises, so a stale pin cannot brick a resolve;
+    * with no pin and a single available version, that version is served
+      with no advisory;
+    * with no pin and multiple versions, the unpinned policy picks the
+      **earliest** or **latest** major: the matching profile's
+      ``unpinned`` if set, else ``QM_UNPINNED_POLICY``. Serving below
+      latest attaches an ``unpinned-multi-version`` advisory;
+    * the operator's ``min_version`` floor then lifts an unpinned pick
+      (``policy-min-version`` advisory). Pins are not lifted.
 
     This deliberately does not touch :func:`_resolve_kit_version`'s
     latest-wins default; only the agent-facing tools call this helper and
@@ -2007,9 +2060,9 @@ def resolve_effective_version(
 
     :param name: Kit name.
     :param version: Explicit version override, if any.
-    :param pin: The repo-side pin the agent read, if any.
+    :param pin: The caller's pin for this kit, if any.
     :param subject: Caller identity for version/changelog resolution.
-    :returns: ``(served_version, advisory_or_None)``.
+    :returns: The served version, its advisory and whether a pin chose it.
     :raises KitNotFoundError: If no kit with *name* exists.
     :raises KitVersionNotFoundError: If an explicit *version* is unknown.
     """
@@ -2017,21 +2070,28 @@ def resolve_effective_version(
     latest = max(versions, key=_version_key)
     earliest = min(versions, key=_version_key)
 
-    # An explicit version or a valid pin is authoritative — no advisory.
+    # An explicit version is authoritative — no advisory.
     if version is not None:
         if version not in versions:
             raise KitVersionNotFoundError(name, version)
-        return version, None
+        return EffectiveVersion(version, None, pinned=False)
+
+    profile, default_policy = _pin_context()
+    if pin is None and profile is not None:
+        pin = profile.pins.get(name)
     if pin is not None and pin in versions:
-        return pin, None
+        return EffectiveVersion(pin, None, pinned=True)
 
     pin_invalid = pin is not None  # present but not among available versions
     if len(versions) == 1 and not pin_invalid:
-        return versions[0], None
+        return EffectiveVersion(versions[0], None, pinned=False)
 
-    # Conservative default: serve the earliest major (an unpinned repo predates
-    # the split) unless the operator reverted to latest-wins.
-    served = earliest if _conservative_default_enabled() else latest
+    unpinned = (
+        profile.unpinned
+        if profile is not None and profile.unpinned is not None
+        else default_policy
+    )
+    served = earliest if unpinned == "earliest" else latest
     reason = "pin-invalid" if pin_invalid else "unpinned-multi-version"
 
     # Operator policy floor: never serve below a declared minimum major.
@@ -2045,7 +2105,7 @@ def resolve_effective_version(
 
     # Nothing to advise when latest is served for a non-pin, non-policy reason.
     if served == latest and not pin_invalid and reason != "policy-min-version":
-        return served, None
+        return EffectiveVersion(served, None, pinned=False)
 
     advisory = _build_version_advisory(
         name,
@@ -2056,4 +2116,4 @@ def resolve_effective_version(
         policy=policy,
         subject=subject,
     )
-    return served, advisory
+    return EffectiveVersion(served, advisory, pinned=False)

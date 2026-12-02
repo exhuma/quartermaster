@@ -49,31 +49,16 @@ def test_policy_min_version_raises_the_conservative_floor(
 ) -> None:
     class _Settings:
         kits_root = multi_kit_root
-        conservative_default_enabled = True
+        unpinned_policy = "earliest"
+        pin_profiles: list = []
 
         def version_policy(self) -> dict:
             return {"kit-alpha": {"min_version": "v2", "deprecated": ["v1"]}}
 
     monkeypatch.setattr("app.kits.get_settings", lambda: _Settings())
-    served, advisory = resolve_effective_version("kit-alpha")
+    served, advisory, _pinned = resolve_effective_version("kit-alpha")
     # Conservative pick would be v1, but the policy floor lifts it to v2.
     assert served == "v2"
     assert advisory is not None
     assert advisory["reason"] == "policy-min-version"
     assert advisory["policy"]["min_version"] == "v2"
-
-
-def test_conservative_default_disabled_serves_latest(
-    multi_kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    class _Settings:
-        kits_root = multi_kit_root
-        conservative_default_enabled = False
-
-        def version_policy(self) -> dict:
-            return {}
-
-    monkeypatch.setattr("app.kits.get_settings", lambda: _Settings())
-    served, advisory = resolve_effective_version("kit-alpha")
-    assert served == "v3"
-    assert advisory is None

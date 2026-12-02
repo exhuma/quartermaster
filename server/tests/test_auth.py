@@ -59,6 +59,10 @@ def _client(settings: SimpleNamespace) -> TestClient:
     async def protected() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/api/claims")
+    async def claims(request: Request) -> dict[str, object]:
+        return dict(request.state.auth_claims)
+
     @app.get("/kits/probe")
     async def kits_probe() -> dict[str, str]:
         return {"status": "ok"}
@@ -472,3 +476,40 @@ def test_ssl_context_missing_ca_bundle_raises() -> None:
     """A nonexistent CA bundle fails loudly rather than silently."""
     with pytest.raises((FileNotFoundError, ssl.SSLError, OSError)):
         _build_ssl_context(_tls_settings(tls_ca_bundle="/nonexistent/ca.pem"))
+
+
+def test_jwt_claims_are_recorded_for_pin_profiles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ensure a validated JWT's claims are kept on the request state."""
+
+    def _valid_token(self: JWTAuthMiddleware, token: str) -> dict:
+        del token
+        return {"sub": "svc-1", "azp": "assistant-platform"}
+
+    monkeypatch.setattr(
+        JWTAuthMiddleware, "_validate_bearer_token", _valid_token
+    )
+    client = _client(_settings(copilot_auth_enabled=False))
+    resp = client.get(
+        "/api/claims", headers={"Authorization": "Bearer real.jwt.token"}
+    )
+    assert resp.json() == {"sub": "svc-1", "azp": "assistant-platform"}
+
+
+def test_fixed_header_client_id_is_recorded_as_azp(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ensure a fixed-header caller's client id is exposed as ``azp``."""
+
+    async def _valid(self: JWTAuthMiddleware, request: object) -> bool:
+        del self, request
+        return True
+
+    monkeypatch.setattr(JWTAuthMiddleware, "_validate_copilot_headers", _valid)
+    client = _client(_settings(copilot_auth_enabled=True))
+    resp = client.get(
+        "/api/claims",
+        headers={"X-Client-Id": "copilot-agent", "X-Client-Secret": "s"},
+    )
+    assert resp.json() == {"sub": "copilot-agent", "azp": "copilot-agent"}

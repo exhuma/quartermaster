@@ -1,14 +1,15 @@
 """Per-request caller identity, propagated via context variables.
 
-The authenticated caller's stable subject (`sub`) and a human-readable label
-are resolved by :class:`~app.auth.JWTAuthMiddleware` and stored on
-``request.state``. REST route handlers can read them directly from the request,
-but the FastMCP tool functions mounted at ``/kits/mcp`` never receive the
-Starlette ``Request`` — so identity must reach them another way.
+The authenticated caller's stable subject (`sub`), a human-readable label and
+the caller's validated token claims are resolved by
+:class:`~app.auth.JWTAuthMiddleware` and stored on ``request.state``. REST
+route handlers can read them directly from the request, but the FastMCP tool
+functions mounted at ``/kits/mcp`` never receive the Starlette ``Request`` —
+so identity must reach them another way.
 
-This module holds that channel: a pair of :class:`~contextvars.ContextVar`
-values that :class:`~app.mcp_identity.MCPIdentityASGI` sets **in the same task
-that runs the tool** (a plain-ASGI wrapper at the mount, not a
+This module holds that channel: :class:`~contextvars.ContextVar` values that
+:class:`~app.mcp_identity.MCPIdentityASGI` sets **in the same task that runs
+the tool** (a plain-ASGI wrapper at the mount, not a
 ``BaseHTTPMiddleware`` whose downstream runs in a separate task where the
 contextvar would not propagate). Kit discovery/read helpers fall back to
 :func:`current_sub` so that owner-scoped private kits surface for the caller
@@ -21,33 +22,55 @@ must restore exactly the previous value on the way out.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextvars import ContextVar, Token
+from types import MappingProxyType
+from typing import Any
 
 # The caller's stable, immutable IdP subject (Keycloak ``sub``). ``None``
 # outside an authenticated request — callers MUST treat that as "public only".
 _auth_sub: ContextVar[str | None] = ContextVar("auth_sub", default=None)
 # A human-readable label (preferred_username/email/sub) for UIs and logs.
 _auth_label: ContextVar[str | None] = ContextVar("auth_label", default=None)
+# The caller's validated token claims (read-only). Server-side pin profiles
+# match on them; empty outside an authenticated request.
+_NO_CLAIMS: Mapping[str, Any] = MappingProxyType({})
+_auth_claims: ContextVar[Mapping[str, Any]] = ContextVar(
+    "auth_claims", default=_NO_CLAIMS
+)
 
 
-def set_identity(sub: str | None, label: str | None) -> tuple[Token, Token]:
+IdentityTokens = tuple[Token, Token, Token]
+
+
+def set_identity(
+    sub: str | None,
+    label: str | None,
+    claims: Mapping[str, Any] | None = None,
+) -> IdentityTokens:
     """Bind the current task's caller identity.
 
     :param sub: Stable IdP subject, or ``None`` for an unauthenticated caller.
     :param label: Human-readable label, or ``None``.
-    :returns: Reset tokens for :func:`reset_identity`, as ``(sub, label)``.
+    :param claims: The caller's validated token claims, or ``None`` for none.
+    :returns: Reset tokens for :func:`reset_identity`.
     """
-    return _auth_sub.set(sub), _auth_label.set(label)
+    return (
+        _auth_sub.set(sub),
+        _auth_label.set(label),
+        _auth_claims.set(MappingProxyType(dict(claims or {}))),
+    )
 
 
-def reset_identity(tokens: tuple[Token, Token]) -> None:
+def reset_identity(tokens: IdentityTokens) -> None:
     """Restore the identity captured before the matching :func:`set_identity`.
 
-    :param tokens: The ``(sub, label)`` tokens returned by :func:`set_identity`.
+    :param tokens: The tokens returned by :func:`set_identity`.
     """
-    sub_token, label_token = tokens
+    sub_token, label_token, claims_token = tokens
     _auth_sub.reset(sub_token)
     _auth_label.reset(label_token)
+    _auth_claims.reset(claims_token)
 
 
 def current_sub() -> str | None:
@@ -58,3 +81,8 @@ def current_sub() -> str | None:
 def current_label() -> str | None:
     """Return the caller's display label, or ``None`` outside a request."""
     return _auth_label.get()
+
+
+def current_claims() -> Mapping[str, Any]:
+    """Return the caller's validated token claims (empty outside a request)."""
+    return _auth_claims.get()
