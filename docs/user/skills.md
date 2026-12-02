@@ -73,6 +73,10 @@ after a client reads `SKILL.md`, the next `resolve_kits` in the same session
 lists that kit's `always_load` sections under `already_delivered` instead of
 inlining them again. A read always returns the full file.
 
+`search_kit_content` links its hits the same way: each kit hit carries
+`skill` (the `SKILL.md` URI of the major it searched) and each matched section
+a `uri` (`SKILL.md` for an `always_load` section, else the section's own file).
+
 ## Listing skills
 
 `QM_SKILLS_LISTING` sets what `skills/list` (and `resources/list`) advertise:

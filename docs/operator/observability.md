@@ -172,7 +172,7 @@ kit / specific sections).
 
 | Metric | Type | Unit | Labels | Meaning |
 |---|---|---|---|---|
-| `qm.resolve.engine` | counter | 1 | `engine` | Winning inference engine (`llm`/`embedding`/`lexical`). |
+| `qm.resolve.engine` | counter | 1 | `engine` | Winning inference engine (`llm`/`embedding`/`lexical`), or `explicit` when the caller passed `traits`. |
 | `qm.resolve.confidence` | counter | 1 | `confidence` | Selection confidence (`high`/`medium`/`low`). |
 | `qm.resolve.coverage` | histogram | 1 | — | Fraction of trait dimensions covered. |
 | `qm.resolve.broadening_recommended` | counter | 1 | — | Resolves where broadening was recommended. |
@@ -309,7 +309,7 @@ flowchart TB
 ```
 
 The outer `mcp.tool.*` span wraps **every** MCP tool (so `get_kit`,
-`select_kits`, etc. are traced too) and carries the per-tool duration. Useful
+`search_kit_content`, etc. are traced too) and carries the per-tool duration. Useful
 investigations:
 
 - **"Why does kit X always get selected?"** — inspect `resolve.select`

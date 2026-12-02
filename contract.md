@@ -50,7 +50,7 @@ into, the front-end bundle and never read by the server's `Settings`.
 
 ## Kit version resolution
 
-The MCP kit tools (`resolve_kits`, `get_kit_outline`, `get_kit`) serve one
+The MCP kit tools (`resolve_kits`, `get_kit`) serve one
 major version per kit, chosen by the first rule that applies
 (`app.kits.resolve_effective_version`):
 

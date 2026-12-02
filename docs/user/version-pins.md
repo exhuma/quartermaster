@@ -10,8 +10,8 @@ records a caller's choice; it only serves the version it is asked for.
 
 ## Where pins come from
 
-The agent passes its pins on every call: `resolve_kits(task="…", pins={…})`, or
-`get_kit_outline(name, pin="…")` / `get_kit(name, pin="…")`. Where the agent
+The agent passes its pins on every call: `resolve_kits(task="…", pins={…})` or
+`get_kit(name, pin="…")`. Where the agent
 gets them depends on the agent:
 
 - **An agent without a workspace** (an assistant on a platform, a chat agent)
@@ -59,7 +59,7 @@ response carries a `version_advisory`: the served and latest versions, the
 newer majors' breaking changes, any operator policy, and a `pin_hint` naming the
 arguments to pass. The agent surfaces it, asks the user whether to stay or
 upgrade, and records the choice where its pins come from. `get_kit` returns
-plain Markdown, so call `get_kit_outline` to see the advisory for a single kit.
+plain Markdown, so the advisory comes only with `resolve_kits`.
 
 ## Pin profiles
 

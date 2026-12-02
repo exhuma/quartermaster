@@ -11,7 +11,8 @@ Every `resolve_kits` response already reports how it decided:
 
 - **`engine`** — how the task was mapped to traits: `llm` (a language model),
   `embedding` (local semantic matching), or `lexical` (the always-on keyword
-  floor). A drop to `lexical` means the richer engines were unavailable and
+  floor), or `explicit` when the caller passed `traits` and nothing was
+  inferred. A drop to `lexical` means the richer engines were unavailable and
   matching was coarser.
 - **`inferred_traits`** and their **`provenance`** — the traits the task was
   read as, and where each came from.

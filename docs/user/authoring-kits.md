@@ -77,7 +77,7 @@ Optional per-section field:
 
 ## `applicability.json` — the selector metadata
 
-Drives trait-based ranking (`select_kits`/`explain_kit_candidate`). **All**
+Drives trait-based ranking (`resolve_kits`). **All**
 fields below are required, except `always_select` and `requires_tools`, which
 are optional:
 

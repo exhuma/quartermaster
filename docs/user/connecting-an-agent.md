@@ -48,7 +48,7 @@ claude mcp add --transport http quartermaster \
 ## Verify
 
 Ask the agent to call `resolve_kits` with a short description of the task you
-are about to do, or call `list_kits` to see the catalog. A successful response
+are about to do. A successful response
 means the connection and credential are good.
 
 ## What happens next

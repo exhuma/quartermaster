@@ -45,7 +45,7 @@ module-auth-oidc = "v2"
 
 1. **At task start**, read `.quartermaster.toml` and collect its `[kits]` map.
 2. **Pass it to the tools**: `resolve_kits(task="…", pins={…}, project_id="…")`,
-   or `get_kit_outline(name, pin="…")` / `get_kit(name, pin="…")`.
+   or `get_kit(name, pin="…")`.
 3. **On a `version_advisory`** (returned when a multi-version kit is served
    below its latest major without a pin), surface the breaking changes, ask the
    user whether to stay or upgrade, then write the chosen major back to

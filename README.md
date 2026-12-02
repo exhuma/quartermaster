@@ -77,20 +77,22 @@ production deployment behind Traefik, see
 ### What it does
 
 The server speaks the [Model Context Protocol][mcp] (Streamable HTTP
-transport) and exposes these kit tools (plus the trait-selection tools
-`list_available_traits`, `select_kits`, and `explain_kit_candidate`):
+transport) and exposes these kit tools:
 
 | Tool | Description |
 |---|---|
-| `list_kits()` | Returns names, one-line descriptions, available versions, and the latest version of all kits. |
-| `get_kit_outline(name, version?, pin?)` | Returns a cheap section map (titles, glosses, `always_load` flags, byte sizes) so an agent can pick which sections to load, plus a `version_advisory` when a newer major exists than the one served. |
-| `get_kit(name, version?, sections?, pin?)` | Returns Markdown for the named kit. Pass `sections` to load only specific sections; omit it for the full guide. Without `version` or `pin`, the served major follows the [pin rules](docs/user/version-pins.md). |
-| `list_kit_versions(name)` | Returns the sorted list of available major versions for a single kit. |
+| `resolve_kits(task, traits?, broaden?, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Infers the traits a task touches (or takes explicit `traits`), ranks the kits and returns them with their `always_load` sections inlined, the other relevant sections under `fetch_on_demand`, each kit's skill URI and file digests, and a `version_advisory` when a newer major exists than the one served. |
+| `get_kit(name, version?, sections?, pin?)` | Returns Markdown for the named kit, for clients that cannot read the skill files. Pass `sections` to load only specific sections; omit it for the full guide. Without `version` or `pin`, the served major follows the [pin rules](docs/user/version-pins.md). |
+| `search_kit_content(query, limit?)` | Free-text search over kit metadata and section text, for a literal phrase such as a config key or an error message. Each hit names its skill and the skill file of every matched section. |
 | `compare_kit_versions(name, from_version, to_version)` | Summarises changelog entries between two versions and warns when any change would affect end-users. |
 
+Every kit major is also served as an MCP skill at `skill://v<N>/<kit>/` (see
+[Kits as MCP skills](docs/user/skills.md)), so clients that read MCP
+resources load sections without a tool call.
+
 It also exposes prompt-catalog tools, for reusable agent instructions your
-team maintains (distinct from the trait-selection tools above and from the
-static `list_prompts`/`get_prompt` canned templates):
+team maintains (distinct from the static `list_prompts`/`get_prompt` canned
+templates):
 
 | Tool | Description |
 |---|---|
@@ -122,13 +124,15 @@ OIDC kits into scope that were irrelevant when the task began.
 
 So for each new task an agent should:
 
-1. **Discover coverage** — `list_available_traits` (the trait vocabulary) and
-   `list_kits` (the available kits).
-2. **Map the task to traits** — infer which traits the task touches from the
-   repository and the developer's intent, revisiting as the direction firms up.
-3. **Load matching guidance** — `select_kits` → `explain_kit_candidate` →
-   `get_kit_outline` → `get_kit` (pulling only the sections the step
-   needs), re-running when new traits come into scope mid-task.
+1. **Resolve** — call `resolve_kits(task="…")` with a plain description of the
+   work; the server maps it onto its trait vocabulary and returns the matching
+   kits with their core sections inlined. An agent that has already mapped the
+   task to traits passes them as `traits={…}` instead of relying on inference.
+2. **Load lean** — pull the sections listed under `fetch_on_demand` when the
+   work reaches them, from the kit's skill files or with
+   `get_kit(name, sections=[…])`.
+3. **Re-resolve** — call `resolve_kits` again when new traits come into scope
+   mid-task.
 
 The server ships this workflow as MCP-level `instructions`, so compliant
 clients surface it automatically on connect. Hard-coding kits is acceptable
@@ -266,10 +270,9 @@ Then configure repository MCP settings in GitHub with matching headers:
       "type": "http",
       "url": "https://quartermaster.example.com/kits/mcp",
       "tools": [
-        "list_kits",
-        "get_kit_outline",
+        "resolve_kits",
         "get_kit",
-        "list_kit_versions",
+        "search_kit_content",
         "compare_kit_versions"
       ],
       "headers": {
@@ -323,7 +326,7 @@ claude mcp add --transport http quartermaster \
 
 A browser window opens for the Keycloak login; Claude Code stores and
 refreshes the token automatically. Verify with `/mcp` inside Claude Code,
-then call `list_kits` / `get_kit`.
+then call `resolve_kits` with a short task description.
 
 For **headless/CI** use where no browser is available, use the
 service-account `client_credentials` flow instead and pass the token as a

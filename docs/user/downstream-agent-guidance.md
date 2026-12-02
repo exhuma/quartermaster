@@ -21,10 +21,9 @@ of date.
 :::{important}
 **Default to the one-shot path.** Quartermaster exposes `resolve_kits`,
 which takes a plain-language task and returns the matching kits with their
-core sections already inlined — the whole discovery loop in a single call.
-Agents should reach for it first; the manual `select_kits` loop below is the
-fallback for when traits are already known or finer control is needed. We saw
-agents skip `resolve_kits` when it was framed as optional, so lead with it.
+core sections already inlined — discovery in a single call. When the agent
+already knows the traits, it passes them to the same tool as `traits={…}`. We
+saw agents skip `resolve_kits` when it was framed as optional, so lead with it.
 :::
 
 ## Why this guidance exists
@@ -39,8 +38,8 @@ prevents that, at minimal token cost.
 ### 1. Quartermaster's published vocabulary is the source of truth
 
 Selection matches against a fixed, advertised vocabulary of `languages`,
-`frameworks`, `capabilities`, and `contexts` (see `list_available_traits`).
-Only those values score. A plausible-sounding trait the agent makes up
+`frameworks`, `capabilities`, and `contexts` (each `resolve_kits` response
+shows the values it matched under `inferred_traits`). Only those values score. A plausible-sounding trait the agent makes up
 (`internal-service`, `microservice`, `auth` when the catalog says `oidc`)
 simply does not match — the kit is there, but the query misses it. Treating the
 advertised vocabulary as authoritative is the single highest-leverage habit.
@@ -50,10 +49,10 @@ advertised vocabulary as authoritative is the single highest-leverage habit.
 Users describe intent in their own words: "a REST API", "deployed on k8s",
 "needs login", "with logging". None of those are guaranteed to be trait values.
 The agent's job is to *normalize* each concern onto a supported trait before
-calling `select_kits`. The table below is an example against a **software**
-catalog; the technique is domain-agnostic — whatever the catalog's domain,
-normalize each concern onto a trait the catalog actually *publishes* (via
-`list_available_traits`):
+passing explicit `traits` to `resolve_kits`. The table below is an example
+against a **software** catalog; the technique is domain-agnostic — whatever the
+catalog's domain, normalize each concern onto a trait the catalog actually
+*publishes*:
 
 | User says…            | Normalizes to…                                          |
 |-----------------------|---------------------------------------------------------|
@@ -66,12 +65,12 @@ normalize each concern onto a trait the catalog actually *publishes* (via
 | "audit logging"       | capability `security` (+ `observability`)               |
 
 When a request introduces a new runtime, deployment, or capability concern the
-agent has not yet mapped, it should re-check `list_available_traits` rather than
-guess.
+agent has not yet mapped, it should describe it to `resolve_kits` in plain words
+and let the server map it, rather than guess a trait name.
 
 ### 3. Low coverage means *broaden and retry*, not "no kit applies"
 
-`select_kits` returns `coverage` and a `broadening_recommended` flag. Low
+`resolve_kits` returns a `confidence` and a `broadening_recommended` flag. Low
 coverage usually means the *query* was too narrow or slightly off-vocabulary —
 not that the catalog lacks a relevant kit. The agent should broaden
 (`broaden=True`) and retry with **adjacent supported traits** (e.g. add
@@ -94,8 +93,9 @@ The whole point is to spend few tokens finding the right kit:
 - a one-line invariant in the MCP description steers the first query,
 - the bootstrap prompt is a short, structured checklist fetched only when
   needed,
-- `get_kit_outline` and section-scoped `get_kit` defer the largest payload
-  (full kit text) until the agent is implementing that specific aspect.
+- `fetch_on_demand` pointers, read from the kit's skill files or with
+  section-scoped `get_kit`, defer the largest payload (full kit text) until the
+  agent is implementing that specific aspect.
 
 Querying with normalized, in-vocabulary traits gets a strong match on the first
 or second call instead of a scattershot series of weak ones.
@@ -124,7 +124,7 @@ moves where bootstrap guidance is delivered. Why each phrase is there:
 - **"When quartermaster is available"** — conditional, so the repo stays usable
   when the server is not connected; nothing here hard-depends on it.
 - **"published trait vocabulary … as the source of truth"** — use the traits
-  Quartermaster *publishes* (`list_available_traits`) instead of inventing
+  Quartermaster *publishes* (echoed in each response's `inferred_traits`) instead of inventing
   labels; made-up names like `auth` or `internal-service` will not match the
   catalog's `requires`/`excludes` rules.
 - **"bootstrap guidance … as the source of truth"** — Quartermaster already
@@ -132,8 +132,8 @@ moves where bootstrap guidance is delivered. Why each phrase is there:
   `trait_selection_bootstrap` prompt); the repo defers to it rather than
   restating it, so the workflow can change server-side without editing the repo.
 - **"normalize user intent to supported traits before selection"** — translate
-  natural-language requests into catalog trait labels *before* calling
-  `select_kits`, not after.
+  natural-language requests into catalog trait labels *before* passing them as
+  `traits`, not after.
 - **"retry when coverage is low"** — one weak query is not a dead end; re-map to
   a better trait set (or `broaden=True`) and try again before declaring a gap.
 
@@ -154,20 +154,19 @@ capability:
    transition to plan or make edits during your agentic loop. Pass a
    plain-language task description; it maps the task to traits, ranks kits,
    and returns the recommendation with each kit's `always_load` sections inlined.
-   Use the steps below only when traits are already known or you need finer control.
 2. Treat Quartermaster's advertised trait vocabulary as the source of truth —
-   call `list_available_traits` and map the request onto supported
-   `languages`, `frameworks`, `capabilities`, and `contexts`.
-3. Normalize free-form wording to that vocabulary before selecting (e.g.
-   "REST API on k8s with login" → framework `fastapi`, capabilities
-   `rest-api`/`auth`, context `deploy`).
-4. Call `select_kits` with the normalized traits; if coverage is low or
-   `broadening_recommended` is set, broaden and retry with adjacent supported
-   traits before deciding no kit applies.
+   the `inferred_traits` of each response show it; map the request onto
+   supported `languages`, `frameworks`, `capabilities`, and `contexts`.
+3. When you know the traits, normalize free-form wording to that vocabulary
+   (e.g. "REST API on k8s with login" → framework `fastapi`, capabilities
+   `rest-api`/`auth`, context `deploy`) and pass them as
+   `resolve_kits(task="…", traits={…})`.
+4. If `broadening_recommended` is set, retry with `broaden=true` or adjacent
+   supported traits before deciding no kit applies.
 5. For the exact routine, fetch Quartermaster's trait-selection bootstrap
    prompt (`list_prompts` → `get_prompt`) instead of duplicating it here.
-6. Prefer `get_kit_outline` and section-scoped `get_kit` over loading full
-   kits up front. To preserve token space, deliver each required section's contents
+6. Load the sections under `fetch_on_demand` from the kit's skill files (or
+   with section-scoped `get_kit`) when you reach them, not full kits up front. To preserve token space, deliver each required section's contents
    only once per session/conversation. Keep optional section offerings minimal,
    as they do not consume much context. If previous sections were cleared or
    "compacted away" from your context by environment policies, you are permitted
@@ -181,11 +180,11 @@ What each line of the explicit block is trying to achieve:
   emerge mid-conversation.
 - **Step 1 (default to `resolve_kits`).** The one-shot path does the trait
   mapping and selection server-side and returns core content inlined, so a
-  well-formed call replaces the whole loop. We direct the agent to call it
+  well-formed call is all the discovery an agent needs. We direct the agent to call it
   whenever a change is planned or initiated (on subsequent user prompts or during
   agentic loops) so the agent remains perfectly aligned with the latest instruction
   guardrails throughout the entire session.
-- **Step 2 (source of truth).** Anchors every manual query to the advertised
+- **Step 2 (source of truth).** Anchors every explicit query to the advertised
   vocabulary so the agent stops inventing traits like `internal-service`.
 - **Step 3 (normalize).** Converts the user's natural language into trait
   values that can actually match, which is where most weak queries are lost.
@@ -195,7 +194,7 @@ What each line of the explicit block is trying to achieve:
   Quartermaster — one source, free to evolve — instead of a copy that rots in
   every repo. It also references the registry generically, not a single
   hard-coded prompt name.
-- **Step 6 (outline first and deduplicate).** Defers the largest token cost until
+- **Step 6 (load lean and deduplicate).** Defers the largest token cost until
   the agent is implementing that specific kit, enforces single delivery of section
   contents per session to keep context concise, and explicitly permits re-delivery
   if context compression wipes them out.
