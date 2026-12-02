@@ -11,6 +11,7 @@ at the owner's subtree. Mirrors ``app.routers.private_kits``.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException, Request, Response, status
@@ -35,7 +36,7 @@ def _subject(request: Request) -> str:
     return sub
 
 
-def _root(request: Request):
+def _root(request: Request) -> Path:
     """Return the caller's owner-scoped private-prompt root."""
     return private_root_for(_subject(request))
 
