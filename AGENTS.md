@@ -37,7 +37,11 @@ to fall back to a system Python or search for the package elsewhere.
 
 ```bash
 cd server
-uv sync                      # install deps (incl. dev group)
+uv sync --all-extras         # install deps (incl. dev group and the
+                             # optional extras CI installs)
+task check                   # everything CI checks (from the repo root):
+                             # ruff check, ruff format --check, mypy, pytest
+uv run ruff format .         # apply the formatting CI enforces
 uv run pytest                # run all tests
 uv run pytest tests/test_kits.py            # one test file
 uv run pytest tests/test_kits.py::test_name # one test

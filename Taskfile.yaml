@@ -107,6 +107,15 @@ tasks:
       - backend
       - frontend
 
+  check:
+    desc: Run the backend checks CI runs (ruff, ruff format, mypy, pytest)
+    dir: server
+    cmds:
+      - uv run ruff check .
+      - uv run ruff format --check .
+      - uv run mypy
+      - uv run pytest
+
   changelog:
     desc: Render the changelog from changelog.in (root CHANGELOG.md + served JSON)
     # Runs from the repo root: changelog.in and changelog-releases.yaml live
