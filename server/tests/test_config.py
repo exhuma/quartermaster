@@ -17,6 +17,13 @@ from pydantic import ValidationError
 from app.config import Settings
 
 
+@pytest.fixture(autouse=True)
+def _no_session_idp_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop conftest's session-wide IdP defaults; each test sets its own."""
+    for name in ("QM_KEYCLOAK_URL", "QM_KEYCLOAK_REALM"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def _settings(**overrides: object) -> Settings:
     """Build Settings ignoring the repo ``.env`` so the test env is explicit."""
     base: dict[str, object] = {

@@ -13,3 +13,8 @@ import tempfile
 os.environ.setdefault(
     "QM_KITS_ROOT", tempfile.mkdtemp(prefix="quartermaster-test-kits-")
 )
+# create_app() refuses to start on invalid settings, so the session needs a
+# minimal valid configuration (placeholder IdP; nothing contacts it).
+os.environ.setdefault("QM_KEYCLOAK_URL", "https://auth.example.test")
+os.environ.setdefault("QM_KEYCLOAK_REALM", "test")
+os.environ.setdefault("QM_RESOURCE_BASE_URL", "http://localhost:8000")

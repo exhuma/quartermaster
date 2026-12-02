@@ -1493,26 +1493,16 @@ def create_app() -> FastAPI:
 
     :returns: Fully assembled FastAPI application.
     """
-    # Configure OpenTelemetry metrics + traces once. Tolerant of an
-    # incompletely configured environment (e.g. during test collection),
-    # mirroring _gap_tools_enabled.
-    serve_metrics = False
-    settings: Settings | None = None
-    try:
-        settings = get_settings()
-        telemetry.init_telemetry(settings)
-        serve_metrics = (
-            settings.metrics_prometheus_enabled
-            and telemetry.prometheus_enabled()
-        )
-    except ValidationError:
-        pass
-    # Outside the tolerant block on purpose: a broken instructions file is an
-    # operator error and must stop startup.
-    if settings is not None:
-        mcp.instructions = build_mcp_instructions(
-            settings, gap_enabled=_GAP_TOOLS_ENABLED
-        )
+    # Invalid settings stop startup here, with pydantic's message, instead
+    # of surfacing later as failing requests.
+    settings = get_settings()
+    telemetry.init_telemetry(settings)
+    serve_metrics = (
+        settings.metrics_prometheus_enabled and telemetry.prometheus_enabled()
+    )
+    mcp.instructions = build_mcp_instructions(
+        settings, gap_enabled=_GAP_TOOLS_ENABLED
+    )
 
     # Auth-less mode gate (QM_AUTH_DISABLED). Read from the environment directly
     # — like the dev-auth gate below — so the decision never depends on a fully
