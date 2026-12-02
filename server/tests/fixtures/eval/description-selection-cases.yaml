@@ -1,0 +1,312 @@
+# Selection-eval corpus: realistic agent tasks -> the kits they need.
+#
+# Run:  uv run python -m app.eval --kits-root <catalog>/kits \
+#         --selection tests/fixtures/eval/description-selection-cases.yaml
+#
+# Format: the author `eval-cases.yaml` format of app.eval (id, task,
+# kits_include). `kits_include: []` means no kit is expected; those cases
+# carry `source: negative`, the others count as `realistic`. The runner adds
+# one self-probe per kit major of the catalog it runs against (see
+# app.eval.corpus.self_probe_text), so they are not stored here.
+#
+# Provenance: each task rewrites a real work-item title from the maintainer's
+# own backlog (personal, open-source and infrastructure projects) as a short
+# instruction to a coding agent. Project names, people and hosts were
+# dropped; nothing here identifies a client or a private system.
+#
+# Labels are for the public kit catalog github.com/exhuma/ai-instruction-kits
+# (labelled at commit 209b815) and were set by reading the kits' content, not
+# their summaries alone:
+# - list the kits whose rules govern the core of the change, the ones an
+#   expert would want loaded before starting (usually 1-3);
+# - leave out kits that apply to almost any change (version control, code
+#   style) unless the task is about them;
+# - a title with no kit covering its core became a negative only when the
+#   task is plausible agent work; titles that were ambiguous or too terse to
+#   label honestly were skipped.
+# Relabel when the catalog changes what a kit owns.
+cases:
+  # --- documentation -------------------------------------------------------
+  - id: docs-sphinx-gh-pages
+    task: Set up a Sphinx documentation site for the project and publish it to GitHub Pages.
+    kits_include: [module-docs-sphinx, module-documentation]
+  - id: docs-revamp-library
+    task: Restyle the Sphinx docs of our Python library with the shared design system theme.
+    kits_include: [module-docs-sphinx, module-python-library]
+  - id: docs-readme-audit
+    task: Audit and polish the README files of the core projects so they read well for newcomers.
+    kits_include: [module-documentation]
+  - id: docs-operator-runbook-idp
+    task: Write the operator runbook for inviting users and resetting passkeys in the identity provider.
+    kits_include: [module-operator-docs]
+  - id: docs-operator-backup-restore
+    task: Document which paths hold critical state and write the restore runbook for operators.
+    kits_include: [module-operator-docs]
+  - id: docs-topology-diagram
+    task: Document where each fleet component lives across the repositories, with a diagram.
+    kits_include: [module-diagrams, module-documentation]
+  - id: docs-architecture-mermaid
+    task: Draw the request pipeline as a Mermaid diagram for the architecture page.
+    kits_include: [module-diagrams]
+
+  # --- Python libraries and releases --------------------------------------
+  - id: lib-pypi-outdated
+    task: The version on PyPI is outdated; cut and publish a new release of the Python library.
+    kits_include: [module-python-library]
+  - id: lib-py38-syntax
+    task: Fix a SyntaxError on Python 3.8 in the CLI module and declare the supported Python versions in the package metadata.
+    kits_include: [module-python-library]
+  - id: lib-remove-legacy-config-paths
+    task: Remove the deprecated non-XDG config file locations from the library with a proper deprecation path.
+    kits_include: [module-python-library]
+  - id: lib-packaging-ci
+    task: Modernise the packaging and CI of a handful of small Python utilities.
+    kits_include: [module-python-library]
+  - id: lib-simplify-public-api
+    task: Simplify the public API of the SNMP library so callers do not touch internal modules.
+    kits_include: [module-python-library, module-design-principles]
+  - id: lib-type-hints-slices
+    task: Fix the type hints so __getitem__ on the ObjectIdentifier type accepts slices.
+    kits_include: [module-code-style-python]
+  - id: release-alpha-notes
+    task: Write the changelog entry and release notes for the next alpha release.
+    kits_include: [module-changelog]
+  - id: release-images-ghcr
+    task: Publish the container images to GHCR and create GitHub releases from version tags.
+    kits_include: [module-calver-release-channels]
+
+  # --- backend / API ------------------------------------------------------
+  - id: api-namespaces-acl
+    task: Add namespaces with per-namespace access control to the REST API.
+    kits_include: [module-api-design]
+  - id: api-zip-export
+    task: Add an endpoint that exports one documentation version as a ZIP download.
+    kits_include: [module-api-design]
+  - id: api-acl-roles
+    task: Assign ACL roles when a namespace is created and allow editing them safely through the API.
+    kits_include: [module-api-design]
+  - id: api-register-teams
+    task: Add an API endpoint for users to register teams for events.
+    kits_include: [module-api-design]
+  - id: api-timeslot-conflict
+    task: Return a conflict error instead of silently overwriting an existing time slot in the booking API.
+    kits_include: [module-api-design]
+  - id: api-events-entity
+    task: Add an Events entity with a PostgreSQL table, an Alembic migration and REST endpoints.
+    kits_include: [module-database-postgresql, module-api-design]
+  - id: fastapi-migrate
+    task: Migrate the Flask backend to FastAPI.
+    kits_include: [module-fastapi]
+  - id: fastapi-schema-validation
+    task: Validate request bodies at the schema layer of the FastAPI service.
+    kits_include: [module-fastapi]
+  - id: fastapi-error-handling
+    task: Introduce consistent error handling with domain exceptions mapped to HTTP status codes in the FastAPI backend.
+    kits_include: [module-fastapi]
+  - id: fastapi-test-infra
+    task: Set up the pytest test infrastructure for the FastAPI backend.
+    kits_include: [module-fastapi, module-testing-strategy]
+  - id: db-query-performance
+    task: Find and fix slow PostgreSQL queries in the SQLAlchemy backend.
+    kits_include: [module-database-postgresql]
+  - id: db-widen-column
+    task: Increase the length of the OAuth URL columns beyond 512 characters with a migration.
+    kits_include: [module-database-postgresql]
+  - id: rate-limit-library
+    task: Add rate limiting to the Python web service and pick the library to use for it.
+    kits_include: [module-http-middleware-hardening, module-library-preferences]
+  - id: http-request-protection
+    task: Add rate limiting and security headers to the HTTP middleware stack.
+    kits_include: [module-http-middleware-hardening]
+  - id: single-image-spa-backend
+    task: Ship a single Docker image that serves both the Vue SPA and the FastAPI backend.
+    kits_include: [stack-fastapi-vuetify]
+
+  # --- auth ----------------------------------------------------------------
+  - id: auth-add-oidc
+    task: Add login through an external OIDC identity provider to the FastAPI + Vue app.
+    kits_include: [module-auth-oidc, module-auth-oidc-python, module-auth-oidc-vue]
+  - id: auth-session-expiry-spa
+    task: Handle an expired login session in the Vue SPA instead of crashing with an unhandled error.
+    kits_include: [module-auth-oidc-vue]
+  - id: auth-argon2
+    task: Migrate password hashing from bcrypt to argon2.
+    kits_include: [module-auth-local, module-library-preferences]
+  - id: auth-uuid-identity
+    task: Identify users only by the OIDC subject and create the local user record from the token claims on first login.
+    kits_include: [module-oidc-user-provisioning]
+
+  # --- observability and notifications ------------------------------------
+  - id: obs-health-probes
+    task: Add liveness and readiness health endpoints for the container orchestrator.
+    kits_include: [module-observability-healthz]
+  - id: obs-uptime-monitoring
+    task: Set up monitoring that probes the application's health endpoints, independent of the main infrastructure.
+    kits_include: [module-observability-healthz]
+  - id: obs-metrics-kpis
+    task: Expose application metrics and KPIs for Prometheus to scrape.
+    kits_include: [module-observability-metrics]
+  - id: obs-disk-alert
+    task: Alert when the root disk passes 85% usage.
+    kits_include: [module-observability-metrics, module-notification-alarm-discipline]
+  - id: notify-backends
+    task: Add more notifier back-ends (ntfy, webhook, email) for pipeline events.
+    kits_include: [module-notification-alarm-discipline]
+  - id: notify-fewer-emails
+    task: Stop sending update e-mails for every change; only notify on changes that matter.
+    kits_include: [module-notification-alarm-discipline]
+  - id: notify-non-metric-alerts
+    task: Decide how to alert on checks that are not metrics, and only where it is needed.
+    kits_include: [module-notification-alarm-discipline]
+
+  # --- frontend ------------------------------------------------------------
+  - id: fe-progress-bar
+    task: In the Vuetify job card, show a streaming progress bar only while a rip is actually running.
+    kits_include: [module-vue-vuetify]
+  - id: fe-fleet-dashboard
+    task: Build a dashboard view in the Vue/Vuetify frontend that lists connected nodes and their live activity.
+    kits_include: [module-vue-vuetify, module-ux-principles]
+  - id: fe-deemphasize-done
+    task: De-emphasise completed jobs in the UI by dropping their progress bar and percentage.
+    kits_include: [module-ux-principles, module-vue-vuetify]
+  - id: fe-create-button-appbar
+    task: Move the "create" button into the application bar.
+    kits_include: [module-vue-vuetify, module-ux-principles]
+  - id: fe-api-errors
+    task: API errors are swallowed; show them to the user in the Vue frontend.
+    kits_include: [module-vue-vuetify, module-ux-principles]
+  - id: fe-shared-language-selector
+    task: Extract the language selector into a reusable shared Vue component.
+    kits_include: [module-vue-shared-components]
+  - id: fe-breadcrumbs
+    task: Add breadcrumb navigation for namespace, project and version pages.
+    kits_include: [module-vue-vuetify, module-ux-principles]
+  - id: fe-last-versions
+    task: Show the last few versions of each project on the project listing page.
+    kits_include: [module-vue-vuetify]
+  - id: fe-data-table
+    task: Use a data table for the team list in the Vuetify app.
+    kits_include: [module-vue-vuetify]
+  - id: fe-filter-two-letters
+    task: Start filtering the list after two typed letters instead of three.
+    kits_include: [module-ux-principles]
+  - id: fe-mobile-dashboard
+    task: Improve the dashboard for mobile screens.
+    kits_include: [module-vue-vuetify, module-ux-principles]
+  - id: fe-sticky-header
+    task: Keep the page header visible while scrolling in the Vuetify layout.
+    kits_include: [module-vue-vuetify]
+  - id: fe-kiosk-route
+    task: Add a dedicated /kiosk route for projecting the scoreboard on a big screen.
+    kits_include: [module-vue-vuetify]
+  - id: fe-dialogs-desktop
+    task: Use centred dialogs instead of bottom sheets on desktop.
+    kits_include: [module-vue-vuetify, module-ux-principles]
+  - id: fe-sidebar-nav
+    task: Replace the left navigation with a stage board and a sidebar layout on desktop.
+    kits_include: [module-vue-vuetify, module-ux-principles]
+  - id: fe-invalid-input
+    task: Do not allow entering an invalid value in the direction form field.
+    kits_include: [module-ux-principles]
+  - id: fe-css-no-vuetify
+    task: Add CSS styling to the Vue playground app; it does not use Vuetify.
+    kits_include: [module-vue-ui-toolbelt]
+  - id: fe-discoverability
+    task: Make the station dashboard easier to discover for first-time users.
+    kits_include: [module-ux-principles, module-onboarding-tour]
+
+  # --- design, quality, testing, git --------------------------------------
+  - id: quality-refactor
+    task: Refactor the code base while staying feature-complete with upstream.
+    kits_include: [module-design-principles, module-code-structure-limits]
+  - id: quality-cleanup
+    task: General code cleanup of the backend.
+    kits_include: [module-design-principles, module-code-structure-limits]
+  - id: quality-frontend-overhaul
+    task: Overhaul the frontend code; components have grown too large and tangled.
+    kits_include: [module-code-structure-limits, module-design-principles]
+  - id: quality-new-port
+    task: Introduce a separate port for feedback ingestion instead of reusing the task-source and code-host ports.
+    kits_include: [module-design-principles]
+  - id: quality-type-checking
+    task: Add static type checking to the Python backend.
+    kits_include: [module-code-style-python]
+  - id: test-pyramid-review
+    task: Review the backend test suite for a proper test pyramid.
+    kits_include: [module-testing-strategy]
+  - id: test-flaky-timer
+    task: Fix a flaky test that polls a status on a timer.
+    kits_include: [module-testing-strategy]
+  - id: git-branch-cleanup
+    task: Clean up stale merged branches and tidy the open pull requests.
+    kits_include: [module-version-control]
+
+  # --- negatives: plausible agent work, no catalog kit covers its core ----
+  - id: neg-task-queue
+    source: negative
+    task: Add a background job queue for long-running tasks.
+    kits_include: []
+  - id: neg-go-agent
+    source: negative
+    task: Write a fleet member agent in Go for Linux and later Windows.
+    kits_include: []
+  - id: neg-media-metadata
+    source: negative
+    task: Embed episode and season metadata into the transcoded media containers.
+    kits_include: []
+  - id: neg-eta-estimation
+    source: negative
+    task: Estimate the remaining time of rip and transcode jobs from their recent pace.
+    kits_include: []
+  - id: neg-decommission-proxy
+    source: negative
+    task: Decommission the LLM proxy container on the docker host to free memory.
+    kits_include: []
+  - id: neg-dependabot
+    source: negative
+    task: Configure Dependabot for security-only updates and commit the uv.lock in library repos.
+    kits_include: []
+  - id: neg-hardlink-dedup
+    source: negative
+    task: Deduplicate identical files across documentation versions with content-addressed hardlinks.
+    kits_include: []
+  - id: neg-npm-modernise
+    source: negative
+    task: Modernise the old JavaScript libraries to ES6+ and publish them to npm.
+    kits_include: []
+  - id: neg-blog-retrospective
+    source: negative
+    task: Write and publish a nine-year retrospective blog post.
+    kits_include: []
+  - id: neg-apt-cache
+    source: negative
+    task: Clean the apt cache and remove old kernels on the host.
+    kits_include: []
+  - id: neg-vpn-key-expiry
+    source: negative
+    task: Keep the VPN node keys from expiring by switching to a tagged auth key.
+    kits_include: []
+  - id: neg-battery-pack
+    source: negative
+    task: Add a battery pack to the Raspberry Pi audio player.
+    kits_include: []
+  - id: neg-service-worker
+    source: negative
+    task: Add a service worker so station staff can keep working offline.
+    kits_include: []
+  - id: neg-snmpv1
+    source: negative
+    task: Add SNMPv1 support to the SNMP library.
+    kits_include: []
+  - id: neg-ansible-molecule
+    source: negative
+    task: Write an Ansible collection with Molecule tests that deploys the application.
+    kits_include: []
+  - id: neg-ticket-mirror
+    source: negative
+    task: Mirror open helpdesk tickets one-way into the task tracker.
+    kits_include: []
+  - id: neg-knowledge-graph
+    source: negative
+    task: Prototype semantic knowledge management on Apache Jena Fuseki.
+    kits_include: []
