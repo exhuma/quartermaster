@@ -596,6 +596,7 @@ to `.env`, but the table below is the authoritative reference.
 | `QM_DEV_SHARED_SECRET` | No | **Dev only — never set in production.** HS256 signing secret for dev tokens. | unset (HS256 rejected) |
 | `QM_UNPINNED_POLICY` | No | How a multi-version kit is served when no pin covers it: `earliest` (with an upgrade advisory) or `latest`. A matching pin profile can override it. | `earliest` |
 | `QM_PIN_PROFILES_FILE` | No | TOML file of server-side pin profiles: per-kit pins and an unpinned policy for callers whose token carries a given claim. Read at startup; a missing or malformed file aborts startup. See [Kit version pins](docs/user/version-pins.md). | unset (no profiles) |
+| `QM_KNOWN_TOOLS_FILE` | No | Plain text file of tool IDs the deployment knows, one per line (`#` comments allowed). When set, a kit whose `requires_tools` names an unlisted ID gets a catalog warning; the kit stays usable. A missing or unreadable file aborts startup. | unset (no check) |
 | `QM_MCP_INSTRUCTIONS_FILE` | No | Path to a Markdown file served verbatim as the MCP `instructions` instead of the bundled text. Read at startup; a missing, unreadable or empty file aborts startup. Bundled closing sentences (including the gap-tools hint) are not appended. | unset (bundled text) |
 | `QM_LOG_LEVEL` | No | Console log level when `QM_LOG_CONFIG` is unset. | `INFO` |
 | `QM_LOG_CONFIG` | No | Path to a TOML `dictConfig` file for full logging control. | unset (colored console) |

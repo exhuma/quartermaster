@@ -15,7 +15,7 @@ import json
 import logging
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -258,6 +258,10 @@ class KitApplicability:
         not make it ineligible (an unmet ``requires`` or a matched
         ``excludes``). For kits that are genuinely tech-agnostic and would
         otherwise never earn enough trait-match weight to be selected.
+    :param requires_tools: Opaque IDs of the tools an agent needs to act on
+        this kit (for example ``mail.send`` or ``<server>/<tool>``), in
+        manifest order. The consuming platform maps them to its own tool
+        registry; Quartermaster never interprets them.
     """
 
     kit_type: str
@@ -272,6 +276,7 @@ class KitApplicability:
     related_kits: list[str]
     priority: int
     always_select: bool = False
+    requires_tools: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -410,6 +415,49 @@ def _load_manifest(root: Path, kit_name: str) -> KitApplicability:
     return _validate_manifest(raw, kit_name)
 
 
+_TOOL_ID_PATTERN = re.compile(r"[A-Za-z0-9._:/-]+")
+_MAX_TOOL_ID_LENGTH = 200
+
+
+def _coerce_tool_ids(raw: Any, *, kit_name: str) -> list[str]:
+    """
+    Validate the optional ``requires_tools`` manifest field.
+
+    Tool IDs are opaque and case-sensitive, so unlike the trait lists they
+    are neither lowercased nor silently de-duplicated.
+
+    :param raw: Raw field value.
+    :param kit_name: Kit directory name (for error messages).
+    :returns: The tool IDs in manifest order.
+    :raises ValueError: If the field is not a list of unique, well-formed
+        strings.
+    """
+    prefix = f"Manifest field 'requires_tools' for kit {kit_name!r}"
+    if not isinstance(raw, list) or not all(isinstance(v, str) for v in raw):
+        raise ValueError(f"{prefix} must be a list of strings")
+    seen: set[str] = set()
+    for tool_id in raw:
+        if not tool_id or tool_id != tool_id.strip():
+            raise ValueError(
+                f"{prefix} has an empty entry or one with surrounding "
+                f"whitespace: {tool_id!r}"
+            )
+        if len(tool_id) > _MAX_TOOL_ID_LENGTH:
+            raise ValueError(
+                f"{prefix} has an entry longer than "
+                f"{_MAX_TOOL_ID_LENGTH} characters: {tool_id[:40]!r}..."
+            )
+        if not _TOOL_ID_PATTERN.fullmatch(tool_id):
+            raise ValueError(
+                f"{prefix} has an invalid entry {tool_id!r}: allowed "
+                f"characters are letters, digits and . _ - / :"
+            )
+        if tool_id in seen:
+            raise ValueError(f"{prefix} lists {tool_id!r} more than once")
+        seen.add(tool_id)
+    return list(raw)
+
+
 def _validate_manifest(raw: Any, kit_name: str) -> KitApplicability:
     """
     Validate and normalize an in-memory applicability manifest.
@@ -502,6 +550,9 @@ def _validate_manifest(raw: Any, kit_name: str) -> KitApplicability:
         ),
         priority=priority,
         always_select=always_select,
+        requires_tools=_coerce_tool_ids(
+            raw.get("requires_tools", []), kit_name=kit_name
+        ),
     )
 
 
@@ -855,6 +906,20 @@ def _normalize_traits(
     )
 
 
+def _unknown_tools(applicability: KitApplicability) -> list[str]:
+    """Return the kit's ``requires_tools`` missing from ``QM_KNOWN_TOOLS_FILE``.
+
+    Empty when no known-tools file is configured (no check).
+    """
+    try:
+        known = get_settings().known_tools
+    except Exception:  # noqa: BLE001 - unconfigured env: no check
+        return []
+    if known is None:
+        return []
+    return [t for t in applicability.requires_tools if t not in known]
+
+
 def _catalog_entries(
     *, strict: bool = False, subject: Any = _CTX_SUBJECT
 ) -> tuple[list[tuple[KitInfo, KitApplicability]], list[dict[str, str]]]:
@@ -917,6 +982,18 @@ def _catalog_entries(
             logger.warning("skipping kit %r: %s", info.name, exc)
             warnings.append({"kit": info.name, "error": str(exc)})
             continue
+        unknown = _unknown_tools(applicability)
+        if unknown:
+            logger.warning(
+                "kit %r requires unknown tools: %s", info.name, unknown
+            )
+            warnings.append(
+                {
+                    "kit": info.name,
+                    "error": f"requires_tools names tools unknown to this "
+                    f"deployment: {', '.join(unknown)}",
+                }
+            )
         entries.append((info, applicability))
     return entries, warnings
 
@@ -1010,6 +1087,7 @@ def _evaluate_candidate(
         "summary": applicability.summary,
         "matched_dimensions": sorted(matched_dimensions),
         "always_select": applicability.always_select,
+        "requires_tools": applicability.requires_tools,
     }
 
 
@@ -1306,6 +1384,11 @@ def select_kits_v2(
                 "confidence": candidate["confidence"],
                 "reasons": candidate["reasons"],
                 "summary": candidate["summary"],
+                **(
+                    {"requires_tools": candidate["requires_tools"]}
+                    if candidate["requires_tools"]
+                    else {}
+                ),
             }
             for candidate in output_candidates
         ],

@@ -40,6 +40,7 @@ into, the front-end bundle and never read by the server's `Settings`.
 | `QM_UNPINNED_POLICY` | no | `earliest` (default) or `latest`: how a multi-version kit no pin covers is served. |
 | `QM_PIN_PROFILES_FILE` | no | TOML file of server-side pin profiles matched by a token claim; invalid file fails startup. |
 | `QM_VERSION_POLICY_FILE` | no | Per-kit `min_version` / `deprecated` majors; `min_version` lifts unpinned picks. |
+| `QM_KNOWN_TOOLS_FILE` | no | Plain text list of known tool IDs; kits whose `requires_tools` name others get a catalog warning. Unset = no check; unreadable file fails startup. |
 | `QM_MCP_INSTRUCTIONS_FILE` | no | Markdown file served verbatim as the MCP `instructions`, replacing the bundled text; invalid file fails startup. |
 | `QM_LOG_LEVEL` / `QM_LOG_CONFIG` | no | Runtime-configurable logging. |
 

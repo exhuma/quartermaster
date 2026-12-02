@@ -78,7 +78,8 @@ Optional per-section field:
 ## `applicability.json` — the selector metadata
 
 Drives trait-based ranking (`select_kits`/`explain_kit_candidate`). **All**
-fields below are required, except `always_select` which is optional:
+fields below are required, except `always_select` and `requires_tools`, which
+are optional:
 
 ```json
 {
@@ -92,7 +93,8 @@ fields below are required, except `always_select` which is optional:
   "excludes":  { "languages": [], "frameworks": [], "capabilities": [], "contexts": [] },
   "optional_signals": ["postgres", "asyncpg"],
   "related_kits": ["stack-fastapi-vuetify"],
-  "priority": 50
+  "priority": 50,
+  "requires_tools": ["mail.send", "files-server/read_file"]
 }
 ```
 
@@ -119,6 +121,20 @@ fields below are required, except `always_select` which is optional:
   the fix is a better manifest, not a bypass. Setting it on more than a
   handful of kits reintroduces the context bloat this flag exists to avoid,
   since every flagged kit's `always_load` content ships on every resolve.
+
+- `requires_tools` — optional list of opaque **tool IDs** the agent needs to
+  act on this kit, such as a capability tag (`mail.send`) or
+  `<mcp-server-label>/<tool-name>`. Quartermaster does not know where tools
+  live and never interprets the IDs: `resolve_kits` returns them (the sorted
+  union for all selected kits at the top level, and per kit when non-empty) and
+  the platform maps them onto its own tool registry. Absent means no tools.
+
+  Each ID is case-sensitive, 1 to 200 characters, made of letters, digits and
+  `.` `_` `-` `/` `:` only (no spaces), without surrounding whitespace, and
+  listed once. A manifest that breaks these rules is rejected with an error
+  naming the kit and the field. If the operator sets `QM_KNOWN_TOOLS_FILE`,
+  an ID missing from that list does not fail the kit; it adds an entry to the
+  catalog `warnings`, so a typo shows up without hiding the kit.
 
 ## Versioning
 

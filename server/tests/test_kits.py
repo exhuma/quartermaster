@@ -955,6 +955,104 @@ def test_validate_manifest_rejects_non_bool_always_select() -> None:
         _validate_manifest(_base_manifest_dict(always_select="yes"), "kit-x")
 
 
+def test_validate_manifest_requires_tools_defaults_empty() -> None:
+    applicability = _validate_manifest(_base_manifest_dict(), "kit-x")
+    assert applicability.requires_tools == []
+
+
+def test_validate_manifest_requires_tools_keeps_order_and_case() -> None:
+    tools = ["Mail.send", "srv-1/read_file", "ns:cap"]
+    applicability = _validate_manifest(
+        _base_manifest_dict(requires_tools=tools), "kit-x"
+    )
+    assert applicability.requires_tools == tools
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("mail.send", "list of strings"),
+        ([1], "list of strings"),
+        ([""], "empty entry"),
+        ([" mail.send"], "surrounding whitespace"),
+        (["mail.send "], "surrounding whitespace"),
+        (["mail send"], "invalid entry"),
+        (["mail@send"], "invalid entry"),
+        (["a" * 201], "longer than 200"),
+        (["mail.send", "mail.send"], "more than once"),
+    ],
+)
+def test_validate_manifest_rejects_bad_requires_tools(
+    value: object, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message) as excinfo:
+        _validate_manifest(_base_manifest_dict(requires_tools=value), "kit-x")
+    assert "kit-x" in str(excinfo.value)
+    assert "requires_tools" in str(excinfo.value)
+
+
+def test_validate_manifest_accepts_max_length_tool_id() -> None:
+    tool = "a" * 200
+    applicability = _validate_manifest(
+        _base_manifest_dict(requires_tools=[tool]), "kit-x"
+    )
+    assert applicability.requires_tools == [tool]
+
+
+def _catalog_with_tools(root: Path, tools: list[str]) -> Path:
+    path = root / "kit-alpha" / "applicability.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["requires_tools"] = tools
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return root
+
+
+def _stub_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    root: Path,
+    known_tools: frozenset[str] | None,
+) -> None:
+    settings = type("S", (), {"kits_root": root, "known_tools": known_tools})()
+    monkeypatch.setattr("app.kits.get_settings", lambda: settings)
+
+
+def test_unknown_required_tool_warns_but_keeps_the_kit(
+    kit_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _catalog_with_tools(kit_root, ["mail.send", "files/read"])
+    _stub_settings(monkeypatch, kit_root, frozenset({"mail.send"}))
+
+    entries, warnings = _catalog_entries()
+
+    assert "kit-alpha" in [info.name for info, _ in entries]
+    assert len(warnings) == 1
+    assert warnings[0]["kit"] == "kit-alpha"
+    assert "files/read" in warnings[0]["error"]
+    assert "mail.send" not in warnings[0]["error"]
+
+
+def test_known_required_tools_do_not_warn(
+    kit_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _catalog_with_tools(kit_root, ["mail.send"])
+    _stub_settings(monkeypatch, kit_root, frozenset({"mail.send"}))
+
+    _, warnings = _catalog_entries()
+
+    assert warnings == []
+
+
+def test_no_known_tools_setting_disables_the_check(
+    kit_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _catalog_with_tools(kit_root, ["anything/goes"])
+    _stub_settings(monkeypatch, kit_root, None)
+
+    _, warnings = _catalog_entries()
+
+    assert warnings == []
+
+
 def test_always_select_kit_appears_beyond_limit(
     kit_root_with_always_select: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

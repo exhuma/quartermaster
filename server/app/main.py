@@ -980,8 +980,12 @@ async def resolve_kits(
         ``project_id`` of a ``.quartermaster.toml``), recorded with adoption
         telemetry only.
     :returns: A lean ``{inferred_traits, confidence, broadening_recommended,
-        kits, warnings, gap}``; each kit carries ``name``, ``version``,
-        ``summary``, ``always_load_markdown`` and ``fetch_on_demand``
+        kits, requires_tools, warnings, gap}``; ``requires_tools`` is the
+        sorted union of the opaque tool IDs the selected kits need (the
+        platform maps them to its own tools), and a kit that needs tools
+        repeats its own under ``requires_tools``. Each kit carries ``name``,
+        ``version``, ``summary``, ``always_load_markdown`` and
+        ``fetch_on_demand``
         (``[{id, title, gloss}]``). ``always_load`` sections already inlined
         earlier in the same MCP session are omitted from
         ``always_load_markdown`` and listed under the kit's

@@ -450,3 +450,21 @@ def test_diagnostics_reports_clarification_used(monkeypatch) -> None:
 
 def test_instructions_point_at_one_shot_tool() -> None:
     assert "resolve_kits" in MCP_INSTRUCTIONS
+
+
+def test_slim_payload_keeps_requires_tools() -> None:
+    """Required tools are not diagnostics, so the slim payload keeps them."""
+    from app.main import _slim_payload
+
+    result = {
+        "engine": "lexical",
+        "coverage": 1.0,
+        "requires_tools": ["mail.send"],
+        "kits": [
+            {"name": "k", "score": 1, "requires_tools": ["mail.send"]},
+        ],
+    }
+    slim = _slim_payload(result)
+    assert slim["requires_tools"] == ["mail.send"]
+    assert slim["kits"][0]["requires_tools"] == ["mail.send"]
+    assert "score" not in slim["kits"][0]

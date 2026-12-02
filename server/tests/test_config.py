@@ -75,9 +75,33 @@ def test_auth_disabled_defaults_off() -> None:
 
 @pytest.mark.parametrize(
     "field",
-    ["pin_profiles_file", "version_policy_file", "mcp_instructions_file"],
+    [
+        "pin_profiles_file",
+        "version_policy_file",
+        "mcp_instructions_file",
+        "known_tools_file",
+    ],
 )
 def test_blank_optional_path_is_unset(field: str) -> None:
     """Ensure an empty ``QM_*_FILE=`` value means unset, not the cwd."""
     settings = _settings(auth_disabled=True, **{field: ""})
     assert getattr(settings, field) is None
+
+
+def test_known_tools_file_is_parsed_at_startup(tmp_path: Path) -> None:
+    """Ensure the known-tools file lists IDs, skipping comments and blanks."""
+    path = tmp_path / "tools.txt"
+    path.write_text("# mail\nmail.send\n\n  files/read  \n", encoding="utf-8")
+    settings = _settings(auth_disabled=True, known_tools_file=path)
+    assert settings.known_tools == frozenset({"mail.send", "files/read"})
+
+
+def test_known_tools_is_none_when_unset() -> None:
+    """Ensure no file means no check."""
+    assert _settings(auth_disabled=True).known_tools is None
+
+
+def test_missing_known_tools_file_stops_startup(tmp_path: Path) -> None:
+    """Ensure a missing known-tools file fails settings validation."""
+    with pytest.raises(ValueError, match="QM_KNOWN_TOOLS_FILE"):
+        _settings(auth_disabled=True, known_tools_file=tmp_path / "nope.txt")

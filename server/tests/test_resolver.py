@@ -10,6 +10,7 @@ inlined ``always_load`` content + on-demand section ids).
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -744,3 +745,34 @@ def test_dedup_ledger_error_degrades_to_full_inline(
     # by the resolver falling back to full inline.
     out = _alpha(resolver.resolve_kits(task=_TASK, session_id="s-1"))
     assert "Keep it layered." in out["always_load_markdown"]
+
+
+# ---------------------------------------------------------------------------
+# requires_tools
+# ---------------------------------------------------------------------------
+
+
+def _set_requires_tools(kit_root: Path, kit: str, tools: list[str]) -> None:
+    path = kit_root / kit / "applicability.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["requires_tools"] = tools
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def test_kit_without_requires_tools_has_no_field(kit_root: Path) -> None:
+    out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
+    assert out["requires_tools"] == []
+    assert all("requires_tools" not in kit for kit in out["kits"])
+
+
+def test_requires_tools_is_per_kit_and_a_sorted_union(kit_root: Path) -> None:
+    shutil.copytree(kit_root / "kit-alpha", kit_root / "kit-gamma")
+    _set_requires_tools(kit_root, "kit-alpha", ["mail.send", "files/read"])
+    _set_requires_tools(kit_root, "kit-gamma", ["files/read", "calendar.add"])
+
+    out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
+
+    kits = {k["name"]: k for k in out["kits"]}
+    assert kits["kit-alpha"]["requires_tools"] == ["mail.send", "files/read"]
+    assert kits["kit-gamma"]["requires_tools"] == ["files/read", "calendar.add"]
+    assert out["requires_tools"] == ["calendar.add", "files/read", "mail.send"]

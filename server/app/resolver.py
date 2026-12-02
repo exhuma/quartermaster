@@ -594,6 +594,8 @@ def resolve_kits(
                 "always_load_markdown": markdown,
                 "fetch_on_demand": fetch_on_demand,
             }
+            if candidate.get("requires_tools"):
+                kit_out["requires_tools"] = candidate["requires_tools"]
             if already_refs:
                 kit_out["already_delivered"] = [
                     _already_delivered_entry(name, r) for r in already_refs
@@ -682,6 +684,9 @@ def resolve_kits(
         "coverage": selection["coverage"],
         "broadening_recommended": selection["broadening_recommended"],
         "kits": kits_out,
+        "requires_tools": sorted(
+            {t for kit in kits_out for t in kit.get("requires_tools", [])}
+        ),
         "warnings": selection["warnings"],
         "gap": _gap_block(gap_signal),
     }

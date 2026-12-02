@@ -269,6 +269,29 @@ class PinProfile(BaseModel):
         return bool(actual == self.match.value)
 
 
+def load_known_tools(file_path: Path) -> frozenset[str]:
+    """
+    Parse the deployment's list of known tool IDs.
+
+    A plain text file with one tool ID per line; blank lines and lines
+    starting with ``#`` are ignored.
+
+    :param file_path: Path to the known-tools file.
+    :returns: The listed tool IDs.
+    :raises ValueError: If the file is missing, unreadable or not UTF-8.
+    """
+    try:
+        text = file_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(
+            f"QM_KNOWN_TOOLS_FILE {file_path} cannot be read: {exc}"
+        ) from exc
+    lines = (line.strip() for line in text.splitlines())
+    return frozenset(
+        line for line in lines if line and not line.startswith("#")
+    )
+
+
 def load_pin_profiles_from_toml(file_path: Path) -> list[PinProfile]:
     """
     Parse the server-side pin profiles file.
@@ -594,6 +617,12 @@ class Settings(BaseSettings):
         (``QM_PIN_PROFILES_FILE``), matched by a claim of the caller's
         token (:func:`load_pin_profiles_from_toml`). Parsed at startup; a
         missing or malformed file stops startup.
+    :param known_tools_file: Optional plain text file listing the tool IDs
+        the deployment knows (``QM_KNOWN_TOOLS_FILE``), one per line, ``#``
+        comments allowed. When set, a kit whose ``requires_tools`` names
+        an ID not listed gets a catalog warning (the kit stays usable).
+        Unset (default) disables the check. A missing or unreadable file
+        stops startup.
     :param private_prompts_root: Owner-scoped root for private prompts (never
         the shared catalog), mirroring ``private_kits_root``. In production,
         point this at a writable data volume.
@@ -741,6 +770,10 @@ class Settings(BaseSettings):
         default=None
     )
 
+    # Optional allow-list of tool IDs a kit's ``requires_tools`` may name.
+    known_tools_file: Path | None = None
+    _known_tools: frozenset[str] | None = PrivateAttr(default=None)
+
     # Optional operator-supplied replacement for the bundled MCP instructions.
     mcp_instructions_file: Path | None = None
 
@@ -758,6 +791,7 @@ class Settings(BaseSettings):
         "prompt_layers_file",
         "pin_profiles_file",
         "version_policy_file",
+        "known_tools_file",
         "mcp_instructions_file",
         mode="before",
     )
@@ -869,6 +903,23 @@ class Settings(BaseSettings):
                 Path(self.pin_profiles_file)
             )
         return self
+
+    @model_validator(mode="after")
+    def _load_known_tools(self) -> Settings:
+        """Parse ``known_tools_file`` once, so a broken file stops startup."""
+        if self.known_tools_file is not None:
+            self._known_tools = load_known_tools(Path(self.known_tools_file))
+        return self
+
+    @property
+    def known_tools(self) -> frozenset[str] | None:
+        """
+        Return the tool IDs the deployment knows.
+
+        :returns: The listed IDs, or ``None`` when no file is configured
+            (no check).
+        """
+        return self._known_tools
 
     @property
     def pin_profiles(self) -> list[PinProfile]:
