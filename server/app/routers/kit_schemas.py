@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.services import kit_service as svc
 
@@ -31,7 +31,7 @@ class KitCreate(BaseModel):
     """Request body to create a kit with its initial version."""
 
     name: str
-    applicability: dict[str, Any]
+    applicability: dict[str, Any] = Field(default_factory=dict)
     summary: str
     sections: list[SectionBody]
     changelog: str | None = None

@@ -34,29 +34,7 @@ from app.services.kit_service import _layer_path, _layer_write_path
 # Helpers
 # ---------------------------------------------------------------------------
 
-_APPLICABILITY: dict = {
-    "kit_type": "module",
-    "summary": "Test kit applicability",
-    "domains": ["testing"],
-    "languages": ["python"],
-    "frameworks": [],
-    "contexts": [],
-    "requires": {
-        "languages": [],
-        "frameworks": [],
-        "capabilities": [],
-        "contexts": [],
-    },
-    "excludes": {
-        "languages": [],
-        "frameworks": [],
-        "capabilities": [],
-        "contexts": [],
-    },
-    "optional_signals": [],
-    "related_kits": [],
-    "priority": 50,
-}
+_APPLICABILITY: dict = {"always_select": False}
 
 
 def _make_kit(root: Path, name: str, binding: bool = False) -> None:

@@ -52,19 +52,16 @@ def test_import_creates_a_loadable_kit(kits_root: Path) -> None:
     ]
 
 
-def test_import_writes_a_neutral_manifest(kits_root: Path) -> None:
+def test_import_writes_only_requires_tools(kits_root: Path) -> None:
     """
-    Ensure applicability.json has no traits and carries requires_tools.
+    Ensure applicability.json carries only the skill's requires_tools.
     """
     _import(kits_root)
 
     manifest = json.loads(
         (kits_root / "release-notes" / "applicability.json").read_text()
     )
-    assert (manifest["domains"], manifest["requires_tools"]) == (
-        [],
-        ["github.pulls", "mail.send"],
-    )
+    assert manifest == {"requires_tools": ["github.pulls", "mail.send"]}
 
 
 def test_body_links_follow_renamed_files(kits_root: Path) -> None:
@@ -106,7 +103,7 @@ def test_import_reports_what_needs_review(
         "not imported (not Markdown): scripts/collect.sh",
         "renamed references/Style-Guide.md -> references-style-guide.md",
         "frontmatter fields not carried over: license, metadata.author",
-        "applicability.json: add domains",
+        "index.toml summary: resolve_kits selects kits by their",
     ):
         assert expected in out
 

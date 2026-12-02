@@ -46,31 +46,7 @@ def kit_root(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     (tmp_path / "kit-alpha" / "applicability.json").write_text(
-        json.dumps(
-            {
-                "kit_type": "module",
-                "summary": "FastAPI backend guidance.",
-                "domains": ["backend"],
-                "languages": ["python"],
-                "frameworks": ["fastapi"],
-                "contexts": ["backend"],
-                "requires": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "excludes": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "optional_signals": [],
-                "related_kits": [],
-                "priority": 70,
-            }
-        ),
+        json.dumps({}),
         encoding="utf-8",
     )
     return tmp_path

@@ -8,9 +8,9 @@ every public helper swallows its own errors and degrades to a no-op.
 
 **What it measures** (see ``docs/operator/observability.md`` for the full
 reference and KPI recipes). The headline question is *how much content does
-the MCP deliver*, and whether that stays flat per domain as the catalog grows:
+the MCP deliver*, and whether that stays flat as the catalog grows:
 
-- ``qm.catalog.*`` observable gauges — catalog mass per ``domain`` (kits,
+- ``qm.catalog.*`` observable gauges — catalog mass (kits,
   sections, total tokens, always-load tokens).
 - ``qm.resolve.delivered_tokens`` / ``qm.resolve.offered_tokens`` histograms —
   per-call inlined vs on-demand size.
@@ -121,9 +121,8 @@ _section_deliveries: Any = None
 _gap_requested: Any = None
 _gap_detected: Any = None
 
-# Fingerprint-keyed catalog stats cache and a kit -> domains cache.
-_stats_cache: tuple[str, dict[str, _DomainStats]] | None = None
-_domains_cache: dict[str, list[str]] | None = None
+# Fingerprint-keyed catalog stats cache.
+_stats_cache: tuple[str, _CatalogStats] | None = None
 
 # Passive OTLP export health, read by ``/healthz``. One entry per OTLP signal
 # whose exporter is installed; the value records the outcome of the SDK's most
@@ -551,12 +550,12 @@ def _create_instruments(meter: Any) -> None:
     _kit_deliveries = meter.create_counter(
         "qm.kit.deliveries",
         unit="1",
-        description="Kit content deliveries by kit/domain/disposition.",
+        description="Kit content deliveries by kit/disposition.",
     )
     _kit_delivered_tokens = meter.create_counter(
         "qm.kit.delivered_tokens",
         unit="token",
-        description="Tokens delivered by kit/domain/disposition.",
+        description="Tokens delivered by kit/disposition.",
     )
     _section_deliveries = meter.create_counter(
         "qm.section.deliveries",
@@ -580,25 +579,25 @@ def _create_instruments(meter: Any) -> None:
         "qm.catalog.kits",
         callbacks=[_observe("kits")],
         unit="1",
-        description="Kits in the catalog, per domain.",
+        description="Kits in the catalog.",
     )
     meter.create_observable_gauge(
         "qm.catalog.sections",
         callbacks=[_observe("sections")],
         unit="1",
-        description="Sections in the catalog, per domain.",
+        description="Sections in the catalog.",
     )
     meter.create_observable_gauge(
         "qm.catalog.total_tokens",
         callbacks=[_observe("total_tokens")],
         unit="token",
-        description="Total kit tokens in the catalog, per domain.",
+        description="Total kit tokens in the catalog.",
     )
     meter.create_observable_gauge(
         "qm.catalog.always_load_tokens",
         callbacks=[_observe("always_load_tokens")],
         unit="token",
-        description="Always-load kit tokens in the catalog, per domain.",
+        description="Always-load kit tokens in the catalog.",
     )
 
     meter.create_observable_gauge(
@@ -607,7 +606,7 @@ def _create_instruments(meter: Any) -> None:
         unit="1",
         description=(
             "Whether the background embedding warmup has finished (1) or "
-            "resolve_kits is still degraded to the lexical floor (0)."
+            "resolve_kits still selects by keyword only (0)."
         ),
     )
     meter.create_observable_gauge(
@@ -644,8 +643,8 @@ def _create_instruments(meter: Any) -> None:
 
 
 @dataclass
-class _DomainStats:
-    """Per-domain catalog aggregates."""
+class _CatalogStats:
+    """Catalog aggregates."""
 
     kits: int = 0
     sections: int = 0
@@ -654,14 +653,11 @@ class _DomainStats:
 
 
 def _observe(field: str) -> Any:
-    """Return an observable-gauge callback yielding *field* per domain."""
+    """Return an observable-gauge callback yielding the catalog's *field*."""
 
     def _callback(_options: Any) -> list[Any]:
         try:
-            return [
-                Observation(getattr(stats, field), {"domain": domain})
-                for domain, stats in _catalog_stats().items()
-            ]
+            return [Observation(getattr(_catalog_stats(), field), {})]
         except Exception:  # noqa: BLE001 - a scrape must never raise
             logger.debug("catalog gauge %r failed", field, exc_info=True)
             return []
@@ -738,8 +734,8 @@ def _catalog_fingerprint() -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def _catalog_stats() -> dict[str, _DomainStats]:
-    """Return per-domain catalog stats, cached by catalog fingerprint."""
+def _catalog_stats() -> _CatalogStats:
+    """Return the catalog stats, cached by catalog fingerprint."""
     global _stats_cache
 
     try:
@@ -758,15 +754,13 @@ def _catalog_stats() -> dict[str, _DomainStats]:
     return stats
 
 
-def _compute_catalog_stats() -> dict[str, _DomainStats]:
-    """Walk the catalog and tally per-domain kit/section/token counts."""
+def _compute_catalog_stats() -> _CatalogStats:
+    """Walk the public catalog and tally kit/section/token counts."""
     from app.kits import iter_catalog, read_kit, read_kit_outline
 
-    stats: dict[str, _DomainStats] = {}
-    for info, applicability in iter_catalog():
-        domains = applicability.domains or ["unknown"]
-        for domain in domains:
-            stats.setdefault(domain, _DomainStats()).kits += 1
+    stats = _CatalogStats()
+    for info, _applicability in iter_catalog():
+        stats.kits += 1
         outline = read_kit_outline(info.name)
         version = outline["version"]
         for section in outline["sections"]:
@@ -775,29 +769,11 @@ def _compute_catalog_stats() -> dict[str, _DomainStats]:
                 toks = count_tokens(body)
             except Exception:  # noqa: BLE001 - estimate if a body won't read
                 toks = estimate_tokens_from_bytes(section["bytes"])
-            for domain in domains:
-                entry = stats[domain]
-                entry.sections += 1
-                entry.total_tokens += toks
-                if section["always_load"]:
-                    entry.always_load_tokens += toks
+            stats.sections += 1
+            stats.total_tokens += toks
+            if section["always_load"]:
+                stats.always_load_tokens += toks
     return stats
-
-
-def _kit_domains(kit: str) -> list[str]:
-    """Return a kit's declared domains, via a refreshing name->domains cache."""
-    global _domains_cache
-    try:
-        if _domains_cache is None or kit not in _domains_cache:
-            from app.kits import iter_catalog
-
-            _domains_cache = {
-                info.name: (applicability.domains or ["unknown"])
-                for info, applicability in iter_catalog()
-            }
-    except Exception:  # noqa: BLE001
-        return ["unknown"]
-    return _domains_cache.get(kit) or ["unknown"]
 
 
 # ---------------------------------------------------------------------------
@@ -837,14 +813,9 @@ def record_kit_delivery(
     if not _initialized:
         return
     try:
-        for domain in _kit_domains(kit):
-            attrs = {
-                "kit": kit,
-                "domain": domain,
-                "disposition": disposition,
-            }
-            _kit_deliveries.add(1, attrs)
-            _kit_delivered_tokens.add(tokens, attrs)
+        attrs = {"kit": kit, "disposition": disposition}
+        _kit_deliveries.add(1, attrs)
+        _kit_delivered_tokens.add(tokens, attrs)
         if _section_level:
             for section_id in section_ids:
                 _section_deliveries.add(
@@ -982,13 +953,12 @@ def prometheus_exposition() -> tuple[bytes, str]:
 
 
 def reset_for_test() -> None:
-    """Clear cached catalog/domain state and force instrument rebuild.
+    """Clear cached catalog state and force instrument rebuild.
 
     Test-only helper so a fresh injected provider rebuilds instruments and
     stale per-fixture catalog caches do not leak across tests.
     """
-    global _stats_cache, _domains_cache, _instr_meter
+    global _stats_cache, _instr_meter
     _stats_cache = None
-    _domains_cache = None
     _instr_meter = None
     _export_state.clear()

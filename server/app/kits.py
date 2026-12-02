@@ -240,47 +240,34 @@ class KitIndex:
 @dataclass(frozen=True)
 class KitApplicability:
     """
-    Structured applicability metadata for V2 kit discovery.
+    A kit's optional ``applicability.json``: how it takes part in selection
+    beyond its description.
 
-    :param kit_type: One of ``module``, ``stack``, ``release``.
-    :param summary: Short, compact applicability description.
-    :param domains: Normalized problem domains this kit targets.
-    :param languages: Languages commonly associated with this kit.
-    :param frameworks: Frameworks commonly associated with this kit.
-    :param contexts: Project contexts where this kit is useful.
-    :param requires: Hard requirements per trait category.
-    :param excludes: Hard exclusion constraints per trait category.
-    :param optional_signals: Additional weak signals for ranking.
-    :param related_kits: Kit names frequently used together.
-    :param priority: Base ranking priority (higher means preferred).
-    :param always_select: When true, the kit bypasses score-based ranking
-        and truncation: it is appended to every selection whose traits do
-        not make it ineligible (an unmet ``requires`` or a matched
-        ``excludes``). For kits that are genuinely tech-agnostic and would
-        otherwise never earn enough trait-match weight to be selected.
+    :param always_select: When true, the kit is appended to every
+        ``resolve_kits`` selection, after the retrieved kits. For kits that
+        are genuinely task-agnostic and that no task description would match.
     :param requires_tools: Opaque IDs of the tools an agent needs to act on
         this kit (for example ``mail.send`` or ``<server>/<tool>``), in
         manifest order. The consuming platform maps them to its own tool
         registry; Quartermaster never interprets them.
+    :param ignored_keys: Keys of the file that have no effect, sorted (the
+        keys of the removed trait vocabulary, or unknown ones). Reported as
+        a catalog warning.
     """
 
-    kit_type: str
-    summary: str
-    domains: list[str]
-    languages: list[str]
-    frameworks: list[str]
-    contexts: list[str]
-    requires: dict[str, list[str]]
-    excludes: dict[str, list[str]]
-    optional_signals: list[str]
-    related_kits: list[str]
-    priority: int
     always_select: bool = False
     requires_tools: list[str] = field(default_factory=list)
+    ignored_keys: tuple[str, ...] = ()
 
 
-_TRAIT_KEYS = ("languages", "frameworks", "capabilities", "contexts")
-_KIT_TYPES = {"module", "stack", "release"}
+#: The keys ``applicability.json`` understands.
+MANIFEST_KEYS = frozenset({"always_select", "requires_tools"})
+
+#: Where the catalog warning about ignored manifest keys points authors.
+IGNORED_KEYS_HINT = (
+    "remove them: kits are selected by their descriptions (see 'Upgrading', "
+    "kit catalog: remove the trait keys)"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -301,38 +288,6 @@ def _version_key(v: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-def _normalize_values(values: list[str]) -> list[str]:
-    """
-    Normalize a list of trait labels to stable lowercase tokens.
-
-    :param values: Raw trait values.
-    :returns: Unique lowercase values preserving first-seen order.
-    """
-    seen: set[str] = set()
-    result: list[str] = []
-    for value in values:
-        norm = value.strip().lower()
-        if not norm or norm in seen:
-            continue
-        seen.add(norm)
-        result.append(norm)
-    return result
-
-
-def _coerce_str_list(raw: Any, *, field_name: str) -> list[str]:
-    """
-    Validate and normalize a string list field from manifest JSON.
-
-    :param raw: Raw field value.
-    :param field_name: Field name for error reporting.
-    :returns: Normalized list of lowercase string values.
-    :raises ValueError: If the field is not a list of strings.
-    """
-    if not isinstance(raw, list) or not all(isinstance(v, str) for v in raw):
-        raise ValueError(f"Manifest field {field_name!r} must be a list[str]")
-    return _normalize_values(raw)
-
-
 def _manifest_path(root: Path, kit_name: str) -> Path:
     """
     Return the expected manifest path for a kit.
@@ -346,20 +301,16 @@ def _manifest_path(root: Path, kit_name: str) -> Path:
 
 def _load_manifest(root: Path, kit_name: str) -> KitApplicability:
     """
-    Load and validate a kit applicability manifest.
+    Load and validate a kit's optional applicability manifest.
 
     :param root: Kits root path.
     :param kit_name: Kit directory name.
-    :returns: Parsed and normalized applicability metadata.
-    :raises FileNotFoundError: If manifest file is missing.
-    :raises ValueError: If manifest schema is invalid.
+    :returns: The parsed manifest; the defaults when the file is absent.
+    :raises ValueError: If the manifest is malformed.
     """
     manifest_file = _manifest_path(root, kit_name)
     if not manifest_file.exists():
-        raise FileNotFoundError(
-            f"Missing applicability manifest for kit {kit_name!r}: "
-            f"{manifest_file}"
-        )
+        return KitApplicability()
     raw = json.loads(manifest_file.read_text(encoding="utf-8"))
     return _validate_manifest(raw, kit_name)
 
@@ -372,8 +323,8 @@ def _coerce_tool_ids(raw: Any, *, kit_name: str) -> list[str]:
     """
     Validate the optional ``requires_tools`` manifest field.
 
-    Tool IDs are opaque and case-sensitive, so unlike the trait lists they
-    are neither lowercased nor silently de-duplicated.
+    Tool IDs are opaque and case-sensitive, so they are neither lowercased
+    nor silently de-duplicated.
 
     :param raw: Raw field value.
     :param kit_name: Kit directory name (for error messages).
@@ -411,10 +362,9 @@ def _validate_manifest(raw: Any, kit_name: str) -> KitApplicability:
     """
     Validate and normalize an in-memory applicability manifest.
 
-    This is the schema check shared by :func:`_load_manifest` (which
-    reads the manifest from disk) and the write path (which validates a
-    proposed manifest *before* committing it), so both enforce exactly
-    the same rules.
+    Keys other than :data:`MANIFEST_KEYS` do not fail validation (a catalog
+    written for the trait vocabulary still loads); they are returned as
+    ``ignored_keys``. The write path rejects them separately.
 
     :param raw: Parsed manifest object (e.g. from ``json.loads`` or a
         request body).
@@ -425,56 +375,6 @@ def _validate_manifest(raw: Any, kit_name: str) -> KitApplicability:
     if not isinstance(raw, dict):
         raise ValueError(f"Manifest for kit {kit_name!r} must be a JSON object")
 
-    required_fields = {
-        "kit_type",
-        "summary",
-        "domains",
-        "languages",
-        "frameworks",
-        "contexts",
-        "requires",
-        "excludes",
-        "optional_signals",
-        "related_kits",
-        "priority",
-    }
-    missing = sorted(required_fields.difference(raw.keys()))
-    if missing:
-        raise ValueError(
-            f"Manifest for kit {kit_name!r} missing fields: {missing}"
-        )
-
-    kit_type = str(raw["kit_type"]).strip().lower()
-    if kit_type not in _KIT_TYPES:
-        raise ValueError(
-            f"Manifest for kit {kit_name!r} has invalid kit_type {kit_type!r}"
-        )
-    summary = str(raw["summary"]).strip()
-    if not summary:
-        raise ValueError(f"Manifest for kit {kit_name!r} has empty summary")
-
-    def _validate_constraints(name: str) -> dict[str, list[str]]:
-        value = raw[name]
-        if not isinstance(value, dict):
-            raise ValueError(f"Manifest field {name!r} must be an object")
-        result: dict[str, list[str]] = {}
-        for key in _TRAIT_KEYS:
-            if key not in value:
-                raise ValueError(
-                    f"Manifest field {name!r} for kit {kit_name!r} "
-                    f"must include key {key!r}"
-                )
-            result[key] = _coerce_str_list(
-                value[key], field_name=f"{name}.{key}"
-            )
-        return result
-
-    priority = raw["priority"]
-    if not isinstance(priority, int):
-        raise ValueError(
-            f"Manifest field 'priority' for kit {kit_name!r} must be int"
-        )
-
     always_select = raw.get("always_select", False)
     if not isinstance(always_select, bool):
         raise ValueError(
@@ -483,25 +383,11 @@ def _validate_manifest(raw: Any, kit_name: str) -> KitApplicability:
         )
 
     return KitApplicability(
-        kit_type=kit_type,
-        summary=summary,
-        domains=_coerce_str_list(raw["domains"], field_name="domains"),
-        languages=_coerce_str_list(raw["languages"], field_name="languages"),
-        frameworks=_coerce_str_list(raw["frameworks"], field_name="frameworks"),
-        contexts=_coerce_str_list(raw["contexts"], field_name="contexts"),
-        requires=_validate_constraints("requires"),
-        excludes=_validate_constraints("excludes"),
-        optional_signals=_coerce_str_list(
-            raw["optional_signals"], field_name="optional_signals"
-        ),
-        related_kits=_coerce_str_list(
-            raw["related_kits"], field_name="related_kits"
-        ),
-        priority=priority,
         always_select=always_select,
         requires_tools=_coerce_tool_ids(
             raw.get("requires_tools", []), kit_name=kit_name
         ),
+        ignored_keys=tuple(sorted(set(raw) - MANIFEST_KEYS)),
     )
 
 
@@ -859,18 +745,19 @@ def _catalog_entries(
     """
     Return all kits with validated applicability metadata.
 
-    A kit whose ``applicability.json`` is missing or malformed is skipped
-    and recorded as a warning rather than aborting the whole catalog, so a
-    single bad manifest does not take down discovery for every other kit.
-    In multi-root setups, the kit is loaded from its owning (highest-
-    priority) layer.
+    A kit whose ``applicability.json`` is malformed is skipped and recorded
+    as a warning rather than aborting the whole catalog, so a single bad
+    manifest does not take down discovery for every other kit. A missing
+    manifest means the defaults. Kits whose manifest holds keys with no
+    effect share one warning (see :func:`_ignored_keys_warning`). In
+    multi-root setups, the kit is loaded from its owning (highest-priority)
+    layer.
 
     :param strict: When true, re-raise the first manifest error instead of
         skipping it. Useful for CI/tests that want fail-fast validation.
     :returns: A tuple ``(entries, warnings)`` where ``entries`` is a list of
         ``(KitInfo, KitApplicability)`` tuples sorted by kit name, and
-        ``warnings`` is a list of ``{"kit": name, "error": message}`` dicts
-        for every kit whose manifest could not be loaded.
+        ``warnings`` is a list of ``{"kit": name, "error": message}`` dicts.
     """
     entries: list[tuple[KitInfo, KitApplicability]] = []
     warnings: list[dict[str, str]] = []
@@ -909,7 +796,7 @@ def _catalog_entries(
             root = layer.path
         try:
             applicability = _load_manifest(root, info.name)
-        except (ValueError, FileNotFoundError, OSError) as exc:
+        except (ValueError, OSError) as exc:
             if strict:
                 raise
             logger.warning("skipping kit %r: %s", info.name, exc)
@@ -928,7 +815,52 @@ def _catalog_entries(
                 }
             )
         entries.append((info, applicability))
+    ignored = _ignored_keys_warning(entries)
+    if ignored is not None:
+        warnings.append(ignored)
     return entries, warnings
+
+
+# Kits whose ignored manifest keys were already logged (once per process).
+_logged_ignored: set[tuple[str, tuple[str, ...]]] = set()
+_IGNORED_KITS_NAMED = 5
+
+
+def _ignored_keys_warning(
+    entries: list[tuple[KitInfo, KitApplicability]],
+) -> dict[str, str] | None:
+    """
+    Return one warning for every kit whose manifest has keys with no effect.
+
+    A catalog written for the removed trait vocabulary has them in every
+    manifest; one bounded warning keeps each ``resolve_kits`` response
+    small. Each kit is logged once per process with its own keys.
+
+    :param entries: The loaded catalog entries.
+    :returns: ``{"kit": "*", "error": …}`` naming up to five kits and the
+        union of their ignored keys, or ``None`` when there are none.
+    """
+    affected = [(i.name, a.ignored_keys) for i, a in entries if a.ignored_keys]
+    if not affected:
+        return None
+    for name, keys in affected:
+        if (name, keys) not in _logged_ignored:
+            _logged_ignored.add((name, keys))
+            logger.warning(
+                "kit %r: applicability.json keys have no effect: %s",
+                name,
+                ", ".join(keys),
+            )
+    names = [name for name, _ in affected]
+    shown = ", ".join(names[:_IGNORED_KITS_NAMED])
+    if len(names) > _IGNORED_KITS_NAMED:
+        shown += f" and {len(names) - _IGNORED_KITS_NAMED} more"
+    union = sorted({k for _, ks in affected for k in ks})
+    return {
+        "kit": "*",
+        "error": f"applicability.json of {len(names)} kit(s) ({shown}) has "
+        f"keys with no effect: {', '.join(union)}; {IGNORED_KEYS_HINT}",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1025,61 +957,6 @@ def list_private_kits(subject: str) -> list[KitInfo]:
         for kit in list_all_kits(subject=subject)
         if kit.source_layer == _PRIVATE_LAYER_NAME
     ]
-
-
-def list_available_traits_v2() -> dict[str, Any]:
-    """
-    Return normalized trait vocabularies observed across all kit manifests.
-
-    This allows clients to discover valid trait labels for
-    ``select_kits_v2`` and identify unknown traits that may require
-    kit extensions.
-
-    :returns: Dict containing aggregated, sorted trait vocabularies.
-    """
-    trait_keys = ["languages", "frameworks", "capabilities", "contexts"]
-    kit_types: set[str] = set()
-    languages: set[str] = set()
-    frameworks: set[str] = set()
-    capabilities: set[str] = set()
-    contexts: set[str] = set()
-    domains: set[str] = set()
-    optional_signals: set[str] = set()
-
-    entries, warnings = _catalog_entries()
-    for _, applicability in entries:
-        kit_types.add(applicability.kit_type)
-        domains.update(applicability.domains)
-        optional_signals.update(applicability.optional_signals)
-        capabilities.update(applicability.domains)
-        capabilities.update(applicability.optional_signals)
-
-        languages.update(applicability.languages)
-        languages.update(applicability.requires["languages"])
-        languages.update(applicability.excludes["languages"])
-
-        frameworks.update(applicability.frameworks)
-        frameworks.update(applicability.requires["frameworks"])
-        frameworks.update(applicability.excludes["frameworks"])
-
-        contexts.update(applicability.contexts)
-        contexts.update(applicability.requires["contexts"])
-        contexts.update(applicability.excludes["contexts"])
-
-        capabilities.update(applicability.requires["capabilities"])
-        capabilities.update(applicability.excludes["capabilities"])
-
-    return {
-        "trait_keys": trait_keys,
-        "kit_types": sorted(kit_types),
-        "languages": sorted(languages),
-        "frameworks": sorted(frameworks),
-        "capabilities": sorted(capabilities),
-        "contexts": sorted(contexts),
-        "domains": sorted(domains),
-        "optional_signals": sorted(optional_signals),
-        "warnings": warnings,
-    }
 
 
 def _resolve_kit_version(
@@ -1289,18 +1166,8 @@ def read_kit(
     return "\n\n".join(bodies) + "\n"
 
 
-# Field weights for kit-level (applicability) search matches — name/summary
-# are the strongest signals, optional_signals the weakest, mirroring the
-# ordering (if not the exact scale) of WEIGHT_BY_DIMENSION above.
-_SEARCH_FIELD_WEIGHTS = {
-    "name": 30,
-    "summary": 20,
-    "domains": 14,
-    "languages": 10,
-    "frameworks": 10,
-    "contexts": 8,
-    "optional_signals": 6,
-}
+# Field weights for kit-level search matches: the name, then the summary.
+_SEARCH_FIELD_WEIGHTS = {"name": 30, "summary": 20}
 _SEARCH_SECTION_TITLE_WEIGHT = 12
 _SEARCH_SECTION_GLOSS_WEIGHT = 6
 _SEARCH_SECTION_BODY_WEIGHT = 1
@@ -1326,14 +1193,14 @@ def search_catalog(
     query: str, limit: int = 20, subject: Any = _CTX_SUBJECT
 ) -> dict[str, Any]:
     """
-    Free-text search across kit applicability metadata and instruction content.
+    Free-text search across kit names, summaries and instruction content.
 
     Complements description-based kit selection
     (:func:`app.retrieval.select_hybrid`) for literal-phrase lookups — e.g.
     finding which kit documents a specific config key,
     error message, or code pattern. Scans every visible kit's name,
-    summary, applicability fields, and every section's title/gloss/body
-    (latest version only; broken kits are skipped, same as the selector).
+    summary, and every section's title/gloss/body (latest version only;
+    broken kits are skipped, same as kit selection).
 
     This reads every candidate kit's full section content on every call —
     there is no index or cache.
@@ -1348,8 +1215,8 @@ def search_catalog(
     :returns: ``{"query": query, "results": [...]}``, each result being
         ``{name, version, score, summary, matched_fields, sections}``.
         ``sections`` is capped to the top-scoring matches per kit and
-        ``matched_fields`` lists which applicability fields matched (e.g.
-        ``"domains:auth"``), each capped to a small number for brevity.
+        ``matched_fields`` lists which kit fields matched (``name``,
+        ``summary``), capped to a small number for brevity.
     """
     terms = [t for t in query.strip().lower().split() if t]
     if not terms:
@@ -1358,7 +1225,7 @@ def search_catalog(
     entries, _warnings = _catalog_entries(subject=subject)
     results: list[dict[str, Any]] = []
 
-    for info, applicability in entries:
+    for info, _applicability in entries:
         score = 0.0
         matched_fields: list[str] = []
 
@@ -1374,23 +1241,8 @@ def search_catalog(
                     matched_fields.append(field_name)
                     break
 
-        def _match_list(field_name: str, values: list[str]) -> None:
-            nonlocal score
-            for value in values:
-                lowered = value.lower()
-                for term in terms:
-                    if term in lowered:
-                        score += _SEARCH_FIELD_WEIGHTS[field_name]
-                        matched_fields.append(f"{field_name}:{value}")
-                        break
-
         _match_scalar("name", info.name)
-        _match_scalar("summary", applicability.summary)
-        _match_list("domains", applicability.domains)
-        _match_list("languages", applicability.languages)
-        _match_list("frameworks", applicability.frameworks)
-        _match_list("contexts", applicability.contexts)
-        _match_list("optional_signals", applicability.optional_signals)
+        _match_scalar("summary", info.description)
 
         try:
             resolved_version, primary_index_path, binding_contribs = (
@@ -1443,7 +1295,7 @@ def search_catalog(
                 "name": info.name,
                 "version": resolved_version,
                 "score": score,
-                "summary": applicability.summary,
+                "summary": primary_index.summary,
                 "matched_fields": matched_fields[:_SEARCH_MAX_MATCHED_FIELDS],
                 "sections": section_hits[:_SEARCH_MAX_SECTIONS_PER_KIT],
             }

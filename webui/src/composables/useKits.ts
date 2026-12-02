@@ -12,30 +12,6 @@ const error = ref<string | null>(null)
 
 const { withLoading } = useLoading()
 
-// A minimal, valid applicability manifest for a freshly-created kit. The
-// full applicability/section editing lives in the kit editor.
-function skeletonApplicability(): Record<string, unknown> {
-  const emptyTraits = {
-    languages: [],
-    frameworks: [],
-    capabilities: [],
-    contexts: [],
-  }
-  return {
-    kit_type: 'module',
-    summary: 'New kit — edit applicability.',
-    domains: [],
-    languages: [],
-    frameworks: [],
-    contexts: [],
-    requires: emptyTraits,
-    excludes: emptyTraits,
-    optional_signals: [],
-    related_kits: [],
-    priority: 50,
-  }
-}
-
 export function useKits() {
   async function fetchKits(): Promise<void> {
     error.value = null
@@ -52,7 +28,6 @@ export function useKits() {
       await withLoading(
         api.post('/api/kits', {
           name,
-          applicability: { ...skeletonApplicability(), summary },
           summary,
           sections: [
             {

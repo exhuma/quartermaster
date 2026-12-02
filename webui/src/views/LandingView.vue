@@ -69,8 +69,8 @@ const steps = [
 const protocol = [
   {
     icon: 'mdi-brain',
-    title: 'Trait inference',
-    body: 'The server maps your task onto its trait vocabulary — via the connecting client’s own model, local embeddings, or a lexical floor — then ranks the matching kits.',
+    title: 'Description search',
+    body: 'The server matches your task against every kit’s description — by keyword and by meaning, optionally reranked by an LLM — and returns the best kits.',
   },
   {
     icon: 'mdi-history',

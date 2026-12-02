@@ -1300,7 +1300,7 @@ def create_app() -> FastAPI:
         background thread (:func:`_start_embeddings_warmup`) that is started
         but never awaited, so startup completes — and k8s marks the pod
         Ready, and uvicorn opens its listening socket — immediately.
-        ``resolve_kits`` serves lexical-only results until warmup finishes in
+        ``resolve_kits`` selects by keyword only until warmup finishes in
         the background, then picks up embeddings automatically
         (``app.embeddings.is_ready``).
         """

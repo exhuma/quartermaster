@@ -32,11 +32,11 @@ from typing import Any
 from app import embeddings, session_ledger, telemetry
 from app.config import get_settings
 from app.identity import current_sub
-from app.kits import read_kit, resolve_effective_version
+from app.kits import read_kit, read_kit_outline, resolve_effective_version
 from app.notifications import gap_tools_enabled
 from app.observability import local_store
 from app.retrieval import select_hybrid
-from app.sections import SectionRef, build_section_refs, rank_sections
+from app.sections import SectionRef, rank_sections, refs_from_outline
 from app.skills.catalog import kit_skill_reference
 from app.tokens import count_tokens, estimate_tokens_from_bytes
 
@@ -308,7 +308,8 @@ def resolve_kits(
             version, advisory, pinned = resolve_effective_version(
                 name, pin=pins.get(name)
             )
-            refs = build_section_refs([name], version)
+            outline = read_kit_outline(name, version)
+            refs = refs_from_outline(name, outline)
             always = [r for r in refs if r.always_load]
             rest = [r for r in refs if not r.always_load]
 
@@ -386,7 +387,7 @@ def resolve_kits(
                 "score": candidate["score"],
                 "confidence": candidate["confidence"],
                 "reasons": candidate["reasons"],
-                "summary": candidate["summary"],
+                "summary": outline["summary"],
                 "always_load_markdown": markdown,
                 "fetch_on_demand": fetch_on_demand,
             }

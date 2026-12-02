@@ -76,25 +76,8 @@ def _write_kit(
         'file = "extra.md"\ntitle = "Extra"\n'
         f'gloss = "{gloss}"\nalways_load = false\n'
     )
-    empty = {"languages": [], "frameworks": [], "capabilities": []}
-    (base / name / "applicability.json").write_text(
-        json.dumps(
-            {
-                "kit_type": "module",
-                "summary": summary,
-                "domains": ["backend"],
-                "languages": [],
-                "frameworks": [],
-                "contexts": [],
-                "requires": {**empty, "contexts": []},
-                "excludes": {**empty, "contexts": []},
-                "optional_signals": [],
-                "related_kits": [],
-                "priority": 50,
-                **(manifest or {}),
-            }
-        )
-    )
+    if manifest:
+        (base / name / "applicability.json").write_text(json.dumps(manifest))
     (base / name / "CHANGELOG.md").write_text("## v1\n\nInitial.\n")
 
 

@@ -11,28 +11,6 @@ import type { KitInfo } from '@/types/kit'
 const kits = ref<KitInfo[]>([])
 const error = ref<string | null>(null)
 
-function skeletonApplicability(summary: string): Record<string, unknown> {
-  const emptyTraits = {
-    languages: [],
-    frameworks: [],
-    capabilities: [],
-    contexts: [],
-  }
-  return {
-    kit_type: 'module',
-    summary,
-    domains: [],
-    languages: [],
-    frameworks: [],
-    contexts: [],
-    requires: emptyTraits,
-    excludes: emptyTraits,
-    optional_signals: [],
-    related_kits: [],
-    priority: 50,
-  }
-}
-
 export function usePrivateKits() {
   async function fetchPrivateKits(): Promise<void> {
     error.value = null
@@ -51,7 +29,6 @@ export function usePrivateKits() {
     try {
       await api.post('/api/private-kits', {
         name,
-        applicability: skeletonApplicability(summary),
         summary,
         sections: [
           {

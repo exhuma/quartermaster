@@ -99,29 +99,7 @@ def kit_root(tmp_path: Path) -> Path:
     _manifest(
         tmp_path,
         "kit-alpha",
-        {
-            "kit_type": "module",
-            "summary": "FastAPI backend guidance for Python services.",
-            "domains": ["api", "backend"],
-            "languages": ["python"],
-            "frameworks": ["fastapi"],
-            "contexts": ["backend"],
-            "requires": {
-                "languages": [],
-                "frameworks": [],
-                "capabilities": [],
-                "contexts": [],
-            },
-            "excludes": {
-                "languages": [],
-                "frameworks": [],
-                "capabilities": [],
-                "contexts": [],
-            },
-            "optional_signals": ["rest"],
-            "related_kits": [],
-            "priority": 70,
-        },
+        {},
     )
     return tmp_path
 

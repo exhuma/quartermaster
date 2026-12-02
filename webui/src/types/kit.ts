@@ -49,36 +49,11 @@ export interface SectionContent {
   body: string
 }
 
-export interface TraitMap {
-  languages: string[]
-  frameworks: string[]
-  capabilities: string[]
-  contexts: string[]
-}
-
+// A kit's optional applicability.json. Kits are selected by their
+// descriptions; this only adds what a description cannot say.
 export interface Applicability {
-  kit_type: string
-  summary: string
-  domains: string[]
-  languages: string[]
-  frameworks: string[]
-  contexts: string[]
-  requires: TraitMap
-  excludes: TraitMap
-  optional_signals: string[]
-  related_kits: string[]
-  priority: number
-}
-
-export interface TraitVocab {
-  trait_keys: string[]
-  kit_types: string[]
-  languages: string[]
-  frameworks: string[]
-  capabilities: string[]
-  contexts: string[]
-  domains: string[]
-  optional_signals: string[]
+  always_select?: boolean
+  requires_tools?: string[]
 }
 
 export interface KitSearchSectionMatch {

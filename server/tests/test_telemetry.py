@@ -8,7 +8,6 @@ are emitted — and that no task text leaks into either.
 
 from __future__ import annotations
 
-import json
 import warnings
 from pathlib import Path
 from typing import Any
@@ -56,34 +55,6 @@ def _write_kit(base: Path) -> None:
             "",
         ]
     (instr / "index.toml").write_text("\n".join(lines), encoding="utf-8")
-    (base / "kit-alpha" / "applicability.json").write_text(
-        json.dumps(
-            {
-                "kit_type": "module",
-                "summary": "FastAPI backend guidance for Python services.",
-                "domains": ["api-design", "backend"],
-                "languages": ["python"],
-                "frameworks": ["fastapi"],
-                "contexts": ["backend"],
-                "requires": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "excludes": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "optional_signals": ["rest-api"],
-                "related_kits": [],
-                "priority": 70,
-            }
-        ),
-        encoding="utf-8",
-    )
 
 
 @pytest.fixture()
@@ -154,9 +125,7 @@ def test_resolve_emits_kit_and_section_deliveries(harness: Any) -> None:
         and p.attributes.get("disposition") == "inlined"
     ]
     assert inlined
-    # Domain attribution covers both declared domains.
-    domains = {p.attributes.get("domain") for p in kit_pts}
-    assert {"api-design", "backend"} <= domains
+    assert all("domain" not in p.attributes for p in kit_pts)
 
     # Section-level metrics are on in this harness.
     section_pts = points["qm.section.deliveries"]
@@ -165,16 +134,14 @@ def test_resolve_emits_kit_and_section_deliveries(harness: Any) -> None:
     )
 
 
-def test_catalog_gauges_report_per_domain(harness: Any) -> None:
+def test_catalog_gauges_report_the_catalog(harness: Any) -> None:
     reader, _exporter = harness
     # Touch the pipeline so the catalog is loaded at least once.
     resolver.resolve_kits(task="add a FastAPI REST endpoint")
     points = _points(reader)
 
-    kit_gauge = points["qm.catalog.kits"]
-    by_domain = {p.attributes.get("domain"): p.value for p in kit_gauge}
-    assert by_domain.get("api-design") == 1
-    assert by_domain.get("backend") == 1
+    [kit_gauge] = points["qm.catalog.kits"]
+    assert (kit_gauge.value, dict(kit_gauge.attributes)) == (1, {})
     assert points["qm.catalog.total_tokens"]
     assert points["qm.catalog.always_load_tokens"]
 

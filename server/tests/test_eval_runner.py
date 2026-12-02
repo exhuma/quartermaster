@@ -9,7 +9,6 @@ scoring compose end-to-end.
 from __future__ import annotations
 
 import io
-import json
 from pathlib import Path
 
 import pytest
@@ -32,25 +31,6 @@ def _write_kit(base: Path, name: str, summary: str) -> None:
         'title = "Invariants"\n'
         'gloss = "Core rules"\n'
         "always_load = true\n"
-    )
-    empty = {k: [] for k in ("languages", "frameworks", "capabilities")}
-    empty["contexts"] = []
-    (base / name / "applicability.json").write_text(
-        json.dumps(
-            {
-                "kit_type": "module",
-                "summary": summary,
-                "domains": [],
-                "languages": [],
-                "frameworks": [],
-                "contexts": [],
-                "requires": empty,
-                "excludes": empty,
-                "optional_signals": [],
-                "related_kits": [],
-                "priority": 50,
-            }
-        )
     )
 
 

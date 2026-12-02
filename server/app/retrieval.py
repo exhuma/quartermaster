@@ -75,10 +75,8 @@ class KitDocument:
     :param name: Kit name.
     :param version: Major version label.
     :param text: The indexed text: name, summary, section titles and glosses.
-    :param summary: The kit's manifest summary, returned to the caller.
-    :param description: The major's summary (the skill description), the
-        text the reranker sees.
-    :param kit_type: The manifest ``kit_type``.
+    :param summary: The major's ``index.toml`` summary (the skill
+        description): returned to the caller and shown to the reranker.
     :param latest_version: The kit's latest major.
     :param always_select: The manifest ``always_select`` flag.
     :param requires_tools: The manifest ``requires_tools``.
@@ -90,8 +88,6 @@ class KitDocument:
     version: str
     text: str
     summary: str
-    description: str
-    kit_type: str
     latest_version: str
     always_select: bool
     requires_tools: tuple[str, ...]
@@ -186,9 +182,7 @@ def build_documents(
                         outline["sections"],
                         glosses=glosses,
                     ),
-                    summary=app.summary,
-                    description=str(outline["summary"]),
-                    kit_type=app.kit_type,
+                    summary=str(outline["summary"]),
                     latest_version=info.latest_version,
                     always_select=app.always_select,
                     requires_tools=tuple(app.requires_tools),
@@ -270,7 +264,9 @@ _bm25_cache: OrderedDict[tuple[str, ...], bm25s.BM25] = OrderedDict()
 _bm25_lock = threading.Lock()
 
 
-def _tokenize(texts: list[str]) -> list[list[str]]:
+def tokenize(texts: list[str]) -> list[list[str]]:
+    """Return the BM25 tokens of each text (lowercase, English stopwords
+    removed)."""
     tokens = bm25s.tokenize(
         texts, stopwords="en", return_ids=False, show_progress=False
     )
@@ -285,7 +281,7 @@ def _bm25_index(docs: Sequence[KitDocument]) -> bm25s.BM25:
             _bm25_cache.move_to_end(key)
             return index
     index = bm25s.BM25()
-    index.index(_tokenize([d.text for d in docs]), show_progress=False)
+    index.index(tokenize([d.text for d in docs]), show_progress=False)
     with _bm25_lock:
         _bm25_cache[key] = index
         while len(_bm25_cache) > _BM25_CACHE_MAX:
@@ -354,7 +350,7 @@ def retrieve(
     """
     if not docs or not task.strip():
         return []
-    query = _tokenize([task])[0]
+    query = tokenize([task])[0]
     bm25 = (
         np.asarray(_bm25_index(docs).get_scores(query))
         if query
@@ -429,7 +425,7 @@ def rerank(
     if not hits:
         return []
     listing = "\n".join(
-        f"{i}. {h.doc.name}: {h.doc.description}"
+        f"{i}. {h.doc.name}: {h.doc.summary}"
         for i, h in enumerate(hits, start=1)
     )
     user = f"Task:\n{task}\n\nCandidate kits:\n{listing}"
@@ -474,7 +470,6 @@ def _entry(
     entry: dict[str, Any] = {
         "name": doc.name,
         "latest_version": doc.latest_version,
-        "kit_type": doc.kit_type,
         "score": score,
         "confidence": confidence,
         "reasons": reasons,
@@ -532,7 +527,7 @@ def select_hybrid(
         (no embedder), with ``+rerank`` when an LLM reordered the result.
         *selection* is ``{candidates, confidence, coverage,
         broadening_recommended, warnings}``: each candidate ``{name,
-        latest_version, kit_type, score, confidence, reasons, summary}``
+        latest_version, score, confidence, reasons, summary}``
         (plus ``requires_tools``); *confidence* is ``medium`` when any kit
         was retrieved, else ``low``, and *coverage* ``1.0`` or ``0.0`` to
         match.
@@ -597,4 +592,5 @@ __all__ = [
     "rerank",
     "retrieve",
     "select_hybrid",
+    "tokenize",
 ]

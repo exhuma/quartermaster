@@ -96,7 +96,7 @@ const rulesTriggerList = `## Quartermaster — resolve_kits is a STANDING behavi
 Call mcp__quartermaster__resolve_kits(task="…") not once, but AGAIN whenever:
 - I ask you to make or plan a change;
 - you start a new subsystem, feature, or aspect;
-- the direction shifts or new traits appear (e.g. "add login" becoming OIDC);
+- the direction shifts or a new aspect appears (e.g. "add login" becoming OIDC);
 - you resume editing after a context compaction.
 
 Do NOT edit files for a new aspect of the work without first (re-)resolving.

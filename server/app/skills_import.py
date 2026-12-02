@@ -16,8 +16,8 @@ carries a ``description``. It becomes:
 - one on-demand section per other Markdown file, named after its path with
   ``/`` turned into ``-`` (``references/api.md`` → ``references-api.md``);
   links to renamed files are rewritten in every imported body;
-- an ``applicability.json`` with neutral defaults (no traits, priority 50)
-  and ``requires_tools`` from the ``metadata.requires-tools`` string, if any.
+- an ``applicability.json`` with ``requires_tools`` from the
+  ``metadata.requires-tools`` string, only when it names any.
 
 Files that are not Markdown (scripts, images, data) are **not imported**:
 Quartermaster serves instruction text only, so they are listed for the author
@@ -28,8 +28,8 @@ A new kit is created with its first major (``--major``, default ``v1``); an
 existing kit gets the major added, keeping its ``applicability.json`` and
 ``CHANGELOG.md``. Writes go through the kit service, which validates
 everything before it lands. The command prints what the author must review:
-an imported kit has no traits, so ``resolve_kits`` will not select it until
-its ``applicability.json`` is filled in.
+the summary is the kit's description, which ``resolve_kits`` selects kits
+by.
 """
 
 import argparse
@@ -53,12 +53,10 @@ from app.services.kit_service import SectionInput
 BODY_SECTION_FILE = "skill.md"
 BODY_SECTION_TITLE = "Instructions"
 SUMMARY_REVIEW_LENGTH = 150
-DEFAULT_PRIORITY = 50
 
 _FRONTMATTER_RE = re.compile(r"\A---\r?\n.*?\r?\n---(?:\r?\n|\Z)", re.DOTALL)
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
 _CARRIED_KEYS = {"name", "description", "metadata"}
-_TRAITS = ("languages", "frameworks", "capabilities", "contexts")
 
 
 @dataclass
@@ -212,26 +210,15 @@ def plan_import(skill: Skill) -> ImportPlan:
 
 def default_applicability(plan: ImportPlan) -> dict[str, Any]:
     """
-    Return the neutral ``applicability.json`` for a new imported kit.
+    Return the ``applicability.json`` for a new imported kit.
 
     :param plan: The import plan.
-    :returns: A valid manifest with no traits, to be reviewed.
+    :returns: ``{"requires_tools": [...]}`` when the skill names tools, else
+        ``{}`` (no file is written).
     """
-    empty: dict[str, list[str]] = {trait: [] for trait in _TRAITS}
-    return {
-        "kit_type": "module",
-        "summary": plan.summary,
-        "domains": [],
-        "languages": [],
-        "frameworks": [],
-        "contexts": [],
-        "requires": dict(empty),
-        "excludes": dict(empty),
-        "optional_signals": [],
-        "related_kits": [],
-        "priority": DEFAULT_PRIORITY,
-        "requires_tools": plan.requires_tools,
-    }
+    return (
+        {"requires_tools": plan.requires_tools} if plan.requires_tools else {}
+    )
 
 
 def write_kit(plan: ImportPlan, kits_root: Path, major: str) -> bool:
@@ -272,15 +259,12 @@ def review_notes(plan: ImportPlan, created: bool, major: str) -> list[str]:
     :param major: The imported major.
     :returns: One line per point to review.
     """
-    notes = []
-    if created:
-        notes.append(
-            "applicability.json: add domains, languages, frameworks, "
-            "contexts and requires; without traits resolve_kits never "
-            "selects this kit (kit_type 'module' and priority "
-            f"{DEFAULT_PRIORITY} are defaults)."
-        )
-    else:
+    notes = [
+        "index.toml summary: resolve_kits selects kits by their "
+        "descriptions; make sure it says what the kit is for, in the words "
+        "of the tasks it should serve."
+    ]
+    if not created:
         notes.append(f"CHANGELOG.md: add an entry for {major}.")
     if len(plan.summary) > SUMMARY_REVIEW_LENGTH:
         notes.append(

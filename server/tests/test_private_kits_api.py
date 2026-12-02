@@ -44,29 +44,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 def _payload(name: str = "my-notes") -> dict:
     return {
         "name": name,
-        "applicability": {
-            "kit_type": "module",
-            "summary": "Private notes.",
-            "domains": ["personal"],
-            "languages": ["python"],
-            "frameworks": [],
-            "contexts": ["backend"],
-            "requires": {
-                "languages": [],
-                "frameworks": [],
-                "capabilities": [],
-                "contexts": [],
-            },
-            "excludes": {
-                "languages": [],
-                "frameworks": [],
-                "capabilities": [],
-                "contexts": [],
-            },
-            "optional_signals": [],
-            "related_kits": [],
-            "priority": 50,
-        },
+        "applicability": {"always_select": False},
         "summary": "Private notes.",
         "sections": [
             {

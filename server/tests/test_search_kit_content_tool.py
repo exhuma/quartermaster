@@ -31,31 +31,7 @@ def _write_kit(base: Path, name: str, summary: str) -> None:
         encoding="utf-8",
     )
     (base / name / "applicability.json").write_text(
-        json.dumps(
-            {
-                "kit_type": "module",
-                "summary": summary,
-                "domains": [],
-                "languages": [],
-                "frameworks": [],
-                "contexts": [],
-                "requires": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "excludes": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "optional_signals": [],
-                "related_kits": [],
-                "priority": 50,
-            }
-        ),
+        json.dumps({}),
         encoding="utf-8",
     )
 

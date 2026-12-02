@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   bucketToEpochMs,
-  catalogGrowthDomains,
   catalogGrowthOption,
   formatBucketUTC,
   heatmapOption,
@@ -11,40 +10,13 @@ import {
 } from '@/views/metricsCharts'
 import type { CatalogGrowth, TokenPoint } from '@/types/metrics'
 
-// A two-domain, two-day bundle. "auth" has catalog on both days but delivery
-// only on day 1; "ui" appears on day 2 only — enough to exercise the union of
-// domains, per-day summing, and single-domain filtering.
+// A two-day bundle: delivery on day 1 only, so day 2 plots as 0.
 const growth: CatalogGrowth = {
   catalog: [
-    {
-      day: '2026-01-01',
-      domain: 'auth',
-      total_tokens: 100,
-      always_load_tokens: 10,
-    },
-    {
-      day: '2026-01-01',
-      domain: 'ui',
-      total_tokens: 40,
-      always_load_tokens: 4,
-    },
-    {
-      day: '2026-01-02',
-      domain: 'auth',
-      total_tokens: 120,
-      always_load_tokens: 12,
-    },
-    {
-      day: '2026-01-02',
-      domain: 'ui',
-      total_tokens: 60,
-      always_load_tokens: 6,
-    },
+    { day: '2026-01-01', total_tokens: 140, always_load_tokens: 14 },
+    { day: '2026-01-02', total_tokens: 180, always_load_tokens: 18 },
   ],
-  delivered: [
-    { day: '2026-01-01', domain: 'auth', tokens: 30 },
-    { day: '2026-01-02', domain: 'ui', tokens: 25 },
-  ],
+  delivered: [{ day: '2026-01-01', tokens: 30 }],
 }
 
 // Series data are [epochMs, value] pairs on the time axis. These helpers pull
@@ -138,47 +110,22 @@ describe('tokensOption', () => {
   })
 })
 
-describe('catalogGrowthDomains', () => {
-  it('returns the sorted union of catalog and delivered domains', () => {
-    expect(catalogGrowthDomains(growth)).toEqual(['auth', 'ui'])
-  })
-
-  it('handles an empty bundle', () => {
-    expect(catalogGrowthDomains({ catalog: [], delivered: [] })).toEqual([])
-  })
-})
-
 describe('catalogGrowthOption', () => {
   const ms1 = Date.UTC(2026, 0, 1)
   const ms2 = Date.UTC(2026, 0, 2)
 
-  it('aggregates across all domains when no domain is selected', () => {
+  it('plots catalog and delivered tokens per day', () => {
     const opt = catalogGrowthOption(growth, colors, '1d')
 
-    // Always exactly two series, regardless of domain count, on a time axis.
+    // Exactly two series on a time axis.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((opt.series as any[]).length).toBe(2)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((opt.xAxis as any).type).toBe('time')
     // x components are the UTC epoch ms of each day, ascending.
-    expect(pairs(opt, 'All domains · catalog').map((d) => d[0])).toEqual([
-      ms1,
-      ms2,
-    ])
-    // Catalog summed per day across auth + ui.
-    expect(values(opt, 'All domains · catalog')).toEqual([140, 180])
-    // Delivered summed per day (auth on day 1, ui on day 2).
-    expect(values(opt, 'All domains · delivered')).toEqual([30, 25])
-  })
-
-  it('restricts to a single domain when selected', () => {
-    const opt = catalogGrowthOption(growth, colors, '1d', undefined, 'auth')
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect((opt.series as any[]).length).toBe(2)
-    expect(values(opt, 'auth · catalog')).toEqual([100, 120])
-    // auth was only delivered on day 1.
-    expect(values(opt, 'auth · delivered')).toEqual([30, 0])
+    expect(pairs(opt, 'Catalog').map((d) => d[0])).toEqual([ms1, ms2])
+    expect(values(opt, 'Catalog')).toEqual([140, 180])
+    expect(values(opt, 'Delivered')).toEqual([30, 0])
   })
 
   it('spans the given time bounds', () => {

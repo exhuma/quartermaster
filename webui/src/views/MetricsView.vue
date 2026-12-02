@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useTheme } from 'vuetify'
 
 import BaseChart from '@/components/BaseChart.vue'
@@ -7,7 +7,6 @@ import ChartCard from '@/components/ChartCard.vue'
 import { useMetrics } from '@/composables/useMetrics'
 import type { MetricsGranularity, MetricsWindow } from '@/types/metrics'
 import {
-  catalogGrowthDomains,
   catalogGrowthOption,
   heatmapOption,
   kitUsageOption,
@@ -149,39 +148,12 @@ const confidenceMix = computed(() =>
 const toolLatency = computed(() =>
   toolLatencyOption(overview.value?.tool_latency ?? [], colors.value)
 )
-// This chart is filtered to one domain at a time (or an aggregate of all) so a
-// many-domain catalog stays readable — see catalogGrowthOption.
-const ALL_DOMAINS = '__all__'
-const selectedDomain = ref<string>(ALL_DOMAINS)
-
-const catalogDomains = computed(() =>
-  catalogGrowthDomains(
-    overview.value?.catalog_growth ?? { catalog: [], delivered: [] }
-  )
-)
-const domainItems = computed(() => [
-  { title: 'All domains', value: ALL_DOMAINS },
-  ...catalogDomains.value.map((d) => ({ title: d, value: d })),
-])
-
-// If the selected domain disappears after a window/granularity change, fall
-// back to the aggregate rather than silently charting an all-zero line.
-watch(catalogDomains, (domains) => {
-  if (
-    selectedDomain.value !== ALL_DOMAINS &&
-    !domains.includes(selectedDomain.value)
-  ) {
-    selectedDomain.value = ALL_DOMAINS
-  }
-})
-
 const catalogGrowth = computed(() =>
   catalogGrowthOption(
     overview.value?.catalog_growth ?? { catalog: [], delivered: [] },
     pal.value,
     granularity.value,
-    timeBounds.value,
-    selectedDomain.value === ALL_DOMAINS ? null : selectedDomain.value
+    timeBounds.value
   )
 )
 
@@ -284,9 +256,9 @@ const health = computed(() => overview.value?.resolve_health)
 
       <v-col cols="12" md="6">
         <ChartCard
-          title="Kit overlap — by declared coverage"
-          what-it-shows="How similar two kits are in what they claim to cover (languages, frameworks, contexts, domains). Always available, even before any usage."
-          how-to-read="A bright off-diagonal cell means two kits target very similar things — a sign of possible redundancy. Dark means they are distinct."
+          title="Kit overlap — by description"
+          what-it-shows="How similar two kits' descriptions are (the words of their name, summary, and section titles and glosses). Always available, even before any usage."
+          how-to-read="A bright off-diagonal cell means two kits describe very similar work: they compete for the same tasks, or are redundant. Dark means they are distinct."
           :empty="(overview?.structural_overlap.kits.length ?? 0) < 2"
         >
           <BaseChart :option="structural" :height="380" />
@@ -307,8 +279,8 @@ const health = computed(() => overview.value?.resolve_health)
       <v-col cols="12">
         <ChartCard
           title="Selection health"
-          what-it-shows="How the resolver made its choices: which inference engine won, how confident it was, how much of the task it covered, and how often it recommended broadening."
-          how-to-read="Mostly 'lexical' engine or lots of 'low' confidence suggests the selector is guessing — improve traits or kit applicability. Coverage near 1.0 and a low broadening rate is healthy."
+          what-it-shows="How the resolver made its choices: which selection engine ran, how often it found a kit (low confidence and coverage 0 mean none matched), and how often the similarity floor dropped every kit (broadening)."
+          how-to-read="Mostly 'bm25' engine means embeddings are unavailable. Lots of 'low' confidence means tasks the catalog does not describe — sharpen kit summaries or add kits. Coverage near 1.0 and a low broadening rate is healthy."
           :empty="(health?.total_calls ?? 0) === 0"
         >
           <v-row>
@@ -368,20 +340,10 @@ const health = computed(() => overview.value?.resolve_health)
       <v-col cols="12" md="6">
         <ChartCard
           title="Catalog growth vs delivery"
-          what-it-shows="Total kit tokens in the catalog (filled area) against tokens actually delivered (dashed line), day by day. Use the dropdown to pick a single domain or the aggregate across all domains."
-          how-to-read="The point of on-demand loading: the catalog can keep growing (area rises) while delivery for established domains stays flat (the dashed line doesn't climb with it)."
+          what-it-shows="Total kit tokens in the catalog (filled area) against tokens actually delivered (dashed line), day by day."
+          how-to-read="The point of on-demand loading: the catalog can keep growing (area rises) while delivery stays flat (the dashed line doesn't climb with it)."
           :empty="(overview?.catalog_growth.catalog.length ?? 0) === 0"
         >
-          <v-select
-            v-model="selectedDomain"
-            :items="domainItems"
-            label="Domain"
-            density="compact"
-            variant="outlined"
-            hide-details
-            class="mb-3"
-            style="max-width: 280px"
-          />
           <BaseChart :option="catalogGrowth" :height="320" />
         </ChartCard>
       </v-col>

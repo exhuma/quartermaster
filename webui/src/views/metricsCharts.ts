@@ -60,7 +60,10 @@ export function withChartTheme(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const decorateLegend = (l: any): any => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const one = (x: any) => ({ ...x, textStyle: { color: text, ...x?.textStyle } })
+    const one = (x: any) => ({
+      ...x,
+      textStyle: { color: text, ...x?.textStyle },
+    })
     return Array.isArray(l) ? l.map(one) : l ? one(l) : l
   }
 
@@ -335,54 +338,37 @@ export function toolLatencyOption(
   }
 }
 
-// The set of domains present in a catalog-growth bundle (union of catalog and
-// delivered rows), sorted — the source of truth for the view's domain dropdown.
-export function catalogGrowthDomains(g: CatalogGrowth): string[] {
-  return Array.from(
-    new Set([
-      ...g.catalog.map((p) => p.domain),
-      ...g.delivered.map((p) => p.domain),
-    ])
-  ).sort()
-}
-
-// A real catalog has many domains; one catalog+delivered line pair per domain
-// makes the legend and plot unreadable. So the view filters by a single domain
-// (or aggregates all of them) and this builder always emits exactly two summed
-// series: `selectedDomain === null` sums across every domain, otherwise it
-// restricts to the chosen one. Points are plotted on a real UTC time axis.
+// Catalog mass (area) against delivered tokens (dashed line) per bucket, on
+// a real UTC time axis. A bucket missing from one series plots as 0.
 export function catalogGrowthOption(
   g: CatalogGrowth,
   colors: string[],
   granularity: MetricsGranularity,
-  bounds?: TimeBounds,
-  selectedDomain: string | null = null
+  bounds?: TimeBounds
 ): EChartsOption {
   const days = Array.from(
     new Set([...g.catalog.map((p) => p.day), ...g.delivered.map((p) => p.day)])
   ).sort()
-
-  const inScope = (domain: string): boolean =>
-    selectedDomain === null || domain === selectedDomain
+  const sumFor = <T extends { day: string }>(
+    rows: T[],
+    day: string,
+    value: (row: T) => number
+  ): number =>
+    rows.filter((p) => p.day === day).reduce((sum, p) => sum + value(p), 0)
 
   const catalogSeries: [number, number][] = days.map((d) => [
     bucketToEpochMs(d),
-    g.catalog
-      .filter((p) => p.day === d && inScope(p.domain))
-      .reduce((sum, p) => sum + p.total_tokens, 0),
+    sumFor(g.catalog, d, (p) => p.total_tokens),
   ])
   const deliveredSeries: [number, number][] = days.map((d) => [
     bucketToEpochMs(d),
-    g.delivered
-      .filter((p) => p.day === d && inScope(p.domain))
-      .reduce((sum, p) => sum + p.tokens, 0),
+    sumFor(g.delivered, d, (p) => p.tokens),
   ])
 
-  const label = selectedDomain ?? 'All domains'
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const series: any[] = [
     {
-      name: `${label} · catalog`,
+      name: 'Catalog',
       type: 'line',
       areaStyle: { opacity: 0.18 },
       showSymbol: false,
@@ -390,7 +376,7 @@ export function catalogGrowthOption(
       itemStyle: { color: colors[0] },
     },
     {
-      name: `${label} · delivered`,
+      name: 'Delivered',
       type: 'line',
       lineStyle: { type: 'dashed' },
       showSymbol: false,

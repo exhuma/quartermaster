@@ -77,14 +77,12 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 );
 CREATE INDEX IF NOT EXISTS ix_tool_ts ON tool_calls (ts);
 
-CREATE TABLE IF NOT EXISTS catalog_snapshots (
-    day TEXT NOT NULL,
-    domain TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS catalog_daily (
+    day TEXT PRIMARY KEY,
     kits INTEGER NOT NULL DEFAULT 0,
     sections INTEGER NOT NULL DEFAULT 0,
     total_tokens INTEGER NOT NULL DEFAULT 0,
-    always_load_tokens INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (day, domain)
+    always_load_tokens INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS kit_version_uses (
@@ -349,7 +347,7 @@ class LocalMetricsStore:
             logger.debug("record_tool_call failed", exc_info=True)
 
     def maybe_snapshot_catalog(self) -> None:
-        """Write today's per-domain catalog snapshot if not already present.
+        """Write today's catalog snapshot if not already present.
 
         Opportunistic (no scheduler): the first event of each UTC day pays the
         catalog walk; subsequent calls short-circuit on the ``day`` check. Gives
@@ -362,34 +360,30 @@ class LocalMetricsStore:
                 if conn is None:
                     return
                 row = conn.execute(
-                    "SELECT 1 FROM catalog_snapshots WHERE day = ? LIMIT 1",
+                    "SELECT 1 FROM catalog_daily WHERE day = ? LIMIT 1",
                     (day,),
                 ).fetchone()
                 if row is not None:
                     return
             # Compute the (potentially slow) stats outside the lock.
             stats = _compute_catalog_stats()
-            if not stats:
+            if not stats["kits"]:
                 return
             with self._lock:
                 conn = self._conn
                 if conn is None:
                     return
-                conn.executemany(
-                    "INSERT OR REPLACE INTO catalog_snapshots "
-                    "(day, domain, kits, sections, total_tokens, "
-                    " always_load_tokens) VALUES (?, ?, ?, ?, ?, ?)",
-                    [
-                        (
-                            day,
-                            domain,
-                            s["kits"],
-                            s["sections"],
-                            s["total_tokens"],
-                            s["always_load_tokens"],
-                        )
-                        for domain, s in stats.items()
-                    ],
+                conn.execute(
+                    "INSERT OR REPLACE INTO catalog_daily "
+                    "(day, kits, sections, total_tokens, always_load_tokens) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (
+                        day,
+                        stats["kits"],
+                        stats["sections"],
+                        stats["total_tokens"],
+                        stats["always_load_tokens"],
+                    ),
                 )
                 conn.commit()
         except Exception:  # noqa: BLE001
@@ -412,9 +406,7 @@ class LocalMetricsStore:
         conn.execute("DELETE FROM tool_calls WHERE ts < ?", (cutoff,))
         conn.execute("DELETE FROM kit_version_uses WHERE ts < ?", (cutoff,))
         day_cutoff = time.strftime("%Y-%m-%d", time.gmtime(cutoff - 86_400))
-        conn.execute(
-            "DELETE FROM catalog_snapshots WHERE day < ?", (day_cutoff,)
-        )
+        conn.execute("DELETE FROM catalog_daily WHERE day < ?", (day_cutoff,))
         conn.commit()
 
     def _migrate_locked(self) -> None:
@@ -442,6 +434,9 @@ class LocalMetricsStore:
                 "ALTER TABLE resolve_events ADD COLUMN "
                 "suppressed_tokens INTEGER NOT NULL DEFAULT 0"
             )
+        # Per-domain catalog snapshots, replaced by catalog_daily when kit
+        # manifests stopped declaring domains.
+        conn.execute("DROP TABLE IF EXISTS catalog_snapshots")
         conn.commit()
 
     # -- read/aggregate path (used by the /api/metrics endpoint) -----------
@@ -658,56 +653,35 @@ class LocalMetricsStore:
     def catalog_growth(
         self, cutoff: float, granularity: str = "1d"
     ) -> dict[str, Any]:
-        """Per-bucket, per-domain catalog token mass, with delivered overlaid.
+        """Per-bucket catalog token mass, with delivered tokens overlaid.
 
-        Tells the "flattening" story: catalog mass can climb per domain while
-        delivered volume for established domains stays flat. Catalog snapshots
-        are stored once per UTC day, so under hourly *granularity* each day's
-        snapshot is forward-filled across that day's hourly buckets — the
-        catalog area holds flat while the delivered line moves — keeping both
-        series on one aligned x-axis.
+        Tells the "flattening" story: catalog mass can climb while delivered
+        volume stays flat. Catalog snapshots are stored once per UTC day, so
+        under hourly *granularity* each day's snapshot is forward-filled
+        across that day's hourly buckets — the catalog area holds flat while
+        the delivered line moves — keeping both series on one aligned x-axis.
         """
         fmt = _GRANULARITY_FORMATS.get(granularity, _GRANULARITY_FORMATS["1d"])
         day_cutoff = time.strftime("%Y-%m-%d", time.gmtime(cutoff))
         snap_rows = self._query(
-            "SELECT day, domain, total_tokens, always_load_tokens "
-            "FROM catalog_snapshots WHERE day >= ? ORDER BY day ASC",
+            "SELECT day, total_tokens, always_load_tokens "
+            "FROM catalog_daily WHERE day >= ? ORDER BY day ASC",
             (day_cutoff,),
         )
         if granularity == "1h":
             catalog = self._catalog_snapshots_hourly(snap_rows, cutoff)
         else:
-            catalog = [
-                {
-                    "day": r["day"],
-                    "domain": r["domain"],
-                    "total_tokens": r["total_tokens"],
-                    "always_load_tokens": r["always_load_tokens"],
-                }
-                for r in snap_rows
-            ]
+            catalog = [_snapshot_point(r["day"], r) for r in snap_rows]
 
-        # Delivered tokens per bucket per domain: map kit -> domains at query
-        # time (the catalog is small) since deliveries carry no domain column.
-        kit_to_domains = kit_domain_map()
         del_rows = self._query(
-            f"SELECT strftime('{fmt}', ts, 'unixepoch') AS day, kit, "
+            f"SELECT strftime('{fmt}', ts, 'unixepoch') AS day, "
             "COALESCE(SUM(tokens), 0) AS tokens FROM deliveries "
             "WHERE ts >= ? AND disposition IN "
-            "('inlined', 'full', 'sections') GROUP BY day, kit",
+            "('inlined', 'full', 'sections') GROUP BY day ORDER BY day",
             (cutoff,),
         )
-        delivered: dict[tuple[str, str], int] = {}
-        for r in del_rows:
-            for domain in kit_to_domains.get(r["kit"], ["unknown"]):
-                delivered[(r["day"], domain)] = (
-                    delivered.get((r["day"], domain), 0) + r["tokens"]
-                )
-        delivered_series = [
-            {"day": day, "domain": domain, "tokens": tokens}
-            for (day, domain), tokens in sorted(delivered.items())
-        ]
-        return {"catalog": catalog, "delivered": delivered_series}
+        delivered = [{"day": r["day"], "tokens": r["tokens"]} for r in del_rows]
+        return {"catalog": catalog, "delivered": delivered}
 
     @staticmethod
     def _catalog_snapshots_hourly(
@@ -719,9 +693,7 @@ class LocalMetricsStore:
         the snapshot of the UTC day it falls in — so the catalog area stays flat
         within a day while aligning to the hourly delivered series.
         """
-        by_day: dict[str, list[Any]] = {}
-        for r in snap_rows:
-            by_day.setdefault(r["day"], []).append(r)
+        by_day = {r["day"]: r for r in snap_rows}
         if not by_day:
             return []
         out: list[dict[str, Any]] = []
@@ -730,17 +702,18 @@ class LocalMetricsStore:
         while step <= now:
             day = time.strftime("%Y-%m-%d", time.gmtime(step))
             bucket = time.strftime("%Y-%m-%d %H:00", time.gmtime(step))
-            for r in by_day.get(day, ()):
-                out.append(
-                    {
-                        "day": bucket,
-                        "domain": r["domain"],
-                        "total_tokens": r["total_tokens"],
-                        "always_load_tokens": r["always_load_tokens"],
-                    }
-                )
+            if day in by_day:
+                out.append(_snapshot_point(bucket, by_day[day]))
             step += 3600
         return out
+
+
+def _snapshot_point(bucket: str, row: Any) -> dict[str, Any]:
+    return {
+        "day": bucket,
+        "total_tokens": row["total_tokens"],
+        "always_load_tokens": row["always_load_tokens"],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -748,38 +721,28 @@ class LocalMetricsStore:
 # ---------------------------------------------------------------------------
 
 
-def _kit_trait_sets() -> dict[str, set[str]]:
-    """Return each kit's declared trait set (languages/frameworks/contexts/
-    domains + hard ``requires``), namespaced so identical values in different
-    categories don't collide. Used for structural distinctness."""
-    from app.kits import iter_catalog
+def _kit_word_sets() -> dict[str, set[str]]:
+    """Return each public kit's description words: the stopword-free tokens
+    of its latest major's retrieval document (name, summary, section titles
+    and glosses). Used for structural distinctness."""
+    from app.retrieval import build_documents, tokenize
 
-    sets: dict[str, set[str]] = {}
-    for info, applicability in iter_catalog():
-        traits: set[str] = set()
-        for category, values in (
-            ("lang", applicability.languages),
-            ("fw", applicability.frameworks),
-            ("ctx", applicability.contexts),
-            ("dom", applicability.domains),
-        ):
-            for value in values or []:
-                traits.add(f"{category}:{value}")
-        for category, values in (applicability.requires or {}).items():
-            for value in values or []:
-                traits.add(f"req-{category}:{value}")
-        sets[info.name] = traits
-    return sets
+    docs = [
+        d for d in build_documents(None)[0] if d.version == d.latest_version
+    ]
+    tokens = tokenize([d.text for d in docs])
+    return {d.name: set(t) for d, t in zip(docs, tokens, strict=True)}
 
 
 def structural_overlap() -> dict[str, Any]:
-    """Structural distinctness: pairwise trait-set Jaccard across the catalog.
+    """Structural distinctness: pairwise description-word Jaccard.
 
     Static (needs no usage data), so it works on day one. A bright off-diagonal
-    cell = two kits claim overlapping applicability → possible redundancy.
+    cell = two kits describe overlapping work → they compete for the same
+    tasks in selection, or are redundant.
     """
     try:
-        sets = _kit_trait_sets()
+        sets = _kit_word_sets()
     except Exception:  # noqa: BLE001
         logger.debug("structural_overlap failed", exc_info=True)
         return {"kits": [], "cells": []}
@@ -796,46 +759,24 @@ def structural_overlap() -> dict[str, Any]:
     return {"kits": kits, "cells": cells}
 
 
-def kit_domain_map() -> dict[str, list[str]]:
-    """Map kit name -> declared domains (``["unknown"]`` when none)."""
-    try:
-        from app.kits import iter_catalog
-
-        return {
-            info.name: (applicability.domains or ["unknown"])
-            for info, applicability in iter_catalog()
-        }
-    except Exception:  # noqa: BLE001
-        return {}
-
-
-def _compute_catalog_stats() -> dict[str, dict[str, int]]:
-    """Per-domain kit/section/token tallies for the daily snapshot.
+def _compute_catalog_stats() -> dict[str, int]:
+    """Kit/section/token tallies of the public catalog for the daily snapshot.
 
     Walks the catalog like ``telemetry._compute_catalog_stats`` but returns
-    plain dicts and lives here so the local store never depends on OTEL being
-    importable/initialised.
+    a plain dict and lives here so the local store never depends on OTEL
+    being importable/initialised.
     """
     from app.kits import iter_catalog, read_kit, read_kit_outline
     from app.tokens import count_tokens, estimate_tokens_from_bytes
 
-    stats: dict[str, dict[str, int]] = {}
-
-    def _bucket(domain: str) -> dict[str, int]:
-        return stats.setdefault(
-            domain,
-            {
-                "kits": 0,
-                "sections": 0,
-                "total_tokens": 0,
-                "always_load_tokens": 0,
-            },
-        )
-
-    for info, applicability in iter_catalog():
-        domains = applicability.domains or ["unknown"]
-        for domain in domains:
-            _bucket(domain)["kits"] += 1
+    stats = {
+        "kits": 0,
+        "sections": 0,
+        "total_tokens": 0,
+        "always_load_tokens": 0,
+    }
+    for info, _applicability in iter_catalog():
+        stats["kits"] += 1
         outline = read_kit_outline(info.name)
         version = outline["version"]
         for section in outline["sections"]:
@@ -844,12 +785,10 @@ def _compute_catalog_stats() -> dict[str, dict[str, int]]:
                 toks = count_tokens(body)
             except Exception:  # noqa: BLE001
                 toks = estimate_tokens_from_bytes(section["bytes"])
-            for domain in domains:
-                entry = _bucket(domain)
-                entry["sections"] += 1
-                entry["total_tokens"] += toks
-                if section["always_load"]:
-                    entry["always_load_tokens"] += toks
+            stats["sections"] += 1
+            stats["total_tokens"] += toks
+            if section["always_load"]:
+                stats["always_load_tokens"] += toks
     return stats
 
 

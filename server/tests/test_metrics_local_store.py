@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 
-from app.kits import KitApplicability, KitInfo
 from app.observability import local_store as ls
 
 
@@ -22,34 +21,6 @@ def store(tmp_path: Path) -> ls.LocalMetricsStore:
     s = ls.LocalMetricsStore(tmp_path / "metrics.db", retention_days=7)
     s.init()
     return s
-
-
-def _applicability(**overrides) -> KitApplicability:
-    base = dict(
-        kit_type="module",
-        summary="s",
-        domains=["testing"],
-        languages=["python"],
-        frameworks=[],
-        contexts=["backend"],
-        requires={
-            "languages": [],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        excludes={
-            "languages": [],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        optional_signals=[],
-        related_kits=[],
-        priority=50,
-    )
-    base.update(overrides)
-    return KitApplicability(**base)
 
 
 def test_init_is_idempotent_and_creates_schema(tmp_path: Path) -> None:
@@ -159,12 +130,12 @@ def test_catalog_growth_hourly_forward_fills_daily_snapshot(
 
     day = ls.time.strftime("%Y-%m-%d", ls.time.gmtime(clock["now"]))
     with s._lock:
-        s._conn.execute("DELETE FROM catalog_snapshots")
+        s._conn.execute("DELETE FROM catalog_daily")
         s._conn.execute(
-            "INSERT INTO catalog_snapshots "
-            "(day, domain, kits, sections, total_tokens, always_load_tokens) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (day, "testing", 1, 1, 500, 100),
+            "INSERT INTO catalog_daily "
+            "(day, kits, sections, total_tokens, always_load_tokens) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (day, 1, 1, 500, 100),
         )
         s._conn.commit()
 
@@ -258,23 +229,49 @@ def test_rolling_window_prunes_old_events(
 
 
 def test_structural_overlap_jaccard(monkeypatch: pytest.MonkeyPatch) -> None:
-    catalog = [
-        (
-            KitInfo("kit-a", "d", ["v1"], "v1"),
-            _applicability(languages=["python"], frameworks=["fastapi"]),
-        ),
-        (
-            KitInfo("kit-b", "d", ["v1"], "v1"),
-            _applicability(languages=["python"], frameworks=["django"]),
-        ),
+    """Ensure overlap is the Jaccard of the kits' description words."""
+    from app.retrieval import KitDocument
+
+    def _doc(name: str, text: str) -> KitDocument:
+        return KitDocument(
+            name=name,
+            version="v1",
+            text=text,
+            summary=text,
+            latest_version="v1",
+            always_select=False,
+            requires_tools=(),
+            private=False,
+        )
+
+    docs = [
+        _doc("kit-a", "python fastapi backend"),
+        _doc("kit-b", "python django backend"),
     ]
-    monkeypatch.setattr("app.kits.iter_catalog", lambda: catalog)
+    monkeypatch.setattr("app.retrieval.build_documents", lambda _s: (docs, []))
     result = ls.structural_overlap()
     assert result["kits"] == ["kit-a", "kit-b"]
-    # Shared traits: lang:python + dom:testing + ctx:backend = 3.
-    # Union adds fw:fastapi and fw:django = 5 total → 3/5 = 0.6.
+    # Shared: python, backend; union adds fastapi, django → 2/4.
     cell = next(c for c in result["cells"] if c["x"] == 0 and c["y"] == 1)
-    assert cell["value"] == pytest.approx(0.6)
+    assert cell["value"] == pytest.approx(0.5)
+
+
+def test_old_per_domain_snapshots_are_dropped(tmp_path: Path) -> None:
+    """Ensure a store from before catalog_daily loses the old table."""
+    import sqlite3
+
+    db_path = tmp_path / "old.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE catalog_snapshots (day TEXT, domain TEXT)")
+    conn.commit()
+    conn.close()
+    s = ls.LocalMetricsStore(db_path, retention_days=7)
+    s.init()
+    tables = {
+        r["name"] for r in s._conn.execute("SELECT name FROM sqlite_master")
+    }
+    assert "catalog_snapshots" not in tables
+    assert "catalog_daily" in tables
 
 
 def test_record_resolve_persists_subject(

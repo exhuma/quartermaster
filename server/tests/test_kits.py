@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from app.kits import (
+    KitApplicability,
     KitNotFoundError,
     KitSectionNotFoundError,
     KitVersionNotFoundError,
@@ -24,7 +25,6 @@ from app.kits import (
     compare_kit_versions,
     iter_catalog,
     list_all_kits,
-    list_available_traits_v2,
     read_kit,
     read_kit_outline,
     resolve_effective_version,
@@ -113,119 +113,11 @@ def kit_root(tmp_path: Path) -> Path:
         ],
     )
 
+    # kit-alpha has a manifest; kit-beta has none (the file is optional).
     (tmp_path / "kit-alpha" / "applicability.json").write_text(
-        json.dumps(
-            {
-                "kit_type": "module",
-                "summary": "FastAPI backend guidance for Python services.",
-                "domains": ["api-design", "backend"],
-                "languages": ["python"],
-                "frameworks": ["fastapi"],
-                "contexts": ["backend"],
-                "requires": {
-                    "languages": ["python"],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "excludes": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "optional_signals": ["rest-api", "async"],
-                "related_kits": ["kit-beta"],
-                "priority": 70,
-            }
-        ),
-        encoding="utf-8",
-    )
-    (tmp_path / "kit-beta" / "applicability.json").write_text(
-        json.dumps(
-            {
-                "kit_type": "module",
-                "summary": "Vue frontend guidance for TypeScript apps.",
-                "domains": ["frontend", "ui"],
-                "languages": ["typescript"],
-                "frameworks": ["vue"],
-                "contexts": ["frontend"],
-                "requires": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "excludes": {
-                    "languages": ["python"],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "optional_signals": ["spa", "components"],
-                "related_kits": [],
-                "priority": 40,
-            }
-        ),
-        encoding="utf-8",
+        json.dumps({"requires_tools": ["git.tag"]}), encoding="utf-8"
     )
     return tmp_path
-
-
-@pytest.fixture()
-def kit_root_with_always_select(kit_root: Path) -> Path:
-    """``kit_root`` plus a tech-agnostic kit-gamma with ``always_select``.
-
-    Mirrors the real catalog's tech-agnostic kits: empty ``requires``,
-    ``languages`` and ``frameworks``, so it can never earn enough
-    trait-match weight to be selected on score alone. ``excludes`` carries
-    one contrived capability so ineligibility can be exercised too.
-    """
-    _write_kit_version(
-        kit_root,
-        "kit-gamma",
-        "v1",
-        summary="Gamma summary.",
-        sections=[
-            {
-                "file": "core-principles.md",
-                "title": "Core principles",
-                "gloss": "Always-applicable design principles",
-                "always_load": True,
-                "body": "## Core principles\n\nMinimize coupling.\n",
-            }
-        ],
-    )
-    (kit_root / "kit-gamma" / "applicability.json").write_text(
-        json.dumps(
-            {
-                "kit_type": "module",
-                "summary": "Tech-agnostic design principles.",
-                "domains": ["design"],
-                "languages": [],
-                "frameworks": [],
-                "contexts": ["backend", "frontend"],
-                "requires": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "excludes": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": ["no-design-principles"],
-                    "contexts": [],
-                },
-                "optional_signals": ["clean-code"],
-                "related_kits": [],
-                "priority": 50,
-                "always_select": True,
-            }
-        ),
-        encoding="utf-8",
-    )
-    return kit_root
 
 
 @pytest.fixture()
@@ -707,28 +599,6 @@ def test_compare_kit_versions_oldest_first(
 # ---------------------------------------------------------------------------
 
 
-def test_list_available_traits_v2_aggregates_vocab(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    traits = list_available_traits_v2()
-    assert traits["trait_keys"] == [
-        "languages",
-        "frameworks",
-        "capabilities",
-        "contexts",
-    ]
-    assert "python" in traits["languages"]
-    assert "fastapi" in traits["frameworks"]
-    assert "rest-api" in traits["capabilities"]
-    assert "backend" in traits["contexts"]
-    assert "api-design" in traits["domains"]
-    assert "async" in traits["optional_signals"]
-
-
 # ---------------------------------------------------------------------------
 # Catalog robustness (partial load)
 # ---------------------------------------------------------------------------
@@ -747,6 +617,46 @@ def test_catalog_entries_collects_warnings(
     assert len(warnings) == 1
     assert warnings[0]["kit"] == "kit-beta"
     assert "error" in warnings[0]
+
+
+def test_missing_manifest_means_defaults(
+    kit_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure a kit without applicability.json loads with the defaults."""
+    monkeypatch.setattr(
+        "app.kits.get_settings",
+        lambda: type("S", (), {"kits_root": kit_root})(),
+    )
+    entries, warnings = _catalog_entries()
+    manifests = {info.name: app for info, app in entries}
+    assert manifests["kit-beta"] == KitApplicability()
+    assert manifests["kit-alpha"].requires_tools == ["git.tag"]
+    assert warnings == []
+
+
+def test_trait_keys_load_with_one_catalog_warning(
+    kit_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure manifests with the removed trait keys still load and share
+    one warning naming the keys and the upgrading guide."""
+    for kit in ("kit-alpha", "kit-beta"):
+        (kit_root / kit / "applicability.json").write_text(
+            json.dumps({"domains": ["api"], "priority": 70}),
+            encoding="utf-8",
+        )
+    monkeypatch.setattr(
+        "app.kits.get_settings",
+        lambda: type("S", (), {"kits_root": kit_root})(),
+    )
+    entries, warnings = _catalog_entries()
+    assert [info.name for info, _ in entries] == ["kit-alpha", "kit-beta"]
+    assert entries[0][1].ignored_keys == ("domains", "priority")
+    assert len(warnings) == 1
+    message = warnings[0]["error"]
+    assert warnings[0]["kit"] == "*"
+    assert "2 kit(s) (kit-alpha, kit-beta)" in message
+    assert "domains, priority" in message
+    assert "Upgrading" in message
 
 
 def test_catalog_entries_strict_raises(
@@ -772,31 +682,7 @@ def test_catalog_entries_strict_raises(
 
 def _base_manifest_dict(**overrides: object) -> dict:
     """A minimal, valid ``applicability.json`` body for validator tests."""
-    base: dict = {
-        "kit_type": "module",
-        "summary": "A kit.",
-        "domains": [],
-        "languages": [],
-        "frameworks": [],
-        "contexts": [],
-        "requires": {
-            "languages": [],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        "excludes": {
-            "languages": [],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        "optional_signals": [],
-        "related_kits": [],
-        "priority": 50,
-    }
-    base.update(overrides)
-    return base
+    return dict(overrides)
 
 
 def test_validate_manifest_always_select_defaults_false() -> None:

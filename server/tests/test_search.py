@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -34,36 +33,6 @@ def _write_kit_version(
     (instr / "index.toml").write_text("\n".join(lines), encoding="utf-8")
 
 
-def _write_manifest(base: Path, kit: str, **overrides: object) -> None:
-    manifest = {
-        "kit_type": "module",
-        "summary": "Default summary.",
-        "domains": [],
-        "languages": [],
-        "frameworks": [],
-        "contexts": [],
-        "requires": {
-            "languages": [],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        "excludes": {
-            "languages": [],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        "optional_signals": [],
-        "related_kits": [],
-        "priority": 50,
-    }
-    manifest.update(overrides)
-    (base / kit / "applicability.json").write_text(
-        json.dumps(manifest), encoding="utf-8"
-    )
-
-
 @pytest.fixture()
 def search_kit_root(tmp_path: Path) -> Path:
     """A kits root with two kits tailored to search-scoring scenarios."""
@@ -90,17 +59,6 @@ def search_kit_root(tmp_path: Path) -> Path:
             },
         ],
     )
-    _write_manifest(
-        tmp_path,
-        "kit-alpha",
-        summary="FastAPI backend guidance for Python services.",
-        domains=["api-design", "backend"],
-        languages=["python"],
-        frameworks=["fastapi"],
-        contexts=["backend"],
-        optional_signals=["rest-api", "async"],
-        priority=70,
-    )
 
     _write_kit_version(
         tmp_path,
@@ -115,17 +73,6 @@ def search_kit_root(tmp_path: Path) -> Path:
                 "body": "# Agent instructions: kit-beta\n",
             },
         ],
-    )
-    _write_manifest(
-        tmp_path,
-        "kit-beta",
-        summary="Vue frontend guidance for TypeScript apps.",
-        domains=["frontend", "ui"],
-        languages=["typescript"],
-        frameworks=["vue"],
-        contexts=["frontend"],
-        optional_signals=["spa", "components"],
-        priority=40,
     )
     return tmp_path
 
@@ -162,7 +109,7 @@ def test_matches_by_kit_name(
     assert names == ["kit-alpha"]
 
 
-def test_matches_by_applicability_field(
+def test_matches_by_summary(
     search_kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _patch_settings(monkeypatch, search_kit_root)
@@ -170,16 +117,15 @@ def test_matches_by_applicability_field(
     names = [r["name"] for r in result["results"]]
     assert names == ["kit-alpha"]
     alpha = result["results"][0]
-    assert any(
-        f.startswith("frameworks:fastapi") for f in alpha["matched_fields"]
-    )
+    assert alpha["matched_fields"] == ["summary"]
+    assert alpha["summary"] == "FastAPI backend guidance for Python services."
 
 
 def test_matches_by_section_body_only(
     search_kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # "widget-frobnicator" appears only in kit-alpha's tooling.md body — not
-    # in its name, summary, or any applicability field.
+    # in its name or summary.
     _patch_settings(monkeypatch, search_kit_root)
     result = search_catalog("widget-frobnicator")
     assert len(result["results"]) == 1

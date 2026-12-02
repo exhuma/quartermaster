@@ -62,14 +62,12 @@ export interface Heatmap {
 
 export interface CatalogPoint {
   day: string
-  domain: string
   total_tokens: number
   always_load_tokens: number
 }
 
 export interface DeliveredPoint {
   day: string
-  domain: string
   tokens: number
 }
 

@@ -111,7 +111,7 @@ def test_load_cases_file_tags_sources(tmp_path: Path) -> None:
     ]
 
 
-def _write_kit(base: Path, name: str, summary: str, requires: dict) -> None:
+def _write_kit(base: Path, name: str, summary: str) -> None:
     instr = base / name / "v1" / "instructions"
     instr.mkdir(parents=True)
     (instr / "invariant.md").write_text("## Invariants\n\nRules.\n")
@@ -125,32 +125,13 @@ def _write_kit(base: Path, name: str, summary: str, requires: dict) -> None:
         'file = "extra.md"\ntitle = "Extra"\n'
         'gloss = "More rules"\nalways_load = false\n'
     )
-    empty = {"languages": [], "frameworks": [], "capabilities": []}
-    manifest = {
-        "kit_type": "module",
-        "summary": summary,
-        "domains": ["backend"],
-        "languages": requires.get("languages", []),
-        "frameworks": requires.get("frameworks", []),
-        "contexts": [],
-        "requires": {**empty, "contexts": [], **requires},
-        "excludes": {**empty, "contexts": []},
-        "optional_signals": [],
-        "related_kits": [],
-        "priority": 70,
-    }
-    (base / name / "applicability.json").write_text(json.dumps(manifest))
 
 
 @pytest.fixture()
 def selection_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     kits = tmp_path / "kits"
-    _write_kit(
-        kits, "mod-py", "Python backend guidance.", {"languages": ["python"]}
-    )
-    _write_kit(
-        kits, "mod-vue", "Vue frontend guidance.", {"frameworks": ["vue"]}
-    )
+    _write_kit(kits, "mod-py", "Python backend guidance.")
+    _write_kit(kits, "mod-vue", "Vue frontend guidance.")
     monkeypatch.setattr(
         "app.kits.get_settings",
         lambda: type("S", (), {"kits_root": kits})(),

@@ -48,31 +48,7 @@ def _write_kit(base: Path, kit: str, summary: str, *, ver: str = "v1") -> None:
         encoding="utf-8",
     )
     (base / kit / "applicability.json").write_text(
-        json.dumps(
-            {
-                "kit_type": "module",
-                "summary": summary,
-                "domains": ["testing"],
-                "languages": ["python"],
-                "frameworks": [],
-                "contexts": ["backend"],
-                "requires": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "excludes": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "optional_signals": [],
-                "related_kits": [],
-                "priority": 50,
-            }
-        ),
+        json.dumps({}),
         encoding="utf-8",
     )
     (base / kit / "CHANGELOG.md").write_text(

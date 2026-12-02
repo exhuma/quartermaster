@@ -32,29 +32,6 @@ from app.skills import catalog as skills_catalog
 
 _FIXTURES = Path(__file__).parent / "fixtures"
 _SCHEMA_PATH = _FIXTURES / "ext-skills-beta-schema.json"
-_MANIFEST = {
-    "kit_type": "module",
-    "summary": "FastAPI backend guidance.",
-    "domains": ["backend"],
-    "languages": ["python"],
-    "frameworks": ["fastapi"],
-    "contexts": ["backend"],
-    "requires": {
-        "languages": [],
-        "frameworks": [],
-        "capabilities": [],
-        "contexts": [],
-    },
-    "excludes": {
-        "languages": [],
-        "frameworks": [],
-        "capabilities": [],
-        "contexts": [],
-    },
-    "optional_signals": [],
-    "related_kits": [],
-    "priority": 70,
-}
 
 
 def _write_major(root: Path, kit: str, version: str, marker: str) -> None:
@@ -75,7 +52,7 @@ def _write_major(root: Path, kit: str, version: str, marker: str) -> None:
         'gloss = "How to test."\nalways_load = false\n',
         encoding="utf-8",
     )
-    manifest = dict(_MANIFEST, requires_tools=["mail.send"])
+    manifest = {"requires_tools": ["mail.send"]}
     (root / kit / "applicability.json").write_text(
         json.dumps(manifest), encoding="utf-8"
     )
@@ -230,7 +207,7 @@ def test_kit_with_invalid_manifest_is_not_a_skill(catalog) -> None:
     Ensure a kit left out of selection for a bad manifest is not served.
     """
     (catalog.public / "kit-alpha" / "applicability.json").write_text(
-        "{}", encoding="utf-8"
+        '{"always_select": "yes"}', encoding="utf-8"
     )
 
     with pytest.raises(MCPError) as excinfo:

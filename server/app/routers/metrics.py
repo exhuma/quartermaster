@@ -4,7 +4,7 @@ In-app metrics API for the Metrics dashboard.
 Read-only endpoint that aggregates the always-on local event store
 (:mod:`app.observability.local_store`) into a single bundle the SPA renders as
 ECharts graphs. It answers: which kits are used a lot / almost none, how many
-tokens are sent back to clients, and how distinct kits are (structural trait
+tokens are sent back to clients, and how distinct kits are (description
 overlap + behavioural co-occurrence), plus selection health, tool latency, and
 catalog growth.
 

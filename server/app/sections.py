@@ -46,6 +46,33 @@ class SectionRef:
     text: str
 
 
+def refs_from_outline(name: str, outline: dict[str, Any]) -> list[SectionRef]:
+    """
+    Return the section references of one kit major's outline.
+
+    :param name: Kit name.
+    :param outline: The major's :func:`app.kits.read_kit_outline`.
+    :returns: One :class:`SectionRef` per section, in document order.
+    """
+    refs: list[SectionRef] = []
+    for section in outline["sections"]:
+        title = section["title"]
+        gloss = section["gloss"]
+        refs.append(
+            SectionRef(
+                kit=name,
+                version=outline["version"],
+                section_id=section["id"],
+                title=title,
+                gloss=gloss,
+                always_load=section["always_load"],
+                bytes=section["bytes"],
+                text=f"{title}. {gloss}".strip(),
+            )
+        )
+    return refs
+
+
 def build_section_refs(
     kit_names: list[str], version: str | None = None
 ) -> list[SectionRef]:
@@ -60,23 +87,7 @@ def build_section_refs(
     """
     refs: list[SectionRef] = []
     for name in kit_names:
-        outline = read_kit_outline(name, version)
-        served = outline["version"]
-        for section in outline["sections"]:
-            title = section["title"]
-            gloss = section["gloss"]
-            refs.append(
-                SectionRef(
-                    kit=name,
-                    version=served,
-                    section_id=section["id"],
-                    title=title,
-                    gloss=gloss,
-                    always_load=section["always_load"],
-                    bytes=section["bytes"],
-                    text=f"{title}. {gloss}".strip(),
-                )
-            )
+        refs += refs_from_outline(name, read_kit_outline(name, version))
     return refs
 
 
@@ -123,4 +134,9 @@ def rank_sections(
     return scored
 
 
-__all__ = ["SectionRef", "build_section_refs", "rank_sections"]
+__all__ = [
+    "SectionRef",
+    "build_section_refs",
+    "rank_sections",
+    "refs_from_outline",
+]
