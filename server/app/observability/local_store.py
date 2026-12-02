@@ -201,8 +201,7 @@ class LocalMetricsStore:
         :param suppressed_tokens: Always-load tokens omitted by session dedup
             (already delivered earlier this session); a context-saving figure.
         :param subject: The caller's stable IdP subject, when authenticated.
-            ``None`` for unattributed/anonymous resolves. Feeds per-user
-            memory derivation (see ``app.storage.user_memory``).
+            ``None`` for unattributed/anonymous resolves.
         :param project_id: Optional stable label the caller passes (e.g. a
             ``.quartermaster.toml`` ``project_id``); telemetry grouping only.
         :param traits_json: The four inferred trait lists, JSON-encoded, for
@@ -453,42 +452,6 @@ class LocalMetricsStore:
                 "suppressed_tokens INTEGER NOT NULL DEFAULT 0"
             )
         conn.commit()
-
-    def resolve_history_for_subject(
-        self, sub: str, cutoff: float
-    ) -> list[dict[str, Any]]:
-        """Return *sub*'s resolve events (with delivered kits) since *cutoff*.
-
-        Feeds per-user memory derivation (see ``app.storage.user_memory``):
-        each item is ``{"ts", "traits_json", "kits"}`` where ``kits`` are the
-        *delivered* (not merely offered) kit names for that resolve.
-        """
-        rows = self._query(
-            "SELECT id, ts, traits_json FROM resolve_events "
-            "WHERE subject = ? AND ts >= ? ORDER BY ts",
-            (sub, cutoff),
-        )
-        if not rows:
-            return []
-        ids = [r["id"] for r in rows]
-        placeholders = ",".join("?" for _ in ids)
-        delivery_rows = self._query(
-            f"SELECT resolve_id, kit FROM deliveries "
-            f"WHERE resolve_id IN ({placeholders}) "
-            f"AND disposition IN ({','.join('?' for _ in _DELIVERED)})",
-            (*ids, *_DELIVERED),
-        )
-        kits_by_resolve: dict[int, list[str]] = {}
-        for row in delivery_rows:
-            kits_by_resolve.setdefault(row["resolve_id"], []).append(row["kit"])
-        return [
-            {
-                "ts": row["ts"],
-                "traits_json": row["traits_json"],
-                "kits": kits_by_resolve.get(row["id"], []),
-            }
-            for row in rows
-        ]
 
     # -- read/aggregate path (used by the /api/metrics endpoint) -----------
 

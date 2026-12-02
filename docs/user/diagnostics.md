@@ -66,17 +66,6 @@ This adds a `_diagnostics` block with the inference engine, per-trait
 provenance, per-kit scores, trait coverage, and whether a clarification round
 ran — the evidence behind the recommendation.
 
-## Your personalization memory
-
-If the operator has enabled per-user memory, Quartermaster keeps a small,
-familiarity-based profile from your own past resolves and uses it as a gentle
-tie-breaker (it never overrides a genuine trait match). You control it:
-
-- **`get_my_memory`** — view the profile Quartermaster holds for you.
-- **`reset_my_memory`** — clear it and start fresh.
-
-If those tools are not offered, the feature is switched off on your instance.
-
 ## Instance-wide metrics
 
 The above is scoped to a single task or to you. Aggregate usage across the

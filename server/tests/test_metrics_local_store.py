@@ -366,46 +366,6 @@ def test_init_migrates_pre_existing_db_missing_subject_columns(
     assert row["engine"] == "lexical"
 
 
-def test_resolve_history_for_subject_includes_delivered_kits_and_traits(
-    store: ls.LocalMetricsStore,
-) -> None:
-    store.record_resolve(
-        engine="lexical",
-        confidence="high",
-        coverage=0.75,
-        broadening=False,
-        deliveries=[("kit-a", "inlined", 100), ("kit-b", "offered", 40)],
-        delivered_tokens=100,
-        offered_tokens=40,
-        subject="alice",
-        traits_json='{"languages": ["python"], "frameworks": ["fastapi"]}',
-    )
-    # A different subject's resolve must never leak into alice's history.
-    store.record_resolve(
-        engine="lexical",
-        confidence="high",
-        coverage=0.75,
-        broadening=False,
-        deliveries=[("kit-c", "inlined", 10)],
-        delivered_tokens=10,
-        offered_tokens=0,
-        subject="bob",
-        traits_json="{}",
-    )
-
-    history = store.resolve_history_for_subject("alice", 0.0)
-    assert len(history) == 1
-    event = history[0]
-    assert event["kits"] == ["kit-a"]  # only the delivered (not offered) kit
-    assert '"python"' in event["traits_json"]
-
-
-def test_resolve_history_for_subject_empty_for_unknown_subject(
-    store: ls.LocalMetricsStore,
-) -> None:
-    assert store.resolve_history_for_subject("nobody", 0.0) == []
-
-
 # ---------------------------------------------------------------------------
 # kit_version_uses: version-adoption telemetry
 # ---------------------------------------------------------------------------

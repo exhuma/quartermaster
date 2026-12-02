@@ -374,7 +374,6 @@ _METRICS_LOCAL_DB_DEFAULT = _SERVER_ROOT / "var" / "metrics.db"
 _ROLE_STORE_DEFAULT = _SERVER_ROOT / "var" / "roles.toml"
 _PRIVATE_KITS_DEFAULT = _SERVER_ROOT / "var" / "private-kits"
 _PRIVATE_PROMPTS_DEFAULT = _SERVER_ROOT / "var" / "private-prompts"
-_USER_MEMORY_DEFAULT = _SERVER_ROOT / "var" / "user-memory.toml"
 
 
 class Settings(BaseSettings):
@@ -571,21 +570,6 @@ class Settings(BaseSettings):
     :param gap_lexical_min_overlap: Minimum word-overlap count (lexical
         recall path, used when no embedder is available) for a trait
         pseudo-document to count as a real catalog match.
-    :param user_memory_enabled: When true (default), ``resolve_kits`` derives
-        a small per-caller profile from that caller's own resolve history and
-        uses it as a bounded ranking nudge (never a filter). Set false to
-        disable memory derivation and personalization entirely.
-    :param user_memory_store_path: Path to the per-subject memory TOML file.
-        A rebuildable derived cache, not a source of truth — safe to delete.
-    :param user_memory_ttl_seconds: How long a cached profile is reused
-        before ``resolve_kits`` lazily rebuilds it from metrics history.
-    :param user_memory_half_life_days: Exponential-decay half-life for
-        weighting a caller's resolve history when deriving their profile.
-    :param user_memory_top_domains: Max domains kept in a derived profile.
-    :param user_memory_top_kits: Max kit names kept in a derived profile.
-    :param user_memory_top_languages: Max languages kept in a derived profile.
-    :param user_memory_top_frameworks: Max frameworks kept in a derived
-        profile.
     :param metrics_prometheus_enabled: When true, mount a ``GET /metrics``
         Prometheus pull endpoint (requires the ``telemetry`` extra). OTLP
         push is configured separately via the standard ``OTEL_*`` env vars
@@ -765,17 +749,6 @@ class Settings(BaseSettings):
     gap_detection_enabled: bool = True
     gap_recall_min_score: float = 0.30
     gap_lexical_min_overlap: int = 1
-    # Per-user memory: a small, capped profile derived from each caller's own
-    # resolve_kits history (see app/storage/user_memory.py), used only as a
-    # bounded ranking nudge (app/personalization.py) — never a filter.
-    user_memory_enabled: bool = True
-    user_memory_store_path: Path = _USER_MEMORY_DEFAULT
-    user_memory_ttl_seconds: int = 3600
-    user_memory_half_life_days: float = 30.0
-    user_memory_top_domains: int = 5
-    user_memory_top_kits: int = 5
-    user_memory_top_languages: int = 3
-    user_memory_top_frameworks: int = 3
     # Observability (OpenTelemetry metrics + traces). OTLP push is driven by
     # the standard OTEL_* env vars read by the SDK directly; only the
     # Prometheus pull endpoint and its auth posture are Quartermaster toggles.

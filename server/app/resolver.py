@@ -34,7 +34,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -46,10 +45,8 @@ from app.identity import current_sub
 from app.kits import read_kit, resolve_effective_version, select_kits_v2
 from app.notifications import gap_tools_enabled
 from app.observability import local_store
-from app.personalization import apply_memory_nudge
 from app.retrieval import select_hybrid
 from app.skills.catalog import kit_skill_reference
-from app.storage import user_memory
 from app.tokens import count_tokens, estimate_tokens_from_bytes
 from app.traits import (
     SectionRef,
@@ -509,50 +506,6 @@ def empty_task_result() -> dict[str, Any]:
     }
 
 
-def _maybe_apply_memory_nudge(
-    candidates: list[dict[str, Any]], subject: str | None
-) -> list[dict[str, Any]]:
-    """Re-sort *candidates* using the caller's memory profile, when available.
-
-    A no-op (returns *candidates* unchanged) unless all of: the caller is
-    authenticated, settings are valid and ``user_memory_enabled``, and the
-    local metrics store is initialised. Tolerant of any failure — memory
-    personalization must never break a resolve.
-    """
-    if not subject:
-        return candidates
-    try:
-        settings = get_settings()
-    except Exception:  # noqa: BLE001 - e.g. ValidationError during test/startup
-        return candidates
-    if not getattr(settings, "user_memory_enabled", True):
-        return candidates
-    store = local_store.get_store()
-    if store is None:
-        return candidates
-    try:
-        profile = user_memory.get_or_build(
-            settings.user_memory_store_path,
-            subject,
-            store,
-            ttl_seconds=settings.user_memory_ttl_seconds,
-            half_life_days=settings.user_memory_half_life_days,
-            caps=user_memory.ProfileCaps(
-                domains=settings.user_memory_top_domains,
-                kits=settings.user_memory_top_kits,
-                languages=settings.user_memory_top_languages,
-                frameworks=settings.user_memory_top_frameworks,
-            ),
-            now=time.time(),
-        )
-        return apply_memory_nudge(candidates, profile)
-    except Exception:  # noqa: BLE001
-        logger.warning(
-            "memory nudge failed, using unnudged candidates", exc_info=True
-        )
-        return candidates
-
-
 def resolve_kits(
     *,
     task: str,
@@ -646,16 +599,6 @@ def resolve_kits(
                 "confidence": selection["confidence"],
                 "coverage": selection["coverage"],
             },
-        )
-
-    # Bounded, familiarity-based re-sort of the already-selected candidates —
-    # never changes which kits were selected, only their order (see
-    # app.personalization for the anti-tunnel-vision bound).
-    # The nudge's bonus is sized against trait scores; retrieval scores are
-    # reciprocal ranks, which it would swamp, so hybrid selection skips it.
-    if not hybrid_engine:
-        selection["candidates"] = _maybe_apply_memory_nudge(
-            selection["candidates"], current_sub()
         )
 
     # Inference (or retrieval) found nothing at all for this task: confirm
@@ -817,9 +760,8 @@ def resolve_kits(
     )
     # Mirror into the OTEL-independent local store so the in-app Metrics
     # dashboard has data even when OTLP export is broken/unconfigured. Also
-    # attributes the resolve to the authenticated caller (when present) and
-    # persists the inferred traits, feeding per-user memory derivation (see
-    # app.storage.user_memory) — never a delivery-blocking dependency.
+    # attributes the resolve to the authenticated caller (when present) —
+    # never a delivery-blocking dependency.
     local_store.record_resolve(
         engine=inferred.engine,
         confidence=selection["confidence"],

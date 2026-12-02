@@ -13,8 +13,7 @@ Outer FastAPI application that:
   prompts-catalog tools (``list_catalog_prompts`` and friends). The gap
   tools ``check_existing_gap_issue`` / ``request_clarification_or_addition``
   are registered only when a maintainer-notification backend (GitHub or
-  GitLab) is configured, the memory tools ``get_my_memory`` /
-  ``reset_my_memory`` only when per-user memory is enabled. Every kit
+  GitLab) is configured. Every kit
   major is also served as an MCP skill (``skill://v<N>/<kit>/``), and the
   catalog prompts as native MCP prompts. The mount ships server-level
   ``instructions`` (see :data:`MCP_INSTRUCTIONS`); clients receive them in
@@ -148,7 +147,6 @@ from app.routers import (
 from app.services import prompt_catalog_service as prompt_catalog_svc
 from app.skills.catalog import link_search_results
 from app.skills.provider import KitSkillProvider
-from app.storage import user_memory
 from app.storage.kit_writes import KitPathError
 from app.storage.prompt_writes import PromptPathError
 from app.templating import load_asset
@@ -493,69 +491,6 @@ def request_clarification_or_addition(
 if _GAP_TOOLS_ENABLED:
     mcp.tool(check_existing_gap_issue)
     mcp.tool(request_clarification_or_addition)
-
-
-def _user_memory_enabled() -> bool:
-    """Return whether per-user memory personalization is enabled.
-
-    Tolerates an incompletely configured environment so it is safe to call
-    at import time (see :func:`_gap_tools_enabled`).
-    """
-    try:
-        settings = get_settings()
-    except ValidationError:
-        return False
-    return bool(getattr(settings, "user_memory_enabled", True))
-
-
-_USER_MEMORY_ENABLED = _user_memory_enabled()
-
-
-def get_my_memory() -> dict:
-    """
-    Return the caller's current derived memory profile.
-
-    A small, capped summary of what the caller's own ``resolve_kits``
-    history tends to touch (top domains/kits/languages/frameworks). Used
-    only as a bounded ranking nudge — never a filter — so it never limits
-    which kits a task can surface.
-
-    :returns: The caller's stored profile, or an empty profile (all lists
-        empty, ``updated`` null) if none has been derived yet or the caller
-        is unauthenticated.
-    """
-    subject = current_sub()
-    if not subject:
-        return user_memory.empty_profile()
-    profile = user_memory.load_profile(
-        get_settings().user_memory_store_path, subject
-    )
-    return profile or user_memory.empty_profile()
-
-
-def reset_my_memory() -> dict:
-    """
-    Clear the caller's derived memory profile.
-
-    Idempotent. The profile is a rebuildable cache derived from the
-    caller's own resolve history, so this only resets the *cached*
-    familiarity nudge — it does not delete any resolve history itself.
-
-    :returns: ``{"cleared": bool}`` — false when there was nothing to clear
-        (including when unauthenticated).
-    """
-    subject = current_sub()
-    if not subject:
-        return {"cleared": False}
-    cleared = user_memory.clear_profile(
-        get_settings().user_memory_store_path, subject
-    )
-    return {"cleared": cleared}
-
-
-if _USER_MEMORY_ENABLED:
-    mcp.tool(get_my_memory)
-    mcp.tool(reset_my_memory)
 
 
 # ---------------------------------------------------------------------------
