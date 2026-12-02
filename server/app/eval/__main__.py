@@ -16,6 +16,14 @@ Evaluate the impact of an edit by diffing against a saved baseline report:
     uv run python -m app.eval --kits-root ./my-kits --baseline before.json
 
 Exits non-zero when any case fails, so it doubles as a CI gate.
+
+Compare selection pipelines ("task -> expected kits": recall@k, precision@k,
+MRR, response tokens) over one probe per kit major plus a cases file:
+
+    uv run python -m app.eval --kits-root ./my-kits \
+        --selection tests/fixtures/eval/description-selection-cases.yaml
+
+``--selection`` always exits 0: it is a measurement, not a gate.
 """
 
 from __future__ import annotations
@@ -67,9 +75,28 @@ def main(argv: list[str] | None = None) -> int:
         help="a saved JSON report to diff this run against",
     )
     p.add_argument("--json", action="store_true", help="emit JSON, not text")
+    p.add_argument(
+        "--selection",
+        metavar="CASES",
+        default=None,
+        help="run the selection-pipeline comparison with this cases file",
+    )
+    p.add_argument(
+        "--pipeline",
+        action="append",
+        default=None,
+        help="selection pipeline to run (repeatable; default: all)",
+    )
+    p.add_argument(
+        "--no-self-probes",
+        action="store_true",
+        help="selection: skip the per-kit-major self-probes",
+    )
     args = p.parse_args(argv)
 
     _prepare_env(args.kits_root)
+    if args.selection:
+        return _run_selection(args)
 
     # Import after env is prepared (runner reads settings lazily per call).
     from rich.console import Console
@@ -131,6 +158,31 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(format_text(report))
     return 1 if report["totals"]["failed"] else 0
+
+
+def _run_selection(args: argparse.Namespace) -> int:
+    """Run the selection comparison and print it (text or JSON)."""
+    from app import embeddings
+    from app.config import get_settings
+
+    from .runner import run_selection_eval
+    from .selection import format_selection_text
+
+    # The server warms the embedding model in a background thread; until it
+    # is ready the resolver uses the lexical floor. Warm it here so the
+    # traits pipeline runs on the production engine (when available).
+    print("Loading embedding model…", file=sys.stderr, flush=True)
+    embeddings.warm_up(get_settings())
+    report = run_selection_eval(
+        args.selection,
+        pipelines=args.pipeline,
+        self_probes=not args.no_self_probes,
+    )
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_selection_text(report))
+    return 0
 
 
 if __name__ == "__main__":

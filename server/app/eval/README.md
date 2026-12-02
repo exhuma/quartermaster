@@ -28,6 +28,23 @@ the per-user memory nudge or metrics attribution. `report.py` (pure) scores
 records into per-case verdicts, a catalog-wide false-exclusion tally, cross-kit
 interference, and trait contamination; `diff_reports` compares two reports.
 
+## Selection pipelines
+
+A second mode scores *selection pipelines* ("task -> ranked kits") on
+retrieval quality: recall@1/3/5 and over everything delivered, precision@k,
+MRR, the share of cases with no expected kit in the top 5, and the
+approximate token size of the `resolve_kits`-style response (tiktoken,
+`app/tokens.py`). A pipeline implements `selection.SelectionPipeline`
+(`name` + `rank(task) -> Ranking`) and registers in `runner.PIPELINES`;
+`traits` is the production path (`_infer` + `select_kits_v2` with the
+`resolve_kits` defaults, no side effects). Cases are one self-probe per kit
+major (`corpus.self_probe_text`) plus a file in the `eval-cases.yaml`
+format; the maintained corpus and its baseline live in
+`server/tests/fixtures/eval/`.
+
+    uv run python -m app.eval --kits-root ./my-kits \
+        --selection tests/fixtures/eval/description-selection-cases.yaml
+
 ## Surfaces
 
 - **CLI** — `python -m app.eval` (local, no server). `--kits-root PATH`,
@@ -49,6 +66,7 @@ interference, and trait contamination; `diff_reports` compares two reports.
 |---|---|
 | `corpus.py` | case model + generators (pure) |
 | `report.py` | scoring, interference, and `diff_reports` (pure) |
+| `selection.py` | selection-pipeline protocol and retrieval metrics (pure) |
 | `runner.py` | drives cases through the in-process resolver |
 | `jobs.py` | in-memory background-job registry |
 | `__main__.py` | the local CLI |

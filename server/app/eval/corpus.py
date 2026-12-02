@@ -15,6 +15,7 @@ instance serves (software, baking, legal — anything). Two sources:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -104,16 +105,18 @@ def derive_from_catalog(catalog: list[dict[str, Any]]) -> list[Case]:
     return cases
 
 
-def _normalize_authored(raw: dict[str, Any], index: int) -> Case:
+def _normalize_authored(
+    raw: dict[str, Any], index: int, source: str = "authored"
+) -> Case:
     cid = str(raw.get("id") or f"case-{index}")
     task = raw.get("task")
     if not task:
         raise ValueError(f"authored case {cid!r} has no 'task'")
     expect = raw.get("expect") or {}
     return Case(
-        id=f"authored::{cid}",
+        id=f"{source}::{cid}",
         task=str(task),
-        source="authored",
+        source=source,
         expect_include=_clean_categories(expect.get("include")),
         expect_forbid=_clean_categories(expect.get("forbid")),
         kits_include=list(
@@ -136,9 +139,72 @@ def load_author_cases(kits_root: Path | str | None) -> list[Case]:
     path = Path(kits_root) / AUTHOR_CASES_FILENAME
     if not path.exists():
         return []
-    doc = yaml.safe_load(path.read_text()) or {}
+    return load_cases_file(path)
+
+
+def load_cases_file(path: Path | str, source: str = "authored") -> list[Case]:
+    """Load cases in the ``eval-cases.yaml`` format from *path*.
+
+    A case may set ``source`` to tag its subset (e.g. ``negative``); it
+    defaults to *source*. A case with ``kits_include: []`` expects no kit.
+    """
+    doc = yaml.safe_load(Path(path).read_text()) or {}
     raw_cases = doc.get("cases") or []
-    return [_normalize_authored(rc, i) for i, rc in enumerate(raw_cases)]
+    return [
+        _normalize_authored(rc, i, str(rc.get("source") or source))
+        for i, rc in enumerate(raw_cases)
+    ]
+
+
+# Leading boilerplate that carries no meaning in a probe ("Rules for X").
+_PROBE_PREFIX_RE = re.compile(
+    r"^(rules for|how to|conventions for|using)\s+", re.IGNORECASE
+)
+# A first clause ends at a sentence end, colon, semicolon, dash or "with".
+_CLAUSE_END_RE = re.compile(r"[.:;]\s|\s[—–-]\s|[.:;]$")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+
+
+def self_probe_text(summary: str) -> str:
+    """Turn a kit summary into a probe that is not the summary verbatim.
+
+    Method (deterministic): drop Markdown link targets and backticks, keep
+    the first clause (up to the first ``.``/``:``/``;``/dash), strip a
+    leading boilerplate phrase ("Rules for", "How to", ...) and wrap the
+    rest in a fixed agent-task template.
+    """
+    text = _MD_LINK_RE.sub(r"\1", summary).replace("`", "").strip()
+    match = _CLAUSE_END_RE.search(text)
+    clause = text[: match.start()] if match else text
+    clause = _PROBE_PREFIX_RE.sub("", clause.strip()).strip()
+    return f"I need help with {clause} in this project."
+
+
+def derive_self_probes(majors: list[tuple[str, str, str]]) -> list[Case]:
+    """One probe per kit major, from its summary, expecting that kit.
+
+    :param majors: ``(kit, version, summary)`` triples, one per major.
+    :returns: Cases with source ``self-probe``; majors whose probe text
+        repeats an earlier one (same summary) are dropped.
+    """
+    seen: set[str] = set()
+    cases: list[Case] = []
+    for name, version, summary in majors:
+        if name in _SKIP_KITS or not summary.strip():
+            continue
+        task = self_probe_text(summary)
+        if task in seen:
+            continue
+        seen.add(task)
+        cases.append(
+            Case(
+                id=f"self-probe::{name}@{version}",
+                task=task,
+                source="self-probe",
+                kits_include=[name],
+            )
+        )
+    return cases
 
 
 def build_cases(
