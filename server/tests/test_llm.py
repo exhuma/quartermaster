@@ -99,7 +99,7 @@ def test_get_llm_backend_unknown_provider_is_none() -> None:
 
 
 # ---------------------------------------------------------------------------
-# _constrain_to_vocab (shared by LLM and sampling engines)
+# _constrain_to_vocab
 # ---------------------------------------------------------------------------
 
 
@@ -107,13 +107,13 @@ def test_constrain_keeps_only_in_vocabulary_tokens() -> None:
     result = _constrain_to_vocab(
         {"frameworks": ["fastapi", "djangoflask"], "languages": ["cobol"]},
         _VOCAB,
-        engine="sampling",
+        engine="llm",
     )
     assert result is not None
     assert result.frameworks == ["fastapi"]
     assert result.languages == []
-    assert result.engine == "sampling"
-    assert {p.provenance for p in result.provenance} == {"sampling"}
+    assert result.engine == "llm"
+    assert {p.provenance for p in result.provenance} == {"llm"}
 
 
 def test_constrain_lowercases_and_dedupes() -> None:
@@ -126,7 +126,7 @@ def test_constrain_lowercases_and_dedupes() -> None:
 
 def test_constrain_returns_none_when_nothing_in_vocabulary() -> None:
     assert (
-        _constrain_to_vocab({"languages": ["cobol"]}, _VOCAB, engine="sampling")
+        _constrain_to_vocab({"languages": ["cobol"]}, _VOCAB, engine="llm")
         is None
     )
 

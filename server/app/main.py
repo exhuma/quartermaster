@@ -88,6 +88,7 @@ from app.kits import (
 )
 from app.mcp_identity import MCPIdentityASGI
 from app.mcp_logging import ToolCallAuditMiddleware
+from app.mcp_protocol import client_supports_elicitation
 from app.middleware import (
     RequestLoggingMiddleware,
     SecurityHeadersMiddleware,
@@ -99,7 +100,6 @@ from app.notifications import (
 from app.notifications import gap_tools_enabled
 from app.notifications import request_kit_extension as _request_kit_extension
 from app.observability import local_store
-from app.personalization import profile_hint
 from app.private_prompts import private_root_for
 from app.prompt_catalog import (
     PromptConflictError,
@@ -112,7 +112,6 @@ from app.prompt_catalog import list_all_prompts as list_all_catalog_prompts
 from app.prompt_catalog import read_prompt as read_catalog_prompt
 from app.prompts import get_canned_prompt as _get_canned_prompt
 from app.prompts import list_canned_prompts as _list_canned_prompts
-from app.resolver import build_ranker
 from app.resolver import resolve_kits as _resolve_kits
 from app.routers import (
     app_tokens,
@@ -144,18 +143,12 @@ from app.routers import (
 from app.routers import (
     search as search_router,
 )
-from app.sampling import (
-    SamplingTraitEngine,
-    client_supports_elicitation,
-    client_supports_sampling,
-)
 from app.services import prompt_catalog_service as prompt_catalog_svc
 from app.storage import user_memory
 from app.storage.kit_writes import KitPathError
 from app.storage.prompt_writes import PromptPathError
 from app.templating import load_asset
 from app.tokens import count_tokens
-from app.traits import load_vocabulary
 from app.user_agent import UserAgentMiddleware
 from app.version import app_version
 from app.webui import mount_webui
@@ -725,62 +718,9 @@ def _settings_or_none() -> Any:
         return None
 
 
-def _sampling_memory_hint(settings: Any) -> str:
-    """Return an advisory memory hint for the sampling prompt, or ``""``.
-
-    Best-effort: no authenticated caller, memory disabled, or any failure
-    all return ``""`` so personalization can never block sampling.
-    """
-    subject = current_sub()
-    if not subject:
-        return ""
-    if settings is not None and not getattr(
-        settings, "user_memory_enabled", True
-    ):
-        return ""
-    path = getattr(settings, "user_memory_store_path", None)
-    if path is None:
-        return ""
-    try:
-        profile = user_memory.load_profile(path, subject)
-        return profile_hint(profile)
-    except Exception as exc:  # hint generation must never break sampling
-        logger.warning("memory hint generation failed: %s", exc)
-        return ""
-
-
-async def _infer_via_sampling(task: str, ctx: Context, settings: Any) -> Any:
-    """
-    Infer traits via MCP sampling, or ``None`` to fall back to the chain.
-
-    Returns ``None`` (no sampling) when disabled in settings, when the client
-    does not advertise the sampling capability, or when the sample yields no
-    in-vocabulary traits. Never raises — the engine swallows its own failures.
-
-    :param task: The free-text task description.
-    :param ctx: The active FastMCP request context.
-    :param settings: The Settings singleton, or ``None`` when unconfigured.
-    :returns: ``InferredTraits`` from sampling, or ``None``.
-    """
-    if settings is not None and not getattr(settings, "sampling_enabled", True):
-        return None
-    if not client_supports_sampling(ctx):
-        return None
-    vocab = await asyncio.to_thread(load_vocabulary)
-    hint = await asyncio.to_thread(_sampling_memory_hint, settings)
-    traits = await SamplingTraitEngine().infer_async(
-        task, vocab, ctx, hint=hint
-    )
-    if traits is not None and traits.has_any():
-        return traits
-    return None
-
-
 async def _resolve_once(
     task: str,
     *,
-    ctx: Context | None,
-    settings: Any,
     broaden: bool,
     limit: int,
     max_sections_per_kit: int,
@@ -789,28 +729,17 @@ async def _resolve_once(
     session_id: str | None = None,
 ) -> dict:
     """
-    Run one resolution: sampling inference (if available) + sync assembly.
+    Run one resolution in a worker thread.
 
-    Sampling is preferred when the client supports it; otherwise the resolver
-    runs its own deterministic chain. The synchronous resolver (and its
-    blocking LLM/embedding/file I/O) runs in a worker thread so this async
-    path never stalls the event loop.
+    The synchronous resolver (and its blocking LLM/embedding/file I/O) runs
+    in a worker thread so this async path never stalls the event loop.
     """
-    pre_inferred = None
-    section_ranker = None
-    if ctx is not None:
-        pre_inferred = await _infer_via_sampling(task, ctx, settings)
-        if pre_inferred is not None:
-            section_ranker = await asyncio.to_thread(build_ranker)
-
     return await asyncio.to_thread(
         _resolve_kits,
         task=task,
         broaden=broaden,
         limit=limit,
         max_sections_per_kit=max_sections_per_kit,
-        pre_inferred=pre_inferred,
-        section_ranker=section_ranker,
         pins=pins,
         project_id=project_id,
         session_id=session_id,
@@ -884,7 +813,7 @@ _REPORT_INSTRUCTION = (
     "the following sections:\n"
     "1. Traits inferred — list the languages, frameworks, capabilities, and "
     "contexts that were detected from the task description, and note which "
-    "inference engine (sampling / LLM / embedding / lexical) identified them. "
+    "inference engine (LLM / embedding / lexical) identified them. "
     "Mention if you were asked to clarify the task before kits could be "
     "matched.\n"
     "2. Kits selected — for each kit loaded, name it and summarise the key "
@@ -985,11 +914,11 @@ async def resolve_kits(
     compaction — not just once per session. This is a standing behavior that
     decays without harness enforcement.
 
-    Trait inference prefers MCP **sampling** (the connecting client's own LLM)
-    when the client supports it, then degrades to a configured HTTP LLM, local
-    embeddings, and a lexical floor; the ``engine`` field reports which
-    produced the result. Use ``select_kits`` directly when you have already
-    mapped the task to explicit traits.
+    Trait inference uses a configured server-side LLM when there is one, then
+    degrades to local embeddings and a lexical floor; the ``engine`` field
+    (under *include_diagnostics*) reports which produced the result. Use
+    ``select_kits`` directly when you have already mapped the task to
+    explicit traits.
 
     :param task: Natural-language description of the work to be done.
     :param broaden: Lower the selection threshold to widen recall.
@@ -1054,8 +983,6 @@ async def resolve_kits(
 
     result = await _resolve_once(
         task,
-        ctx=ctx,
-        settings=settings,
         broaden=broaden,
         limit=limit,
         max_sections_per_kit=max_sections_per_kit,
@@ -1073,8 +1000,6 @@ async def resolve_kits(
             clarification_used = True
             result = await _resolve_once(
                 f"{task}\n{extra}",
-                ctx=ctx,
-                settings=settings,
                 broaden=broaden,
                 limit=limit,
                 max_sections_per_kit=max_sections_per_kit,

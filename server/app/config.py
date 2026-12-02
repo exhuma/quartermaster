@@ -379,10 +379,6 @@ class Settings(BaseSettings):
     :param llm_api_key: API key/token for the configured LLM backend.
     :param llm_timeout_seconds: Per-request timeout for LLM calls; on
         timeout the resolver falls back to embeddings, then lexical.
-    :param sampling_enabled: When true (default), ``resolve_kits`` prefers MCP
-        sampling (the connecting client's own LLM) for trait inference when the
-        client supports it, ahead of the configured HTTP LLM / embeddings /
-        lexical chain. Set false to never sample.
     :param elicitation_enabled: When true (default), ``resolve_kits`` asks the
         user (via MCP elicitation) to disambiguate an empty or low-confidence
         task when the client supports it, instead of silently degrading. Set
@@ -551,13 +547,9 @@ class Settings(BaseSettings):
     llm_model: str | None = None
     llm_api_key: str | None = None
     llm_timeout_seconds: float = 8.0
-    # MCP sampling + elicitation for the one-shot ``resolve_kits`` tool. When
-    # the connecting client supports them, sampling is the preferred trait
-    # engine (borrows the client's own LLM, no QM_LLM_PROVIDER needed) and
-    # elicitation disambiguates empty/low-confidence tasks. Both degrade
-    # gracefully to the deterministic chain when the client cannot service
-    # them, and either can be disabled here.
-    sampling_enabled: bool = True
+    # MCP elicitation for the one-shot ``resolve_kits`` tool: when the client
+    # supports it, disambiguates empty/low-confidence tasks. Degrades to the
+    # deterministic result when the client cannot service it.
     elicitation_enabled: bool = True
     # Session-scoped resolve dedup: on repeat ``resolve_kits`` within one MCP
     # session (~ one conversation / context window), suppress re-inlining

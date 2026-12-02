@@ -364,9 +364,9 @@ configuration and never fails, so `resolve_kits` always returns a result.
 
 ```mermaid
 flowchart TB
-  task([Task text]) --> sampling
-  sampling{MCP sampling<br/>or QM_LLM_*?} -->|traits found| done
-  sampling -->|unavailable / empty| embed
+  task([Task text]) --> llm
+  llm{QM_LLM_*<br/>configured?} -->|traits found| done
+  llm -->|unavailable / empty| embed
   embed{Embeddings<br/>available?} -->|traits found| done
   embed -->|unavailable / empty| lexical
   lexical[Lexical floor<br/>always succeeds] --> done([Inferred traits])
@@ -374,7 +374,7 @@ flowchart TB
   classDef engine fill:#0072B2,color:#fff,stroke:#000;
   classDef floor fill:#009E73,color:#fff,stroke:#000;
   classDef result fill:#E69F00,color:#000,stroke:#000;
-  class sampling,embed engine
+  class llm,embed engine
   class lexical floor
   class done result
 ```

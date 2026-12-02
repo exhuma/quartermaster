@@ -1,8 +1,8 @@
 """Tests for the ``resolve_kits`` MCP tool wrapper and its instructions.
 
-The wrapper is async: it prefers MCP sampling for trait inference when the
-connecting client supports it, then delegates the (synchronous) selection +
-assembly to :func:`app.resolver.resolve_kits` in a worker thread.
+The wrapper is async: it may elicit a clarification from the client, then
+delegates the (synchronous) inference, selection and assembly to
+:func:`app.resolver.resolve_kits` in a worker thread.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import asyncio
 import pytest
 
 from app.main import MCP_INSTRUCTIONS, mcp
-from app.resolver import InferredTrait, InferredTraits
 
 
 def _get_tool(name: str):
@@ -24,13 +23,10 @@ def _run(coro):
 
 
 class _FakeSession:
-    def __init__(self, *, sampling: bool, elicitation: bool = False) -> None:
-        self._sampling = sampling
+    def __init__(self, *, elicitation: bool = False) -> None:
         self._elicitation = elicitation
 
     def check_client_capability(self, capability) -> bool:
-        if capability.sampling is not None:
-            return self._sampling
         if capability.elicitation is not None:
             return self._elicitation
         return False
@@ -39,10 +35,8 @@ class _FakeSession:
 class _FakeCtx:
     """Minimal stand-in for the FastMCP Context in unit tests."""
 
-    def __init__(
-        self, *, sampling: bool = False, elicitation: bool = False
-    ) -> None:
-        self.session = _FakeSession(sampling=sampling, elicitation=elicitation)
+    def __init__(self, *, elicitation: bool = False) -> None:
+        self.session = _FakeSession(elicitation=elicitation)
 
 
 def test_resolve_kits_tool_is_registered() -> None:
@@ -51,7 +45,7 @@ def test_resolve_kits_tool_is_registered() -> None:
     assert tool.fn is not None
 
 
-def test_resolve_kits_without_ctx_delegates_without_pre_inferred(
+def test_resolve_kits_without_ctx_delegates_to_resolver(
     monkeypatch,
 ) -> None:
     tool = _get_tool("resolve_kits")
@@ -67,162 +61,6 @@ def test_resolve_kits_without_ctx_delegates_without_pre_inferred(
     assert result is sentinel
     assert captured["task"] == "add a FastAPI endpoint"
     assert captured["limit"] == 3
-    # No client context → no sampling → no pre-inferred traits.
-    assert captured["pre_inferred"] is None
-
-
-def test_resolve_kits_threads_sampled_traits_as_pre_inferred(
-    monkeypatch,
-) -> None:
-    tool = _get_tool("resolve_kits")
-    captured: dict = {}
-    sampled = InferredTraits(
-        languages=["python"],
-        frameworks=["fastapi"],
-        capabilities=[],
-        contexts=[],
-        provenance=[InferredTrait("frameworks", "fastapi", "sampling")],
-        engine="sampling",
-    )
-
-    async def _fake_sampling(task, ctx, settings):
-        return sampled
-
-    def _fake_resolve(**kwargs):
-        captured.update(kwargs)
-        return {"engine": kwargs["pre_inferred"].engine, "kits": []}
-
-    monkeypatch.setattr("app.main._infer_via_sampling", _fake_sampling)
-    monkeypatch.setattr("app.main._resolve_kits", _fake_resolve)
-    monkeypatch.setattr("app.main.build_ranker", lambda: "ranker-sentinel")
-
-    _run(tool.fn(task="add auth", ctx=_FakeCtx(sampling=True)))
-    # The sampled traits reach the resolver as pre_inferred (engine itself is
-    # diagnostics-only in the lean default payload).
-    assert captured["pre_inferred"] is sampled
-    assert captured["section_ranker"] == "ranker-sentinel"
-
-
-def test_resolve_kits_falls_back_when_sampling_yields_nothing(
-    monkeypatch,
-) -> None:
-    tool = _get_tool("resolve_kits")
-    captured: dict = {}
-
-    async def _no_traits(task, ctx, settings):
-        return None
-
-    def _fake_resolve(**kwargs):
-        captured.update(kwargs)
-        return {"engine": "lexical", "kits": []}
-
-    monkeypatch.setattr("app.main._infer_via_sampling", _no_traits)
-    monkeypatch.setattr("app.main._resolve_kits", _fake_resolve)
-    _run(tool.fn(task="do something", ctx=_FakeCtx(sampling=True)))
-    # Sampling produced nothing → resolver runs its own inference chain.
-    assert captured["pre_inferred"] is None
-
-
-def test_infer_via_sampling_includes_memory_hint(monkeypatch) -> None:
-    from app import main as main_module
-
-    captured: dict = {}
-
-    class _FakeEngine:
-        async def infer_async(self, task, vocab, ctx, *, hint=""):
-            captured["hint"] = hint
-            return None
-
-    monkeypatch.setattr(main_module, "SamplingTraitEngine", _FakeEngine)
-    monkeypatch.setattr(main_module, "load_vocabulary", lambda: None)
-    monkeypatch.setattr(main_module, "current_sub", lambda: "alice")
-    monkeypatch.setattr(
-        main_module.user_memory,
-        "load_profile",
-        lambda path, sub: {
-            "top_languages": ["python"],
-            "top_frameworks": [],
-            "top_domains": [],
-        },
-    )
-
-    settings = type(
-        "S",
-        (),
-        {
-            "sampling_enabled": True,
-            "user_memory_enabled": True,
-            "user_memory_store_path": "/tmp/does-not-matter.toml",
-        },
-    )()
-
-    _run(
-        main_module._infer_via_sampling(
-            "add auth", _FakeCtx(sampling=True), settings
-        )
-    )
-    assert "python" in captured["hint"]
-
-
-def test_infer_via_sampling_hint_empty_when_unauthenticated(
-    monkeypatch,
-) -> None:
-    from app import main as main_module
-
-    captured: dict = {}
-
-    class _FakeEngine:
-        async def infer_async(self, task, vocab, ctx, *, hint=""):
-            captured["hint"] = hint
-            return None
-
-    monkeypatch.setattr(main_module, "SamplingTraitEngine", _FakeEngine)
-    monkeypatch.setattr(main_module, "load_vocabulary", lambda: None)
-    monkeypatch.setattr(main_module, "current_sub", lambda: None)
-
-    settings = type(
-        "S", (), {"sampling_enabled": True, "user_memory_enabled": True}
-    )()
-    _run(
-        main_module._infer_via_sampling(
-            "add auth", _FakeCtx(sampling=True), settings
-        )
-    )
-    assert captured["hint"] == ""
-
-
-def test_infer_via_sampling_hint_empty_when_memory_disabled(
-    monkeypatch,
-) -> None:
-    from app import main as main_module
-
-    captured: dict = {}
-
-    class _FakeEngine:
-        async def infer_async(self, task, vocab, ctx, *, hint=""):
-            captured["hint"] = hint
-            return None
-
-    monkeypatch.setattr(main_module, "SamplingTraitEngine", _FakeEngine)
-    monkeypatch.setattr(main_module, "load_vocabulary", lambda: None)
-    monkeypatch.setattr(main_module, "current_sub", lambda: "alice")
-
-    def _boom(*a, **k):
-        raise AssertionError(
-            "load_profile must not run when memory is disabled"
-        )
-
-    monkeypatch.setattr(main_module.user_memory, "load_profile", _boom)
-
-    settings = type(
-        "S", (), {"sampling_enabled": True, "user_memory_enabled": False}
-    )()
-    _run(
-        main_module._infer_via_sampling(
-            "add auth", _FakeCtx(sampling=True), settings
-        )
-    )
-    assert captured["hint"] == ""
 
 
 def test_resolve_kits_wrapper_maps_value_error(monkeypatch) -> None:
@@ -425,7 +263,7 @@ def test_medium_label_with_traits_does_not_elicit(monkeypatch) -> None:
 
 def _full_result() -> dict:
     return {
-        "engine": "sampling",
+        "engine": "llm",
         "inferred_traits": {
             "languages": ["python"],
             "frameworks": ["fastapi"],
@@ -435,7 +273,7 @@ def _full_result() -> dict:
                 {
                     "category": "capabilities",
                     "value": "authentication",
-                    "source": "sampling",
+                    "source": "llm",
                 }
             ],
         },
@@ -466,7 +304,7 @@ def test_include_diagnostics_attaches_diagnostics_block(monkeypatch) -> None:
     result = _run(tool.fn(task="add JWT auth", include_diagnostics=True))
 
     diag = result["_diagnostics"]
-    assert diag["engine"] == "sampling"
+    assert diag["engine"] == "llm"
     assert diag["coverage"] == 0.75
     assert diag["selection_confidence"] == 0.82
     assert diag["clarification_used"] is False
@@ -474,7 +312,7 @@ def test_include_diagnostics_attaches_diagnostics_block(monkeypatch) -> None:
         {
             "category": "capabilities",
             "value": "authentication",
-            "source": "sampling",
+            "source": "llm",
         }
     ]
     assert diag["kit_scores"] == [
@@ -525,7 +363,7 @@ def test_include_diagnostics_keeps_full_detail(monkeypatch) -> None:
     result = _run(tool.fn(task="add JWT auth", include_diagnostics=True))
 
     # Nothing is stripped when diagnostics are requested.
-    assert result["engine"] == "sampling"
+    assert result["engine"] == "llm"
     assert result["coverage"] == 0.75
     assert result["inferred_traits"]["provenance"]
     assert result["kits"][0]["score"] == 92

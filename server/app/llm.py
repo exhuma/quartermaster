@@ -195,11 +195,10 @@ def _constrain_to_vocab(
     """
     Constrain a model's raw trait object to the closed vocabulary.
 
-    Shared by the LLM and sampling engines: the model is never trusted, so
-    each emitted value must match a known vocabulary token (case-insensitive)
-    and is de-duplicated. Returns ``None`` when *data* is not an object or
-    nothing in-vocabulary survives, so the caller falls through to the next
-    engine.
+    The model is never trusted, so each emitted value must match a known
+    vocabulary token (case-insensitive) and is de-duplicated. Returns
+    ``None`` when *data* is not an object or nothing in-vocabulary survives,
+    so the caller falls through to the next engine.
 
     :param data: The model's parsed JSON (expected to be an object).
     :param vocab: The closed trait vocabulary to constrain against.

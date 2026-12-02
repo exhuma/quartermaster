@@ -83,27 +83,3 @@ def apply_memory_nudge(
     ]
     scored.sort(key=lambda cb: (-(cb[0]["score"] + cb[1]), cb[0]["name"]))
     return [candidate for candidate, _ in scored]
-
-
-def profile_hint(profile: dict[str, Any] | None) -> str:
-    """Return a short, advisory hint line derived from a memory profile.
-
-    Purely informational context for trait-inference prompts (sampling/LLM):
-    the closed trait vocabulary stays authoritative, and this hint never
-    names a specific kit — only trait-shaped context (languages, frameworks,
-    domains) a task's wording might not fully surface on its own. Empty
-    string when there is nothing to say.
-    """
-    if not profile:
-        return ""
-    parts: list[str] = []
-    parts.extend(profile.get("top_languages", []))
-    parts.extend(profile.get("top_frameworks", []))
-    parts.extend(profile.get("top_domains", []))
-    if not parts:
-        return ""
-    joined = ", ".join(dict.fromkeys(parts))
-    return (
-        f"Recurring context for this user: {joined} "
-        "(advisory only; do not force-fit if the task doesn't match)."
-    )

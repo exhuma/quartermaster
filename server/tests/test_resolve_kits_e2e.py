@@ -1,10 +1,9 @@
 """
-End-to-end test of ``resolve_kits`` sampling over a real FastMCP session.
+End-to-end tests of ``resolve_kits`` over a real FastMCP session.
 
-Drives the actual MCP wire protocol with an in-memory client that advertises
-a sampling handler, proving capability detection and ``ctx.sample`` work
-through FastMCP (not just the unit-level fakes). A second client without a
-sampling handler proves graceful degradation to the deterministic chain.
+Drives the actual MCP wire protocol with an in-memory client, proving the
+deterministic inference chain and elicitation work through FastMCP (not just
+the unit-level fakes).
 """
 
 from __future__ import annotations
@@ -72,39 +71,15 @@ def _use_kit_root(kit_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "app.kits.get_settings",
         lambda: type("S", (), {"kits_root": kit_root})(),
     )
-    # No embeddings / configured LLM: the only LLM-grade engine is sampling.
+    # No embeddings / configured LLM: inference runs on the lexical floor.
     import app.resolver as resolver
 
     monkeypatch.setattr(resolver, "_build_trait_engines", lambda: [])
 
 
-async def _sampling_handler(messages, params, context) -> str:
-    # The client's "LLM" returns the closed-vocabulary trait JSON.
-    return json.dumps({"frameworks": ["fastapi"], "languages": ["python"]})
-
-
-def test_resolve_kits_uses_client_sampling() -> None:
+def test_resolve_kits_infers_traits_lexically() -> None:
     async def _go():
-        client = Client(mcp, sampling_handler=_sampling_handler)
-        async with client:
-            return await client.call_tool(
-                "resolve_kits",
-                {
-                    "task": "build a backend service",
-                    "include_diagnostics": True,
-                },
-            )
-
-    data = _run(_go()).data
-    # engine is diagnostics-only in the lean default; request it explicitly.
-    assert data["engine"] == "sampling"
-    assert "fastapi" in data["inferred_traits"]["frameworks"]
-    assert {k["name"] for k in data["kits"]} == {"kit-alpha"}
-
-
-def test_resolve_kits_degrades_without_sampling() -> None:
-    async def _go():
-        client = Client(mcp)  # no sampling handler advertised
+        client = Client(mcp)
         async with client:
             return await client.call_tool(
                 "resolve_kits",
@@ -115,8 +90,8 @@ def test_resolve_kits_degrades_without_sampling() -> None:
             )
 
     data = _run(_go()).data
-    # Falls back to the deterministic lexical floor (engine is
-    # diagnostics-only).
+    # No LLM or embeddings configured: the deterministic lexical floor wins
+    # (engine is diagnostics-only).
     assert data["engine"] == "lexical"
     assert "fastapi" in data["inferred_traits"]["frameworks"]
 
