@@ -49,7 +49,11 @@ FastAPI app at import time and is covered narratively in the
 .. automodule:: app.skills.catalog
 ```
 
-## Trait inference engines
+## Selection and inference engines
+
+```{eval-rst}
+.. automodule:: app.retrieval
+```
 
 ```{eval-rst}
 .. automodule:: app.embeddings

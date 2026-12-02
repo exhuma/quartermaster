@@ -15,6 +15,8 @@ act on it or route it to whoever can answer:
 
 from typing import Any
 
+from app.retrieval import RETRIEVAL_ENGINES
+
 TRAIT_CATEGORIES = ("languages", "frameworks", "capabilities", "contexts")
 
 EMPTY_TASK_QUESTION = (
@@ -46,11 +48,15 @@ def is_low_confidence(result: dict[str, Any]) -> bool:
 
     Low confidence means either nothing was inferred at all, or the scorer
     recommended broadening *and* rated the selection ``"low"`` (the selector
-    reports confidence as ``"high"``/``"medium"``/``"low"``).
+    reports confidence as ``"high"``/``"medium"``/``"low"``). Under hybrid
+    selection (no traits), it means retrieval found no kit.
 
     :param result: A resolve result.
     :returns: ``True`` when the user should be asked for more detail.
     """
+    if result.get("engine") in RETRIEVAL_ENGINES:
+        # Hybrid selection infers no traits: only an empty retrieval is weak.
+        return result.get("confidence") == "low"
     if len(_uninferred_categories(result)) == len(TRAIT_CATEGORIES):
         return True
     return bool(result.get("broadening_recommended")) and (

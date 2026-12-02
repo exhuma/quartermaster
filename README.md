@@ -595,6 +595,9 @@ to `.env`, but the table below is the authoritative reference.
 | `QM_LLM_MODEL` | No | Model id passed to the configured LLM backend. Required when a provider is set. | unset |
 | `QM_LLM_API_KEY` | No | API key/token for the LLM backend. Required for `anthropic`; optional for local `openai` servers. | unset |
 | `QM_LLM_TIMEOUT_SECONDS` | No | Per-request LLM timeout; on timeout the resolver falls back to embeddings, then lexical. | `8.0` |
+| `QM_SELECTION` | No | How `resolve_kits` selects kits for a task: `traits` infers traits and scores kit manifests; `hybrid` retrieves kits by their descriptions (name, summary, section titles and glosses) with BM25 plus embeddings, fused by reciprocal rank, and lets the configured LLM (`QM_LLM_*`) rerank the top candidates. Explicit `traits` always use the trait scorer. Read per request. | `traits` |
+| `QM_SELECTION_CANDIDATES` | No | Hybrid selection: number of retrieved kits passed to the LLM rerank (at least the call's `limit`). | `25` |
+| `QM_SELECTION_MIN_SCORE` | No | Hybrid selection: drop kits whose cosine similarity to the task is below this, so unrelated tasks get fewer kits. Needs embeddings; `broaden=true` ignores it. | unset (keep all) |
 | `QM_ELICITATION_ENABLED` | No | Let `resolve_kits` ask the user (MCP elicitation) to clarify an empty or vague task, when the call is interactive and the client can be asked. Set `false` for a non-interactive deployment (unattended agents): no call is asked, whatever its `interactive` argument. Open questions are always returned as `needs_clarification`. | `true` |
 | `QM_DEV_AUTH_ENABLED` | No | **Dev only — never set in production.** Local auth bypass / token-minting routes. | `false` |
 | `QM_DEV_SHARED_SECRET` | No | **Dev only — never set in production.** HS256 signing secret for dev tokens. | unset (HS256 rejected) |

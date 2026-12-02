@@ -322,6 +322,17 @@ def _apply_warmup_niceness(settings: Any) -> None:
     logger.info("embedding warmup thread niceness set to %s", applied)
 
 
+def _warm_documents(embedder: Embedder, cache_dir: Path) -> None:
+    """Embed the public kit documents of hybrid selection; best-effort."""
+    from app.retrieval import build_documents, document_vectors
+
+    try:
+        docs, _warnings = build_documents(None)
+        document_vectors(embedder, docs, cache_dir)
+    except Exception as exc:  # noqa: BLE001 - warmup must not fail on it
+        logger.warning("could not warm kit document embeddings: %s", exc)
+
+
 def warm_up(settings: Any) -> bool:
     """
     Eagerly load the embedding model and build the trait-embedding cache.
@@ -337,6 +348,9 @@ def warm_up(settings: Any) -> bool:
     this returns — a request racing an in-progress warmup falls back to
     lexical instead of triggering its own concurrent model load.
 
+    With ``QM_SELECTION=hybrid`` it also embeds the public kit documents
+    of :mod:`app.retrieval`.
+
     :param settings: Application settings (reads ``embeddings_cache_dir``).
     :returns: ``True`` if the embedder was warmed, ``False`` when embeddings
         are disabled or the dependency/model is unavailable.
@@ -347,6 +361,8 @@ def warm_up(settings: Any) -> bool:
         return False
     cache_dir = Path(getattr(settings, "embeddings_cache_dir", "."))
     build_trait_embeddings(embedder, cache_dir)
+    if getattr(settings, "selection", "traits") == "hybrid":
+        _warm_documents(embedder, cache_dir)
     # Guarantee the model is resident even on a trait-embedding cache hit,
     # where build_trait_embeddings returns without touching the embedder.
     embedder.encode(["warmup"])

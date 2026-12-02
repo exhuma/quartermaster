@@ -611,3 +611,33 @@ def test_get_embedder_returns_none_without_fastembed(
         assert get_embedder(settings) is None
     warnings = [r for r in caplog.records if "embeddings unavailable" in r.msg]
     assert len(warnings) == 1
+
+
+def test_warm_up_embeds_kit_documents_for_hybrid_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure QM_SELECTION=hybrid also warms the kit document embeddings."""
+    from app import retrieval
+
+    fake = FakeEmbedder()
+    monkeypatch.setattr(embeddings, "get_embedder", lambda _s: fake)
+    monkeypatch.setattr(retrieval, "build_documents", lambda _s: (["d"], []))
+    warmed: list[object] = []
+    monkeypatch.setattr(
+        retrieval,
+        "document_vectors",
+        lambda embedder, docs, cache_dir: warmed.append((embedder, docs)),
+    )
+    settings = type(
+        "S",
+        (),
+        {
+            "embeddings_enabled": True,
+            "embeddings_model": "fake",
+            "embeddings_cache_dir": tmp_path,
+            "embeddings_warmup_niceness": 0,
+            "selection": "hybrid",
+        },
+    )()
+    assert embeddings.warm_up(settings) is True
+    assert warmed == [(fake, ["d"])]

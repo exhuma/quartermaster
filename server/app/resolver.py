@@ -47,6 +47,7 @@ from app.kits import read_kit, resolve_effective_version, select_kits_v2
 from app.notifications import gap_tools_enabled
 from app.observability import local_store
 from app.personalization import apply_memory_nudge
+from app.retrieval import select_hybrid
 from app.skills.catalog import kit_skill_reference
 from app.storage import user_memory
 from app.tokens import count_tokens, estimate_tokens_from_bytes
@@ -317,6 +318,24 @@ def explicit_traits(traits: Mapping[str, Any]) -> InferredTraits:
     )
 
 
+def _settings_or_none() -> Any:
+    """Return the settings, or ``None`` when they do not validate."""
+    from pydantic import ValidationError
+
+    try:
+        return get_settings()
+    except ValidationError:
+        return None
+
+
+def _hybrid_selection() -> Any:
+    """Return the settings when ``QM_SELECTION=hybrid``, else ``None``."""
+    settings = _settings_or_none()
+    if getattr(settings, "selection", "traits") == "hybrid":
+        return settings
+    return None
+
+
 def _section_ranker() -> TraitEngine:
     """Return the engine that ranks sections when traits were given.
 
@@ -583,10 +602,23 @@ def resolve_kits(
     if traits is None and not task:
         raise ValueError("task must not be empty")
 
+    # QM_SELECTION=hybrid retrieves kits by description instead of
+    # inferring traits; explicit traits always go to the trait scorer.
+    hybrid_settings = _hybrid_selection() if traits is None else None
+    hybrid_engine = ""
+    hybrid_result: dict[str, Any] = {}
     with telemetry.span("resolve.infer") as infer_span:
         ranker: TraitEngine
         if traits is not None:
             inferred = explicit_traits(traits)
+            ranker = _section_ranker()
+        elif hybrid_settings is not None:
+            hybrid_engine, hybrid_result = select_hybrid(
+                task, limit=limit, broaden=broaden, settings=hybrid_settings
+            )
+            inferred = InferredTraits(
+                [], [], [], [], provenance=[], engine=hybrid_engine
+            )
             ranker = _section_ranker()
         else:
             ranker, inferred = _infer(task, load_vocabulary())
@@ -599,7 +631,7 @@ def resolve_kits(
         )
 
     with telemetry.span("resolve.select") as select_span:
-        selection = select_kits_v2(
+        selection = hybrid_result or select_kits_v2(
             languages=inferred.languages,
             frameworks=inferred.frameworks,
             capabilities=inferred.capabilities,
@@ -619,15 +651,23 @@ def resolve_kits(
     # Bounded, familiarity-based re-sort of the already-selected candidates —
     # never changes which kits were selected, only their order (see
     # app.personalization for the anti-tunnel-vision bound).
-    selection["candidates"] = _maybe_apply_memory_nudge(
-        selection["candidates"], current_sub()
-    )
+    # The nudge's bonus is sized against trait scores; retrieval scores are
+    # reciprocal ranks, which it would swamp, so hybrid selection skips it.
+    if not hybrid_engine:
+        selection["candidates"] = _maybe_apply_memory_nudge(
+            selection["candidates"], current_sub()
+        )
 
-    # Trait inference found nothing at all for this task: confirm with a
-    # catalog-recall pass before treating it as a genuine gap (a real match
-    # here means the miss was in wording/inference, not catalog coverage).
+    # Inference (or retrieval) found nothing at all for this task: confirm
+    # with a catalog-recall pass before treating it as a genuine gap (a real
+    # match here means the miss was in wording/inference, not coverage).
+    nothing_found = (
+        selection["confidence"] == "low"
+        if hybrid_engine
+        else not inferred.has_any()
+    )
     gap_signal = None
-    if traits is None and not inferred.has_any():
+    if traits is None and nothing_found:
         gap_signal = detect_gap(task=task)
         if gap_signal is not None:
             telemetry.record_gap_detected()

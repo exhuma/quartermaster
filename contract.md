@@ -37,6 +37,7 @@ into, the front-end bundle and never read by the server's `Settings`.
 | `QM_TLS_CA_BUNDLE` / `QM_TLS_INSECURE_SKIP_VERIFY` | no | TLS verification for outbound Keycloak calls. |
 | `QM_GITHUB_OWNER` / `QM_GITHUB_REPO` / `QM_GITHUB_TOKEN` / `QM_GITHUB_DEFAULT_ASSIGNEE` | no | Enable GitHub issue materialization for gap requests. |
 | `QM_DEV_AUTH_ENABLED` / `QM_DEV_SHARED_SECRET` | no | **Dev only** — local auth bypass. Never set in production. |
+| `QM_SELECTION` / `QM_SELECTION_CANDIDATES` / `QM_SELECTION_MIN_SCORE` | no | `traits` (default) or `hybrid`: how `resolve_kits` selects kits for a task. `hybrid` retrieves by kit description (BM25 + embeddings, reciprocal rank fusion, optional LLM rerank of the top `QM_SELECTION_CANDIDATES`, default 25), only over kits the caller may see; its `engine` is `hybrid`, `bm25` (no embeddings) or either with `+rerank`, and its `inferred_traits` are empty. `QM_SELECTION_MIN_SCORE` (unset) is an optional cosine floor. Read per request. |
 | `QM_ELICITATION_ENABLED` | no | `true` (default) lets `resolve_kits` ask the user to clarify when the call is interactive and the client can be asked; `false` never asks. Open questions are returned as `needs_clarification` either way. |
 | `QM_UNPINNED_POLICY` | no | `earliest` (default) or `latest`: how a multi-version kit no pin covers is served. |
 | `QM_PIN_PROFILES_FILE` | no | TOML file of server-side pin profiles matched by a token claim; invalid file fails startup. |

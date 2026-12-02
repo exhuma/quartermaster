@@ -220,6 +220,8 @@ UnpinnedPolicy = Literal["earliest", "latest"]
 # What ``skills/list`` advertises (see app.skills.provider).
 SkillsListing = Literal["none", "all"]
 
+Selection = Literal["traits", "hybrid"]
+
 #: A kit major-version label as it appears in a pin, e.g. ``"v2"``.
 MajorVersion = Annotated[str, StringConstraints(pattern=r"^v[0-9]+$")]
 
@@ -526,6 +528,19 @@ class Settings(BaseSettings):
     :param llm_api_key: API key/token for the configured LLM backend.
     :param llm_timeout_seconds: Per-request timeout for LLM calls; on
         timeout the resolver falls back to embeddings, then lexical.
+    :param selection: How ``resolve_kits`` selects kits for a task
+        (``QM_SELECTION``): ``traits`` (default) infers traits and scores
+        manifests, ``hybrid`` retrieves kits by their descriptions (BM25 plus
+        embeddings, reranked by the LLM when one is configured; see
+        :mod:`app.retrieval`). Explicit ``traits`` always use the trait
+        scorer. Read per request.
+    :param selection_candidates: Number of kits hybrid retrieval passes to
+        the LLM rerank (``QM_SELECTION_CANDIDATES``); at least the call's
+        ``limit``.
+    :param selection_min_score: Optional cosine-similarity floor for hybrid
+        retrieval (``QM_SELECTION_MIN_SCORE``): kits below it are dropped, so
+        an unrelated task gets fewer kits. Unset (default) keeps all; a
+        ``broaden`` call ignores it.
     :param elicitation_enabled: When true (default), ``resolve_kits`` may ask
         the user (via MCP elicitation) to clarify an empty or low-confidence
         task, if the call is interactive (its ``interactive`` argument, true
@@ -727,6 +742,11 @@ class Settings(BaseSettings):
     llm_model: str | None = None
     llm_api_key: str | None = None
     llm_timeout_seconds: float = 8.0
+    # Kit selection for ``resolve_kits``: trait scoring or hybrid retrieval
+    # over skill descriptions (app/retrieval.py). Read per request.
+    selection: Selection = "traits"
+    selection_candidates: int = Field(default=25, ge=1, le=100)
+    selection_min_score: float | None = None
     # MCP elicitation for the one-shot ``resolve_kits`` tool: the deployment
     # switch for asking the user to clarify empty/low-confidence tasks. Off,
     # or when the client cannot be asked, open questions are returned as

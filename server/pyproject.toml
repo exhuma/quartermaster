@@ -10,6 +10,7 @@ license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "a2wsgi>=1.10.10",
+    "bm25s>=0.3",
     "fastapi>=0.115",
     # <4.3: app/skills/provider.py overrides private SkillManifestProvider
     # internals (see AGENTS.md); re-check them before widening.
