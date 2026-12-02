@@ -37,6 +37,7 @@ into, the front-end bundle and never read by the server's `Settings`.
 | `QM_TLS_CA_BUNDLE` / `QM_TLS_INSECURE_SKIP_VERIFY` | no | TLS verification for outbound Keycloak calls. |
 | `QM_GITHUB_OWNER` / `QM_GITHUB_REPO` / `QM_GITHUB_TOKEN` / `QM_GITHUB_DEFAULT_ASSIGNEE` | no | Enable GitHub issue materialization for gap requests. |
 | `QM_DEV_AUTH_ENABLED` / `QM_DEV_SHARED_SECRET` | no | **Dev only** — local auth bypass. Never set in production. |
+| `QM_MCP_INSTRUCTIONS_FILE` | no | Markdown file served verbatim as the MCP `instructions`, replacing the bundled text; invalid file fails startup. |
 | `QM_LOG_LEVEL` / `QM_LOG_CONFIG` | no | Runtime-configurable logging. |
 
 `server/.env.example` enumerates every variable with inline guidance.

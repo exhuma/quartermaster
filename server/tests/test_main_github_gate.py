@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 
-from app.main import _build_mcp_instructions, _gap_tools_enabled
+from app.main import (
+    InstructionsFileError,
+    _build_mcp_instructions,
+    _gap_tools_enabled,
+    build_mcp_instructions,
+)
 
 
 def _fake_settings(
@@ -112,3 +118,38 @@ def test_instructions_keep_core_loop_in_both_modes() -> None:
         for tool in ("list_available_traits", "select_kits", "get_kit"):
             assert tool in text
         assert "per task" in text.lower()
+
+
+def test_build_instructions_default_uses_bundled_text() -> None:
+    settings = SimpleNamespace(mcp_instructions_file=None)
+    text = build_mcp_instructions(settings, gap_enabled=True)  # type: ignore[arg-type]
+    assert text == _build_mcp_instructions(gap_enabled=True)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_build_instructions_file_is_served_verbatim(
+    tmp_path: Path, enabled: bool
+) -> None:
+    path = tmp_path / "instructions.md"
+    path.write_text("Custom only.\n", encoding="utf-8")
+    settings = SimpleNamespace(mcp_instructions_file=path)
+    text = build_mcp_instructions(settings, gap_enabled=enabled)  # type: ignore[arg-type]
+    assert text == "Custom only.\n"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [None, b"  \n", b"\xff\xfe\x00bad"],
+    ids=["missing", "empty", "not-utf8"],
+)
+def test_build_instructions_bad_file_names_setting_and_path(
+    tmp_path: Path, content: bytes | None
+) -> None:
+    path = tmp_path / "instructions.md"
+    if content is not None:
+        path.write_bytes(content)
+    settings = SimpleNamespace(mcp_instructions_file=path)
+    with pytest.raises(InstructionsFileError) as info:
+        build_mcp_instructions(settings, gap_enabled=True)  # type: ignore[arg-type]
+    assert "QM_MCP_INSTRUCTIONS_FILE" in str(info.value)
+    assert str(path) in str(info.value)

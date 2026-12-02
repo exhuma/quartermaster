@@ -60,7 +60,7 @@ from app.auth import JWTAuthMiddleware, NoAuthMiddleware
 from app.authz import EditorRequiredError, PrivateKitAccessError
 from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
 from app.changelog import load_changelog_json
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.dav.webdav_app import mount_dav
 from app.docs_site import mount_docs
 from app.eval.jobs import EvalJobNotFoundError
@@ -185,6 +185,40 @@ def _build_mcp_instructions(*, gap_enabled: bool) -> str:
     return f"{_INSTRUCTIONS_BODY}\n{closing}\n"
 
 
+class InstructionsFileError(RuntimeError):
+    """``QM_MCP_INSTRUCTIONS_FILE`` points at a file that cannot be served."""
+
+
+def build_mcp_instructions(settings: Settings, *, gap_enabled: bool) -> str:
+    """
+    Return the MCP instructions for *settings*.
+
+    When ``QM_MCP_INSTRUCTIONS_FILE`` is set its content is served verbatim
+    as the whole string (the operator owns it, including any gap-tools
+    hint). Otherwise the bundled text plus the conditional closing sentences
+    is used.
+
+    :raises InstructionsFileError: The file is missing, unreadable, not
+        UTF-8 or empty.
+    """
+    path = settings.mcp_instructions_file
+    if path is None:
+        return _build_mcp_instructions(gap_enabled=gap_enabled)
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise InstructionsFileError(
+            f"QM_MCP_INSTRUCTIONS_FILE={str(path)!r} cannot be read as "
+            f"UTF-8 text: {exc}"
+        ) from exc
+    if not text.strip():
+        raise InstructionsFileError(
+            f"QM_MCP_INSTRUCTIONS_FILE={str(path)!r} is empty; unset the "
+            "setting to use the bundled instructions."
+        )
+    return text
+
+
 def _gap_tools_enabled() -> bool:
     """Return whether a maintainer-notification backend is configured.
 
@@ -243,6 +277,8 @@ def _start_embeddings_warmup() -> threading.Thread:
 
 
 _GAP_TOOLS_ENABLED = _gap_tools_enabled()
+# The bundled text; create_app() replaces it with the deployment's own
+# instructions when QM_MCP_INSTRUCTIONS_FILE is set.
 MCP_INSTRUCTIONS = _build_mcp_instructions(gap_enabled=_GAP_TOOLS_ENABLED)
 
 mcp = FastMCP("quartermaster", instructions=MCP_INSTRUCTIONS)
@@ -1457,6 +1493,7 @@ def create_app() -> FastAPI:
     # incompletely configured environment (e.g. during test collection),
     # mirroring _gap_tools_enabled.
     serve_metrics = False
+    settings: Settings | None = None
     try:
         settings = get_settings()
         telemetry.init_telemetry(settings)
@@ -1466,6 +1503,12 @@ def create_app() -> FastAPI:
         )
     except ValidationError:
         pass
+    # Outside the tolerant block on purpose: a broken instructions file is an
+    # operator error and must stop startup.
+    if settings is not None:
+        mcp.instructions = build_mcp_instructions(
+            settings, gap_enabled=_GAP_TOOLS_ENABLED
+        )
 
     # Auth-less mode gate (QM_AUTH_DISABLED). Read from the environment directly
     # — like the dev-auth gate below — so the decision never depends on a fully

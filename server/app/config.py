@@ -456,6 +456,14 @@ class Settings(BaseSettings):
         as ``kit_layers_file``. If set, ``prompts_root`` is ignored. When
         set, at least one layer must be writable (same rule as kits); this
         requirement does not apply when ``prompt_layers_file`` is unset.
+    :param mcp_instructions_file: Path to a Markdown file
+        (``QM_MCP_INSTRUCTIONS_FILE``) whose content replaces the bundled MCP
+        ``instructions`` string. Read once at startup and served verbatim as
+        the whole string: the bundled closing sentences (including the hint
+        about the gap-request tools) are **not** appended, so the file owns
+        everything agents are told. Unset (default) keeps the bundled text.
+        A missing, unreadable, non-UTF-8 or empty file stops startup
+        (:func:`app.main.build_mcp_instructions`).
     :param private_prompts_root: Owner-scoped root for private prompts (never
         the shared catalog), mirroring ``private_kits_root``. In production,
         point this at a writable data volume.
@@ -604,6 +612,9 @@ class Settings(BaseSettings):
     _version_policy: dict[str, dict[str, Any]] | None = PrivateAttr(
         default=None
     )
+
+    # Optional operator-supplied replacement for the bundled MCP instructions.
+    mcp_instructions_file: Path | None = None
 
     # Layers parsed from ``kit_layers_file`` once, at validation time, so the
     # file is read a single time and ``effective_layers`` stays cheap.
