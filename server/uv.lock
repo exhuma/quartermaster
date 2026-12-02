@@ -2159,6 +2159,7 @@ telemetry = [
 [package.dev-dependencies]
 dev = [
     { name = "clproc" },
+    { name = "jsonschema" },
     { name = "mypy" },
     { name = "pytest" },
     { name = "ruff" },
@@ -2177,7 +2178,7 @@ requires-dist = [
     { name = "a2wsgi", specifier = ">=1.10.10" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "fastembed", marker = "extra == 'embeddings'", specifier = ">=0.4" },
-    { name = "fastmcp", specifier = ">=4.2,<5" },
+    { name = "fastmcp", specifier = ">=4.2,<4.3" },
     { name = "gouge", specifier = ">=2.2.5" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "limits", specifier = ">=3.13" },
@@ -2199,6 +2200,7 @@ provides-extras = ["embeddings", "telemetry"]
 [package.metadata.requires-dev]
 dev = [
     { name = "clproc", specifier = ">=2024" },
+    { name = "jsonschema", specifier = ">=4" },
     { name = "mypy", specifier = ">=1.11" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.6" },

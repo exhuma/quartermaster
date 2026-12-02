@@ -11,7 +11,9 @@ requires-python = ">=3.12"
 dependencies = [
     "a2wsgi>=1.10.10",
     "fastapi>=0.115",
-    "fastmcp>=4.2,<5",
+    # <4.3: app/skills/provider.py overrides private SkillManifestProvider
+    # internals (see AGENTS.md); re-check them before widening.
+    "fastmcp>=4.2,<4.3",
     "gouge>=2.2.5",
     "httpx>=0.28",
     "limits>=3.13",
@@ -56,6 +58,9 @@ dev = [
     # into the root CHANGELOG.md and the served app/assets/text/changelog.json.
     # Dev/build-only — never imported at runtime; run via `task changelog`.
     "clproc>=2024",
+    # Validates skills/list and skills/get results against the SEP-2640
+    # JSON Schema fixture (tests/test_skills_*).
+    "jsonschema>=4",
 ]
 # Documentation site toolchain (Sphinx + furo). Build-time only, never imported
 # at runtime — mirrors how `clproc` sits in the dev group. Autodoc imports the
