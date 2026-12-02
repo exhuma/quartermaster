@@ -1,0 +1,382 @@
+"""
+Kits served as MCP skills (SEP-2640), driven over a real FastMCP connection.
+
+Covers ``skills/list``, ``skills/get`` and ``resources/read`` with an
+in-memory client: the skills methods exist only on the modern (2026-07-28)
+protocol, while ``resources/read`` works on both eras. The wire shapes are
+validated against the extension's published JSON schema, vendored as
+``tests/fixtures/ext-skills-beta-schema.json`` from
+``modelcontextprotocol/ext-skills`` (``schema/beta/schema.json`` at commit
+``c040fe23ec084fbb540390f994a50c8c75e72f7b``).
+"""
+
+import asyncio
+import hashlib
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import jsonschema
+import pytest
+from fastmcp import Client
+from fastmcp.skills.client import SkillsClientExtension
+from mcp.shared.exceptions import MCPError
+
+from app import resolver, session_ledger
+from app.identity import reset_identity, set_identity
+from app.main import mcp
+from app.private_kits import private_root_for
+from app.skills import catalog as skills_catalog
+
+_FIXTURES = Path(__file__).parent / "fixtures"
+_SCHEMA_PATH = _FIXTURES / "ext-skills-beta-schema.json"
+_MANIFEST = {
+    "kit_type": "module",
+    "summary": "FastAPI backend guidance.",
+    "domains": ["backend"],
+    "languages": ["python"],
+    "frameworks": ["fastapi"],
+    "contexts": ["backend"],
+    "requires": {
+        "languages": [],
+        "frameworks": [],
+        "capabilities": [],
+        "contexts": [],
+    },
+    "excludes": {
+        "languages": [],
+        "frameworks": [],
+        "capabilities": [],
+        "contexts": [],
+    },
+    "optional_signals": [],
+    "related_kits": [],
+    "priority": 70,
+}
+
+
+def _write_major(root: Path, kit: str, version: str, marker: str) -> None:
+    """Write one kit major: an always-load and an on-demand section."""
+    instr = root / kit / version / "instructions"
+    instr.mkdir(parents=True)
+    (instr / "invariant.md").write_text(
+        f"## Invariants\n\nKeep it layered ({marker}).\n", encoding="utf-8"
+    )
+    (instr / "testing.md").write_text(
+        f"## Testing\n\nUse pytest ({marker}).\n", encoding="utf-8"
+    )
+    (instr / "index.toml").write_text(
+        f'summary = "{kit} {version}."\n\n'
+        '[[sections]]\nfile = "invariant.md"\ntitle = "Invariants"\n'
+        'gloss = "Core rules."\nalways_load = true\n\n'
+        '[[sections]]\nfile = "testing.md"\ntitle = "Testing"\n'
+        'gloss = "How to test."\nalways_load = false\n',
+        encoding="utf-8",
+    )
+    manifest = dict(_MANIFEST, requires_tools=["mail.send"])
+    (root / kit / "applicability.json").write_text(
+        json.dumps(manifest), encoding="utf-8"
+    )
+
+
+@pytest.fixture()
+def catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[SimpleNamespace]:
+    """A public kit with two majors and a private kit owned by alice."""
+    public = tmp_path / "kits"
+    private = tmp_path / "private"
+    _write_major(public, "kit-alpha", "v1", "alpha one")
+    _write_major(public, "kit-alpha", "v2", "alpha two")
+    kit_settings = SimpleNamespace(kits_root=public, private_kits_root=private)
+    monkeypatch.setattr("app.kits.get_settings", lambda: kit_settings)
+    monkeypatch.setattr("app.private_kits.get_settings", lambda: kit_settings)
+    _write_major(private_root_for("alice-sub"), "alice-kit", "v1", "secret")
+
+    qm = SimpleNamespace(skills_listing="none", resolve_dedup_enabled=True)
+    monkeypatch.setattr("app.skills.provider.get_settings", lambda: qm)
+    monkeypatch.setattr(resolver, "_build_trait_engines", lambda: [])
+    skills_catalog.clear_cache()
+    session_ledger.reset_for_tests()
+    yield SimpleNamespace(public=public, settings=qm)
+    skills_catalog.clear_cache()
+    session_ledger.reset_for_tests()
+
+
+def _modern() -> Client:
+    return Client(mcp, extensions=[SkillsClientExtension()])
+
+
+def _as(sub: str | None, coro: Any) -> Any:
+    """Run *coro* with *sub* as the connected caller."""
+    tokens = set_identity(sub, sub)
+    try:
+        return asyncio.run(coro)
+    finally:
+        reset_identity(tokens)
+
+
+async def _get(uri: str) -> dict[str, Any]:
+    async with _modern() as client:
+        result = await client.get_skill_mcp(uri)
+    return result.model_dump(by_alias=True, exclude_none=True, mode="json")
+
+
+async def _list() -> dict[str, Any]:
+    async with _modern() as client:
+        result = await client.list_skills_mcp()
+    return result.model_dump(by_alias=True, exclude_none=True, mode="json")
+
+
+async def _read(uri: str, client: Client | None = None) -> str:
+    async with client or _modern() as connected:
+        contents = await connected.read_resource(uri)
+    return contents[0].text  # type: ignore[union-attr]
+
+
+async def _read_all(uris: list[str]) -> dict[str, bytes]:
+    async with _modern() as client:
+        out = {}
+        for uri in uris:
+            contents = await client.read_resource(uri)
+            out[uri] = contents[0].text.encode("utf-8")  # type: ignore
+    return out
+
+
+def _schema_validator(definition: str) -> jsonschema.Draft202012Validator:
+    schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    return jsonschema.Draft202012Validator(
+        {"$ref": f"#/$defs/{definition}", "$defs": schema["$defs"]}
+    )
+
+
+# ---------------------------------------------------------------------------
+# skills/get and resources/read
+# ---------------------------------------------------------------------------
+
+
+def test_get_describes_every_file_of_a_kit_major(catalog) -> None:
+    """
+    Ensure skills/get lists SKILL.md and each on-demand section file.
+    """
+    result = _as(None, _get("skill://v2/kit-alpha/SKILL.md"))
+
+    assert [r["uri"] for r in result["skill"]["resources"]] == [
+        "skill://v2/kit-alpha/SKILL.md",
+        "skill://v2/kit-alpha/testing.md",
+    ]
+
+
+def test_get_frontmatter_names_kit_major_and_tools(catalog) -> None:
+    """
+    Ensure the entry's frontmatter carries kit name, summary and metadata.
+    """
+    result = _as(None, _get("skill://v1/kit-alpha/SKILL.md"))
+
+    assert result["skill"]["frontmatter"] == {
+        "name": "kit-alpha",
+        "description": "kit-alpha v1.",
+        "metadata": {"version": "v1", "requires-tools": "mail.send"},
+    }
+
+
+def test_digests_and_sizes_match_the_served_bytes(catalog) -> None:
+    """
+    Ensure every advertised digest and size describes what a read returns.
+    """
+    entry = _as(None, _get("skill://v2/kit-alpha/SKILL.md"))["skill"]
+    uris = [r["uri"] for r in entry["resources"]]
+    served = _as(None, _read_all(uris))
+
+    assert {r["uri"]: (r["digest"], r["size"]) for r in entry["resources"]} == {
+        uri: ("sha256:" + hashlib.sha256(data).hexdigest(), len(data))
+        for uri, data in served.items()
+    }
+
+
+def test_section_file_matches_get_kit_text(catalog) -> None:
+    """
+    Ensure a section file is the text get_kit returns for that section.
+    """
+    text = _as(None, _read("skill://v2/kit-alpha/testing.md"))
+
+    assert text == "## Testing\n\nUse pytest (alpha two).\n"
+
+
+def test_skill_md_inlines_always_load_and_links_the_rest(catalog) -> None:
+    """
+    Ensure SKILL.md carries the always-load text and links other sections.
+    """
+    text = _as(None, _read("skill://v1/kit-alpha/SKILL.md"))
+
+    assert "Keep it layered (alpha one)." in text
+    assert "- [Testing](testing.md): How to test." in text
+
+
+def test_unknown_skill_is_invalid_params(catalog) -> None:
+    """
+    Ensure skills/get on an unknown skill fails with -32602.
+    """
+    with pytest.raises(MCPError) as excinfo:
+        _as(None, _get("skill://v9/kit-alpha/SKILL.md"))
+
+    assert excinfo.value.error.code == -32602
+
+
+def test_get_on_a_section_uri_is_invalid_params(catalog) -> None:
+    """
+    Ensure skills/get only accepts a skill's SKILL.md URI.
+    """
+    with pytest.raises(MCPError) as excinfo:
+        _as(None, _get("skill://v2/kit-alpha/testing.md"))
+
+    assert excinfo.value.error.code == -32602
+
+
+def test_resource_read_works_on_the_handshake_era(catalog) -> None:
+    """
+    Ensure clients without the Skills extension can still read the files.
+    """
+    text = _as(
+        None,
+        _read("skill://v2/kit-alpha/testing.md", Client(mcp, mode="legacy")),
+    )
+
+    assert "alpha two" in text
+
+
+def test_runtime_edit_is_served_without_restart(catalog) -> None:
+    """
+    Ensure a section written after a read is served on the next request.
+    """
+    uri = "skill://v2/kit-alpha/testing.md"
+    _as(None, _read(uri))
+    section = catalog.public / "kit-alpha" / "v2" / "instructions"
+    (section / "testing.md").write_text("## Testing\n\nEdited.\n")
+
+    assert _as(None, _read(uri)) == "## Testing\n\nEdited.\n"
+
+
+def test_unchanged_kit_is_generated_once(catalog, monkeypatch) -> None:
+    """
+    Ensure repeated requests reuse the generated skill while files are
+    unchanged.
+    """
+    calls: list[tuple[str, str]] = []
+    real_build = skills_catalog.build_kit_skill
+
+    def _counting(name: str, version: str, subject: str | None) -> Any:
+        calls.append((name, version))
+        return real_build(name, version, subject)
+
+    monkeypatch.setattr(skills_catalog, "build_kit_skill", _counting)
+    for _ in range(3):
+        _as(None, _get("skill://v2/kit-alpha/SKILL.md"))
+
+    assert calls == [("kit-alpha", "v2")]
+
+
+# ---------------------------------------------------------------------------
+# Private kits
+# ---------------------------------------------------------------------------
+
+
+def test_owner_gets_their_private_kit(catalog) -> None:
+    """
+    Ensure a private kit is a skill for its owner.
+    """
+    result = _as("alice-sub", _get("skill://v1/alice-kit/SKILL.md"))
+
+    assert result["skill"]["frontmatter"]["name"] == "alice-kit"
+
+
+@pytest.mark.parametrize("caller", ["bob-sub", None])
+def test_others_cannot_get_a_private_kit(catalog, caller) -> None:
+    """
+    Ensure a private kit is an unknown skill for anyone but its owner.
+    """
+    with pytest.raises(MCPError) as excinfo:
+        _as(caller, _get("skill://v1/alice-kit/SKILL.md"))
+
+    assert excinfo.value.error.code == -32602
+
+
+def test_others_cannot_read_a_private_kit_file(catalog) -> None:
+    """
+    Ensure a private kit's files cannot be read by another caller.
+    """
+    with pytest.raises(MCPError, match="Resource not found"):
+        _as("bob-sub", _read("skill://v1/alice-kit/SKILL.md"))
+
+
+# ---------------------------------------------------------------------------
+# Listing
+# ---------------------------------------------------------------------------
+
+
+def test_listing_is_empty_by_default(catalog) -> None:
+    """
+    Ensure skills/list advertises nothing unless the deployment opts in.
+    """
+    assert _as(None, _list())["skills"] == []
+
+
+def test_unlisted_skill_stays_gettable(catalog) -> None:
+    """
+    Ensure skills/get serves a skill that skills/list does not advertise.
+    """
+    result = _as(None, _get("skill://v1/kit-alpha/SKILL.md"))
+
+    assert result["skill"]["uri"] == "skill://v1/kit-alpha/SKILL.md"
+
+
+def test_listing_all_lists_every_visible_major(catalog) -> None:
+    """
+    Ensure QM_SKILLS_LISTING=all lists each kit major the caller can see.
+    """
+    catalog.settings.skills_listing = "all"
+
+    uris = [s["uri"] for s in _as("alice-sub", _list())["skills"]]
+
+    assert uris == [
+        "skill://v1/alice-kit/SKILL.md",
+        "skill://v1/kit-alpha/SKILL.md",
+        "skill://v2/kit-alpha/SKILL.md",
+    ]
+
+
+def test_listing_all_hides_other_owners_private_kits(catalog) -> None:
+    """
+    Ensure a listing never shows another caller's private kit.
+    """
+    catalog.settings.skills_listing = "all"
+
+    uris = [s["uri"] for s in _as("bob-sub", _list())["skills"]]
+
+    assert "skill://v1/alice-kit/SKILL.md" not in uris
+
+
+# ---------------------------------------------------------------------------
+# Wire shape
+# ---------------------------------------------------------------------------
+
+
+def test_list_result_matches_the_extension_schema(catalog) -> None:
+    """
+    Ensure a non-empty skills/list result validates against the schema.
+    """
+    catalog.settings.skills_listing = "all"
+    result = _as("alice-sub", _list())
+
+    _schema_validator("ListSkillsResult").validate(result)
+
+
+def test_get_result_matches_the_extension_schema(catalog) -> None:
+    """
+    Ensure a skills/get result validates against the schema.
+    """
+    result = _as(None, _get("skill://v2/kit-alpha/SKILL.md"))
+
+    _schema_validator("GetSkillResult").validate(result)

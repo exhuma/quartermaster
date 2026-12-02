@@ -151,6 +151,7 @@ from app.routers import (
     search as search_router,
 )
 from app.services import prompt_catalog_service as prompt_catalog_svc
+from app.skills.provider import KitSkillProvider
 from app.storage import user_memory
 from app.storage.kit_writes import KitPathError
 from app.storage.prompt_writes import PromptPathError
@@ -433,6 +434,11 @@ _register_canned_prompts()
 # precedence over same-named provider prompts (see
 # app.catalog.mcp_prompts_provider for the collision-avoidance note).
 mcp.add_provider(PromptsCatalogProvider())
+
+# Every kit major as an MCP skill (SEP-2640) at skill://v<N>/<kit>/, generated
+# from the catalog per caller. Registers the Skills extension (skills/list,
+# skills/get); the files are plain resources (see app.skills.provider).
+mcp.add_provider(KitSkillProvider())
 
 
 # Gap-filing tools. Defined unconditionally but only registered with the MCP

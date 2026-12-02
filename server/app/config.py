@@ -217,6 +217,8 @@ def load_version_policy_from_toml(
 #: How a multi-version kit that no pin covers is served: its earliest major
 #: (the conservative default) or its latest major.
 UnpinnedPolicy = Literal["earliest", "latest"]
+# What ``skills/list`` advertises (see app.skills.provider).
+SkillsListing = Literal["none", "all"]
 
 #: A kit major-version label as it appears in a pin, e.g. ``"v2"``.
 MajorVersion = Annotated[str, StringConstraints(pattern=r"^v[0-9]+$")]
@@ -626,6 +628,11 @@ class Settings(BaseSettings):
         an ID not listed gets a catalog warning (the kit stays usable).
         Unset (default) disables the check. A missing or unreadable file
         stops startup.
+    :param skills_listing: Which kit skills ``skills/list`` (and
+        ``resources/list``) advertise (``QM_SKILLS_LISTING``): ``none``
+        (default) lists nothing, ``all`` lists every major of every kit the
+        caller can see. ``skills/get`` and ``resources/read`` serve every
+        visible kit major either way. Read per request.
     :param private_prompts_root: Owner-scoped root for private prompts (never
         the shared catalog), mirroring ``private_kits_root``. In production,
         point this at a writable data volume.
@@ -776,6 +783,10 @@ class Settings(BaseSettings):
     # Optional allow-list of tool IDs a kit's ``requires_tools`` may name.
     known_tools_file: Path | None = None
     _known_tools: frozenset[str] | None = PrivateAttr(default=None)
+
+    # Kits as MCP skills (SEP-2640): what skills/list advertises. Reading a
+    # skill never depends on it. Read per request.
+    skills_listing: SkillsListing = "none"
 
     # Optional operator-supplied replacement for the bundled MCP instructions.
     mcp_instructions_file: Path | None = None
