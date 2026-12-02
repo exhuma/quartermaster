@@ -536,6 +536,15 @@ still exists. The matcher contains the server name from the client
 configuration, so it only fires if the server is registered as
 `quartermaster`.
 
+The Integrate page used to register the server as `instructions` in its
+Claude Code, VS Code and opencode snippets, so hooks copied from the same page
+never fired. The snippets now use `quartermaster`. If you copied an old
+snippet, rename the server entry: `claude mcp remove instructions` and
+`claude mcp add --transport http quartermaster <url>`, or the key in
+`.vscode/mcp.json` and the opencode configuration (opencode then needs
+`opencode mcp auth quartermaster`). Rename the server in any `permissions`
+entry or hook matcher that refers to `mcp__instructions__*` as well.
+
 **Check:** `grep -n 'mcp__' .claude/settings.json` shows
 `mcp__quartermaster__resolve_kits`, and `claude mcp list` shows a server named
 `quartermaster`.

@@ -11,6 +11,11 @@ import promptReminder from '@/docs/claude-code/qm-prompt-reminder.sh?raw'
 import editReminder from '@/docs/claude-code/qm-edit-reminder.sh?raw'
 import recordResolve from '@/docs/claude-code/qm-record-resolve.sh?raw'
 import claudeSettings from '@/docs/claude-code/settings.json?raw'
+import {
+  claudeSnippet as buildClaudeSnippet,
+  opencodeSnippet as buildOpencodeSnippet,
+  vscodeSnippet as buildVscodeSnippet,
+} from '@/docs/integrationSnippets'
 
 const { info, error, fetchInfo, registerUserAgent } = useIntegration()
 
@@ -19,59 +24,9 @@ const agentTab = ref('opencode')
 
 const mcpUrl = computed(() => info.value?.mcp_url ?? '')
 
-const vscodeSnippet = computed(
-  () => `// .vscode/mcp.json
-{
-  "servers": {
-    "instructions": {
-      "type": "http",
-      "url": "${mcpUrl.value}"
-    }
-  }
-}
-// VS Code discovers Keycloak via the server's OAuth well-known docs
-// and runs a browser PKCE sign-in automatically.`
-)
-
-const claudeSnippet = computed(
-  () => `claude mcp add --transport http instructions ${mcpUrl.value}
-# Authenticate via the browser OAuth flow when prompted.`
-)
-
-const opencodeSnippet = computed(
-  () => `// ~/.config/opencode/opencode.jsonc
-//
-// RECOMMENDED for opencode: a long-lived token. opencode's OAuth refresh is
-// unreliable, so the OIDC flow below drops the connection once the access
-// token expires. Mint a token in "App tokens" below and send it as a static
-// Authorization header — it never needs refreshing:
-{
-  "mcp": {
-    "instructions": {
-      "type": "remote",
-      "url": "${mcpUrl.value}",
-      "headers": { "Authorization": "Bearer <your-app-token>" }
-    }
-  }
-}
-//
-// --- OR, the OAuth flow (may need periodic re-auth) ---
-// {
-//   "mcp": {
-//     "instructions": {
-//       "type": "remote",
-//       "url": "${mcpUrl.value}",
-//       "oauth": { "clientId": "<public-keycloak-client-id>" }
-//     }
-//   }
-// }
-// Use a PUBLIC Keycloak client (NO secret): Client authentication OFF,
-// Standard flow ON, PKCE S256. A confidential client fails the token
-// exchange with invalid_client.
-// Register opencode's callback as a Valid redirect URI:
-//   http://127.0.0.1:19876/mcp/oauth/callback
-// Then authenticate:  opencode mcp auth instructions`
-)
+const vscodeSnippet = computed(() => buildVscodeSnippet(mcpUrl.value))
+const claudeSnippet = computed(() => buildClaudeSnippet(mcpUrl.value))
+const opencodeSnippet = computed(() => buildOpencodeSnippet(mcpUrl.value))
 
 const copilotSnippet = computed(
   () => `# Send fixed headers instead of a bearer token:
