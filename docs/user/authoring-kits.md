@@ -145,6 +145,46 @@ Quartermaster enforces all of the above when it loads or writes a kit:
   commit and rejected with `422` if invalid, so the catalog can't be left
   unloadable.
 
+## Check the catalog
+
+Before you push, run the catalog check. It needs only the folder that holds
+the kit directories:
+
+```console
+$ docker run --rm -v "$PWD/kits:/data/kits:ro" \
+    ghcr.io/exhuma/quartermaster:<release> \
+    python -m app.catalog_check --kits-root /data/kits
+```
+
+(From a checkout of the server: `uv run python -m app.catalog_check
+--kits-root ../kits`.) `--json` prints the report as data, and `--strict`
+makes the quality findings fail the run.
+
+- **Errors** (exit status 1): a major whose `index.toml` or
+  `applicability.json` does not load, and a major that is not served as a
+  skill (invalid kit name, a section named `SKILL`, over 512 files or 16 MiB).
+- **Warnings**: manifest keys with no effect, `requires_tools` missing from
+  the file named by `QM_KNOWN_TOOLS_FILE` (only checked when set), a
+  description under 20 characters or over 1024.
+- **Quality** (warnings, errors with `--strict`): the task derived from each
+  major's description must retrieve its kit in the top 3, and descriptions
+  of two kits must not overlap by 60 % or more of their keywords. The check
+  retrieves by keywords alone; the server also uses embeddings, so a pass
+  here is the stricter bar. A kit that fails reads too much like its
+  neighbours or says too little: rewrite its description.
+
+To check every push of the catalog repository, add a step to its GitHub
+Actions workflow. The image is public, so no secret is needed:
+
+```yaml
+- uses: actions/checkout@v4
+- name: Check the catalog
+  run: >
+    docker run --rm -v "$PWD/kits:/data/kits:ro"
+    ghcr.io/exhuma/quartermaster:<release>
+    python -m app.catalog_check --kits-root /data/kits --strict
+```
+
 ## Evaluate your kits
 
 Validation proves a kit *loads*; it does not prove it *resolves* — that the

@@ -385,76 +385,34 @@ historical notes may keep the old names.
 (check-the-catalog)=
 #### Check the catalog
 
-No single command validates a catalog. This script loads every kit the way
-the server does and lists every catalog warning and every kit major that is
-not served as a skill. Save it as `check_catalog.py` **outside** the catalog:
-
-```python
-"""Check a kit catalog the way Quartermaster loads it."""
-
-import logging
-import sys
-
-from app import kits
-from app.skills.catalog import build_kit_skill
-from app.skills.generate import is_major_version, is_skill_name
-
-logging.basicConfig(level=logging.WARNING, format="  %(message)s")
-
-_entries, warnings = kits._catalog_entries(subject=None)
-majors = [
-    (info.name, version)
-    for info in kits.list_all_kits(subject=None)
-    for version in info.versions
-]
-print(f"{len({name for name, _ in majors})} kits, {len(majors)} majors")
-
-print("Catalog warnings:")
-for warning in warnings:
-    print(f"  {warning['kit']}: {warning['error']}")
-
-print("Not served as skills:")
-unserved = 0
-for name, version in majors:
-    if not is_skill_name(name) or not is_major_version(version):
-        print(f"  {name} {version}: not a valid skill name")
-        unserved += 1
-    elif build_kit_skill(name, version, None) is None:
-        unserved += 1  # the reason is logged above
-
-sys.exit(1 if warnings or unserved else 0)
-```
-
-Run it with the new image against the catalog folder (the one that holds the
-kit directories):
+`python -m app.catalog_check` loads every kit the way the server does and
+needs nothing but the catalog folder (no identity provider, no embeddings
+model, no network). Run it with the new image against the folder that holds
+the kit directories:
 
 ```bash
-docker run --rm -i \
+docker run --rm \
   -v /path/to/catalog/kits:/data/kits:ro \
-  -e QM_KEYCLOAK_URL=https://auth.example.com \
-  -e QM_KEYCLOAK_REALM=placeholder \
-  -e QM_RESOURCE_BASE_URL=http://localhost:8000 \
   ghcr.io/exhuma/quartermaster:<release> \
-  python - < check_catalog.py
+  python -m app.catalog_check --kits-root /data/kits
 ```
 
-The Keycloak values are placeholders: the script contacts nothing. The log
-lines above the list name each kit's ignored manifest keys.
-
-A clean catalog prints:
+It exits with status 1 when a kit major fails to load or is not served as a
+skill (invalid name, a section named `SKILL`, more than 512 files or 16 MiB,
+an invalid manifest); each error names the kit, the major and the server's
+reason. It also warns about manifest keys with no effect (the trait keys),
+`requires_tools` unknown to `QM_KNOWN_TOOLS_FILE` (set it to check), and
+descriptions that are very short or cut at 1024 characters. Two quality
+checks warn too, and fail the run with `--strict`: every kit must be found in
+the top 3 by the task derived from its own description, and no two kits may
+have near-duplicate descriptions. See [Authoring
+kits](user/authoring-kits.md#check-the-catalog) for the details and a CI
+step. A clean catalog prints:
 
 ```text
 45 kits, 48 majors
-Catalog warnings:
-Not served as skills:
-```
-
-Each problem appears as one line naming the kit, followed by the server's
-reason, for example:
-
-```text
-  kit 'example' v1 is not served as a skill: kit 'example' v1: section file
-  'SKILL.md' collides with another skill file
+Errors: 0
+Warnings: 0
 ```
 
 #### Example: one converted kit

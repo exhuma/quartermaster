@@ -277,6 +277,40 @@ def _source(name: str, version: str, subject: str | None) -> SkillSource:
     )
 
 
+#: What :func:`render_kit_skill` raises when a kit major cannot be served.
+SKILL_ERRORS = (
+    kits_mod.KitNotFoundError,
+    kits_mod.KitVersionNotFoundError,
+    kits_mod.KitSectionNotFoundError,
+    ValueError,
+    OSError,
+)
+
+
+def render_kit_skill(name: str, version: str, subject: str | None) -> KitSkill:
+    """
+    Generate the skill for one kit major, uncached.
+
+    :param name: Kit name.
+    :param version: Major version label.
+    :param subject: The caller's subject (``None`` = public only).
+    :returns: The skill.
+    :raises SKILL_ERRORS: When the kit major cannot be served (unknown,
+        missing or invalid ``applicability.json``, broken index, a section
+        named ``SKILL``, or over the skill file/size limits).
+    """
+    source = _source(name, version, subject)
+    files = render_skill_files(source)
+    return KitSkill(
+        name=name,
+        version=version,
+        files=files,
+        digests={path: file_digest(data) for path, data in files.items()},
+        frontmatter=frontmatter_values(source),
+        always_load_ids=tuple(source.always_load_ids),
+    )
+
+
 def build_kit_skill(
     name: str, version: str, subject: str | None
 ) -> KitSkill | None:
@@ -287,31 +321,15 @@ def build_kit_skill(
     :param version: Major version label.
     :param subject: The caller's subject (``None`` = public only).
     :returns: The skill, or ``None`` when the kit major cannot be served
-        (unknown, missing or invalid ``applicability.json``, broken index,
-        a section named ``SKILL``, or over the skill file/size limits).
+        (see :func:`render_kit_skill`); the reason is logged.
     """
     try:
-        source = _source(name, version, subject)
-        files = render_skill_files(source)
-    except (
-        kits_mod.KitNotFoundError,
-        kits_mod.KitVersionNotFoundError,
-        kits_mod.KitSectionNotFoundError,
-        ValueError,
-        OSError,
-    ) as exc:
+        return render_kit_skill(name, version, subject)
+    except SKILL_ERRORS as exc:
         logger.warning(
             "kit %r %s is not served as a skill: %s", name, version, exc
         )
         return None
-    return KitSkill(
-        name=name,
-        version=version,
-        files=files,
-        digests={path: file_digest(data) for path, data in files.items()},
-        frontmatter=frontmatter_values(source),
-        always_load_ids=tuple(source.always_load_ids),
-    )
 
 
 def kit_skill(
