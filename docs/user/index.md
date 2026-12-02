@@ -36,6 +36,8 @@ loads the right kits on its own.
   memory it keeps for you.
 - **[The prompts catalog](prompts-catalog.md)** — invoke reusable prompts your
   team maintains, straight from your agent.
+- **[Kits as MCP skills](skills.md)** — read kits as Agent Skills over the MCP
+  Skills extension, and import existing skill folders as kits.
 
 ## Kit and prompt authors
 
@@ -63,4 +65,5 @@ diagnostics
 authoring-kits
 evaluating-kits
 prompts-catalog
+skills
 ```

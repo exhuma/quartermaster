@@ -39,6 +39,16 @@ FastAPI app at import time and is covered narratively in the
 .. automodule:: app.gap
 ```
 
+## Kits as skills
+
+```{eval-rst}
+.. automodule:: app.skills.generate
+```
+
+```{eval-rst}
+.. automodule:: app.skills.catalog
+```
+
 ## Trait inference engines
 
 ```{eval-rst}

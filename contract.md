@@ -42,6 +42,7 @@ into, the front-end bundle and never read by the server's `Settings`.
 | `QM_PIN_PROFILES_FILE` | no | TOML file of server-side pin profiles matched by a token claim; invalid file fails startup. |
 | `QM_VERSION_POLICY_FILE` | no | Per-kit `min_version` / `deprecated` majors; `min_version` lifts unpinned picks. |
 | `QM_KNOWN_TOOLS_FILE` | no | Plain text list of known tool IDs; kits whose `requires_tools` name others get a catalog warning. Unset = no check; unreadable file fails startup. |
+| `QM_SKILLS_LISTING` | no | `none` (default) or `all`: what `skills/list` and `resources/list` advertise of the kits served as skills (see [Kits as MCP skills](#kits-as-mcp-skills)). |
 | `QM_MCP_INSTRUCTIONS_FILE` | no | Markdown file served verbatim as the MCP `instructions`, replacing the bundled text; invalid file fails startup. |
 | `QM_LOG_LEVEL` / `QM_LOG_CONFIG` | no | Runtime-configurable logging. |
 
@@ -70,6 +71,61 @@ pass them on every call, from their prompt or a repo's `.quartermaster.toml`.
 Claims reach the MCP tools through `app.identity.current_claims()`: the full
 claim set of a validated JWT, `{"sub", "azp"}` set to the client id for
 fixed-header clients, and `{"sub"}` for app tokens and auth-less mode.
+
+## Kits as MCP skills
+
+Every kit major a caller can see is served as an Agent Skill over the MCP
+Skills extension (`io.modelcontextprotocol/skills`, SEP-2640, beta), by
+`app.skills.provider.KitSkillProvider`. The server advertises the extension
+and the `resources` capability; `skills/list` and `skills/get` are bound on
+the sessionless `2026-07-28` protocol only, `resources/read` on both eras.
+
+- **URI scheme.** `skill://v<N>/<kit>/<file>`: the skill path is
+  `v<N>/<kit>`, its last segment (the skill `name`) is the kit name, and
+  `<file>` is `SKILL.md` or `<section-id>.md`. A kit whose name is not a valid
+  Agent Skills name (lowercase letters, digits, single hyphens, at most 64
+  characters) is not served as a skill. `skill://v<N>/<kit>/_manifest` is
+  FastMCP's JSON file listing for clients without the extension.
+- **`SKILL.md` generation.** Generated per kit major from the merged kit
+  (binding sections and layer shadowing as for `get_kit`). Frontmatter, in this
+  order: `name` (kit name), `description` (the major's `index.toml` summary,
+  cut to 1024 characters), `metadata.version` (`v<N>`) and, when the manifest
+  declares any, `metadata.requires-tools` (the `requires_tools` IDs joined by
+  spaces). Values are JSON string literals, which YAML reads as double-quoted
+  scalars. The body is the `always_load` sections exactly as `resolve_kits`
+  inlines them, then a `## More in this skill` list linking each other
+  section as `[<title>](<id>.md): <gloss>`.
+- **Files.** `SKILL.md` plus one `<id>.md` per section that is not
+  `always_load`, with the text `get_kit(name, sections=[id])` returns.
+  `always_load` sections are not served as separate files. A section with id
+  `SKILL`, or a skill over 512 files or 16 MiB, makes the kit major
+  unservable as a skill.
+- **Digests.** Each file's digest is `sha256:<hex>` of the served bytes and
+  its size is their length. Generation is deterministic, so a digest changes
+  only when the content does. Generated skills are cached per kit major and
+  caller layer set, keyed by a stat signature (majors per layer,
+  `applicability.json` stat, and name, size, mtime and inode of every file in
+  the major's `instructions/` in each layer); a catalog write is served on the
+  next request.
+- **Visibility.** The caller's layers (`app.kits._caller_layers`): a private
+  kit is a skill for its owner only. For any other caller its URIs do not
+  exist: `skills/get` fails with `-32602`, `resources/read` with "resource
+  not found".
+- **Listing.** `QM_SKILLS_LISTING` (read per request): `none` (default) makes
+  `skills/list` and `resources/list` advertise no skill; `all` advertises
+  every visible kit major. `skills/get` and `resources/read` serve every
+  visible kit major regardless. Results carry `ttlMs: 0` and
+  `cacheScope: "private"`.
+- **`resolve_kits`.** Each returned kit carries
+  `skill: {uri, resources: [{uri, digest}]}` for the major it selected
+  ([Kit version resolution](#kit-version-resolution)); omitted when that
+  major is not servable as a skill.
+- **Dedup.** On a handshake-era session, a `resources/read` of a skill file
+  records the sections it carries (`SKILL.md`: every `always_load` section;
+  `<id>.md`: that section) in the session ledger, so a later `resolve_kits`
+  in the same session lists them under `already_delivered`. The read itself
+  is always served in full. Sessionless requests get no server-side dedup;
+  clients compare the digests instead.
 
 ## REST API (`/api`)
 
