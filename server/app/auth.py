@@ -306,10 +306,15 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                     self._validate_bearer_token, token
                 )
             except jwt.ExpiredSignatureError:
+                logger.info("Bearer token rejected: expired")
                 return self._unauthorized(
                     "Token has expired", self._www_authenticate
                 )
             except jwt.InvalidIssuerError:
+                logger.warning(
+                    "Token issuer validation failed (expected %r)",
+                    self._settings.oidc_issuer,
+                )
                 return self._unauthorized(
                     "Invalid token issuer", self._www_authenticate
                 )

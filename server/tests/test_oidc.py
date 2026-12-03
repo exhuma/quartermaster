@@ -95,6 +95,26 @@ def test_unacceptable_token_is_rejected(
     assert response.status_code == 401
 
 
+@pytest.mark.parametrize(
+    ("claims", "reason"),
+    [
+        pytest.param({"aud": "other"}, "audience", id="audience"),
+        pytest.param({"iss": "https://evil.example.com"}, "issuer", id="iss"),
+        pytest.param({"exp": int(time.time()) - 60}, "expired", id="expired"),
+    ],
+)
+def test_rejected_token_is_logged_with_the_reason(
+    provider: Any,
+    caplog: pytest.LogCaptureFixture,
+    claims: dict[str, Any],
+    reason: str,
+) -> None:
+    """Ensure an operator can see why a token was rejected."""
+    with caplog.at_level("INFO", logger="app.auth"):
+        _get(_entra(provider), provider.entra_token(**claims))
+    assert reason in caplog.text
+
+
 def test_token_signed_with_another_key_is_rejected(provider: Any) -> None:
     """Ensure only the provider's own keys are trusted."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
