@@ -186,7 +186,7 @@ No action is needed for these, but they change what you observe:
 
   | Removed | Use instead |
   | --- | --- |
-  | `qm.resolve.engine`, `qm.resolve.confidence`, `qm.resolve.coverage`, `qm.resolve.broadening_recommended` | `qm.resolve.calls` with its `engine` and `needs_clarification` labels; `qm.gap.detected` for resolves that found no kit. |
+  | `qm.resolve.engine`, `qm.resolve.confidence`, `qm.resolve.coverage`, `qm.resolve.broadening_recommended` | `qm.resolve.calls` with its `engine`, `confidence` and `needs_clarification` labels; `qm.gap.detected` for resolves that found no kit. |
   | `qm.resolve.delivered_tokens`, `qm.resolve.offered_tokens`, `qm.resolve.suppressed_tokens` | `qm.resolve.response_tokens`: the size of the whole response. |
   | `qm.kit.deliveries`, `qm.kit.delivered_tokens` | `qm.kit.offers` (by `kit`, `rank`) and `qm.kit.fetches` (by `kit`, `via`, `offered_rank`). |
   | `qm.section.deliveries` | `qm.section.fetches` (still opt-in with `QM_METRICS_SECTION_LEVEL`). |
@@ -194,6 +194,9 @@ No action is needed for these, but they change what you observe:
 
   New: `qm.resolve.candidates`, `qm.resolve.kits` and `qm.rerank.duration`.
   `qm.catalog.*` gauges describe the whole catalog.
+- **Service name.** `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` now
+  override `service.name`, which was always `quartermaster`. If you set another
+  name, telemetry arrives under that name from now on.
 - **In-app Metrics page.** The local metrics database drops its resolve and
   delivery history on the first start and records offers and fetches from
   then on; version adoption and tool latency keep theirs. The page shows
