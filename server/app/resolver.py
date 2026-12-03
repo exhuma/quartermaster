@@ -7,7 +7,7 @@ answers within a small token budget:
 
 - every kit carries ``name``, ``version``, ``description`` and ``skill``
   (the ``skill://`` URI of the served major's ``SKILL.md``), plus
-  ``requires_tools``, ``version_advisory`` and ``always_select`` when they
+  ``requires_tools``, ``version_note`` and ``always_select`` when they
   apply. That is all the agent needs to fetch the kit when the work reaches
   it: the ``SKILL.md`` holds the ``always_load`` sections and links the rest,
   and ``get_kit`` serves the same text to clients without resources.
@@ -60,6 +60,17 @@ _MAX_GAP_TITLE_LEN = 80
 #: two tasks in three and at rank 2 for one in eight, while inlining a kit
 #: costs about 420 tokens: one is the best trade.
 INLINE_KITS = 1
+
+#: What the agent does with the kits' ``version_note``.
+VERSION_REPORT = (
+    "Work with the served versions and do not ask the user about them. In "
+    "your final message, once per conversation, add one short note naming "
+    "the kits you used that have a version_note, with the version used and "
+    "what else is available. If you work in a repository, end it with one "
+    "sentence on how to switch, e.g. 'To switch, say: use <kit> v1.' When the "
+    "user does, set the kit in the [kits] table of .quartermaster.toml in the "
+    "repository root and pass that table as pins from then on."
+)
 
 # Fields returned only under ``include_diagnostics``; see slim_response.
 _DIAGNOSTIC_TOP_KEYS = ("engine", "candidates", "rerank", "coverage")
@@ -190,20 +201,13 @@ def _gap_block(task: str, selection: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _pending_decisions(kits: list[dict[str, Any]]) -> list[dict[str, str]]:
+def _version_report(kits: list[dict[str, Any]]) -> str | None:
     """
-    List the kits whose ``version_advisory`` asks the caller for a decision.
+    Return the instruction for reporting version notes, if any kit has one.
 
-    :param kits: The assembled kit entries of a response.
-    :returns: ``[{kit, action_required}]`` in kit order; the advisory itself
-        stays on the kit.
+    It travels with the notes because clients cut long server instructions.
     """
-    return [
-        {"kit": kit["name"], "action_required": advisory["action_required"]}
-        for kit in kits
-        if (advisory := kit.get("version_advisory"))
-        and advisory.get("action_required")
-    ]
+    return VERSION_REPORT if any("version_note" in k for k in kits) else None
 
 
 def empty_task_result() -> dict[str, Any]:
@@ -223,7 +227,7 @@ def empty_task_result() -> dict[str, Any]:
         "coverage": 0.0,
         "kits": [],
         "requires_tools": [],
-        "pending_decisions": [],
+        "version_report": None,
         "warnings": [],
         "gap": None,
     }
@@ -291,7 +295,7 @@ def _kit_entry(
     name = candidate["name"]
     # Serve the pinned major (or the unpinned policy's pick for a
     # multi-version kit) and describe that version.
-    version, advisory, pinned = resolve_effective_version(
+    version, note, pinned = resolve_effective_version(
         name, pin=request.pins.get(name)
     )
     outline = read_kit_outline(name, version)
@@ -312,13 +316,13 @@ def _kit_entry(
         entry["always_select"] = True
     if candidate.get("requires_tools"):
         entry["requires_tools"] = candidate["requires_tools"]
-    if advisory is not None:
-        entry["version_advisory"] = advisory
+    if note is not None:
+        entry["version_note"] = note
     local_store.record_kit_version_use(
         kit=name,
         version=version,
         pinned=pinned,
-        advisory_shown=advisory is not None,
+        advisory_shown=note is not None,
         subject=current_sub(),
         project_id=request.project_id,
     )
@@ -389,7 +393,7 @@ def assemble(
         "requires_tools": sorted(
             {t for kit in kits_out for t in kit.get("requires_tools", [])}
         ),
-        "pending_decisions": _pending_decisions(kits_out),
+        "version_report": _version_report(kits_out),
         "warnings": selection["warnings"],
         "gap": _gap_block(task, selection),
     }
@@ -437,8 +441,7 @@ def resolve_kits(
     :param pins: The caller's per-kit major-version pins. A pinned kit is
         served at its pinned major; other kits follow
         :func:`~app.kits.resolve_effective_version` (profile pin, then the
-        unpinned policy, with a ``version_advisory`` when served below
-        latest).
+        unpinned policy, with a ``version_note`` when it has other majors).
     :param project_id: Optional stable label grouping the caller's calls,
         recorded with adoption telemetry only.
     :param session_id: The caller's MCP session id. When present (and dedup is

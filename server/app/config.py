@@ -177,8 +177,9 @@ def load_version_policy_from_toml(
     Parse an optional per-kit version-policy TOML file.
 
     The operator declares, per kit, a minimum acceptable major and/or a
-    list of deprecated majors. Quartermaster only *surfaces* this in the
-    ``version_advisory``; the calling agent enforces it (prompt/refuse)::
+    list of deprecated majors. An unpinned kit is never served below the
+    minimum, and its ``version_note`` does not offer majors ruled out here.
+    Pins are served as they are::
 
         [kits.module-auth-oidc]
         min_version = "v2"
@@ -214,8 +215,8 @@ def load_version_policy_from_toml(
     return policy
 
 
-#: How a multi-version kit that no pin covers is served: its earliest major
-#: (the conservative default) or its latest major.
+#: How a multi-version kit that no pin covers is served: its latest major
+#: (the default) or its earliest.
 UnpinnedPolicy = Literal["earliest", "latest"]
 # What ``skills/list`` advertises (see app.skills.provider).
 SkillsListing = Literal["none", "all"]
@@ -596,9 +597,8 @@ class Settings(BaseSettings):
         A missing, unreadable, non-UTF-8 or empty file stops startup
         (:func:`app.main.build_mcp_instructions`).
     :param unpinned_policy: How a multi-version kit that no pin covers is
-        served (``QM_UNPINNED_POLICY``): ``earliest`` (default) serves its
-        earliest major with an upgrade advisory, ``latest`` serves its
-        newest major. A matching pin profile can override it.
+        served (``QM_UNPINNED_POLICY``): its ``latest`` (default) or
+        ``earliest`` major. A matching pin profile can override it.
     :param pin_profiles_file: Optional TOML file of server-side pin profiles
         (``QM_PIN_PROFILES_FILE``), matched by a claim of the caller's
         token (:func:`load_pin_profiles_from_toml`). Parsed at startup; a
@@ -737,10 +737,10 @@ class Settings(BaseSettings):
     # pass their pins on each call; the server adds optional pin profiles, the
     # policy for unpinned kits, an operator version policy and telemetry.
     version_telemetry_enabled: bool = True
-    unpinned_policy: UnpinnedPolicy = "earliest"
+    unpinned_policy: UnpinnedPolicy = "latest"
     pin_profiles_file: Path | None = None
     _pin_profiles: list[PinProfile] = PrivateAttr(default_factory=list)
-    # Optional per-kit min_version/deprecated policy, surfaced in the advisory.
+    # Optional per-kit min_version/deprecated policy.
     version_policy_file: Path | None = None
     _version_policy: dict[str, dict[str, Any]] | None = PrivateAttr(
         default=None

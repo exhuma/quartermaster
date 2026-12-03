@@ -65,9 +65,7 @@ elicitation on a session. Pass `interactive=false` when no human can answer
 carries `needs_clarification` — `null` when nothing is open, else
 `{reason, question}` with `reason` `empty_task` or `no_match` (no kit
 matched) and a suggested `question`. Ask the user that question (or route it to whoever can answer), then call
-`resolve_kits` again with the task plus the answer. `pending_decisions` lists
-`{kit, action_required}` for each kit whose `version_advisory` awaits a
-version decision (see below).
+`resolve_kits` again with the task plus the answer.
 
 **When nothing matches, say more.** A task that matches no kit comes back
 with `confidence` `low` and no kits; describe it in more detail (the stack,
@@ -92,13 +90,12 @@ them on every call: `resolve_kits(task="…", pins={…})` or
 working in a repository can keep them in a `.quartermaster.toml` file instead
 (fetch the `quartermaster_pin_file` prompt via `list_prompts` → `get_prompt`
 for its schema). The server may also apply pins its operator configured for
-you. When a kit is served below its latest major without a pin, the response
-carries a `version_advisory` describing the newer version's breaking changes:
-surface it, ask the user whether to stay or upgrade, and record the choice
-where your pins come from (its `pin_hint` says how). Each such kit is also
-listed under the response's `pending_decisions`. A pin only constrains a
-kit's *version*, never which kits are selected, so it stays compatible with
-per-task `resolve_kits`.
+you. Without a pin you normally get the newest major. A kit that has other
+majors carries a `version_note`; do not interrupt the work for it, but follow
+the response's `version_report` when you finish. `compare_kit_versions` shows
+what changed between two majors. A pin only constrains a kit's *version*,
+never which kits are selected, so it stays compatible with per-task
+`resolve_kits`.
 
 **Authoring or editing kits? Evaluate how the catalog resolves.** If the user
 is writing or changing kits (not just consuming them), fetch the

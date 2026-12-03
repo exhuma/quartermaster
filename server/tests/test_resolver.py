@@ -133,7 +133,7 @@ def test_response_has_full_schema() -> None:
         "coverage",
         "kits",
         "requires_tools",
-        "pending_decisions",
+        "version_report",
         "warnings",
         "gap",
     }
@@ -224,7 +224,7 @@ def test_max_sections_per_kit_bounds_on_demand_list() -> None:
 
 
 def _add_kit_alpha_v2(kit_root: Path) -> None:
-    """Promote the fixture's single-version kit-alpha to v1 + v2 + changelog."""
+    """Promote the fixture's single-version kit-alpha to v1 + v2."""
     _write_kit_version(
         kit_root,
         "kit-alpha",
@@ -246,60 +246,25 @@ def _add_kit_alpha_v2(kit_root: Path) -> None:
             },
         ],
     )
-    (kit_root / "kit-alpha" / "CHANGELOG.md").write_text(
-        "# Changelog: kit-alpha\n\n"
-        "## v2.0.0 — Major refactor\n\n"
-        "- Replaced the authentication flow (breaking).\n\n"
-        "## v1.0.0 — Initial\n\n- Initial release.\n",
-        encoding="utf-8",
-    )
 
 
 def _alpha(out: dict) -> dict:
     return next(k for k in out["kits"] if k["name"] == "kit-alpha")
 
 
-def test_unpinned_multi_version_serves_earliest_with_advisory(
+def test_unpinned_multi_version_kit_is_noted_and_reported(
     kit_root: Path,
 ) -> None:
+    """Ensure the newest major is served, with a note and how to report it."""
     _add_kit_alpha_v2(kit_root)
     out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
     alpha = _alpha(out)
-    assert alpha["version"] == "v1"
-    assert (
-        "v2" in alpha["always_load_markdown"]
-        or "layered" in (alpha["always_load_markdown"])
-    )
-    advisory = alpha["version_advisory"]
-    assert advisory["reason"] == "unpinned-multi-version"
-    assert advisory["latest_version"] == "v2"
-    assert [c["version"] for c in advisory["breaking_changes"]] == ["v2.0.0"]
-    assert advisory["user_facing_warning"] is True
+    assert alpha["version"] == "v2"
+    assert alpha["version_note"] == "v2 is the newest; v1 also available."
+    assert out["version_report"] == resolver.VERSION_REPORT
 
 
-def test_advisory_is_listed_as_pending_decision(kit_root: Path) -> None:
-    """
-    Ensure a kit whose advisory awaits a decision is summarised top-level.
-    """
-    _add_kit_alpha_v2(kit_root)
-    out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
-    assert out["pending_decisions"] == [
-        {"kit": "kit-alpha", "action_required": "confirm_and_pin"}
-    ]
-
-
-def test_pinned_kit_has_no_pending_decision(kit_root: Path) -> None:
-    """
-    Ensure a pinned kit leaves nothing to decide.
-    """
-    _add_kit_alpha_v2(kit_root)
-    out = resolver.resolve_kits(
-        task="add a FastAPI REST endpoint", pins={"kit-alpha": "v2"}
-    )
-    assert out["pending_decisions"] == []
-
-
-def test_pin_selects_that_version_without_advisory(kit_root: Path) -> None:
+def test_pin_selects_that_version_without_note(kit_root: Path) -> None:
     _add_kit_alpha_v2(kit_root)
     out = resolver.resolve_kits(
         task="add a FastAPI REST endpoint",
@@ -307,7 +272,8 @@ def test_pin_selects_that_version_without_advisory(kit_root: Path) -> None:
     )
     alpha = _alpha(out)
     assert alpha["version"] == "v2"
-    assert "version_advisory" not in alpha
+    assert "version_note" not in alpha
+    assert out["version_report"] is None
     # v2's always-load content is what gets inlined.
     assert "v2" in alpha["always_load_markdown"]
 
@@ -344,20 +310,19 @@ def test_caller_pins_combine_with_profile_policy(
         )
     finally:
         reset_identity(tokens)
-    # The profile's "latest" policy serves v2 with nothing to advise...
+    # The profile's "latest" policy serves v2...
     assert by_profile["version"] == "v2"
-    assert "version_advisory" not in by_profile
     # ...and the caller's own pin holds the kit back on v1.
     assert by_caller["version"] == "v1"
-    assert "version_advisory" not in by_caller
+    assert "version_note" not in by_caller
 
 
-def test_single_version_kit_has_no_advisory(kit_root: Path) -> None:
+def test_single_version_kit_has_no_note(kit_root: Path) -> None:
     # kit-alpha is single-version in the base fixture.
     out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
     alpha = _alpha(out)
     assert alpha["version"] == "v1"
-    assert "version_advisory" not in alpha
+    assert "version_note" not in alpha
 
 
 # --- Session-scoped dedup ---------------------------------------------------

@@ -3,14 +3,11 @@ What a ``resolve_kits`` result still needs from the user.
 
 ``resolve_kits`` can ask the user directly (MCP elicitation) only when the
 call is interactive and the client has a back-channel for it. Every response
-also states what is still open as data, so an agent with no human present can
-act on it or route it to whoever can answer:
-
-- ``needs_clarification``: the task was empty or matched no kit, with a
-  suggested question for the user. The same question texts drive the
-  elicitation prompts, so both paths ask the same thing.
-- ``pending_decisions``: kits whose ``version_advisory`` asks for a decision
-  (built by :mod:`app.resolver` next to the advisories themselves).
+also states what is still open as data (``needs_clarification``), so an agent
+with no human present can act on it or route it to whoever can answer: the
+task was empty or matched no kit, with a suggested question for the user. The
+same question texts drive the elicitation prompts, so both paths ask the same
+thing.
 """
 
 from typing import Any

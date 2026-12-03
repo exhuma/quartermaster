@@ -2,8 +2,8 @@
 
 Quartermaster serves **versioned** instruction kits. When a kit ships a breaking
 change it gains a new major (`v2`) and both versions coexist in the catalog. A
-**pin** says which major of a kit an agent follows, so it keeps applying the
-same conventions after a newer major appears.
+**pin** holds an agent at one major of a kit. Pins are the exception: without
+one, an agent gets the newest major.
 
 Pinning belongs to whoever writes the agent's prompt. Quartermaster never
 records a caller's choice; it only serves the version it is asked for.
@@ -41,25 +41,32 @@ For each kit, the first rule that applies decides:
 2. The caller's pin (`pins` entry or `pin` argument).
 3. The pin of the first pin profile that matches the caller.
 4. The unpinned policy: the matching profile's `unpinned` setting, else the
-   deployment default (`QM_UNPINNED_POLICY`). `earliest` serves the oldest
-   major, `latest` the newest.
+   deployment default (`QM_UNPINNED_POLICY`). `latest` serves the newest
+   major, `earliest` the oldest.
 
 A pin to a major that no longer exists falls through to the unpinned policy
-with a `pin-invalid` advisory, so a stale pin never breaks a call. An operator's
+and the agent is told, so a stale pin never breaks a call. An operator's
 `min_version` floor (`QM_VERSION_POLICY_FILE`) then lifts an unpinned pick to at
 least that major; pins are served as they are.
 
-Moving to a newer major is always a deliberate step: a changed pin, or a policy
-of `latest`.
+## What the user sees
 
-## The version advisory
+The agent works with the version it gets and does not ask about it. When it is
+done, it adds one short note, once per conversation, for the kits it used that
+exist in other versions. The wording follows the version served:
 
-When a multi-version kit is served below its latest major without a pin, the
-response carries a `version_advisory`: the served and latest versions, the
-newer majors' breaking changes, any operator policy, and a `pin_hint` naming the
-arguments to pass. The agent surfaces it, asks the user whether to stay or
-upgrade, and records the choice where its pins come from. `get_kit` returns
-plain Markdown, so the advisory comes only with `resolve_kits`.
+- Newest: "Used `module-auth-oidc` v2, the newest. To stay on the older one,
+  say: use `module-auth-oidc` v1."
+- Older: "Used `module-auth-oidc` v1; v2 is available. To switch, say: use
+  `module-auth-oidc` v2."
+
+In a repository, the agent saves the answer as a pin in
+[`.quartermaster.toml`](quartermaster-toml.md), and the note stops for that kit.
+An agent without a repository cannot save it, so it leaves out how to switch;
+its author sets the pin in the system prompt.
+
+In the `resolve_kits` response, the kit carries the fact as `version_note` and
+`version_report` tells the agent what to do with it.
 
 ## Pin profiles
 
@@ -71,7 +78,7 @@ their access token, for example every agent of one platform. Point
 [[profiles]]
 name = "assistant-platform"
 match = { claim = "azp", value = "assistant-platform" }
-unpinned = "latest"            # earliest | latest; omit for QM_UNPINNED_POLICY
+unpinned = "earliest"          # earliest | latest; omit for QM_UNPINNED_POLICY
 
 [profiles.pins]
 module-fastapi = "v2"
@@ -102,9 +109,9 @@ a single kit back.
 
 | Setting | Purpose |
 | --- | --- |
-| `QM_UNPINNED_POLICY` | `earliest` (default) or `latest`: how a multi-version kit is served when no pin covers it. |
+| `QM_UNPINNED_POLICY` | `latest` (default) or `earliest`: how a multi-version kit is served when no pin covers it. |
 | `QM_PIN_PROFILES_FILE` | Optional TOML file of pin profiles (above). |
-| `QM_VERSION_POLICY_FILE` | Optional per-kit `min_version` / `deprecated` majors, surfaced in the advisory; `min_version` also lifts unpinned picks. |
+| `QM_VERSION_POLICY_FILE` | Optional per-kit `min_version` / `deprecated` majors. Unpinned kits are never served below `min_version`, and agents do not offer majors ruled out here. |
 | `QM_VERSION_TELEMETRY_ENABLED` | Record which version each call was served (feeds the adoption chart on the kit page). |
 
 The version policy file looks like this:

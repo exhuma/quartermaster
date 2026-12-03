@@ -30,7 +30,7 @@ def test_pin_file_prompt_documents_schema_and_workflow() -> None:
     body = get_canned_prompt("quartermaster_pin_file")["prompt_template"]
     assert ".quartermaster.toml" in body
     assert "[kits]" in body
-    assert "version_advisory" in body
+    assert "version_report" in body
     # The server never writes the repo file; the agent does.
     assert "never writes" in body.lower()
 

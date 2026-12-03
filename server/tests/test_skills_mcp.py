@@ -425,7 +425,7 @@ def test_resolve_kits_points_at_the_served_major(catalog) -> None:
     """
     task = {"task": "test the alpha endpoint"}
     [payload] = _as(None, _resolve(_modern(), task))
-    entry = _as(None, _get("skill://v1/kit-alpha/SKILL.md"))["skill"]
+    entry = _as(None, _get("skill://v2/kit-alpha/SKILL.md"))["skill"]
 
     assert _alpha(payload)["skill"] == entry["uri"]
 
@@ -434,10 +434,10 @@ def test_resolve_kits_skill_follows_the_pin(catalog) -> None:
     """
     Ensure a pin selects which major's skill URI resolve_kits returns.
     """
-    task = {"task": "test the alpha endpoint", "pins": {"kit-alpha": "v2"}}
+    task = {"task": "test the alpha endpoint", "pins": {"kit-alpha": "v1"}}
     [payload] = _as(None, _resolve(_modern(), task))
 
-    assert _alpha(payload)["skill"] == "skill://v2/kit-alpha/SKILL.md"
+    assert _alpha(payload)["skill"] == "skill://v1/kit-alpha/SKILL.md"
 
 
 def test_skill_read_counts_as_delivered_in_a_session(catalog) -> None:
@@ -450,7 +450,7 @@ def test_skill_read_counts_as_delivered_in_a_session(catalog) -> None:
         _resolve(
             Client(mcp, mode="legacy"),
             task,
-            read="skill://v1/kit-alpha/SKILL.md",
+            read="skill://v2/kit-alpha/SKILL.md",
         ),
     )
 
@@ -468,11 +468,11 @@ def test_skill_read_is_not_deduplicated_without_a_session(catalog) -> None:
     task = {"task": "test the alpha endpoint"}
     [payload] = _as(
         None,
-        _resolve(_modern(), task, read="skill://v1/kit-alpha/SKILL.md"),
+        _resolve(_modern(), task, read="skill://v2/kit-alpha/SKILL.md"),
     )
 
     assert (
-        "Keep it layered (alpha one)."
+        "Keep it layered (alpha two)."
         in (_alpha(payload)["always_load_markdown"])
     )
 

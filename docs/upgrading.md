@@ -21,10 +21,10 @@ per-user memory, and replaces some settings. In short:
 | Area | What breaks if you do nothing |
 | --- | --- |
 | Settings | `QM_SAMPLING_ENABLED`, `QM_CONSERVATIVE_DEFAULT_ENABLED`, `QM_EMBEDDINGS_TOP_K_PER_CATEGORY`, `QM_GAP_*` or `QM_USER_MEMORY_*` in a `.env` file stops startup. |
-| Settings | `QM_CONSERVATIVE_DEFAULT_ENABLED=false` passed as a container variable is ignored: multi-version kits switch from latest to earliest. |
+| Settings | Kits with several majors are served at their newest major instead of their earliest, unless pinned. To keep the old behaviour, set `QM_UNPINNED_POLICY=earliest`. |
 | Selection | `resolve_kits` matches the task against each kit's description (the `summary` of its `index.toml` and its section titles and glosses). A kit with a vague summary is selected less often. |
 | MCP tools | Calls to `list_kits`, `select_kits`, `explain_kit_candidate`, `get_kit_outline`, `list_available_traits`, `list_kit_versions`, `get_my_memory` and `reset_my_memory` fail. The gap tools reject `discovered_traits`. |
-| `resolve_kits` | Only the first kit is inlined; the others are pointers (`description` replaces `summary`, `skill` is a URI string without digests), and `fetch_on_demand` and `already_delivered` hold ids and titles only. `inferred_traits` is gone; `needs_clarification` loses `missing`; `version_advisory.pin_file_hint` is gone (now `pin_hint`); an empty task no longer raises. |
+| `resolve_kits` | Only the first kit is inlined; the others are pointers (`description` replaces `summary`, `skill` is a URI string without digests), and `fetch_on_demand` and `already_delivered` hold ids and titles only. `inferred_traits` is gone; `needs_clarification` loses `missing`; `version_advisory` is replaced by a short `version_note`; an empty task no longer raises. |
 | Kit catalog | The trait keys of `applicability.json` have no effect and raise a catalog warning; the file is optional. A few kits may not be served as skills (see below). |
 | Metrics | The delivery and trait-era selection metrics are replaced by offer and fetch metrics; dashboards and alerts on the old names go empty. The in-app Metrics history restarts. |
 
@@ -36,8 +36,8 @@ per-user memory, and replaces some settings. In short:
 | Before | After |
 | --- | --- |
 | `QM_SAMPLING_ENABLED=…` | Remove it. To let an LLM rerank the selected kits, set `QM_LLM_PROVIDER` (see the operations manual, "Add an external LLM"). |
-| `QM_CONSERVATIVE_DEFAULT_ENABLED=true` | `QM_UNPINNED_POLICY=earliest`, or remove it: `earliest` is the default. |
-| `QM_CONSERVATIVE_DEFAULT_ENABLED=false` | `QM_UNPINNED_POLICY=latest` |
+| `QM_CONSERVATIVE_DEFAULT_ENABLED=true`, or never set | `QM_UNPINNED_POLICY=earliest` to keep serving the oldest major; otherwise remove it. |
+| `QM_CONSERVATIVE_DEFAULT_ENABLED=false` | Remove it: `latest` is the default. |
 | `QM_EMBEDDINGS_TOP_K_PER_CATEGORY=…` | Remove it: there are no trait categories any more. |
 | `QM_GAP_DETECTION_ENABLED=…`, `QM_GAP_RECALL_MIN_SCORE=…`, `QM_GAP_LEXICAL_MIN_OVERLAP=…` | Remove them. A gap is now reported when no kit matches the task: with embeddings, only when the LLM rerank rejects every kit. |
 | `QM_USER_MEMORY_*` (all eight) | Remove them. Per-user memory is gone; the file `QM_USER_MEMORY_STORE_PATH` pointed to is no longer read and can be deleted. |
@@ -49,9 +49,9 @@ Look in every place settings come from: the `.env` file, the container's
 A removed key behaves differently depending on where it is set. In a `.env`
 file it is an unknown key and **stops startup**. As a container environment
 variable it is **silently ignored**. That matters for
-`QM_CONSERVATIVE_DEFAULT_ENABLED=false`: left as a container variable, kits
-that have more than one major switch from their latest to their earliest major
-without any error. Replace it with `QM_UNPINNED_POLICY=latest`.
+`QM_CONSERVATIVE_DEFAULT_ENABLED=true`: left as a container variable, kits that
+have more than one major switch to their newest major without any error.
+Replace it with `QM_UNPINNED_POLICY=earliest` to prevent that.
 :::
 
 **Check:**
@@ -71,7 +71,7 @@ the "Default" column.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `QM_UNPINNED_POLICY` | `earliest` | `earliest` or `latest`: which major a multi-version kit is served at when no pin covers it. |
+| `QM_UNPINNED_POLICY` | `latest` | `latest` or `earliest`: which major a multi-version kit is served at when no pin covers it. |
 | `QM_PIN_PROFILES_FILE` | unset | TOML file of server-side pin profiles, matched by a claim of the caller's token. See [Kit version pins](user/version-pins.md#pin-profiles). |
 | `QM_KNOWN_TOOLS_FILE` | unset | Text file with one tool ID per line (`#` comments allowed). A kit whose `requires_tools` names an ID not listed gets a catalog warning; the kit still loads. |
 | `QM_SKILLS_LISTING` | `none` | `none` or `all`: whether `skills/list` and `resources/list` advertise the kits served as skills. Reading a skill works either way. See [Kits as MCP skills](user/skills.md). |
@@ -497,8 +497,8 @@ and `skill://v1/release-notes/template.md` with the text of `template.md`.
 | --- | --- |
 | `select_kits(traits…)` | `resolve_kits(task="…")`: describe the task in plain words, naming the language, framework or capability you know. |
 | `explain_kit_candidate` | `resolve_kits(…, include_diagnostics=true)`: per-kit score and reasons. |
-| `get_kit_outline` | The kit's `SKILL.md` (it links every section with its gloss), or the `fetch_on_demand` list of the inlined `resolve_kits` kit. The `version_advisory` is on the `resolve_kits` kit entry. |
-| `list_kit_versions` | `skills/list` when the operator sets `QM_SKILLS_LISTING=all`, or `version_advisory.available_versions`. |
+| `get_kit_outline` | The kit's `SKILL.md` (it links every section with its gloss), or the `fetch_on_demand` list of the inlined `resolve_kits` kit. |
+| `list_kit_versions` | `skills/list` when the operator sets `QM_SKILLS_LISTING=all`, or the kit's `version_note` in `resolve_kits`. |
 | `list_kits` | `resolve_kits` or `search_kit_content`. |
 | `list_available_traits` | None: there is no trait vocabulary. |
 | `get_my_memory`, `reset_my_memory` (and `GET`/`DELETE /api/me/memory`) | None: per-user memory is gone. |
@@ -567,25 +567,15 @@ one way to supply pins: agents without a repository pass the same pins from
 their system prompt. Agents still read the file and pass its `[kits]` map as
 `resolve_kits(pins=…)` or `get_kit(pin=…)`.
 
-Code that reads `version_advisory.pin_file_hint` must read `pin_hint`:
+Entries are now only needed for kits you want to hold at a version: kits
+without one follow the newest. Keep the entries you have.
 
-```json
-"pin_file_hint": {"path": ".quartermaster.toml", "table": "kits",
-                  "key": "module-auth-oidc"}
-```
+Code that reads `version_advisory` must be changed. The response now carries a
+one-sentence `version_note` on the kit and, at the top level, `version_report`:
+what the agent should tell the user after its work. For the changes between two
+majors, call `compare_kit_versions`.
 
-becomes
-
-```json
-"pin_hint": {
-  "key": "module-auth-oidc",
-  "resolve_kits": "pins={\"module-auth-oidc\": \"<major>\"}",
-  "get_kit": "pin=\"<major>\"",
-  "note": "Pass the chosen major on every call. …"
-}
-```
-
-**Check:** the grep from step 1 finds no `pin_file_hint`.
+**Check:** `grep -rn 'version_advisory'` finds nothing in your code and prompts.
 
 #### Step 5: Code that calls `resolve_kits` directly
 
@@ -607,7 +597,7 @@ Only relevant for your own MCP client code or agent platforms:
 - **A smaller response.** A default response shrinks from about 12 800 to
   about 1 700 tokens. Each kit carries `name`, `version`, `description`
   (was `summary`: the served major's `index.toml` summary) and `skill`,
-  plus `always_select: true`, `requires_tools` and `version_advisory` when
+  plus `always_select: true`, `requires_tools` and `version_note` when
   they apply. Only the first kit also carries `always_load_markdown` and
   `fetch_on_demand`; code that read those fields from every kit must read
   the other kits' `SKILL.md` (or call `get_kit(name)`) when it needs them.
@@ -617,8 +607,7 @@ Only relevant for your own MCP client code or agent platforms:
   unless retrieval ranks them first; read them once per conversation.
 - **Open questions as data.** Every response carries `needs_clarification`
   (`null`, or `{reason, question}` with reason `empty_task` or
-  `no_match`) and `pending_decisions` (one `{kit, action_required}` per
-  kit whose `version_advisory` awaits a decision). See
+  `no_match`). See
   [See what Quartermaster did](user/diagnostics.md#what-is-still-open).
 - **Non-interactive calls.** Pass `interactive=false` so the server never asks
   the user during that call. A call can only turn asking off, never on.

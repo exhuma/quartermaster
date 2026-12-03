@@ -59,8 +59,7 @@ def test_instructions_cover_version_pinning() -> None:
     assert "pins={" in text
     assert 'pin="' in text
     assert ".quartermaster.toml" in text
-    assert "version_advisory" in text
-    assert "pin_hint" in text
+    assert "version_report" in text
     # Points at the canonical pin-file prompt for the file's schema.
     assert "quartermaster_pin_file" in text
 
@@ -71,5 +70,5 @@ def test_instructions_cover_open_questions() -> None:
     asked and where open questions come back instead.
     """
     text = MCP_INSTRUCTIONS
-    terms = ("interactive=false", "needs_clarification", "pending_decisions")
+    terms = ("interactive=false", "needs_clarification")
     assert all(term in text for term in terms)

@@ -811,11 +811,8 @@ async def resolve_kits(
     :param pins: Per-kit major-version pins (``{"module-auth-oidc": "v2"}``),
         from wherever your pins come from: your system prompt, or a repo's
         ``.quartermaster.toml`` when you work in one. A pinned kit is served
-        at that major. An unpinned kit that has shipped a breaking change is
-        served per the server's policy (by default its earliest major) and,
-        when that is below its latest major, carries a ``version_advisory`` —
-        surface it, and on the user's decision pin the chosen major where
-        your pins come from (the server never stores it).
+        at that major. An unpinned kit is served per the server's policy (by
+        default its newest major). The server never stores pins.
     :param project_id: Optional stable label grouping your calls (e.g. the
         ``project_id`` of a ``.quartermaster.toml``), recorded with adoption
         telemetry only.
@@ -826,7 +823,7 @@ async def resolve_kits(
         the deployment allows it and the client can be asked (a session-based
         client that advertised elicitation); it cannot override a deployment
         that disabled asking.
-    :returns: A lean ``{confidence, kits, requires_tools, pending_decisions,
+    :returns: A lean ``{confidence, kits, requires_tools, version_report,
         needs_clarification, warnings, gap}``. *confidence* is ``"low"`` when
         the listed kits probably do not apply or no kit matched the task,
         else ``"medium"``.
@@ -838,15 +835,16 @@ async def resolve_kits(
         ``"no_match"`` (no kit matched), *question* a suggested
         question for the user; answer it by calling again with the task plus
         the user's answer.
-        ``pending_decisions`` lists ``{kit, action_required}`` for every kit
-        whose ``version_advisory`` awaits a decision. ``gap`` is ``null``
-        unless no kit matched, then ``{detected, reason, suggested_title,
-        suggested_summary, file_hint}``. Each kit carries ``name``,
-        ``version``, ``description`` and ``skill`` (the ``skill://`` URI of
-        the served major's ``SKILL.md``, readable with ``resources/read``;
+        ``version_report`` is ``null`` unless a kit has a ``version_note``
+        (other majors exist), then how to report it to the user. ``gap`` is
+        ``null`` unless no kit matched, then ``{detected, reason,
+        suggested_title, suggested_summary, file_hint}``. Each kit carries
+        ``name``, ``version``, ``description`` and ``skill`` (the
+        ``skill://`` URI of the served major's ``SKILL.md``, readable with
+        ``resources/read``;
         ``skills/get`` lists its files with digests), plus
         ``always_select: true``, ``requires_tools`` and
-        ``version_advisory`` when they apply. Unless *confidence* is
+        ``version_note`` when they apply. Unless *confidence* is
         ``"low"``, the first kit also carries
         ``always_load_markdown`` and ``fetch_on_demand``
         (``[{id, title}]``; fetch with ``get_kit(name, sections=[id])`` or
@@ -951,8 +949,7 @@ def get_kit(
     ``.quartermaster.toml``) so a kit that has shipped a breaking change
     keeps returning the major you follow. Without a pin or explicit
     *version*, a multi-version kit is served per the server's policy (by
-    default its **earliest** major). This return value is plain Markdown,
-    so the ``version_advisory`` is only exposed via ``resolve_kits``.
+    default its newest major).
 
     :param name: Kit name, e.g. ``stack-fastapi-vuetify`` or
         ``module-auth-local``.
@@ -968,7 +965,7 @@ def get_kit(
         *version* is not available, or if a section id is unknown.
     """
     try:
-        served, _advisory, pinned = resolve_effective_version(
+        served, _note, pinned = resolve_effective_version(
             name, version=version, pin=pin
         )
         markdown = read_kit(name, served, sections)

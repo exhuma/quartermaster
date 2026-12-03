@@ -1398,7 +1398,7 @@ def compare_kit_versions(
 
 
 # ---------------------------------------------------------------------------
-# Version pinning: effective-version resolution and upgrade advisories
+# Version pinning: effective-version resolution and version notes
 # ---------------------------------------------------------------------------
 #
 # Whoever writes an agent's prompt owns its pins: the agent passes them on each
@@ -1406,10 +1406,8 @@ def compare_kit_versions(
 # it has a workspace). An operator can add server-side pin profiles matched by
 # a token claim. The agent-facing tools (``get_kit``, ``resolve_kits``)
 # resolve an *effective* version: an explicit version, then a caller pin, then
-# a profile pin, then the unpinned policy. When that serves a multi-version kit
-# below its latest major, an upgrade *advisory* is attached so the agent can
-# ask the user and pin the choice. Single-version kits are unaffected — no pin,
-# no advisory.
+# a profile pin, then the unpinned policy. An unpinned kit with several majors
+# gets a short *note* on the others, which the agent reports after its work.
 
 
 def _available_versions(name: str, subject: Any = _CTX_SUBJECT) -> list[str]:
@@ -1428,50 +1426,18 @@ def _available_versions(name: str, subject: Any = _CTX_SUBJECT) -> list[str]:
     return sorted(layered[name].keys(), key=_version_key)
 
 
-def _read_changelog_sections(
-    name: str, subject: Any = _CTX_SUBJECT
-) -> dict[str, str]:
-    """
-    Return the parsed ``CHANGELOG.md`` sections for a kit, or ``{}``.
-
-    Unlike :func:`compare_kit_versions`, this never raises when the kit
-    has no changelog — an advisory must degrade gracefully rather than
-    fail a resolve.
-
-    :param name: Kit name.
-    :param subject: Caller identity for layer resolution.
-    :returns: Mapping of version label → section body (empty if absent).
-    """
-    for layer in reversed(_caller_layers(subject)):
-        changelog_path = layer.path / name / "CHANGELOG.md"
-        if changelog_path.exists():
-            return _parse_changelog(changelog_path.read_text(encoding="utf-8"))
-    return {}
-
-
-def _empty_version_policy() -> dict[str, Any]:
-    """Return the default (no-constraint) advisory ``policy`` block."""
-    return {"min_version": None, "deprecated": []}
-
-
 def _version_policy_for(name: str) -> dict[str, Any]:
     """
-    Return the operator version policy for *name*, or the empty policy.
+    Return the operator version policy for *name*, ``{}`` without one.
 
     Settings access is tolerant of an unconfigured/invalid environment
-    (mirrors the resolver's engine-config handling) — any failure yields
+    (mirrors the resolver's engine-config handling): any failure yields
     no policy rather than breaking a resolve.
     """
     try:
-        pol = get_settings().version_policy().get(name)
-    except Exception:  # noqa: BLE001 - policy is advisory, never fatal
-        return _empty_version_policy()
-    if not pol:
-        return _empty_version_policy()
-    return {
-        "min_version": pol.get("min_version"),
-        "deprecated": list(pol.get("deprecated", [])),
-    }
+        return get_settings().version_policy().get(name) or {}
+    except Exception:  # noqa: BLE001 - never fail a resolve over the policy
+        return {}
 
 
 def _pin_context() -> tuple[PinProfile | None, UnpinnedPolicy]:
@@ -1480,7 +1446,7 @@ def _pin_context() -> tuple[PinProfile | None, UnpinnedPolicy]:
 
     The first profile whose claim matches the caller's token wins. Settings
     access is tolerant of an unconfigured environment (no profiles, the
-    ``earliest`` default); a broken profiles file already failed startup.
+    ``latest`` default); a broken profiles file already failed startup.
 
     :returns: ``(profile_or_None, deployment_unpinned_policy)``.
     """
@@ -1489,93 +1455,39 @@ def _pin_context() -> tuple[PinProfile | None, UnpinnedPolicy]:
         profiles = settings.pin_profiles
         default: UnpinnedPolicy = settings.unpinned_policy
     except Exception:  # noqa: BLE001 - unconfigured env: plain defaults
-        return None, "earliest"
+        return None, "latest"
     claims = current_claims()
     profile = next((p for p in profiles if p.matches(claims)), None)
     return profile, default
 
 
-def _build_version_advisory(
-    name: str,
-    served: str,
-    latest: str,
-    versions: list[str],
-    *,
-    reason: str,
-    policy: dict[str, Any] | None = None,
-    subject: Any = _CTX_SUBJECT,
-) -> dict[str, Any]:
+def _version_note(
+    served: str, versions: list[str], policy: dict[str, Any]
+) -> str | None:
     """
-    Build the ``version_advisory`` block for a served-below-latest kit.
+    Say how the served major relates to the kit's other majors.
 
-    Reuses the changelog machinery (:func:`_parse_changelog`,
-    :data:`_USER_FACING_RE`) to summarise the breaking changes a caller
-    would take on by upgrading from *served* to *latest*. Only changelog
-    entries whose **major** version is greater than *served*'s and up to
-    and including *latest*'s are included, so a v1→v2 advisory surfaces
-    the v2 breaking changes without repeating minor v1.x history.
-
-    :param name: Kit name.
-    :param served: The version actually being served.
-    :param latest: The highest available version.
-    :param versions: All available versions, oldest → newest.
-    :param reason: Why the advisory fired (``unpinned-multi-version``,
-        ``pin-invalid``, or ``policy-min-version``).
-    :param policy: Optional operator policy block; defaults to empty.
-    :param subject: Caller identity for changelog resolution.
-    :returns: The ``version_advisory`` dict.
+    :param served: The major being served without a pin.
+    :param versions: All available majors, oldest → newest.
+    :param policy: The operator's version policy for the kit; majors it
+        rules out are not offered.
+    :returns: One sentence, or ``None`` when there is nothing to switch to.
     """
-    served_major = _version_key(served)
-    latest_major = _version_key(latest)
-    breaking_changes: list[dict[str, str]] = []
-    user_facing = False
-    if served_major < latest_major:
-        sections = _read_changelog_sections(name, subject)
-        selected = {
-            v: body
-            for v, body in sections.items()
-            if served_major < _parse_version_tuple(v)[0] <= latest_major
-        }
-        ordered = sorted(
-            selected.items(), key=lambda kv: _parse_version_tuple(kv[0])
-        )
-        breaking_changes = [
-            {"version": v, "summary": body} for v, body in ordered
-        ]
-        user_facing = any(
-            bool(_USER_FACING_RE.search(body)) for _v, body in ordered
-        )
-    return {
-        "kit": name,
-        "served_version": served,
-        "latest_version": latest,
-        "available_versions": versions,
-        "reason": reason,
-        "breaking_changes": breaking_changes,
-        "user_facing_warning": user_facing,
-        "policy": policy or _empty_version_policy(),
-        "action_required": "confirm_and_pin",
-        "pin_hint": _pin_hint(name),
-    }
-
-
-def _pin_hint(name: str) -> dict[str, Any]:
-    """
-    Describe how a caller pins *name*, whatever its pins come from.
-
-    :param name: Kit name.
-    :returns: ``{key, resolve_kits, get_kit, note}``.
-    """
-    return {
-        "key": name,
-        "resolve_kits": f'pins={{"{name}": "<major>"}}',
-        "get_kit": 'pin="<major>"',
-        "note": (
-            "Pass the chosen major on every call. Record it where this "
-            "agent's pins come from: its system prompt, or the [kits] "
-            "table of .quartermaster.toml when working in a repository."
-        ),
-    }
+    latest = versions[-1]
+    deprecated = policy.get("deprecated", [])
+    if served != latest:
+        state = "deprecated" if served in deprecated else "not the newest"
+        return f"{served} is {state}; {latest} is available."
+    floor = policy.get("min_version")
+    older = [
+        v
+        for v in versions[:-1]
+        if v not in deprecated
+        and (floor not in versions or _version_key(v) >= _version_key(floor))
+    ]
+    if not older:
+        return None
+    return f"{served} is the newest; {', '.join(older)} also available."
 
 
 class EffectiveVersion(NamedTuple):
@@ -1583,12 +1495,12 @@ class EffectiveVersion(NamedTuple):
     The version a caller is served, and why.
 
     :param version: The major version to serve.
-    :param advisory: The ``version_advisory`` block, or ``None``.
+    :param note: What the caller should know about the choice, or ``None``.
     :param pinned: Whether a valid pin (caller or profile) chose *version*.
     """
 
     version: str
-    advisory: dict[str, Any] | None
+    note: str | None
     pinned: bool
 
 
@@ -1600,25 +1512,22 @@ def resolve_effective_version(
     subject: Any = _CTX_SUBJECT,
 ) -> EffectiveVersion:
     """
-    Resolve the version a caller should be served, plus any advisory.
+    Resolve the version a caller should be served, plus any note on it.
 
     Decision order:
 
-    * an explicit *version* (validated) always wins, no advisory;
+    * an explicit *version* (validated) always wins;
     * otherwise the pin applies: the caller's *pin*, or failing that the
-      matching pin profile's pin for *name*. A valid pin wins, no
-      advisory;
-    * an *invalid* pin (a rolled-back or removed version) falls back to
-      the unpinned policy with a ``pin-invalid`` advisory — it never
-      raises, so a stale pin cannot brick a resolve;
-    * with no pin and a single available version, that version is served
-      with no advisory;
-    * with no pin and multiple versions, the unpinned policy picks the
-      **earliest** or **latest** major: the matching profile's
-      ``unpinned`` if set, else ``QM_UNPINNED_POLICY``. Serving below
-      latest attaches an ``unpinned-multi-version`` advisory;
-    * the operator's ``min_version`` floor then lifts an unpinned pick
-      (``policy-min-version`` advisory). Pins are not lifted.
+      matching pin profile's pin for *name*;
+    * a pin to a major that does not exist (rolled back or removed) falls
+      through to the next rule and is named in the note; it never raises,
+      so a stale pin cannot brick a resolve;
+    * the unpinned policy picks the **latest** or **earliest** major: the
+      matching profile's ``unpinned`` if set, else ``QM_UNPINNED_POLICY``;
+    * the operator's ``min_version`` floor then lifts an unpinned pick.
+      Pins are not lifted.
+
+    Only unpinned kits with several majors, or with a stale pin, get a note.
 
     This deliberately does not touch :func:`_resolve_kit_version`'s
     latest-wins default; only the agent-facing tools call this helper and
@@ -1627,59 +1536,34 @@ def resolve_effective_version(
     :param name: Kit name.
     :param version: Explicit version override, if any.
     :param pin: The caller's pin for this kit, if any.
-    :param subject: Caller identity for version/changelog resolution.
-    :returns: The served version, its advisory and whether a pin chose it.
+    :param subject: Caller identity for version resolution.
+    :returns: The served version, the note on it and whether a pin chose it.
     :raises KitNotFoundError: If no kit with *name* exists.
     :raises KitVersionNotFoundError: If an explicit *version* is unknown.
     """
     versions = _available_versions(name, subject)
-    latest = max(versions, key=_version_key)
-    earliest = min(versions, key=_version_key)
 
-    # An explicit version is authoritative — no advisory.
+    # An explicit version is authoritative.
     if version is not None:
         if version not in versions:
             raise KitVersionNotFoundError(name, version)
         return EffectiveVersion(version, None, pinned=False)
 
-    profile, default_policy = _pin_context()
-    if pin is None and profile is not None:
-        pin = profile.pins.get(name)
+    profile, unpinned = _pin_context()
+    if profile is not None:
+        pin = pin if pin is not None else profile.pins.get(name)
+        unpinned = profile.unpinned or unpinned
     if pin is not None and pin in versions:
         return EffectiveVersion(pin, None, pinned=True)
 
-    pin_invalid = pin is not None  # present but not among available versions
-    if len(versions) == 1 and not pin_invalid:
-        return EffectiveVersion(versions[0], None, pinned=False)
-
-    unpinned = (
-        profile.unpinned
-        if profile is not None and profile.unpinned is not None
-        else default_policy
-    )
-    served = earliest if unpinned == "earliest" else latest
-    reason = "pin-invalid" if pin_invalid else "unpinned-multi-version"
-
-    # Operator policy floor: never serve below a declared minimum major.
+    served = versions[0] if unpinned == "earliest" else versions[-1]
     policy = _version_policy_for(name)
-    min_version = policy.get("min_version")
-    if min_version in versions and _version_key(served) < _version_key(
-        min_version
-    ):
-        served = min_version
-        reason = "policy-min-version"
+    floor = policy.get("min_version")
+    if floor in versions:
+        served = max(served, floor, key=_version_key)
 
-    # Nothing to advise when latest is served for a non-pin, non-policy reason.
-    if served == latest and not pin_invalid and reason != "policy-min-version":
-        return EffectiveVersion(served, None, pinned=False)
-
-    advisory = _build_version_advisory(
-        name,
-        served,
-        latest,
-        versions,
-        reason=reason,
-        policy=policy,
-        subject=subject,
-    )
-    return EffectiveVersion(served, advisory, pinned=False)
+    note = _version_note(served, versions, policy)
+    if pin is not None:
+        stale = f"The pinned {pin} does not exist; {served} is used instead."
+        note = f"{stale} {note}" if note else stale
+    return EffectiveVersion(served, note, pinned=False)

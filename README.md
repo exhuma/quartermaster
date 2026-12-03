@@ -81,7 +81,7 @@ transport) and exposes these kit tools:
 
 | Tool | Description |
 |---|---|
-| `resolve_kits(task, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Ranks the kits by their descriptions against the task and returns each with its description, skill URI and a `version_advisory` when a newer major exists than the one served. Only the first kit carries its `always_load` sections inline and its other relevant sections under `fetch_on_demand`; the agent reads the other kits' skills when the work needs them. |
+| `resolve_kits(task, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Ranks the kits by their descriptions against the task and returns each with its description, skill URI and a `version_note` when the kit has other majors. Only the first kit carries its `always_load` sections inline and its other relevant sections under `fetch_on_demand`; the agent reads the other kits' skills when the work needs them. |
 | `get_kit(name, version?, sections?, pin?)` | Returns Markdown for the named kit, for clients that cannot read the skill files. Pass `sections` to load only specific sections; omit it for the full guide. Without `version` or `pin`, the served major follows the [pin rules](docs/user/version-pins.md). |
 | `search_kit_content(query, limit?)` | Free-text search over kit metadata and section text, for a literal phrase such as a config key or an error message. Each hit names its skill and the skill file of every matched section. |
 | `compare_kit_versions(name, from_version, to_version)` | Summarises changelog entries between two versions and warns when any change would affect end-users. |
@@ -144,7 +144,7 @@ call (`resolve_kits(task, pins={…})`, `get_kit(name, pin=…)`): from their
 system prompt, or, for a coding agent in a repository, from a
 `.quartermaster.toml` file. An operator can add server-side pin profiles
 matched by a token claim. An unpinned multi-version kit is served per
-`QM_UNPINNED_POLICY` (by default its earliest major, with an upgrade advisory).
+`QM_UNPINNED_POLICY` (by default its newest major).
 See [Kit version pins](docs/user/version-pins.md).
 
 To nudge agents toward this in **your own** repositories, add one short,
@@ -588,7 +588,7 @@ to `.env`, but the table below is the authoritative reference.
 | `QM_ELICITATION_ENABLED` | No | Let `resolve_kits` ask the user (MCP elicitation) to clarify an empty or vague task, when the call is interactive and the client can be asked. Set `false` for a non-interactive deployment (unattended agents): no call is asked, whatever its `interactive` argument. Open questions are always returned as `needs_clarification`. | `true` |
 | `QM_DEV_AUTH_ENABLED` | No | **Dev only — never set in production.** Local auth bypass / token-minting routes. | `false` |
 | `QM_DEV_SHARED_SECRET` | No | **Dev only — never set in production.** HS256 signing secret for dev tokens. | unset (HS256 rejected) |
-| `QM_UNPINNED_POLICY` | No | How a multi-version kit is served when no pin covers it: `earliest` (with an upgrade advisory) or `latest`. A matching pin profile can override it. | `earliest` |
+| `QM_UNPINNED_POLICY` | No | How a multi-version kit is served when no pin covers it: `latest` or `earliest`. A matching pin profile can override it. | `latest` |
 | `QM_PIN_PROFILES_FILE` | No | TOML file of server-side pin profiles: per-kit pins and an unpinned policy for callers whose token carries a given claim. Read at startup; a missing or malformed file aborts startup. See [Kit version pins](docs/user/version-pins.md). | unset (no profiles) |
 | `QM_KNOWN_TOOLS_FILE` | No | Plain text file of tool IDs the deployment knows, one per line (`#` comments allowed). When set, a kit whose `requires_tools` names an unlisted ID gets a catalog warning; the kit stays usable. A missing or unreadable file aborts startup. | unset (no check) |
 | `QM_SKILLS_LISTING` | No | What MCP `skills/list` (and `resources/list`) advertise of the kits served as skills: `none` lists nothing, `all` lists every major of every kit the caller can see. `skills/get` and reading a `skill://` URI work for every visible kit either way. See [Kits as MCP skills](docs/user/skills.md). | `none` |
