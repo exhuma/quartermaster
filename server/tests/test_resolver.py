@@ -202,6 +202,39 @@ def test_hybrid_assembly_inlines_always_load_and_lists_rest() -> None:
     assert "sections" not in alpha
 
 
+def test_preview_tells_how_each_kit_is_delivered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ensure the preview matches the response and records no usage."""
+    selection = {
+        "confidence": "medium",
+        "candidates": [
+            {"name": name, "summary": "S", "reasons": reasons}
+            for name, reasons in (
+                ("kit-alpha", ["bm25:#1"]),
+                ("kit-beta", ["bm25:#2"]),
+                ("kit-rules", [resolver.ALWAYS_SELECT_REASON]),
+            )
+        ],
+    }
+    monkeypatch.setattr(
+        resolver, "select_hybrid", lambda *_a, **_k: ("bm25", selection)
+    )
+    monkeypatch.setattr(
+        resolver.local_store,
+        "record_kit_version_use",
+        lambda **_k: pytest.fail("a preview must not count as usage"),
+    )
+
+    def deliveries() -> list[str]:
+        preview = resolver.preview_kits("build an api", None)
+        return [kit["delivery"] for kit in preview["kits"]]
+
+    assert deliveries() == ["inlined", "listed", "always"]
+    selection["confidence"] = "low"
+    assert deliveries() == ["listed", "listed", "always"]
+
+
 def test_irrelevant_sections_are_not_offered() -> None:
     # "testing" shares no word with the task -> not surfaced.
     out = resolver.resolve_kits(task="add a FastAPI REST endpoint")

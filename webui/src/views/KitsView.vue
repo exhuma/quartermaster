@@ -3,10 +3,11 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import CatalogList, { type CatalogEntry } from '@/components/CatalogList.vue'
+import KitFinder from '@/components/kits/KitFinder.vue'
 import KitPane from '@/components/kits/KitPane.vue'
 import NewKitDialog from '@/components/kits/NewKitDialog.vue'
 import SplitView from '@/components/SplitView.vue'
-import { useKits } from '@/composables/useKits'
+import { kitRoute, useKits } from '@/composables/useKits'
 import { useKitSearch } from '@/composables/useKitSearch'
 import type { KitInfo } from '@/types/kit'
 
@@ -32,14 +33,6 @@ watch(term, (value) => {
     timer = setTimeout(() => void search(value), 300)
   }
 })
-
-function kitRoute(kit: Pick<KitInfo, 'name' | 'private'>, section?: string) {
-  return {
-    name: kit.private ? 'private-kit' : 'kit',
-    params: { name: kit.name },
-    query: section ? { section } : {},
-  }
-}
 
 function toEntry(kit: KitInfo): CatalogEntry {
   return {
@@ -105,7 +98,7 @@ function opened(kit: Pick<KitInfo, 'name' | 'private'>): void {
       :version="version"
       :is-private="isPrivate"
     />
-    <p v-else class="text-medium-emphasis">Select a kit to read it.</p>
+    <KitFinder v-else :kits="kits" />
   </SplitView>
 
   <NewKitDialog v-model="creating" @created="opened" />

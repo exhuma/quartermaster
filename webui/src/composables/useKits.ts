@@ -17,6 +17,18 @@ export function kitsPath(isPrivate: boolean): string {
   return isPrivate ? '/api/private-kits' : '/api/kits'
 }
 
+/** Return the page of a kit, opened at one of its sections if given. */
+export function kitRoute(
+  kit: Pick<KitInfo, 'name' | 'private'>,
+  section?: string
+) {
+  return {
+    name: kit.private ? 'private-kit' : 'kit',
+    params: { name: kit.name },
+    query: section ? { section } : {},
+  }
+}
+
 export function useKits() {
   async function fetchKits(): Promise<void> {
     error.value = null

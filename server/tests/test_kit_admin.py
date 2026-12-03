@@ -368,7 +368,7 @@ def client(kits_root: Path, monkeypatch: pytest.MonkeyPatch):
 
     from app.main import _register_exception_handlers
     from app.media_types import VENDOR_MEDIA_TYPE
-    from app.routers import kits_admin
+    from app.routers import kits_admin, search
 
     # These tests cover CRUD behavior, not authorization (see test_authz.py);
     # act as an editor so the write-gate dependency is satisfied.
@@ -376,6 +376,7 @@ def client(kits_root: Path, monkeypatch: pytest.MonkeyPatch):
 
     app = FastAPI()
     app.include_router(kits_admin.router)
+    app.include_router(search.router)
     _register_exception_handlers(app)
     # The router enforces the vendor Accept type; send it by default.
     return TestClient(app, headers={"Accept": VENDOR_MEDIA_TYPE})
@@ -479,6 +480,13 @@ def test_api_put_and_get_section(client) -> None:
     assert resp.status_code == 200, resp.text
     got = client.get("/api/kits/module-test/versions/v1/sections/extra").json()
     assert "Extra" in got["body"]
+
+
+def test_api_suggests_kits_for_a_task(client) -> None:
+    client.post("/api/kits", json=_create_payload())
+    resp = client.get("/api/kit-suggestions", params={"task": "a test kit"})
+    assert [k["name"] for k in resp.json()["kits"]] == ["module-test"]
+    assert client.get("/api/kit-suggestions?task=").status_code == 422
 
 
 def test_api_unknown_kit_is_404(client) -> None:

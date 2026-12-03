@@ -329,6 +329,52 @@ def _kit_entry(
     return entry
 
 
+def _is_inlined(
+    rank: int, candidate: dict[str, Any], confidence: str, inline_kits: int
+) -> bool:
+    """Return whether the kit at *rank* (from 1) is sent with its content."""
+    return (
+        confidence != "low"
+        and rank <= inline_kits
+        and candidate["reasons"] != [ALWAYS_SELECT_REASON]
+    )
+
+
+def preview_kits(task: str, subject: str | None) -> dict[str, Any]:
+    """
+    Return which kits an agent would get for *task*, without recording it.
+
+    :param task: Natural-language description of the work to be done.
+    :param subject: The user whose private kits take part, or ``None``.
+    :returns: ``{confidence, kits}`` as :func:`resolve_kits` selects them.
+        Each kit is ``{name, description, delivery}`` with the *delivery*
+        ``inlined`` (sent with its content), ``listed`` (the agent can open
+        it) or ``always`` (listed for every task).
+    """
+    _, selection = select_hybrid(
+        task, subject=subject, settings=_settings_or_none()
+    )
+    confidence = selection["confidence"]
+
+    def delivery(rank: int, candidate: dict[str, Any]) -> str:
+        if _is_inlined(rank, candidate, confidence, INLINE_KITS):
+            return "inlined"
+        always = candidate["reasons"] == [ALWAYS_SELECT_REASON]
+        return "always" if always else "listed"
+
+    return {
+        "confidence": confidence,
+        "kits": [
+            {
+                "name": candidate["name"],
+                "description": candidate["summary"],
+                "delivery": delivery(rank, candidate),
+            }
+            for rank, candidate in enumerate(selection["candidates"], start=1)
+        ],
+    }
+
+
 def assemble(
     task: str,
     engine: str,
@@ -368,15 +414,14 @@ def assemble(
         project_id=project_id,
     )
     inliner = _Inliner(request, settings)
-    if selection["confidence"] == "low":
-        inline_kits = 0
     kits_out = [
         _kit_entry(
             candidate,
             inline=(
                 inliner
-                if rank <= inline_kits
-                and candidate["reasons"] != [ALWAYS_SELECT_REASON]
+                if _is_inlined(
+                    rank, candidate, selection["confidence"], inline_kits
+                )
                 else None
             ),
             request=request,
