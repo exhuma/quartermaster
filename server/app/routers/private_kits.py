@@ -97,6 +97,14 @@ def get_private_outline(
     return kits_mod.read_kit_outline(name, version, root=_root(request))
 
 
+@router.get("/{name}/versions/{version}/sections/{section_id}")
+def get_private_section(
+    name: str, version: str, section_id: str, request: Request
+) -> dict[str, Any]:
+    """Return one section of one of the caller's private kits."""
+    return svc.get_section(name, version, section_id, root=_root(request))
+
+
 @router.put("/{name}/versions/{version}/sections/{section_id}")
 def put_private_section(
     name: str,
