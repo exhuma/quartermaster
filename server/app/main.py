@@ -64,8 +64,8 @@ from app.changelog import load_changelog_json
 from app.clarification import (
     EMPTY_TASK_QUESTION,
     LOW_CONFIDENCE_QUESTION,
-    is_low_confidence,
     needs_clarification,
+    no_kit_matched,
 )
 from app.config import Settings, get_settings
 from app.dav.webdav_app import mount_dav
@@ -640,7 +640,6 @@ def _settings_or_none() -> Any:
 async def _resolve_once(
     task: str,
     *,
-    broaden: bool,
     limit: int,
     max_sections_per_kit: int,
     pins: dict[str, str] | None = None,
@@ -656,7 +655,6 @@ async def _resolve_once(
     return await asyncio.to_thread(
         _resolve_kits,
         task=task,
-        broaden=broaden,
         limit=limit,
         max_sections_per_kit=max_sections_per_kit,
         pins=pins,
@@ -765,7 +763,6 @@ def _may_elicit(ctx: Context | None, *, interactive: bool) -> bool:
 @mcp.tool
 async def resolve_kits(
     task: str,
-    broaden: bool = False,
     limit: int = 8,
     max_sections_per_kit: int = 8,
     include_diagnostics: bool = False,
@@ -786,6 +783,10 @@ async def resolve_kits(
     client cannot read resources. Read every kit marked ``always_select``
     once per conversation: it applies to any task.
 
+    When ``confidence`` is ``"low"``, probably no kit applies: the kits are
+    listed but none is inlined. Judge from the descriptions and load one only
+    if it fits the task; otherwise carry on without a kit.
+
     Re-call this whenever the work changes shape — a new change/plan request, a
     new subsystem or aspect, a direction shift, or right after a context
     compaction — not just once per session. This is a standing behavior that
@@ -798,7 +799,6 @@ async def resolve_kits(
     :param task: Natural-language description of the work to be done. An
         empty task is not an error: the response carries no kits and a
         ``needs_clarification`` with reason ``"empty_task"``.
-    :param broaden: Ignore the server's similarity floor for this call.
     :param limit: Maximum number of retrieved kits to return. Kits marked
         ``always_select`` in their manifest are appended after this cut, so
         the response may contain more than *limit* kits.
@@ -826,18 +826,18 @@ async def resolve_kits(
         the deployment allows it and the client can be asked (a session-based
         client that advertised elicitation); it cannot override a deployment
         that disabled asking.
-    :returns: A lean ``{confidence, broadening_recommended, kits,
-        requires_tools, pending_decisions, needs_clarification, warnings,
-        gap}``. *confidence* is ``"low"`` when no kit matched the task;
-        *broadening_recommended* is set when the server's similarity floor
-        dropped every kit (retry with ``broaden=true``).
+    :returns: A lean ``{confidence, kits, requires_tools, pending_decisions,
+        needs_clarification, warnings, gap}``. *confidence* is ``"low"`` when
+        the listed kits probably do not apply or no kit matched the task,
+        else ``"medium"``.
         ``requires_tools`` is the sorted union of the opaque tool IDs the
         selected kits need (the platform maps them to its own tools), and a
         kit that needs tools repeats its own under ``requires_tools``.
         ``needs_clarification`` is ``null`` when nothing is open, else
         ``{reason, question}``: *reason* is ``"empty_task"`` or
-        ``"low_confidence"``, *question* a suggested question for the user;
-        answer it by calling again with the task plus the user's answer.
+        ``"low_confidence"`` (no kit matched), *question* a suggested
+        question for the user; answer it by calling again with the task plus
+        the user's answer.
         ``pending_decisions`` lists ``{kit, action_required}`` for every kit
         whose ``version_advisory`` awaits a decision. ``gap`` is ``null``
         unless no kit matched, then ``{detected, reason, suggested_title,
@@ -846,7 +846,8 @@ async def resolve_kits(
         the served major's ``SKILL.md``, readable with ``resources/read``;
         ``skills/get`` lists its files with digests), plus
         ``always_select: true``, ``requires_tools`` and
-        ``version_advisory`` when they apply. The first kit also carries
+        ``version_advisory`` when they apply. Unless *confidence* is
+        ``"low"``, the first kit also carries
         ``always_load_markdown`` and ``fetch_on_demand``
         (``[{id, title}]``; fetch with ``get_kit(name, sections=[id])`` or
         the skill file ``<id>.md``). Reading a skill file in an MCP session
@@ -876,7 +877,6 @@ async def resolve_kits(
     else:
         result = await _resolve_once(
             task,
-            broaden=broaden,
             limit=limit,
             max_sections_per_kit=max_sections_per_kit,
             pins=pins,
@@ -886,13 +886,12 @@ async def resolve_kits(
         # One clarification round when nothing matched: ask for detail, then
         # re-resolve with the enriched task. Declining keeps the first
         # result.
-        if can_elicit and is_low_confidence(result):
+        if can_elicit and no_kit_matched(result):
             extra = await _elicit_text(ctx, LOW_CONFIDENCE_QUESTION)
             if extra:
                 clarification_used = True
                 result = await _resolve_once(
                     f"{task}\n{extra}",
-                    broaden=broaden,
                     limit=limit,
                     max_sections_per_kit=max_sections_per_kit,
                     pins=pins,

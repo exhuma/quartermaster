@@ -48,12 +48,13 @@ at hand.
 
 ### 3. No match means *add detail and retry*, not "no kit applies"
 
-`resolve_kits` returns a `confidence` and a `broadening_recommended` flag.
-When nothing matches, the description was probably too thin or worded far from
-the kit. The agent should add detail (the stack, the concern, the kind of
-change) and retry, or pass `broaden=true`, before concluding nothing fits.
-Giving up after one weak query is the failure mode this guidance is designed
-against.
+When `resolve_kits` returns no kit, the description was probably too thin or
+worded far from the kit. The agent should add detail (the stack, the concern,
+the kind of change) and retry before concluding nothing fits. Giving up after
+one query is the failure mode this guidance is designed against.
+
+Kits listed with `confidence` `low` are different: probably none applies. The
+agent judges from their descriptions and loads one only if it fits.
 
 ### 4. Load lean
 
@@ -108,9 +109,9 @@ capability:
    plain-language task description; it ranks kits by their descriptions and
    returns them best first, the first with its `always_load` sections
    inlined.
-2. If nothing matches, or `broadening_recommended` is set, add detail to the
-   description (stack, concern, kind of change) and retry, or pass
-   `broaden=true`, before deciding no kit applies.
+2. If nothing matches, add detail to the description (stack, concern, kind of
+   change) and retry before deciding no kit applies. If `confidence` is `low`
+   but kits are listed, load one only if its description fits.
 3. Read another listed kit's skill (`SKILL.md`, or `get_kit(name)`) when its
    description fits the work, and the first kit's `fetch_on_demand` sections
    from its skill files (or with section-scoped `get_kit`) when you reach

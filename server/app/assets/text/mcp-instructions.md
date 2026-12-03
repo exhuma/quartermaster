@@ -72,8 +72,12 @@ version decision (see below).
 **When nothing matches, say more.** A task that matches no kit comes back
 with `confidence` `low` and no kits; describe it in more detail (the stack,
 the capability, the kind of change) and call again before concluding that no
-kit applies. When `broadening_recommended` is set, the server's similarity
-floor dropped every kit: retry with `broaden=true`.
+kit applies.
+
+**Low confidence with kits listed: probably no kit applies.** `resolve_kits`
+then inlines nothing. Judge from the descriptions and load a kit only if it
+fits the task; otherwise carry on without one. There is nothing to ask the
+user.
 
 **Look up a literal phrase with `search_kit_content`.** It finds the kits
 that document a specific config key, error message or code pattern; each hit

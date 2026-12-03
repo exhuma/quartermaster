@@ -528,13 +528,13 @@ class Settings(BaseSettings):
         ``resolve_kits`` selects kits by their descriptions (keyword search
         plus embeddings, reranked by the LLM when one is configured; see
         :mod:`app.retrieval`). Read per request.
-    :param selection_min_score: Optional cosine-similarity floor for
-        retrieval (``QM_SELECTION_MIN_SCORE``): kits below it are dropped, so
-        an unrelated task gets fewer kits, or none and a ``gap`` report.
-        Unset (default) keeps all; a ``broaden`` call ignores it.
+    :param selection_min_score: Cosine similarity to the task that the best
+        kit must reach (``QM_SELECTION_MIN_SCORE``). Below it the kits are
+        listed with ``low`` confidence and none is inlined. The default suits
+        the default ``embeddings_model``; ``0`` turns the check off.
     :param elicitation_enabled: When true (default), ``resolve_kits`` may ask
-        the user (via MCP elicitation) to clarify an empty or low-confidence
-        task, if the call is interactive (its ``interactive`` argument, true
+        the user (via MCP elicitation) to clarify an empty task or one no kit
+        matched, if the call is interactive (its ``interactive`` argument, true
         by default) and the client can be asked. Only session-based
         (handshake-era) connections that advertise elicitation can be;
         requests on the sessionless 2026-07-28 protocol never are. Set false
@@ -709,9 +709,9 @@ class Settings(BaseSettings):
     # Kit selection for ``resolve_kits``: hybrid retrieval over kit
     # descriptions (app/retrieval.py). Read per request.
     selection_candidates: int = Field(default=25, ge=1, le=100)
-    selection_min_score: float | None = None
+    selection_min_score: float = 0.55
     # MCP elicitation for the one-shot ``resolve_kits`` tool: the deployment
-    # switch for asking the user to clarify empty/low-confidence tasks. Off,
+    # switch for asking the user to clarify empty or unmatched tasks. Off,
     # or when the client cannot be asked, open questions are returned as
     # ``needs_clarification`` instead. Read per call.
     elicitation_enabled: bool = True

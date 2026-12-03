@@ -35,7 +35,7 @@ Two fields of every `resolve_kits` response say what Quartermaster could not
 settle on its own:
 
 - **`needs_clarification`** — `null` when nothing is open. Otherwise the task
-  was empty or matched too weakly, and the field holds what to ask:
+  was empty or matched no kit, and the field holds what to ask:
 
   ```json
   {

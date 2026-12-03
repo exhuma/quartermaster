@@ -203,9 +203,24 @@ feature silently degrades to BM25 only — pull a version that ships it
 | `QM_EMBEDDINGS_MODEL` | `BAAI/bge-small-en-v1.5` | you want a different `fastembed`-supported model. |
 | `QM_EMBEDDINGS_CACHE_DIR` | `/app/embeddings` | you relocate the baked model / kit-document embedding cache. Keep it off the `/data` volume — a bind mount there masks the baked model. |
 | `QM_EMBEDDINGS_MIN_SCORE` | `0.30` | tune which on-demand sections are offered. |
-| `QM_SELECTION_MIN_SCORE` | unset | drop kits whose cosine similarity to the task is below this floor, so unrelated tasks get fewer kits. |
+| `QM_SELECTION_MIN_SCORE` | `0.55` | you change the embedding model, or want to turn the check off (`0`). See [Weak matches](#weak-matches). |
 
 No LLM variables are set, so selection is **BM25 + embeddings**.
+
+(weak-matches)=
+#### Weak matches
+
+When even the best kit is less similar to the task than
+`QM_SELECTION_MIN_SCORE`, probably no kit applies. `resolve_kits` then lists
+the kits without inlining any and reports `confidence: "low"`, and the agent
+judges from the descriptions. Nobody is asked a question.
+
+- **The value belongs to the embedding model.** `0.55` suits the default
+  model. Choose a new value when you change `QM_EMBEDDINGS_MODEL`.
+- **Other languages are flagged more often.** This happens when people write
+  in another language than the kit descriptions. An LLM rerank or a
+  multilingual embedding model helps.
+- **An LLM decides instead of the score** when one is configured and answers.
 
 ### Run
 

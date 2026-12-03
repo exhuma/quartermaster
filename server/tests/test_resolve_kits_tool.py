@@ -94,7 +94,6 @@ def test_empty_task_elicits_when_supported(monkeypatch) -> None:
             "engine": "hybrid",
             "kits": [],
             "confidence": "high",
-            "broadening_recommended": False,
         }
 
     monkeypatch.setattr("app.main._elicit_text", _fake_elicit)
@@ -233,13 +232,12 @@ def test_low_confidence_elicits_and_reresolves(monkeypatch) -> None:
                 "engine": "hybrid",
                 "kits": [],
                 "confidence": "low",
-                "broadening_recommended": True,
+                "gap": {"detected": True},
             }
         return {
             "engine": "hybrid",
             "kits": [{"name": "kit-alpha"}],
             "confidence": "high",
-            "broadening_recommended": False,
         }
 
     async def _fake_elicit(ctx, message):
@@ -266,7 +264,7 @@ def test_low_confidence_no_reresolve_when_user_declines(monkeypatch) -> None:
             "engine": "hybrid",
             "kits": [],
             "confidence": "low",
-            "broadening_recommended": True,
+            "gap": {"detected": True},
         }
 
     async def _decline(ctx, message):
@@ -287,7 +285,7 @@ def _weak_result(confidence: str) -> dict:
         "engine": "hybrid",
         "kits": [] if confidence == "low" else [{"name": "kit-alpha"}],
         "confidence": confidence,
-        "broadening_recommended": False,
+        "gap": {"detected": True} if confidence == "low" else None,
     }
 
 
@@ -301,7 +299,6 @@ def _full_result() -> dict:
         "engine": "hybrid+rerank",
         "confidence": "medium",
         "coverage": 1.0,
-        "broadening_recommended": False,
         "kits": [
             {
                 "name": "module-auth-oidc",
@@ -366,7 +363,6 @@ def test_default_payload_is_slim(monkeypatch) -> None:
     assert "always_load_markdown" in kit
     assert "fetch_on_demand" in kit
     assert result["confidence"] == "medium"
-    assert result["broadening_recommended"] is False
 
 
 def test_include_diagnostics_keeps_full_detail(monkeypatch) -> None:
@@ -431,7 +427,7 @@ def test_diagnostics_reports_clarification_used(monkeypatch) -> None:
             return {
                 **_full_result(),
                 "confidence": "low",
-                "broadening_recommended": True,
+                "gap": {"detected": True},
             }
         return _full_result()
 

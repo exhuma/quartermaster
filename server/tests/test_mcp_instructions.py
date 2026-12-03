@@ -36,10 +36,10 @@ def test_instructions_lead_with_one_shot_tool() -> None:
 
 def test_instructions_say_how_to_retry_when_nothing_matches() -> None:
     """The description tells agents to add detail before giving up, and
-    when to broaden."""
+    what low confidence means."""
     text = " ".join(MCP_INSTRUCTIONS.split())
     assert "When nothing matches, say more." in text
-    assert "broaden=true" in text
+    assert "`confidence` `low`" in text
 
 
 def test_instructions_point_to_bootstrap_prompt_registry() -> None:

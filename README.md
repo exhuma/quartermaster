@@ -81,7 +81,7 @@ transport) and exposes these kit tools:
 
 | Tool | Description |
 |---|---|
-| `resolve_kits(task, broaden?, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Ranks the kits by their descriptions against the task and returns each with its description, skill URI and a `version_advisory` when a newer major exists than the one served. Only the first kit carries its `always_load` sections inline and its other relevant sections under `fetch_on_demand`; the agent reads the other kits' skills when the work needs them. |
+| `resolve_kits(task, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Ranks the kits by their descriptions against the task and returns each with its description, skill URI and a `version_advisory` when a newer major exists than the one served. Only the first kit carries its `always_load` sections inline and its other relevant sections under `fetch_on_demand`; the agent reads the other kits' skills when the work needs them. |
 | `get_kit(name, version?, sections?, pin?)` | Returns Markdown for the named kit, for clients that cannot read the skill files. Pass `sections` to load only specific sections; omit it for the full guide. Without `version` or `pin`, the served major follows the [pin rules](docs/user/version-pins.md). |
 | `search_kit_content(query, limit?)` | Free-text search over kit metadata and section text, for a literal phrase such as a config key or an error message. Each hit names its skill and the skill file of every matched section. |
 | `compare_kit_versions(name, from_version, to_version)` | Summarises changelog entries between two versions and warns when any change would affect end-users. |
@@ -584,7 +584,7 @@ to `.env`, but the table below is the authoritative reference.
 | `QM_LLM_API_KEY` | No | API key/token for the LLM backend. Required for `anthropic`; optional for local `openai` servers. | unset |
 | `QM_LLM_TIMEOUT_SECONDS` | No | Per-request LLM timeout; on timeout the fused order is kept. | `8.0` |
 | `QM_SELECTION_CANDIDATES` | No | Number of retrieved kits passed to the LLM rerank (at least the call's `limit`). | `25` |
-| `QM_SELECTION_MIN_SCORE` | No | Drop kits whose cosine similarity to the task is below this, so unrelated tasks get fewer kits. Needs embeddings; `broaden=true` ignores it. | unset (keep all) |
+| `QM_SELECTION_MIN_SCORE` | No | Cosine similarity to the task that the best kit must reach. Below it, `resolve_kits` lists the kits with `confidence: "low"` and inlines none. The value belongs to the embedding model: choose a new one when you change `QM_EMBEDDINGS_MODEL`. People writing in another language than the kit descriptions are flagged more often; an LLM rerank or a multilingual model helps. `0` turns it off. | `0.55` |
 | `QM_ELICITATION_ENABLED` | No | Let `resolve_kits` ask the user (MCP elicitation) to clarify an empty or vague task, when the call is interactive and the client can be asked. Set `false` for a non-interactive deployment (unattended agents): no call is asked, whatever its `interactive` argument. Open questions are always returned as `needs_clarification`. | `true` |
 | `QM_DEV_AUTH_ENABLED` | No | **Dev only — never set in production.** Local auth bypass / token-minting routes. | `false` |
 | `QM_DEV_SHARED_SECRET` | No | **Dev only — never set in production.** HS256 signing secret for dev tokens. | unset (HS256 rejected) |

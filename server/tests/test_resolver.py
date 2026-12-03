@@ -131,7 +131,6 @@ def test_response_has_full_schema() -> None:
         "rerank",
         "confidence",
         "coverage",
-        "broadening_recommended",
         "kits",
         "requires_tools",
         "pending_decisions",

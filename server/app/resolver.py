@@ -20,6 +20,10 @@ answers within a small token budget:
 are named in every response but never inlined, unless retrieval ranks them
 first.
 
+When even the best kit is hardly similar to the task (``confidence`` is
+``low``), the kits are listed but none is inlined: the agent judges from their
+descriptions whether one applies.
+
 Within one MCP session (passed as ``session_id``), ``always_load`` sections
 already inlined earlier are omitted from ``always_load_markdown`` and their
 ids listed under ``already_delivered`` instead (see
@@ -167,12 +171,11 @@ def _record_delivered(
 def _gap_block(task: str, selection: dict[str, Any]) -> dict[str, Any] | None:
     """Return the public ``gap`` field, or ``None`` when a kit was found.
 
-    A gap is a task for which retrieval returned no kit (``always_select``
+    A gap is a task for which selection returned no kit (``always_select``
     kits do not count). With embeddings, every kit has some similarity to
-    any task, so a gap is only reported when ``QM_SELECTION_MIN_SCORE``
-    drops the unrelated ones.
+    any task, so a gap is only reported when the LLM rerank rejects them all.
     """
-    if selection["confidence"] != "low":
+    if selection["coverage"] > 0:
         return None
     return {
         "detected": True,
@@ -218,7 +221,6 @@ def empty_task_result() -> dict[str, Any]:
         "rerank": None,
         "confidence": "low",
         "coverage": 0.0,
-        "broadening_recommended": False,
         "kits": [],
         "requires_tools": [],
         "pending_decisions": [],
@@ -348,7 +350,8 @@ def assemble(
         the sections).
     :param pins: As for :func:`resolve_kits`.
     :param max_sections_per_kit: As for :func:`resolve_kits`.
-    :param inline_kits: How many of the top retrieved kits to inline.
+    :param inline_kits: How many of the top retrieved kits to inline; a
+        selection with ``low`` confidence inlines none.
     :param session_id: As for :func:`resolve_kits`.
     :param project_id: As for :func:`resolve_kits`.
     :returns: The full response, diagnostic fields included.
@@ -361,6 +364,8 @@ def assemble(
         project_id=project_id,
     )
     inliner = _Inliner(request, settings)
+    if selection["confidence"] == "low":
+        inline_kits = 0
     kits_out = [
         _kit_entry(
             candidate,
@@ -380,7 +385,6 @@ def assemble(
         "rerank": selection["rerank"],
         "confidence": selection["confidence"],
         "coverage": selection["coverage"],
-        "broadening_recommended": selection["broadening_recommended"],
         "kits": kits_out,
         "requires_tools": sorted(
             {t for kit in kits_out for t in kit.get("requires_tools", [])}
@@ -414,7 +418,6 @@ def slim_response(result: dict[str, Any]) -> dict[str, Any]:
 def resolve_kits(
     *,
     task: str,
-    broaden: bool = False,
     limit: int = 8,
     max_sections_per_kit: int = 8,
     pins: dict[str, str] | None = None,
@@ -426,7 +429,6 @@ def resolve_kits(
 
     :param task: Natural-language description of the work to be done. It
         selects the kits and ranks the inlined kits' on-demand sections.
-    :param broaden: Ignore the ``QM_SELECTION_MIN_SCORE`` floor.
     :param limit: Maximum number of retrieved kits to return. Kits marked
         ``always_select`` in their manifest are appended after this cut, so
         the response may contain more than *limit* kits.
@@ -453,9 +455,7 @@ def resolve_kits(
 
     settings = _settings_or_none()
     with telemetry.span("resolve.select") as select_span:
-        engine, selection = select_hybrid(
-            task, limit=limit, broaden=broaden, settings=settings
-        )
+        engine, selection = select_hybrid(task, limit=limit, settings=settings)
         telemetry.set_attrs(
             select_span,
             {

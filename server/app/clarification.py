@@ -27,14 +27,17 @@ LOW_CONFIDENCE_QUESTION = (
 )
 
 
-def is_low_confidence(result: dict[str, Any]) -> bool:
+def no_kit_matched(result: dict[str, Any]) -> bool:
     """
-    Return whether a resolve result is too weak to act on without asking.
+    Return whether selection found no kit, so the user should be asked.
+
+    A weak match (``confidence`` ``low`` with kits listed) does not count:
+    the agent judges those kits itself.
 
     :param result: A resolve result.
-    :returns: ``True`` when retrieval found no kit for the task.
+    :returns: ``True`` when the result reports a gap.
     """
-    return result.get("confidence") == "low"
+    return result.get("gap") is not None
 
 
 def needs_clarification(
@@ -51,7 +54,7 @@ def needs_clarification(
     """
     if not task_given:
         reason, question = "empty_task", EMPTY_TASK_QUESTION
-    elif is_low_confidence(result):
+    elif no_kit_matched(result):
         reason, question = "low_confidence", LOW_CONFIDENCE_QUESTION
     else:
         return None

@@ -39,7 +39,7 @@ per-user memory, and replaces some settings. In short:
 | `QM_CONSERVATIVE_DEFAULT_ENABLED=true` | `QM_UNPINNED_POLICY=earliest`, or remove it: `earliest` is the default. |
 | `QM_CONSERVATIVE_DEFAULT_ENABLED=false` | `QM_UNPINNED_POLICY=latest` |
 | `QM_EMBEDDINGS_TOP_K_PER_CATEGORY=…` | Remove it: there are no trait categories any more. |
-| `QM_GAP_DETECTION_ENABLED=…`, `QM_GAP_RECALL_MIN_SCORE=…`, `QM_GAP_LEXICAL_MIN_OVERLAP=…` | Remove them. A gap is now reported when no kit matches the task, which needs `QM_SELECTION_MIN_SCORE` (step 2). |
+| `QM_GAP_DETECTION_ENABLED=…`, `QM_GAP_RECALL_MIN_SCORE=…`, `QM_GAP_LEXICAL_MIN_OVERLAP=…` | Remove them. A gap is now reported when no kit matches the task: with embeddings, only when the LLM rerank rejects every kit. |
 | `QM_USER_MEMORY_*` (all eight) | Remove them. Per-user memory is gone; the file `QM_USER_MEMORY_STORE_PATH` pointed to is no longer read and can be deleted. |
 
 Look in every place settings come from: the `.env` file, the container's
@@ -75,7 +75,7 @@ the "Default" column.
 | `QM_PIN_PROFILES_FILE` | unset | TOML file of server-side pin profiles, matched by a claim of the caller's token. See [Kit version pins](user/version-pins.md#pin-profiles). |
 | `QM_KNOWN_TOOLS_FILE` | unset | Text file with one tool ID per line (`#` comments allowed). A kit whose `requires_tools` names an ID not listed gets a catalog warning; the kit still loads. |
 | `QM_SKILLS_LISTING` | `none` | `none` or `all`: whether `skills/list` and `resources/list` advertise the kits served as skills. Reading a skill works either way. See [Kits as MCP skills](user/skills.md). |
-| `QM_SELECTION_MIN_SCORE` | unset | A cosine-similarity floor for kit selection, for example `0.55`. Kits less similar to the task are dropped, so an unrelated task gets fewer kits, or none and a `gap` report. Unset, every task gets the closest kits and no gap is ever reported. |
+| `QM_SELECTION_MIN_SCORE` | `0.55` | The similarity to the task that the best kit must reach. Below it `resolve_kits` lists the kits without inlining any and reports `confidence: "low"`. The value belongs to the embedding model; `0` turns it off. See [Weak matches](#weak-matches). |
 | `QM_SELECTION_CANDIDATES` | `25` | With `QM_LLM_*` set, how many of the retrieved kits the LLM reranks. |
 | `QM_MCP_INSTRUCTIONS_FILE` | unset | Markdown file served verbatim as the whole MCP `instructions` text, replacing the bundled text. Nothing is appended, including the hint about the gap-request tools. |
 | `QM_ELICITATION_ENABLED` | `true` | Now means: `false` never asks the user a clarifying question. Open questions are returned in the response either way (`needs_clarification`). |
@@ -596,13 +596,14 @@ Only relevant for your own MCP client code or agent platforms:
   that caught the error must check that field.
 - **Selection by description.** `inferred_traits` is gone from the response,
   and with it trait `provenance` under diagnostics. `confidence` is `medium`
-  when a kit matched the task and `low` when none did; with
+  when a kit matched the task and `low` when none did or when the match is
+  weak: the kits are then listed but none is inlined. With
   `include_diagnostics=true`, `engine` reads `hybrid`, `bm25` or either with
   `+rerank`, and each kit's `reasons` its retrieval ranks (`bm25:#2`,
-  `embedding:#1`, `rerank:#1`). `broadening_recommended` means the server's
-  similarity floor dropped every kit; retry with `broaden=true`. A `gap`
-  block appears when no kit matched, without `discovered_traits` and
-  `recall_score`.
+  `embedding:#1`, `rerank:#1`). A `gap` block appears when no kit matched,
+  without `discovered_traits` and `recall_score`.
+- **No `broaden`.** The `broaden` argument and the `broadening_recommended`
+  field are gone. A call that still passes `broaden` fails: remove it.
 - **A smaller response.** A default response shrinks from about 12 800 to
   about 1 700 tokens. Each kit carries `name`, `version`, `description`
   (was `summary`: the served major's `index.toml` summary) and `skill`,

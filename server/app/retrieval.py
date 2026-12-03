@@ -332,7 +332,6 @@ def retrieve(
     cache_dir: Path | None = None,
     top_n: int = 25,
     rrf_k: int = RRF_K,
-    min_cosine: float | None = None,
 ) -> list[Hit]:
     """
     Rank kits for *task* by fused BM25 and embedding ranks.
@@ -348,8 +347,6 @@ def retrieve(
         embedder).
     :param top_n: Number of kits to return.
     :param rrf_k: The reciprocal rank fusion constant.
-    :param min_cosine: With an embedder, drop kits whose cosine similarity
-        to the task is below this (``None`` keeps all).
     :returns: Up to *top_n* hits, best first.
     """
     if not docs or not task.strip():
@@ -372,8 +369,6 @@ def retrieve(
     for i, doc in enumerate(docs):
         b, d = bm25_ranks.get(i), dense_ranks.get(i)
         if b is None and d is None:
-            continue
-        if cos is not None and min_cosine is not None and cos[i] < min_cosine:
             continue
         score = sum(1.0 / (rrf_k + r) for r in (b, d) if r is not None)
         hits.append(
@@ -457,7 +452,18 @@ def rerank(
 # --- the resolve_kits selection ----------------------------------------------
 
 
-def _candidate(hit: Hit, rank_reason: str | None) -> dict[str, Any]:
+def _is_weak(hits: Sequence[Hit], min_score: float) -> bool:
+    """Return whether no hit is as similar to the task as *min_score*.
+
+    Never without embeddings, or when *min_score* is 0.
+    """
+    cosines = [h.cosine for h in hits if h.cosine is not None]
+    return bool(cosines) and min_score > 0 and max(cosines) < min_score
+
+
+def _candidate(
+    hit: Hit, rank_reason: str | None, confidence: str
+) -> dict[str, Any]:
     reasons = []
     if hit.bm25_rank is not None:
         reasons.append(f"bm25:#{hit.bm25_rank}")
@@ -465,7 +471,7 @@ def _candidate(hit: Hit, rank_reason: str | None) -> dict[str, Any]:
         reasons.append(f"embedding:#{hit.dense_rank}")
     if rank_reason:
         reasons.append(rank_reason)
-    return _entry(hit.doc, round(hit.score, 4), "medium", reasons)
+    return _entry(hit.doc, round(hit.score, 4), confidence, reasons)
 
 
 def _entry(
@@ -518,7 +524,6 @@ def select_hybrid(
     task: str,
     *,
     limit: int = 8,
-    broaden: bool = False,
     subject: Any = CTX_SUBJECT,
     settings: Any = None,
     backend: Any = CONFIGURED,
@@ -527,12 +532,12 @@ def select_hybrid(
     Select kits for *task* by hybrid retrieval (and an optional rerank).
 
     ``always_select`` kits are appended after the *limit* cut.
-    ``broadening_recommended`` is set when the ``selection_min_score`` floor
-    left no kit: ``broaden`` lifts the floor.
+    The match is weak when no retrieved kit reaches the
+    ``selection_min_score`` cosine similarity; the kits are still returned.
+    A successful rerank decides instead of the score.
 
     :param task: The task text.
     :param limit: Maximum number of retrieved kits.
-    :param broaden: Ignore ``selection_min_score``.
     :param subject: As for :func:`build_documents`.
     :param settings: Application settings; ``None`` runs BM25 alone with the
         default candidate count.
@@ -541,7 +546,7 @@ def select_hybrid(
     :returns: ``(engine, selection)``; *engine* is ``hybrid`` or ``bm25``
         (no embedder), with ``+rerank`` when an LLM reordered the result.
         *selection* is ``{candidates, retrieved, rerank, confidence,
-        coverage, broadening_recommended, warnings}``: each candidate
+        coverage, warnings}``: each candidate
         ``{name, latest_version, score, confidence, reasons, summary}``
         (plus ``always_select`` and ``requires_tools`` when set); an
         appended ``always_select`` kit has the reasons
@@ -549,26 +554,24 @@ def select_hybrid(
         candidates before the rerank and the *limit* cut; *rerank* is
         ``None`` when no LLM ran, else ``{ms, outcome}`` with *outcome*
         ``changed``, ``unchanged`` or ``failed`` (the fused order was
-        kept); *confidence* is ``medium`` when any kit was retrieved, else
-        ``low``, and *coverage* ``1.0`` or ``0.0`` to match.
+        kept); *confidence* is ``low`` when no kit was retrieved or the match
+        is weak, else ``medium``; *coverage* is ``1.0`` when any kit was
+        retrieved, else ``0.0``.
     """
     embedder, cache_dir, backend = _runtime(settings, backend)
     docs, warnings = build_documents(subject)
-    min_cosine = (
-        None if broaden else getattr(settings, "selection_min_score", None)
-    )
     hits = retrieve(
         task,
         docs,
         embedder=embedder,
         cache_dir=cache_dir,
         top_n=max(limit, getattr(settings, "selection_candidates", 25)),
-        min_cosine=min_cosine,
     )
     engine = ENGINE_HYBRID if embedder is not None else ENGINE_BM25
     retrieved = len(hits)
     rank_reason: dict[str, str] = {}
     rerank_info: dict[str, Any] | None = None
+    weak = _is_weak(hits, getattr(settings, "selection_min_score", 0.0))
     if backend is not None and hits:
         timeout = getattr(settings, "llm_timeout_seconds", 8.0)
         started = time.perf_counter()
@@ -580,11 +583,13 @@ def select_hybrid(
         if reranked is not None:
             engine += RERANK_SUFFIX
             hits = reranked
+            weak = False
             rank_reason = {
                 h.doc.name: f"rerank:#{i}" for i, h in enumerate(hits, 1)
             }
+    confidence = "low" if weak or not hits else "medium"
     selected = [
-        _candidate(h, rank_reason.get(h.doc.name))
+        _candidate(h, rank_reason.get(h.doc.name), confidence)
         for h in hits[: max(1, min(limit, 30))]
     ]
     chosen = {c["name"] for c in selected}
@@ -598,11 +603,8 @@ def select_hybrid(
         "candidates": selected + list(forced.values()),
         "retrieved": retrieved,
         "rerank": rerank_info,
-        "confidence": "medium" if selected else "low",
+        "confidence": confidence,
         "coverage": 1.0 if selected else 0.0,
-        "broadening_recommended": (
-            not selected and embedder is not None and min_cosine is not None
-        ),
         "warnings": warnings,
     }
 

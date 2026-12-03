@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from app import resolver, retrieval, session_ledger
-from app.clarification import is_low_confidence
+from app.clarification import needs_clarification
 from app.llm import LLMError
 from app.private_kits import private_root_for
 from app.retrieval import build_documents, rerank, retrieve, select_hybrid
@@ -156,19 +156,6 @@ def test_fusion_adds_reciprocal_ranks(catalog) -> None:
     assert len(hits) == 5
 
 
-def test_min_cosine_drops_unrelated_kits(catalog) -> None:
-    """Ensure the cosine floor removes kits unrelated to the task."""
-    docs, _ = build_documents(None)
-    hits = retrieve(
-        "python typing",
-        docs,
-        embedder=_StubEmbedder(),
-        cache_dir=catalog.cache,
-        min_cosine=0.5,
-    )
-    assert _names(hits) == ["kit-python"]
-
-
 def test_editing_one_kit_reembeds_only_that_document(catalog) -> None:
     """Ensure the per-document cache re-embeds exactly the edited kit."""
     embedder = _StubEmbedder()
@@ -244,7 +231,7 @@ def test_rerank_may_reject_every_candidate(catalog) -> None:
 def _settings(cache: Path, **extra: Any) -> SimpleNamespace:
     return SimpleNamespace(
         selection_candidates=25,
-        selection_min_score=None,
+        selection_min_score=0.0,
         embeddings_enabled=True,
         embeddings_cache_dir=cache,
         llm_timeout_seconds=1.0,
@@ -338,7 +325,7 @@ def test_resolve_kits_hybrid_returns_retrieved_kits(
     assert result["requires_tools"] == ["git.tag"]
     assert release["skill"] == "skill://v1/kit-release/SKILL.md"
     assert "Rules." in release["always_load_markdown"]
-    assert not is_low_confidence(result)
+    assert result["confidence"] == "medium"
 
 
 def test_resolve_kits_inlines_only_the_top_kit(hybrid_runtime) -> None:
@@ -372,15 +359,55 @@ def test_always_select_kits_are_flagged_pointers(hybrid_runtime) -> None:
     assert style["description"] == "General code style."
 
 
-def test_always_select_kit_is_not_inlined_without_a_match(
-    hybrid_runtime,
-) -> None:
-    """Ensure a task nothing matches gets the always_select kit uninlined."""
+def test_weak_match_lists_the_kits_without_inlining(hybrid_runtime) -> None:
+    """Ensure a weak match returns pointers with low confidence, asks nothing
+    and reports no gap."""
+    strong = resolver.resolve_kits(task="tag a release", limit=2)
     hybrid_runtime.selection_min_score = 1.5
+    weak = resolver.resolve_kits(task="tag a release", limit=2)
+    assert (strong["confidence"], weak["confidence"]) == ("medium", "low")
+    assert [k["name"] for k in weak["kits"]] == [
+        k["name"] for k in strong["kits"]
+    ]
+    assert not any("always_load_markdown" in k for k in weak["kits"])
+    assert weak["gap"] is None
+    assert needs_clarification(weak, task_given=True) is None
+
+
+def test_the_best_kit_decides_whether_a_match_is_weak(hybrid_runtime) -> None:
+    """Ensure one similar kit is enough, however unrelated the others are."""
+    hybrid_runtime.selection_min_score = 0.5
+    result = resolver.resolve_kits(task="tag a release", limit=5)
+    assert result["confidence"] == "medium"
+    assert "always_load_markdown" in result["kits"][0]
+
+
+@pytest.mark.parametrize(
+    ("reply", "confidence"),
+    [({"kits": ["kit-release"]}, "medium"), (LLMError("down"), "low")],
+)
+def test_a_successful_rerank_overrides_the_score(
+    hybrid_runtime,
+    monkeypatch: pytest.MonkeyPatch,
+    reply: Any,
+    confidence: str,
+) -> None:
+    """Ensure the LLM's verdict decides, and the score when the LLM fails."""
+    hybrid_runtime.selection_min_score = 1.5
+    monkeypatch.setattr("app.llm.get_llm_backend", lambda _s: _Backend(reply))
     result = resolver.resolve_kits(task="tag a release")
-    assert [k["name"] for k in result["kits"]] == ["kit-style"]
-    assert "always_load_markdown" not in result["kits"][0]
-    assert result["gap"] is not None
+    assert result["confidence"] == confidence
+
+
+def test_no_match_is_weak_without_embeddings(
+    hybrid_runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure keyword selection, which has no score, flags nothing."""
+    hybrid_runtime.selection_min_score = 1.5
+    monkeypatch.setattr("app.embeddings.is_ready", lambda: False)
+    result = resolver.resolve_kits(task="tag a release")
+    assert result["engine"] == "bm25"
+    assert result["confidence"] == "medium"
 
 
 @pytest.mark.parametrize("inline_kits", [0, 2])
@@ -428,19 +455,18 @@ def test_resolve_kits_hybrid_dedups_within_a_session(
     assert second["kits"][0]["already_delivered"]
 
 
-def test_resolve_kits_hybrid_empty_retrieval_is_a_gap(
-    hybrid_runtime,
+def test_rerank_rejecting_every_kit_is_a_gap(
+    hybrid_runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ensure no retrieved kit is reported as weak, as a gap and as
-    floor-dropped."""
-    hybrid_runtime.selection_min_score = 0.99
+    """Ensure no kit at all is a gap with an open question, and the
+    always_select kit is still listed."""
+    backend = _Backend({"kits": []})
+    monkeypatch.setattr("app.llm.get_llm_backend", lambda _s: backend)
     result = resolver.resolve_kits(task="bake sourdough bread", limit=3)
     assert [k["name"] for k in result["kits"]] == ["kit-style"]
+    assert "always_load_markdown" not in result["kits"][0]
     assert result["confidence"] == "low"
-    assert result["broadening_recommended"] is True
     assert result["gap"]["reason"] == "no-catalog-match"
-    assert is_low_confidence(result)
-    broad = resolver.resolve_kits(
-        task="bake sourdough bread", limit=3, broaden=True
-    )
-    assert broad["gap"] is None
+    question = needs_clarification(result, task_given=True)
+    assert question is not None
+    assert question["reason"] == "low_confidence"
