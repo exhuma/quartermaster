@@ -159,9 +159,12 @@ this). If the vocab is unavailable the server logs once and falls back to a
 
 ## 2. Metric reference
 
-Every metric is prefixed `qm.`. In Prometheus, dots become underscores and
-counters/histograms gain the usual `_total` / `_bucket` / `_sum` / `_count`
-suffixes (e.g. `qm_resolve_response_tokens_bucket`).
+Every metric is prefixed `qm.`. In Prometheus, dots become underscores, the
+unit is appended (`_milliseconds`, `_token`) and counters/histograms gain the
+usual `_total` / `_bucket` / `_sum` / `_count` suffixes (e.g.
+`qm_resolve_response_tokens_token_bucket`). An OpenTelemetry Collector that
+writes to Prometheus also appends `_ratio` to gauges without a unit (e.g.
+`qm_catalog_kits_ratio`).
 
 ### Catalog mass — *how big is the catalog getting?*
 
@@ -180,7 +183,7 @@ token counts only when the catalog changes.
 
 | Metric | Type | Unit | Labels | Meaning |
 |---|---|---|---|---|
-| `qm.resolve.calls` | counter | 1 | `engine`, `needs_clarification` | `resolve_kits` calls. `engine` is `hybrid` or `bm25`, each optionally `+rerank`, or `none` for an empty task. |
+| `qm.resolve.calls` | counter | 1 | `engine`, `confidence`, `needs_clarification` | `resolve_kits` calls. `confidence` is `low` when no kit matches the task well. `engine` is `hybrid` or `bm25`, each optionally `+rerank`, or `none` for an empty task. |
 | `qm.resolve.response_tokens` | histogram | token | — | Tokens of the response the client received. |
 | `qm.resolve.kits` | histogram | 1 | — | Kits offered per response (including appended `always_select` kits). |
 | `qm.resolve.candidates` | histogram | 1 | — | Retrieval candidates before the rerank and the `limit` cut. |
@@ -264,24 +267,26 @@ sum by (kit) (increase(qm_kit_fetches_total[30d]))
 **Response size** — the context a resolve costs:
 
 ```promql
-histogram_quantile(0.95, sum by (le) (rate(qm_resolve_response_tokens_bucket[1h])))
+histogram_quantile(0.95, sum by (le) (rate(qm_resolve_response_tokens_token_bucket[1h])))
 ```
 
 **Flattening** — catalog mass can climb while response tokens stay flat:
 
 ```promql
-sum(qm_catalog_total_tokens)
-histogram_quantile(0.5, sum by (le) (rate(qm_resolve_response_tokens_bucket[1d])))
+sum(qm_catalog_total_tokens_token)
+histogram_quantile(0.5, sum by (le) (rate(qm_resolve_response_tokens_token_bucket[1d])))
 ```
 
 **Selection health at a glance:**
 
 ```promql
 sum by (engine) (increase(qm_resolve_calls_total[1d]))                     # engine mix
+sum(increase(qm_resolve_calls_total{confidence="low"}[1d]))
+  / sum(increase(qm_resolve_calls_total[1d]))                              # weak-match rate
 sum(increase(qm_resolve_calls_total{needs_clarification="true"}[1d]))
   / sum(increase(qm_resolve_calls_total[1d]))                              # clarification rate
-sum by (outcome) (increase(qm_rerank_duration_count[1d]))                  # rerank outcomes
-histogram_quantile(0.95, sum by (le) (rate(qm_rerank_duration_bucket[1h]))) # rerank p95
+sum by (outcome) (increase(qm_rerank_duration_milliseconds_count[1d]))                  # rerank outcomes
+histogram_quantile(0.95, sum by (le) (rate(qm_rerank_duration_milliseconds_bucket[1h]))) # rerank p95
 rate(qm_gap_requested_total[1d])
 ```
 
@@ -299,7 +304,7 @@ One board, five rows:
 3. **Response cost and catalog growth** — `qm.resolve.response_tokens`
    p50/p95 against `qm.catalog.total_tokens`. *This row tells the flattening
    story.*
-4. **Selection health** — engine mix, clarification rate, candidates and kits
+4. **Selection health** — engine mix, weak-match and clarification rate, candidates and kits
    per resolve, rerank outcomes and p95 latency, gap-request rate.
 5. **Tool latency** — `qm.tool.duration` p50/p95 by `tool`, and an error rate
    from `qm.tool.calls{ok="false"}`.

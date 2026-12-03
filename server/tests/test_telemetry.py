@@ -112,13 +112,14 @@ def _resolve_and_record(task: str) -> dict[str, Any]:
 def test_resolve_emits_core_metrics(harness: Any) -> None:
     """Ensure a recorded resolve emits the per-call metrics."""
     reader, _exporter = harness
-    _resolve_and_record("add a FastAPI REST endpoint")
+    result = _resolve_and_record("add a FastAPI REST endpoint")
     points = _points(reader)
 
     [calls] = points["qm.resolve.calls"]
     assert calls.value == 1
     assert dict(calls.attributes) == {
         "engine": "bm25",
+        "confidence": result["confidence"],
         "needs_clarification": False,
     }
     [tokens] = points["qm.resolve.response_tokens"]
@@ -305,6 +306,17 @@ def test_logging_handler_uses_contrib_without_deprecation() -> None:
     assert "instrumentation.logging" in type(handler).__module__
 
 
+def test_environment_overrides_the_service_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ensure ``OTEL_SERVICE_NAME`` replaces the default service name."""
+    monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
+    default = telemetry._resource().attributes["service.name"]
+    monkeypatch.setenv("OTEL_SERVICE_NAME", "kits")
+    overridden = telemetry._resource().attributes["service.name"]
+    assert (default, overridden) == ("quartermaster", "kits")
+
+
 def test_records_are_noop_before_init() -> None:
     """Recording helpers must be safe to call before init / without OTEL."""
     telemetry.reset_for_test()
@@ -317,6 +329,7 @@ def test_records_are_noop_before_init() -> None:
     )
     telemetry.record_resolve(
         engine="bm25",
+        confidence="low",
         needs_clarification=False,
         candidates=0,
         offers=[],

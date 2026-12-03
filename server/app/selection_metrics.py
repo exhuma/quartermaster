@@ -151,6 +151,7 @@ def record_resolve(
         candidates = int(result.get("candidates") or 0)
         telemetry.record_resolve(
             engine=engine,
+            confidence=result.get("confidence") or "none",
             needs_clarification=needs_clarification,
             candidates=candidates,
             offers=[

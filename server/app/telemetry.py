@@ -443,13 +443,18 @@ def _build_logging_handler(logger_provider: Any) -> Any:
 
 def _resource() -> Any:
     """Build the OTEL resource (``service.name`` / ``service.version``)."""
-    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.resources import OTELResourceDetector, Resource
 
-    # OTEL_SERVICE_NAME / OTEL_RESOURCE_ATTRIBUTES in the env override these.
+    # Attributes passed to Resource.create win over OTEL_SERVICE_NAME and
+    # OTEL_RESOURCE_ATTRIBUTES, so apply the environment on top of the defaults.
     # service.version comes from the shared resolver (env override → package
     # metadata) so it matches the X-Quartermaster-Version header and the SPA.
     return Resource.create(
-        {"service.name": "quartermaster", "service.version": app_version()}
+        {
+            "service.name": "quartermaster",
+            "service.version": app_version(),
+            **OTELResourceDetector().detect().attributes,
+        }
     )
 
 
@@ -512,7 +517,10 @@ def _create_instruments(meter: Any) -> None:
     _resolve_calls = meter.create_counter(
         "qm.resolve.calls",
         unit="1",
-        description="resolve_kits calls by engine and pending clarification.",
+        description=(
+            "resolve_kits calls by engine, confidence and pending "
+            "clarification."
+        ),
     )
     _resolve_candidates = meter.create_histogram(
         "qm.resolve.candidates",
@@ -785,6 +793,7 @@ def record_tool_call(tool: str | None, ok: bool, duration_ms: float) -> None:
 def record_resolve(
     *,
     engine: str,
+    confidence: str,
     needs_clarification: bool,
     candidates: int,
     offers: list[tuple[str, str]],
@@ -795,6 +804,8 @@ def record_resolve(
     Record one ``resolve_kits`` response (no task text).
 
     :param engine: The selection engine that ran.
+    :param confidence: How well the best kit matches (``low`` is a weak
+        match).
     :param needs_clarification: Whether the response asks for clarification.
     :param candidates: Retrieval candidates before the limit cut.
     :param offers: ``(kit, rank)`` per offered kit; *rank* is the 1-based
@@ -807,7 +818,11 @@ def record_resolve(
     try:
         _resolve_calls.add(
             1,
-            {"engine": engine, "needs_clarification": needs_clarification},
+            {
+                "engine": engine,
+                "confidence": confidence,
+                "needs_clarification": needs_clarification,
+            },
         )
         _resolve_candidates.record(candidates)
         _resolve_kits.record(len(offers))
