@@ -180,10 +180,75 @@ that, restrict `/metrics` at the network and set `QM_METRICS_ALLOW_ANONYMOUS=tru
 1. Disable the account at the identity provider and end its sessions.
    - **Keycloak:** *Users → the user*: switch *Enabled* off, then *Sessions →
      Logout all sessions*.
+     Also revoke offline tokens under *Consents*: they work again if the
+     account is re-enabled.
    - **Entra:** *Users → the user → Account status → Edit*: clear *Account
      enabled*. Then *Overview → Revoke sessions*. Both are needed.
 2. Revoke the person's app tokens in Quartermaster (*Users → App tokens*).
    Without this they stop on their own after the absence period.
 
-Access tokens already issued stay valid until they expire: one hour by default
-with Entra, the realm's *Access Token Lifespan* with Keycloak.
+Access tokens already issued stay valid until they expire: 60 to 90
+minutes by default with Entra, the realm's *Access Token Lifespan* with
+Keycloak.
+
+(shared-agent-platform)=
+## Shared agent platforms
+
+A platform on which many people run agents should call Quartermaster as the
+person responsible, never as itself. Access then follows the person: what they
+may see, the agent may see, and when their account ends, so does the agent's
+access.
+
+:::{warning}
+Don't use one service token for everyone. Every user would get the same
+identity, with the same private kits and the same role.
+:::
+
+### Chat: exchange the user's token
+
+The platform already has a token of the person chatting. It exchanges that token
+for a Quartermaster token and sends it on that person's requests. Keep each
+person's connection and state separate: do not share an MCP client between
+people.
+
+**Keycloak** (token exchange). Switch on *Standard token exchange* in the
+platform's confidential client and give it the `quartermaster` client scope. The
+user's token must have the platform's client id in `aud`.
+
+```bash
+curl -fsS "$TOKEN_ENDPOINT" \
+  -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+  -d subject_token_type=urn:ietf:params:oauth:token-type:access_token \
+  -d subject_token="$USER_TOKEN" \
+  -d client_id="$PLATFORM_CLIENT_ID" \
+  --data-urlencode client_secret="$PLATFORM_CLIENT_SECRET"
+```
+
+**Entra** (on-behalf-of). Authorise the platform's registration for the `access`
+scope of the Quartermaster API. The user's token must be issued for the
+platform's own API.
+
+```bash
+curl -fsS "$TOKEN_ENDPOINT" \
+  -d grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer \
+  -d requested_token_use=on_behalf_of \
+  -d assertion="$USER_TOKEN" \
+  -d scope="api://<api-client-id>/access" \
+  -d client_id="$PLATFORM_CLIENT_ID" \
+  --data-urlencode client_secret="$PLATFORM_CLIENT_SECRET"
+```
+
+The Keycloak request is tested with Keycloak 26.8. The Entra request follows
+Microsoft's documentation and has not been run against a real tenant, so try it
+before you build on it.
+
+### Scheduled jobs: keep the owner's refresh token
+
+When someone creates a job, the platform requests the `offline_access` scope and
+stores that person's refresh token, encrypted. Each run uses it to get a fresh
+token. Once the account is disabled, the provider refuses the refresh and the
+job loses its access. With Entra, also revoke the sessions (see
+[Ending someone's access](#ending-access)).
+
+If the platform cannot store refresh tokens, the job's owner can create an
+[app token](#app-tokens) for it. It stops when the owner no longer signs in.
