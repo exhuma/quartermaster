@@ -29,13 +29,13 @@ Running it locally? See [`DEVELOPMENT.md`](docs/developer/development.md).
 
 ## Quick start
 
-**Just want to try it locally, without Keycloak?** Follow the
-**[Fast start](docs/developer/development.md#fast-start-no-keycloak)** — server +
+**Just want to try it locally, without an identity provider?** Follow the
+**[Fast start](docs/developer/development.md#fast-start-no-identity-provider)** — server +
 web UI running in a few minutes using the built-in dev-auth bypass.
 
 ### Run with Docker (production-style)
 
-This path uses real authentication, so it needs a Keycloak realm and a kit
+This path uses real authentication, so it needs an OpenID Connect provider and a kit
 catalog to mount:
 
 ```bash
@@ -44,8 +44,8 @@ docker build -f server/Dockerfile . -t quartermaster
 
 # 2. Run it, pointing QM_KITS_ROOT at your own kit-catalog checkout.
 docker run --rm -p 8000:8000 \
-  -e QM_KEYCLOAK_URL=https://your-keycloak.example.com \
-  -e QM_KEYCLOAK_REALM=your-realm \
+  -e QM_OIDC_ISSUER=https://auth.example.com/realms/your-realm \
+  -e QM_OIDC_AUDIENCE=quartermaster \
   -e QM_RESOURCE_BASE_URL=http://localhost:8000 \
   -e QM_KITS_ROOT=/data/kits \
   -v /path/to/your/kit-catalog:/data/kits \
@@ -60,7 +60,7 @@ Quartermaster exposes several health probes:
 - `GET /livez` — liveness (the process is up). `GET /health` is a
   backward-compatible alias.
 - `GET /readyz` — readiness (the kit catalog is present and loadable).
-- `GET /healthz` — full health, including Keycloak reachability.
+- `GET /healthz` — full health, including whether the identity provider is reachable.
 
 The MCP endpoint is then served (authenticated) at
 `http://localhost:8000/kits/mcp`. Prefer the prebuilt image? Pull a
@@ -77,20 +77,22 @@ production deployment behind Traefik, see
 ### What it does
 
 The server speaks the [Model Context Protocol][mcp] (Streamable HTTP
-transport) and exposes these kit tools (plus the trait-selection tools
-`list_available_traits`, `select_kits`, and `explain_kit_candidate`):
+transport) and exposes these kit tools:
 
 | Tool | Description |
 |---|---|
-| `list_kits()` | Returns names, one-line descriptions, available versions, and the latest version of all kits. |
-| `get_kit_outline(name, version?)` | Returns a cheap section map (titles, glosses, `always_load` flags, byte sizes) so an agent can pick which sections to load. |
-| `get_kit(name, version?, sections?)` | Returns Markdown for the named kit. Pass `sections` to load only specific sections; omit it for the full guide. Defaults to the latest major version. |
-| `list_kit_versions(name)` | Returns the sorted list of available major versions for a single kit. |
+| `resolve_kits(task, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Ranks the kits by their descriptions against the task and returns each with its description, skill URI and a `version_note` when the kit has other majors. Only the first kit carries its `always_load` sections inline and its other relevant sections under `fetch_on_demand`; the agent reads the other kits' skills when the work needs them. |
+| `get_kit(name, version?, sections?, pin?)` | Returns Markdown for the named kit, for clients that cannot read the skill files. Pass `sections` to load only specific sections; omit it for the full guide. Without `version` or `pin`, the served major follows the [pin rules](docs/user/version-pins.md). |
+| `search_kit_content(query, limit?)` | Free-text search over kit metadata and section text, for a literal phrase such as a config key or an error message. Each hit names its skill and the skill file of every matched section. |
 | `compare_kit_versions(name, from_version, to_version)` | Summarises changelog entries between two versions and warns when any change would affect end-users. |
 
+Every kit major is also served as an MCP skill at `skill://v<N>/<kit>/` (see
+[Kits as MCP skills](docs/user/skills.md)), so clients that read MCP
+resources load sections without a tool call.
+
 It also exposes prompt-catalog tools, for reusable agent instructions your
-team maintains (distinct from the trait-selection tools above and from the
-static `list_prompts`/`get_prompt` canned templates):
+team maintains (distinct from the static `list_prompts`/`get_prompt` canned
+templates):
 
 | Tool | Description |
 |---|---|
@@ -105,7 +107,7 @@ overlay; author shared/team prompts via `/api/prompts` or WebDAV instead —
 see [The prompts catalog](docs/user/prompts-catalog.md).
 
 Every request to the MCP endpoint must be authenticated.  By default this
-means `Authorization: Bearer <token>` with a valid Keycloak-issued JWT.
+means `Authorization: Bearer <token>` with a JWT from your identity provider.
 Optionally, fixed headers (`X-Client-Id` + `X-Client-Secret`) can be
 enabled for clients that cannot complete OAuth/JWT flows.
 
@@ -115,53 +117,45 @@ enabled for clients that cannot complete OAuth/JWT flows.
 
 Kits are meant to be selected **per task**, not pinned once per project. Do
 *not* hard-code a fixed kit list in `CLAUDE.md` / `AGENTS.md`: a static list
-loads too much or too little, and the traits a task touches often only emerge
+loads too much or too little, and what a task touches often only emerges
 during the conversation. For example, an app with no authentication plus a
 request to "add auth" may resolve to OIDC only after some discussion — bringing
 OIDC kits into scope that were irrelevant when the task began.
 
 So for each new task an agent should:
 
-1. **Discover coverage** — `list_available_traits` (the trait vocabulary) and
-   `list_kits` (the available kits).
-2. **Map the task to traits** — infer which traits the task touches from the
-   repository and the developer's intent, revisiting as the direction firms up.
-3. **Load matching guidance** — `select_kits` → `explain_kit_candidate` →
-   `get_kit_outline` → `get_kit` (pulling only the sections the step
-   needs), re-running when new traits come into scope mid-task.
+1. **Resolve** — call `resolve_kits(task="…")` with a plain description of the
+   work; the server matches it against the kit descriptions and returns the
+   matching kits, best first, with the first kit's core sections inlined.
+2. **Load lean** — read another kit's skill (`SKILL.md`, or `get_kit(name)`)
+   and pull the sections listed under `fetch_on_demand` only when the work
+   reaches them, from the kit's skill files or with
+   `get_kit(name, sections=[…])`.
+3. **Re-resolve** — call `resolve_kits` again when the work changes shape
+   mid-task.
 
 The server ships this workflow as MCP-level `instructions`, so compliant
 clients surface it automatically on connect. Hard-coding kits is acceptable
 only when a project's relevant kits are genuinely stable.
 
 When a kit ships a **breaking change** it gains a new major (`v2`) alongside
-`v1`. So a repo keeps following the conventions it was built with, the agent
-records the major it follows per kit in a repo-side `.quartermaster.toml` file
-(the server stays stateless about pins and never writes to your repo). Requesting
-a multi-version kit without a pin serves the earliest major plus an upgrade
-advisory the agent surfaces before writing the chosen pin. See
-[QUARTERMASTER_TOML.md](docs/user/quartermaster-toml.md) for the schema and workflow.
-
-A recurring failure mode is querying with generic or invented traits (`auth`,
-`internal-service`, or `kubernetes` as a *context*) that miss the published
-vocabulary, so a relevant kit scores poorly and the agent wrongly concludes
-nothing applies. Two server-side surfaces steer agents past this at minimal
-token cost: a one-line normalization invariant baked into the MCP
-`instructions`, and an evolvable **`trait_selection_bootstrap`** prompt (fetch
-via `list_prompts` → `get_prompt`) holding the compact operational routine.
+`v1`. Agents keep following the major they chose by passing **pins** on each
+call (`resolve_kits(task, pins={…})`, `get_kit(name, pin=…)`): from their
+system prompt, or, for a coding agent in a repository, from a
+`.quartermaster.toml` file. An operator can add server-side pin profiles
+matched by a token claim. An unpinned multi-version kit is served per
+`QM_UNPINNED_POLICY` (by default its newest major).
+See [Kit version pins](docs/user/version-pins.md).
 
 To nudge agents toward this in **your own** repositories, add one short,
 light-touch line to that repo's `AGENTS.md` (or `CLAUDE.md`):
 
 ```md
-When quartermaster is available, treat its published trait vocabulary and
-bootstrap guidance as the source of truth for kit discovery; normalize user
-intent to supported traits before selection and retry when coverage is low.
+When Quartermaster is available, call its `resolve_kits` tool with a plain-language description of each task as the source of truth for kit discovery; when it matches nothing, add detail to the description and retry.
 ```
 
-That sentence names concepts, not tool or endpoint names, so it survives
-Quartermaster's evolution. For the rationale behind each phrase — plus a more
-explicit step-by-step block and a normalization table — see
+For the rationale behind each phrase, plus a more explicit step-by-step
+block, see
 [AGENTS_GUIDANCE.md](docs/user/downstream-agent-guidance.md).
 
 ### Architecture
@@ -185,61 +179,17 @@ quartermaster (FastAPI + FastMCP)
 Authentication terminates **inside the application**.  Traefik handles
 TLS only and carries no auth middleware for this service.
 
-### Keycloak setup (per collaborator)
+### Identity provider
 
-Each collaborator or unattended use-case gets its own dedicated
-Keycloak service-account client.  This allows per-client revocation
-without affecting other users.
-
-1. Open your Keycloak Admin Console → **Clients** → **Create client**.
-2. Set **Client ID** to something descriptive, e.g.
-   `quartermaster-alice` or `quartermaster-ci`.
-3. **Client authentication**: ON.
-4. **Authentication flow**: enable **Service accounts roles** only
-   (disable Standard Flow and Direct Access Grants unless you need
-   interactive login for that collaborator).
-5. Click **Save**.
-6. On the **Credentials** tab, note the **Client secret**.
-7. Repeat for each collaborator.
-
-No special roles or groups are required.  Any valid token from the
-configured realm is accepted.  To revoke access, disable or delete the
-client.
-
-#### Optional: audience claim
-
-If you want to scope tokens so they are only valid for this server,
-add an **Audience** mapper to the client:
-
-- **Mapper type**: Audience
-- **Included client audience**: `quartermaster`
-- **Add to access token**: ON
-
-Then set `QM_KEYCLOAK_AUDIENCE=quartermaster` in `server/.env`.
+Any OpenID Connect provider works. [Authentication](docs/operator/authentication.md)
+covers the settings and the setup of Keycloak and Microsoft Entra ID.
 
 ### Obtaining a token
 
-Collaborators run this command to fetch a short-lived access token and
-store it in their shell environment.  Keycloak service-account tokens
-expire after the realm's configured token lifespan (default 5 minutes;
-consider extending to 24 hours for service accounts via
-**Realm settings → Tokens → Access Token Lifespan**).
-
-```bash
-export QUARTERMASTER_TOKEN=$(
-  curl -s -X POST \
-    "${QM_KEYCLOAK_URL}/realms/${QM_KEYCLOAK_REALM}/protocol/openid-connect/token" \
-    -H "Content-Type: application/x-www-form-urlencoded" \
-    -d "grant_type=client_credentials" \
-    -d "client_id=${KC_CLIENT_ID}" \
-    -d "client_secret=${KC_CLIENT_SECRET}" \
-  | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])"
-)
-```
-
-Save `KC_CLIENT_ID`, `KC_CLIENT_SECRET`, and `QM_KEYCLOAK_URL`/
-`QM_KEYCLOAK_REALM` in your shell profile or a secrets manager; never in
-the project repository.
+Service accounts and other clients without a browser request an access token
+with the `client_credentials` grant and export it as `QUARTERMASTER_TOKEN`; see
+[Clients without a browser](docs/operator/authentication.md#clients-without-a-browser).
+The token expires after the lifetime set at the provider.
 
 ### Optional: fixed-header auth for Copilot coding agent
 
@@ -251,9 +201,9 @@ QM_COPILOT_AUTH_ENABLED=true
 QM_COPILOT_AUTH_TIMEOUT_SECONDS=3.0
 ```
 
-The server validates `X-Client-Id` and `X-Client-Secret` against
-Keycloak by calling the token endpoint with
-`grant_type=client_credentials`. Revocation and secret rotation are
+The server validates `X-Client-Id` and `X-Client-Secret` by requesting a token
+from the identity provider with `grant_type=client_credentials`. The token must
+be valid for `QM_OIDC_AUDIENCE`. Revocation and secret rotation are
 therefore controlled in the IDP.
 
 Then configure repository MCP settings in GitHub with matching headers:
@@ -265,10 +215,9 @@ Then configure repository MCP settings in GitHub with matching headers:
       "type": "http",
       "url": "https://quartermaster.example.com/kits/mcp",
       "tools": [
-        "list_kits",
-        "get_kit_outline",
+        "resolve_kits",
         "get_kit",
-        "list_kit_versions",
+        "search_kit_content",
         "compare_kit_versions"
       ],
       "headers": {
@@ -290,27 +239,13 @@ in the repository's `copilot` environment.
 Claude Code authenticates to remote MCP servers over OAuth. It normally
 relies on RFC 7591 **Dynamic Client Registration** (DCR), but it does
 **not** require it: Claude Code also accepts a **pre-configured public
-client** and performs an Authorization Code + **PKCE** flow against
-Keycloak. This keeps DCR disabled on Keycloak (recommended) while giving
-collaborators browser-based SSO with automatic token refresh — no
-long-lived secret to copy around.
+client** and performs an Authorization Code + **PKCE** flow. Users get
+browser-based SSO with automatic token refresh and no long-lived secret to
+copy around.
 
-**One-time Keycloak setup** — create a single *public* client in the realm:
-
-- **Clients → Create client** → Client ID e.g. `quartermaster-cli`.
-- **Client authentication: OFF** (public client).
-- **Authentication flow:** Standard flow ON; Direct access grants OFF.
-- **Advanced → Proof Key for Code Exchange Code Challenge Method = `S256`**
-  (forces PKCE).
-- **Valid redirect URIs:** exactly `http://localhost:8080/callback`.
-  Keycloak does not support wildcard ports for loopback redirects, so the
-  port is pinned (see `--callback-port` below). `http` on `localhost` is
-  permitted by Keycloak.
-- Leave **Lightweight access token** OFF so the server can validate the
-  RS256 JWT locally against the realm JWKS.
-
-This client is shared by all collaborators; it mints no secret and can
-only complete a browser PKCE login with the registered loopback redirect.
+The client is shared by all users and has no secret. Its redirect URI is
+`http://localhost:8080/callback`; see
+[MCP clients](docs/operator/authentication.md#mcp-clients).
 
 **Connect Claude Code:**
 
@@ -320,9 +255,9 @@ claude mcp add --transport http quartermaster \
   --client-id quartermaster-cli --callback-port 8080
 ```
 
-A browser window opens for the Keycloak login; Claude Code stores and
+A browser window opens for the login; Claude Code stores and
 refreshes the token automatically. Verify with `/mcp` inside Claude Code,
-then call `list_kits` / `get_kit`.
+then call `resolve_kits` with a short task description.
 
 For **headless/CI** use where no browser is available, use the
 service-account `client_credentials` flow instead and pass the token as a
@@ -407,14 +342,14 @@ header is simplest for headless/CI.
 ##### Option A — OAuth (browser login)
 
 Quartermaster advertises a **public** OAuth client: `authorization_code` +
-PKCE (`S256`), no client secret, no Dynamic Client Registration. The Keycloak
-client **must be public** — a confidential client (one with a secret) passes
+PKCE (`S256`), no client secret, no Dynamic Client Registration. The client
+**must be public** — a confidential client (one with a secret) passes
 the browser step but fails the token exchange with `invalid_client`.
 
-1. In Keycloak, configure the client as **public**: Client authentication
-   **OFF**, Standard flow **ON**, PKCE method **`S256`**.
-2. Register opencode's OAuth callback in that client's **Valid redirect URIs**.
-   opencode's default callback is `http://127.0.0.1:19876/mcp/oauth/callback`.
+1. Configure the client as **public** at the provider, with the authorization
+   code flow and PKCE (`S256`).
+2. Register opencode's OAuth callback as a redirect URI of that client. The
+   default is `http://127.0.0.1:19876/mcp/oauth/callback`.
 3. Add the server, answering **No** to "Do you have a client secret?", then
    authenticate:
 
@@ -431,7 +366,7 @@ the browser step but fails the token exchange with `invalid_client`.
 **Customizing the redirect URI/port.** If `19876` is taken, or you tunnel a
 specific port and want to pre-register it, set `redirectUri` under the
 server's `oauth` config (recent opencode builds support this), then register
-**that exact URI** in Keycloak:
+**that exact URI** at the provider:
 
 ```jsonc
 {
@@ -455,7 +390,7 @@ this option, register (or tunnel) the default `…:19876/…` URI instead.
 
 ##### Option B — static bearer token (no browser)
 
-Disable OAuth and supply a Keycloak service-account token via a header
+Disable OAuth and supply a service-account token via a header
 (opencode interpolates `{env:VAR}` at startup):
 
 ```jsonc
@@ -475,29 +410,14 @@ Disable OAuth and supply a Keycloak service-account token via a header
 }
 ```
 
-Mint the token with the `client_credentials` flow (see
-[Obtaining a token](#obtaining-a-token)) and export it before launching
-opencode:
-
-```bash
-export QUARTERMASTER_TOKEN=$(
-  curl -s -X POST \
-    "${QM_KEYCLOAK_URL}/realms/${QM_KEYCLOAK_REALM}/protocol/openid-connect/token" \
-    -d grant_type=client_credentials \
-    -d client_id="${KC_CLIENT_ID}" \
-    -d client_secret="${KC_CLIENT_SECRET}" \
-  | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])"
-)
-```
-
-The header is read at startup, so the token must outlast your session —
-extend the service-account **Access Token Lifespan** in Keycloak (e.g. to
-24h), and re-export + restart opencode when it expires.
+See [Obtaining a token](#obtaining-a-token). opencode reads the header at
+startup, so the token must outlast your session: re-export it and restart
+opencode when it expires.
 
 > **Troubleshooting.** If the browser shows "Authentication Successful" but
 > opencode reports "OAuth completion failed", the token exchange failed —
-> almost always because the Keycloak client is **confidential**; switch it to
-> public (above). If Keycloak shows the token *was* issued and opencode still
+> almost always because the client is **confidential**; switch it to
+> public (above). If the provider shows the token *was* issued and opencode still
 > fails, you may have hit a known opencode bug ([#17822][oc-issue]); update
 > opencode or use Option B.
 
@@ -518,7 +438,7 @@ docker build -f server/Dockerfile . -t quartermaster
 ```bash
 cd server
 cp .env.example .env
-# Edit .env — fill in QM_KEYCLOAK_URL, QM_KEYCLOAK_REALM, QM_RESOURCE_BASE_URL.
+# Edit .env — fill in QM_OIDC_ISSUER, QM_OIDC_AUDIENCE, QM_RESOURCE_BASE_URL.
 # QM_KITS_ROOT is set to /data/kits by docker-compose (the mounted catalog).
 ```
 
@@ -528,7 +448,7 @@ cp .env.example .env
 > server derives the web UI's OIDC redirect URI from it
 > (`<QM_RESOURCE_BASE_URL>/auth/callback`) and renders it into `/config.js` at
 > runtime, so a mismatch breaks the browser login. Register that exact
-> redirect URI in your Keycloak client.
+> redirect URI in the web UI's client at your provider.
 
 #### Deploy
 
@@ -559,45 +479,56 @@ to `.env`, but the table below is the authoritative reference.
 
 | Name | Required | Purpose | Default |
 |---|---|---|---|
-| `QM_AUTH_DISABLED` | No | **Trusted environments only — never set in production.** Run fully auth-less: no JWT middleware, no User-Agent gate, every caller is a synthetic local editor, OIDC discovery off. Makes the two `QM_KEYCLOAK_*` vars optional. | `false` |
-| `QM_KEYCLOAK_URL` | Yes† | Base URL of Keycloak (no trailing slash). †Optional when `QM_AUTH_DISABLED=true`. | — |
-| `QM_KEYCLOAK_REALM` | Yes† | Realm that issues tokens. †Optional when `QM_AUTH_DISABLED=true`. | — |
+| `QM_AUTH_DISABLED` | No | **Trusted environments only — never set in production.** Run fully auth-less: no JWT middleware, no User-Agent gate, every caller is a synthetic local editor, OIDC discovery off. Makes the two required `QM_OIDC_*` vars optional. | `false` |
+| `QM_OIDC_ISSUER` | Yes† | Issuer URL of the OpenID Connect provider, exactly as its discovery document states it. See [Authentication](docs/operator/authentication.md). †Optional when `QM_AUTH_DISABLED=true`. | — |
+| `QM_OIDC_AUDIENCE` | Yes† | Value the `aud` claim of access tokens must contain. †Optional when `QM_AUTH_DISABLED=true`. | — |
+| `QM_OIDC_USER_ID_CLAIM` | No | Claim that identifies a user for good; roles, private kits and app tokens belong to its value. Use `oid` for Entra. | `sub` |
+| `QM_WEBUI_OIDC_CLIENT_ID` | No | Public client id of the web UI. | `quartermaster-webui` |
+| `QM_MCP_CLIENT_ID` | No | Public client id for MCP clients, shown in the snippets of the *Integrate* page. | unset |
 | `QM_RESOURCE_BASE_URL` | Yes | Public origin (scheme + host) as reached by the browser; drives OAuth metadata and the SPA redirect URIs. Required even in auth-less mode. | — |
-| `QM_KEYCLOAK_AUDIENCE` | No | Expected `aud` claim; unset skips audience validation. | unset (no audience check) |
 | `QM_KITS_ROOT` | No* | Kit catalog directory. Required at runtime (the catalog is external). | `/data/kits` (Docker image) |
 | `QM_PROMPTS_ROOT` | No | Single-root prompts catalog directory, mirrors `QM_KITS_ROOT` for the separate prompts catalog. Unlike kits, no root is required at all — omitting it (and `QM_PROMPT_LAYERS_FILE`) is valid; private-overlay prompts still work. | unset |
 | `QM_PROMPT_LAYERS_FILE` | No | TOML file of ordered named prompt layers, same shape as `QM_KIT_LAYERS_FILE`. Takes precedence over `QM_PROMPTS_ROOT` when both are set. | unset |
 | `QM_PRIVATE_PROMPTS_ROOT` | No | Per-owner private prompt overlay root, mirrors `QM_PRIVATE_KITS_ROOT`. Point at a writable data volume in production. | `server/var/private-prompts` |
 | `QM_CLIENT_REGISTRY_PATH` | No | Registered-client state file. | `/data/client_registry.json` (Docker image) |
 | `QM_APP_TOKENS_PATH` | No | Hashed WebDAV app-token store. | `/data/app_tokens.json` (Docker image) |
+| `QM_APP_TOKEN_MAX_ABSENCE_DAYS` | No | Days without a login at the identity provider after which a user's app tokens stop working. See [App tokens](docs/operator/authentication.md#app-tokens). | `30` |
 | `QM_DAV_REQUIRE_TLS` | No | Refuse WebDAV Basic credentials over plain HTTP. | `true` |
 | `QM_WEBUI_DIST` | No | Built SPA directory; unset means the SPA is not served. | unset |
-| `QM_OAUTH_SCOPES` | No | Space-separated scopes advertised in OAuth metadata. | `openid profile email` |
-| `QM_TLS_CA_BUNDLE` | No | PEM CA bundle for outbound Keycloak TLS. | system trust store |
-| `QM_TLS_INSECURE_SKIP_VERIFY` | No | Disable Keycloak TLS verification (POC only — never in production). | `false` |
+| `QM_OAUTH_SCOPES` | No | Space-separated scopes requested by the web UI and advertised to MCP clients. | `openid profile email` |
+| `QM_TLS_CA_BUNDLE` | No | PEM CA bundle for TLS to the identity provider. | system trust store |
+| `QM_TLS_INSECURE_SKIP_VERIFY` | No | Disable TLS verification of the identity provider (POC only — never in production). | `false` |
 | `QM_COPILOT_AUTH_ENABLED` | No | Accept fixed-header (`X-Client-Id`/`X-Client-Secret`) auth for clients that cannot present a bearer token. | `false` |
 | `QM_COPILOT_AUTH_TIMEOUT_SECONDS` | No | Token-endpoint timeout for fixed-header auth. | `3.0` |
+| `QM_COPILOT_AUTH_SCOPE` | No | Scope requested for fixed-header clients. Entra needs `api://<api-client-id>/.default`. | unset |
 | `QM_GITHUB_OWNER` | No | GitHub owner for kit-gap issue materialization (all of owner/repo/token required to activate). | unset (feature off) |
 | `QM_GITHUB_REPO` | No | GitHub repository for kit-gap issue materialization. | unset (feature off) |
 | `QM_GITHUB_TOKEN` | No | GitHub token permitted to create issues in the configured repo. | unset (feature off) |
 | `QM_GITHUB_DEFAULT_ASSIGNEE` | No | Default assignee applied to created kit-gap issues. | unset |
-| `QM_EMBEDDINGS_ENABLED` | No | Use local embeddings for `resolve_kits` trait/section inference. When off (or the dependency is absent) the server degrades to the deterministic lexical floor. | `true` |
+| `QM_EMBEDDINGS_ENABLED` | No | Use local embeddings for `resolve_kits` selection and on-demand section ranking. When off (or the dependency is absent) selection runs on BM25 only. | `true` |
 | `QM_EMBEDDINGS_MODEL` | No | Embedding model id loaded by `fastembed`. | `BAAI/bge-small-en-v1.5` |
-| `QM_EMBEDDINGS_CACHE_DIR` | No | Directory for model files + cached trait/section embeddings. The Docker image bakes the model in here at build time; keep any override off the `/data` volume (a bind mount there masks the baked model). | `/app/embeddings` (Docker image) |
-| `QM_EMBEDDINGS_MIN_SCORE` | No | Minimum cosine similarity for an embedded trait/section to count. | `0.30` |
-| `QM_EMBEDDINGS_TOP_K_PER_CATEGORY` | No | Max traits the embedding engine emits per category. | `4` |
-| `QM_LLM_PROVIDER` | No | Optional LLM for `resolve_kits` trait inference: `openai` (OpenAI-compatible endpoint) or `anthropic`. Unset disables the LLM layer (embeddings/lexical still work). | unset (feature off) |
+| `QM_EMBEDDINGS_CACHE_DIR` | No | Directory for model files + cached kit-document embeddings. The Docker image bakes the model in here at build time; keep any override off the `/data` volume (a bind mount there masks the baked model). | `/app/embeddings` (Docker image) |
+| `QM_EMBEDDINGS_MIN_SCORE` | No | Minimum cosine similarity for an on-demand section to be offered. | `0.30` |
+| `QM_LLM_PROVIDER` | No | Optional LLM that reranks the retrieved kits in `resolve_kits`: `openai` (OpenAI-compatible endpoint) or `anthropic`. Unset disables the rerank (BM25 and embeddings still work). | unset (feature off) |
 | `QM_LLM_BASE_URL` | No | Base URL for the OpenAI-compatible endpoint (Ollama/vLLM/llama.cpp/cloud). Required for `openai`. | unset |
 | `QM_LLM_MODEL` | No | Model id passed to the configured LLM backend. Required when a provider is set. | unset |
 | `QM_LLM_API_KEY` | No | API key/token for the LLM backend. Required for `anthropic`; optional for local `openai` servers. | unset |
-| `QM_LLM_TIMEOUT_SECONDS` | No | Per-request LLM timeout; on timeout the resolver falls back to embeddings, then lexical. | `8.0` |
+| `QM_LLM_TIMEOUT_SECONDS` | No | Per-request LLM timeout; on timeout the fused order is kept. | `8.0` |
+| `QM_SELECTION_CANDIDATES` | No | Number of retrieved kits passed to the LLM rerank (at least the call's `limit`). | `25` |
+| `QM_SELECTION_MIN_SCORE` | No | Cosine similarity to the task that the best kit must reach. Below it, `resolve_kits` lists the kits with `confidence: "low"` and inlines none. The value belongs to the embedding model: choose a new one when you change `QM_EMBEDDINGS_MODEL`. People writing in another language than the kit descriptions are flagged more often; an LLM rerank or a multilingual model helps. `0` turns it off. | `0.55` |
+| `QM_ELICITATION_ENABLED` | No | Let `resolve_kits` ask the user (MCP elicitation) to clarify an empty or vague task, when the call is interactive and the client can be asked. Set `false` for a non-interactive deployment (unattended agents): no call is asked, whatever its `interactive` argument. Open questions are always returned as `needs_clarification`. | `true` |
 | `QM_DEV_AUTH_ENABLED` | No | **Dev only — never set in production.** Local auth bypass / token-minting routes. | `false` |
 | `QM_DEV_SHARED_SECRET` | No | **Dev only — never set in production.** HS256 signing secret for dev tokens. | unset (HS256 rejected) |
+| `QM_UNPINNED_POLICY` | No | How a multi-version kit is served when no pin covers it: `latest` or `earliest`. A matching pin profile can override it. | `latest` |
+| `QM_PIN_PROFILES_FILE` | No | TOML file of server-side pin profiles: per-kit pins and an unpinned policy for callers whose token carries a given claim. Read at startup; a missing or malformed file aborts startup. See [Kit version pins](docs/user/version-pins.md). | unset (no profiles) |
+| `QM_KNOWN_TOOLS_FILE` | No | Plain text file of tool IDs the deployment knows, one per line (`#` comments allowed). When set, a kit whose `requires_tools` names an unlisted ID gets a catalog warning; the kit stays usable. A missing or unreadable file aborts startup. | unset (no check) |
+| `QM_SKILLS_LISTING` | No | What MCP `skills/list` (and `resources/list`) advertise of the kits served as skills: `none` lists nothing, `all` lists every major of every kit the caller can see. `skills/get` and reading a `skill://` URI work for every visible kit either way. See [Kits as MCP skills](docs/user/skills.md). | `none` |
+| `QM_MCP_INSTRUCTIONS_FILE` | No | Path to a Markdown file served verbatim as the MCP `instructions` instead of the bundled text. Read at startup; a missing, unreadable or empty file aborts startup. Bundled closing sentences (including the gap-tools hint) are not appended. | unset (bundled text) |
 | `QM_LOG_LEVEL` | No | Console log level when `QM_LOG_CONFIG` is unset. | `INFO` |
 | `QM_LOG_CONFIG` | No | Path to a TOML `dictConfig` file for full logging control. | unset (colored console) |
 | `QM_METRICS_PROMETHEUS_ENABLED` | No | Mount a Prometheus `GET /metrics` pull endpoint (needs the `telemetry` extra). OTLP push uses the standard `OTEL_*` env vars. See [OBSERVABILITY.md](docs/operator/observability.md). | `false` |
 | `QM_METRICS_ALLOW_ANONYMOUS` | No | Serve `/metrics` without auth. When false it requires app-token Basic (the `/dav` token); set true only when isolated at the network layer. | `false` |
-| `QM_METRICS_SECTION_LEVEL` | No | Emit per-section delivery metrics (`qm.section.deliveries`); higher cardinality. | `false` |
+| `QM_METRICS_SECTION_LEVEL` | No | Emit per-section fetch metrics (`qm.section.fetches`); higher cardinality. | `false` |
 
 \* `QM_KITS_ROOT` is optional only because the Docker image defaults it to
 `/data/kits`; the server needs a kit catalog at that path to serve anything.
@@ -653,7 +584,7 @@ For the full kit structure, metadata schema, and versioning rules, see
 
 Quartermaster also serves a catalog of **reusable prompts** — single
 Markdown files of agent instruction text, distinct from the server's
-built-in canned prompts (`trait_selection_bootstrap`, `greet`,
+built-in canned prompts (`greet`,
 `integrate_project`, fetched via `list_prompts`/`get_prompt`). Catalog
 prompts are user/team-authored content, analogous to kits but simpler: no
 versions, no sections.

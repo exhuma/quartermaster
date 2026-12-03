@@ -17,7 +17,8 @@ matches what you are doing:
 - **[Operators](operator/index.md)** — deploy and observe the hosted service
   from the published container image.
 
-The full version history is in the [Changelog](changelog.md).
+The full version history is in the [Changelog](changelog.md). Moving to a
+newer release? [Upgrading](upgrading.md) lists what to change, per role.
 
 ```{toctree}
 :hidden:
@@ -26,5 +27,6 @@ The full version history is in the [Changelog](changelog.md).
 user/index
 developer/index
 operator/index
+upgrading
 changelog
 ```

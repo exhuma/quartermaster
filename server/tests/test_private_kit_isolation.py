@@ -4,8 +4,8 @@ The core guarantees:
 
 - A private kit is visible to its owner across list / catalog / select /
   read, and invisible (404) to any other caller and to the public path.
-- The shared public catalog fingerprint (which keys the on-disk embedding
-  cache) never changes when a private kit is added — no cache poisoning.
+- The shared public catalog fingerprint (which keys the catalog metrics)
+  never changes when a private kit is added — no cache poisoning.
 - On a name collision, the private kit shadows the public one FOR THE OWNER
   ONLY; everyone else still sees the public kit.
 - The identity contextvar makes the default (argument-free) calls owner-aware,
@@ -48,31 +48,7 @@ def _write_kit(base: Path, kit: str, summary: str, *, ver: str = "v1") -> None:
         encoding="utf-8",
     )
     (base / kit / "applicability.json").write_text(
-        json.dumps(
-            {
-                "kit_type": "module",
-                "summary": summary,
-                "domains": ["testing"],
-                "languages": ["python"],
-                "frameworks": [],
-                "contexts": ["backend"],
-                "requires": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "excludes": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "optional_signals": [],
-                "related_kits": [],
-                "priority": 50,
-            }
-        ),
+        json.dumps({}),
         encoding="utf-8",
     )
     (base / kit / "CHANGELOG.md").write_text(
@@ -141,7 +117,7 @@ def test_list_private_kits_helper(catalog) -> None:
 
 def test_fingerprint_unchanged_by_private_kit(catalog) -> None:
     """The shared (public-only) fingerprint must ignore private kits."""
-    from app.traits import catalog_fingerprint
+    from app.telemetry import _catalog_fingerprint as catalog_fingerprint
 
     baseline = catalog_fingerprint()
     # Add another private kit for alice; the public fingerprint must not move.

@@ -5,10 +5,10 @@ Following the module-runtime-config-spa kit, the SPA is built **once** and
 configured **at runtime**: this server renders ``/config.js`` from its own
 settings (instead of an nginx + envsubst entrypoint), and the SPA reads the
 injected ``window.__APP_CONFIG__`` global. Only public, non-secret values
-are exposed (the Keycloak authority, the public client id, redirect URIs).
+are exposed (the OIDC authority, the public client id, redirect URIs).
 
 The shell, its assets, and ``/config.js`` are public (see ``app.auth``):
-the SPA is static JavaScript that authenticates against Keycloak via OIDC,
+the SPA is static JavaScript that authenticates against the identity provider,
 so it must load before any token exists. Only ``/api`` and ``/kits`` are
 protected. When ``settings.webui_dist`` does not exist (local dev, tests)
 nothing is mounted and the API/MCP are unaffected.
@@ -53,7 +53,7 @@ def runtime_config(settings: Settings) -> dict[str, Any]:
     """
     origin = settings.server_origin
     # Auth-less mode: the SPA skips OIDC entirely, so advertise only the flag
-    # (and never read the now-optional Keycloak config). See ``config.ts``.
+    # (and never read the now-optional OIDC config). See ``config.ts``.
     if settings.auth_disabled:
         return {
             "authDisabled": True,
@@ -62,8 +62,8 @@ def runtime_config(settings: Settings) -> dict[str, Any]:
         }
     return {
         "authDisabled": False,
-        "oidcAuthority": settings.keycloak_issuer,
-        "oidcClientId": settings.webui_keycloak_client_id,
+        "oidcAuthority": settings.oidc_issuer,
+        "oidcClientId": settings.webui_oidc_client_id,
         "oidcRedirectUri": f"{origin}/auth/callback",
         "oidcPostLogoutUri": f"{origin}/",
         "oidcScope": " ".join(settings.oauth_scopes),

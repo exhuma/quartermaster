@@ -1,6 +1,6 @@
 """Tests for the native FastMCP ``@mcp.prompt`` registrations.
 
-The 5 canned templates in :mod:`app.prompts` are exposed both as native MCP
+The canned templates in :mod:`app.prompts` are exposed both as native MCP
 prompts (human-selectable slash commands) and via the existing
 ``list_prompts``/``get_prompt`` tools (autonomous-agent access). These tests
 cover the native-prompt surface and confirm the tools still exist.
@@ -14,7 +14,6 @@ from app.main import mcp
 from app.prompts import list_canned_prompts
 
 _EXPECTED = {
-    "trait_selection_bootstrap",
     "legacy_assessment",
     "bootstrap_sequence",
     "capability_extension",
@@ -47,19 +46,15 @@ def test_all_canned_prompts_registered_as_native_prompts() -> None:
 
 
 def test_native_prompt_carries_title_and_description() -> None:
-    prompt = asyncio.run(mcp.get_prompt("trait_selection_bootstrap"))
+    prompt = asyncio.run(mcp.get_prompt("greet"))
     assert prompt is not None
-    canned = next(
-        p
-        for p in list_canned_prompts()
-        if p["name"] == "trait_selection_bootstrap"
-    )
+    canned = next(p for p in list_canned_prompts() if p["name"] == "greet")
     assert prompt.title == canned["title"]
     assert prompt.description == canned["intent"]
 
 
 def test_native_prompt_renders_template_text() -> None:
-    prompt = asyncio.run(mcp.get_prompt("trait_selection_bootstrap"))
+    prompt = asyncio.run(mcp.get_prompt("greet"))
     rendered = asyncio.run(prompt.render({}))
     text = "".join(
         msg.content.text
@@ -68,7 +63,6 @@ def test_native_prompt_renders_template_text() -> None:
     )
     # The rendered prompt is the canned template verbatim.
     assert "resolve_kits" in text
-    assert "select_kits" in text
 
 
 def test_greet_prompt_orients_a_new_agent() -> None:
@@ -85,7 +79,7 @@ def test_integrate_project_prompt_targets_instruction_files() -> None:
     # The agent must know which files to look for and what to write.
     assert "CLAUDE.md" in text
     assert "AGENTS.md" in text
-    assert "trait vocabulary" in text
+    assert "plain-language description of each task" in text
 
 
 def test_prompt_tools_still_registered() -> None:

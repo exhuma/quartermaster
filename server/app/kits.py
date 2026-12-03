@@ -15,9 +15,9 @@ import json
 import logging
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from app.catalog import layering as _layering
 from app.catalog.errors import (
@@ -29,7 +29,13 @@ from app.catalog.errors import (
     CatalogVersionNotFoundError,
 )
 from app.catalog.merge import scan_layers_merged
-from app.config import KitLayerConfig, get_settings
+from app.config import (
+    KitLayerConfig,
+    PinProfile,
+    UnpinnedPolicy,
+    get_settings,
+)
+from app.identity import current_claims
 from app.private_kits import owned_private_roots
 
 logger = logging.getLogger(__name__)
@@ -234,93 +240,34 @@ class KitIndex:
 @dataclass(frozen=True)
 class KitApplicability:
     """
-    Structured applicability metadata for V2 kit discovery.
+    A kit's optional ``applicability.json``: how it takes part in selection
+    beyond its description.
 
-    :param kit_type: One of ``module``, ``stack``, ``release``.
-    :param summary: Short, compact applicability description.
-    :param domains: Normalized problem domains this kit targets.
-    :param languages: Languages commonly associated with this kit.
-    :param frameworks: Frameworks commonly associated with this kit.
-    :param contexts: Project contexts where this kit is useful.
-    :param requires: Hard requirements per trait category.
-    :param excludes: Hard exclusion constraints per trait category.
-    :param optional_signals: Additional weak signals for ranking.
-    :param related_kits: Kit names frequently used together.
-    :param priority: Base ranking priority (higher means preferred).
-    :param always_select: When true, the kit bypasses score-based ranking
-        and truncation: it is appended to every selection whose traits do
-        not make it ineligible (an unmet ``requires`` or a matched
-        ``excludes``). For kits that are genuinely tech-agnostic and would
-        otherwise never earn enough trait-match weight to be selected.
+    :param always_select: When true, the kit is appended to every
+        ``resolve_kits`` selection, after the retrieved kits. For kits that
+        are genuinely task-agnostic and that no task description would match.
+    :param requires_tools: Opaque IDs of the tools an agent needs to act on
+        this kit (for example ``mail.send`` or ``<server>/<tool>``), in
+        manifest order. The consuming platform maps them to its own tool
+        registry; Quartermaster never interprets them.
+    :param ignored_keys: Keys of the file that have no effect, sorted (the
+        keys of the removed trait vocabulary, or unknown ones). Reported as
+        a catalog warning.
     """
 
-    kit_type: str
-    summary: str
-    domains: list[str]
-    languages: list[str]
-    frameworks: list[str]
-    contexts: list[str]
-    requires: dict[str, list[str]]
-    excludes: dict[str, list[str]]
-    optional_signals: list[str]
-    related_kits: list[str]
-    priority: int
     always_select: bool = False
+    requires_tools: list[str] = field(default_factory=list)
+    ignored_keys: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class ProjectTraits:
-    """Normalized project traits used by the V2 selector."""
+#: The keys ``applicability.json`` understands.
+MANIFEST_KEYS = frozenset({"always_select", "requires_tools"})
 
-    languages: list[str]
-    frameworks: list[str]
-    capabilities: list[str]
-    contexts: list[str]
-
-
-_TRAIT_KEYS = ("languages", "frameworks", "capabilities", "contexts")
-_KIT_TYPES = {"module", "stack", "release"}
-
-
-# ---------------------------------------------------------------------------
-# V2 selector scoring model
-# ---------------------------------------------------------------------------
-#
-# A candidate's score starts at the kit's declared ``priority`` and accrues a
-# fixed weight for every project trait dimension that overlaps the kit. The
-# weights are ordered by how strongly each dimension predicts a good fit: a
-# shared *language* is the strongest signal, *frameworks* next, capability /
-# domain signals weaker, and *contexts* weakest. A satisfied hard ``requires``
-# constraint is also a strong positive signal. Hard constraints still gate
-# eligibility independently: any ``excludes`` overlap or unmet ``requires``
-# makes a candidate ineligible, and a required-but-unprovided trait makes it
-# uncertain. Keeping these as named constants (rather than inline literals)
-# documents the model and keeps tuning in one place.
-WEIGHT_LANGUAGES = 24
-WEIGHT_FRAMEWORKS = 22
-WEIGHT_CAPABILITIES = 16  # domains + optional_signals (see _evaluate_candidate)
-WEIGHT_CONTEXTS = 10
-WEIGHT_REQUIRE_SATISFIED = 18
-
-WEIGHT_BY_DIMENSION = {
-    "languages": WEIGHT_LANGUAGES,
-    "frameworks": WEIGHT_FRAMEWORKS,
-    "capabilities": WEIGHT_CAPABILITIES,
-    "contexts": WEIGHT_CONTEXTS,
-}
-
-# Per-candidate confidence thresholds (used in ``_evaluate_candidate``).
-CANDIDATE_HIGH_SCORE = 75  # eligible, no uncertainty, score >= this -> "high"
-CANDIDATE_UNCERTAIN_MEDIUM = 55  # uncertain but score >= this -> "medium"
-
-# Aggregate selection thresholds (used in ``select_kits_v2``).
-SELECT_THRESHOLD_DEFAULT = 60
-SELECT_THRESHOLD_BROADEN = 40
-SELECT_HIGH_SCORE = 80
-SELECT_HIGH_COVERAGE = 0.75
-SELECT_MEDIUM_SCORE = 60
-SELECT_MEDIUM_COVERAGE = 0.4
-BROADEN_COVERAGE_FLOOR = 0.5
+#: Where the catalog warning about ignored manifest keys points authors.
+IGNORED_KEYS_HINT = (
+    "remove them: kits are selected by their descriptions (see 'Upgrading', "
+    "kit catalog: remove the trait keys)"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -341,38 +288,6 @@ def _version_key(v: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-def _normalize_values(values: list[str]) -> list[str]:
-    """
-    Normalize a list of trait labels to stable lowercase tokens.
-
-    :param values: Raw trait values.
-    :returns: Unique lowercase values preserving first-seen order.
-    """
-    seen: set[str] = set()
-    result: list[str] = []
-    for value in values:
-        norm = value.strip().lower()
-        if not norm or norm in seen:
-            continue
-        seen.add(norm)
-        result.append(norm)
-    return result
-
-
-def _coerce_str_list(raw: Any, *, field_name: str) -> list[str]:
-    """
-    Validate and normalize a string list field from manifest JSON.
-
-    :param raw: Raw field value.
-    :param field_name: Field name for error reporting.
-    :returns: Normalized list of lowercase string values.
-    :raises ValueError: If the field is not a list of strings.
-    """
-    if not isinstance(raw, list) or not all(isinstance(v, str) for v in raw):
-        raise ValueError(f"Manifest field {field_name!r} must be a list[str]")
-    return _normalize_values(raw)
-
-
 def _manifest_path(root: Path, kit_name: str) -> Path:
     """
     Return the expected manifest path for a kit.
@@ -386,32 +301,70 @@ def _manifest_path(root: Path, kit_name: str) -> Path:
 
 def _load_manifest(root: Path, kit_name: str) -> KitApplicability:
     """
-    Load and validate a kit applicability manifest.
+    Load and validate a kit's optional applicability manifest.
 
     :param root: Kits root path.
     :param kit_name: Kit directory name.
-    :returns: Parsed and normalized applicability metadata.
-    :raises FileNotFoundError: If manifest file is missing.
-    :raises ValueError: If manifest schema is invalid.
+    :returns: The parsed manifest; the defaults when the file is absent.
+    :raises ValueError: If the manifest is malformed.
     """
     manifest_file = _manifest_path(root, kit_name)
     if not manifest_file.exists():
-        raise FileNotFoundError(
-            f"Missing applicability manifest for kit {kit_name!r}: "
-            f"{manifest_file}"
-        )
+        return KitApplicability()
     raw = json.loads(manifest_file.read_text(encoding="utf-8"))
     return _validate_manifest(raw, kit_name)
+
+
+_TOOL_ID_PATTERN = re.compile(r"[A-Za-z0-9._:/-]+")
+_MAX_TOOL_ID_LENGTH = 200
+
+
+def _coerce_tool_ids(raw: Any, *, kit_name: str) -> list[str]:
+    """
+    Validate the optional ``requires_tools`` manifest field.
+
+    Tool IDs are opaque and case-sensitive, so they are neither lowercased
+    nor silently de-duplicated.
+
+    :param raw: Raw field value.
+    :param kit_name: Kit directory name (for error messages).
+    :returns: The tool IDs in manifest order.
+    :raises ValueError: If the field is not a list of unique, well-formed
+        strings.
+    """
+    prefix = f"Manifest field 'requires_tools' for kit {kit_name!r}"
+    if not isinstance(raw, list) or not all(isinstance(v, str) for v in raw):
+        raise ValueError(f"{prefix} must be a list of strings")
+    seen: set[str] = set()
+    for tool_id in raw:
+        if not tool_id or tool_id != tool_id.strip():
+            raise ValueError(
+                f"{prefix} has an empty entry or one with surrounding "
+                f"whitespace: {tool_id!r}"
+            )
+        if len(tool_id) > _MAX_TOOL_ID_LENGTH:
+            raise ValueError(
+                f"{prefix} has an entry longer than "
+                f"{_MAX_TOOL_ID_LENGTH} characters: {tool_id[:40]!r}..."
+            )
+        if not _TOOL_ID_PATTERN.fullmatch(tool_id):
+            raise ValueError(
+                f"{prefix} has an invalid entry {tool_id!r}: allowed "
+                f"characters are letters, digits and . _ - / :"
+            )
+        if tool_id in seen:
+            raise ValueError(f"{prefix} lists {tool_id!r} more than once")
+        seen.add(tool_id)
+    return list(raw)
 
 
 def _validate_manifest(raw: Any, kit_name: str) -> KitApplicability:
     """
     Validate and normalize an in-memory applicability manifest.
 
-    This is the schema check shared by :func:`_load_manifest` (which
-    reads the manifest from disk) and the write path (which validates a
-    proposed manifest *before* committing it), so both enforce exactly
-    the same rules.
+    Keys other than :data:`MANIFEST_KEYS` do not fail validation (a catalog
+    written for the trait vocabulary still loads); they are returned as
+    ``ignored_keys``. The write path rejects them separately.
 
     :param raw: Parsed manifest object (e.g. from ``json.loads`` or a
         request body).
@@ -422,56 +375,6 @@ def _validate_manifest(raw: Any, kit_name: str) -> KitApplicability:
     if not isinstance(raw, dict):
         raise ValueError(f"Manifest for kit {kit_name!r} must be a JSON object")
 
-    required_fields = {
-        "kit_type",
-        "summary",
-        "domains",
-        "languages",
-        "frameworks",
-        "contexts",
-        "requires",
-        "excludes",
-        "optional_signals",
-        "related_kits",
-        "priority",
-    }
-    missing = sorted(required_fields.difference(raw.keys()))
-    if missing:
-        raise ValueError(
-            f"Manifest for kit {kit_name!r} missing fields: {missing}"
-        )
-
-    kit_type = str(raw["kit_type"]).strip().lower()
-    if kit_type not in _KIT_TYPES:
-        raise ValueError(
-            f"Manifest for kit {kit_name!r} has invalid kit_type {kit_type!r}"
-        )
-    summary = str(raw["summary"]).strip()
-    if not summary:
-        raise ValueError(f"Manifest for kit {kit_name!r} has empty summary")
-
-    def _validate_constraints(name: str) -> dict[str, list[str]]:
-        value = raw[name]
-        if not isinstance(value, dict):
-            raise ValueError(f"Manifest field {name!r} must be an object")
-        result: dict[str, list[str]] = {}
-        for key in _TRAIT_KEYS:
-            if key not in value:
-                raise ValueError(
-                    f"Manifest field {name!r} for kit {kit_name!r} "
-                    f"must include key {key!r}"
-                )
-            result[key] = _coerce_str_list(
-                value[key], field_name=f"{name}.{key}"
-            )
-        return result
-
-    priority = raw["priority"]
-    if not isinstance(priority, int):
-        raise ValueError(
-            f"Manifest field 'priority' for kit {kit_name!r} must be int"
-        )
-
     always_select = raw.get("always_select", False)
     if not isinstance(always_select, bool):
         raise ValueError(
@@ -480,22 +383,11 @@ def _validate_manifest(raw: Any, kit_name: str) -> KitApplicability:
         )
 
     return KitApplicability(
-        kit_type=kit_type,
-        summary=summary,
-        domains=_coerce_str_list(raw["domains"], field_name="domains"),
-        languages=_coerce_str_list(raw["languages"], field_name="languages"),
-        frameworks=_coerce_str_list(raw["frameworks"], field_name="frameworks"),
-        contexts=_coerce_str_list(raw["contexts"], field_name="contexts"),
-        requires=_validate_constraints("requires"),
-        excludes=_validate_constraints("excludes"),
-        optional_signals=_coerce_str_list(
-            raw["optional_signals"], field_name="optional_signals"
-        ),
-        related_kits=_coerce_str_list(
-            raw["related_kits"], field_name="related_kits"
-        ),
-        priority=priority,
         always_select=always_select,
+        requires_tools=_coerce_tool_ids(
+            raw.get("requires_tools", []), kit_name=kit_name
+        ),
+        ignored_keys=tuple(sorted(set(raw) - MANIFEST_KEYS)),
     )
 
 
@@ -833,20 +725,18 @@ _USER_FACING_RE = re.compile(
 )
 
 
-def _normalize_traits(
-    *,
-    languages: list[str] | None,
-    frameworks: list[str] | None,
-    capabilities: list[str] | None,
-    contexts: list[str] | None,
-) -> ProjectTraits:
-    """Build normalized project traits from selector input lists."""
-    return ProjectTraits(
-        languages=_normalize_values(languages or []),
-        frameworks=_normalize_values(frameworks or []),
-        capabilities=_normalize_values(capabilities or []),
-        contexts=_normalize_values(contexts or []),
-    )
+def _unknown_tools(applicability: KitApplicability) -> list[str]:
+    """Return the kit's ``requires_tools`` missing from ``QM_KNOWN_TOOLS_FILE``.
+
+    Empty when no known-tools file is configured (no check).
+    """
+    try:
+        known = get_settings().known_tools
+    except Exception:  # noqa: BLE001 - unconfigured env: no check
+        return []
+    if known is None:
+        return []
+    return [t for t in applicability.requires_tools if t not in known]
 
 
 def _catalog_entries(
@@ -855,18 +745,19 @@ def _catalog_entries(
     """
     Return all kits with validated applicability metadata.
 
-    A kit whose ``applicability.json`` is missing or malformed is skipped
-    and recorded as a warning rather than aborting the whole catalog, so a
-    single bad manifest does not take down discovery for every other kit.
-    In multi-root setups, the kit is loaded from its owning (highest-
-    priority) layer.
+    A kit whose ``applicability.json`` is malformed is skipped and recorded
+    as a warning rather than aborting the whole catalog, so a single bad
+    manifest does not take down discovery for every other kit. A missing
+    manifest means the defaults. Kits whose manifest holds keys with no
+    effect share one warning (see :func:`_ignored_keys_warning`). In
+    multi-root setups, the kit is loaded from its owning (highest-priority)
+    layer.
 
     :param strict: When true, re-raise the first manifest error instead of
         skipping it. Useful for CI/tests that want fail-fast validation.
     :returns: A tuple ``(entries, warnings)`` where ``entries`` is a list of
         ``(KitInfo, KitApplicability)`` tuples sorted by kit name, and
-        ``warnings`` is a list of ``{"kit": name, "error": message}`` dicts
-        for every kit whose manifest could not be loaded.
+        ``warnings`` is a list of ``{"kit": name, "error": message}`` dicts.
     """
     entries: list[tuple[KitInfo, KitApplicability]] = []
     warnings: list[dict[str, str]] = []
@@ -905,105 +796,70 @@ def _catalog_entries(
             root = layer.path
         try:
             applicability = _load_manifest(root, info.name)
-        except (ValueError, FileNotFoundError, OSError) as exc:
+        except (ValueError, OSError) as exc:
             if strict:
                 raise
             logger.warning("skipping kit %r: %s", info.name, exc)
             warnings.append({"kit": info.name, "error": str(exc)})
             continue
+        unknown = _unknown_tools(applicability)
+        if unknown:
+            logger.warning(
+                "kit %r requires unknown tools: %s", info.name, unknown
+            )
+            warnings.append(
+                {
+                    "kit": info.name,
+                    "error": f"requires_tools names tools unknown to this "
+                    f"deployment: {', '.join(unknown)}",
+                }
+            )
         entries.append((info, applicability))
+    ignored = _ignored_keys_warning(entries)
+    if ignored is not None:
+        warnings.append(ignored)
     return entries, warnings
 
 
-def _evaluate_candidate(
-    kit: KitInfo,
-    applicability: KitApplicability,
-    traits: ProjectTraits,
-) -> dict[str, Any]:
+# Kits whose ignored manifest keys were already logged (once per process).
+_logged_ignored: set[tuple[str, tuple[str, ...]]] = set()
+_IGNORED_KITS_NAMED = 5
+
+
+def _ignored_keys_warning(
+    entries: list[tuple[KitInfo, KitApplicability]],
+) -> dict[str, str] | None:
     """
-    Evaluate one kit against project traits for selector ranking.
+    Return one warning for every kit whose manifest has keys with no effect.
 
-    :param kit: Kit metadata.
-    :param applicability: Structured applicability manifest.
-    :param traits: Normalized project traits.
-    :returns: Candidate score and diagnostics.
+    A catalog written for the removed trait vocabulary has them in every
+    manifest; one bounded warning keeps each ``resolve_kits`` response
+    small. Each kit is logged once per process with its own keys.
+
+    :param entries: The loaded catalog entries.
+    :returns: ``{"kit": "*", "error": …}`` naming up to five kits and the
+        union of their ignored keys, or ``None`` when there are none.
     """
-    reasons: list[str] = []
-    score = applicability.priority
-    uncertain = False
-    ineligible = False
-    matched_dimensions: set[str] = set()
-
-    provided = {
-        "languages": set(traits.languages),
-        "frameworks": set(traits.frameworks),
-        "capabilities": set(traits.capabilities),
-        "contexts": set(traits.contexts),
-    }
-    known = {
-        "languages": set(applicability.languages),
-        "frameworks": set(applicability.frameworks),
-        # Capabilities are matched against the union of declared problem
-        # ``domains`` and weak ``optional_signals``. Both describe "what the
-        # kit is good at"; the selector intentionally pools them rather than
-        # distinguishing a primary domain from a weak hint at match time.
-        "capabilities": (
-            set(applicability.domains) | set(applicability.optional_signals)
-        ),
-        "contexts": set(applicability.contexts),
-    }
-
-    for key in _TRAIT_KEYS:
-        overlap = provided[key].intersection(known[key])
-        if overlap:
-            matched_dimensions.add(key)
-            reasons.append(f"match:{key}")
-            score += WEIGHT_BY_DIMENSION[key]
-
-    for key in _TRAIT_KEYS:
-        excluded = provided[key].intersection(set(applicability.excludes[key]))
-        if excluded:
-            ineligible = True
-            reasons.append(f"exclude:{key}")
-
-    for key in _TRAIT_KEYS:
-        required = set(applicability.requires[key])
-        if not required:
-            continue
-        if provided[key]:
-            if provided[key].intersection(required):
-                score += WEIGHT_REQUIRE_SATISFIED
-                matched_dimensions.add(key)
-                reasons.append(f"require-ok:{key}")
-            else:
-                ineligible = True
-                reasons.append(f"require-miss:{key}")
-        else:
-            uncertain = True
-            reasons.append(f"need-trait:{key}")
-
-    if ineligible:
-        confidence = "low"
-    elif uncertain:
-        confidence = "medium" if score >= CANDIDATE_UNCERTAIN_MEDIUM else "low"
-    else:
-        confidence = "high" if score >= CANDIDATE_HIGH_SCORE else "medium"
-
-    if applicability.always_select and not ineligible:
-        reasons.append("always-select")
-
+    affected = [(i.name, a.ignored_keys) for i, a in entries if a.ignored_keys]
+    if not affected:
+        return None
+    for name, keys in affected:
+        if (name, keys) not in _logged_ignored:
+            _logged_ignored.add((name, keys))
+            logger.warning(
+                "kit %r: applicability.json keys have no effect: %s",
+                name,
+                ", ".join(keys),
+            )
+    names = [name for name, _ in affected]
+    shown = ", ".join(names[:_IGNORED_KITS_NAMED])
+    if len(names) > _IGNORED_KITS_NAMED:
+        shown += f" and {len(names) - _IGNORED_KITS_NAMED} more"
+    union = sorted({k for _, ks in affected for k in ks})
     return {
-        "name": kit.name,
-        "latest_version": kit.latest_version,
-        "kit_type": applicability.kit_type,
-        "score": score,
-        "confidence": confidence,
-        "ineligible": ineligible,
-        "uncertain": uncertain,
-        "reasons": reasons,
-        "summary": applicability.summary,
-        "matched_dimensions": sorted(matched_dimensions),
-        "always_select": applicability.always_select,
+        "kit": "*",
+        "error": f"applicability.json of {len(names)} kit(s) ({shown}) has "
+        f"keys with no effect: {', '.join(union)}; {IGNORED_KEYS_HINT}",
     }
 
 
@@ -1016,19 +872,15 @@ def iter_catalog() -> list[tuple[KitInfo, KitApplicability]]:
     """
     Return all kits paired with their validated applicability metadata.
 
-    This is the public, additive accessor over :func:`_catalog_entries`
-    used by the server-side inference layer (``app.traits``) to derive
-    the trait vocabulary and per-trait pseudo-documents. Kits whose
-    manifest is missing or malformed are skipped (the same lenient
-    behaviour as the V2 selector), so a single bad manifest never aborts
-    discovery.
+    The public catalog accessor over :func:`_catalog_entries`, used by the
+    metrics and the evaluation. Kits whose manifest is malformed are skipped
+    (the same lenient behaviour as kit selection), so a single bad manifest
+    never aborts discovery.
 
     :returns: List of ``(KitInfo, KitApplicability)`` tuples sorted by
         kit name.
     """
-    # Public catalog only: this feeds the trait vocabulary and the shared,
-    # on-disk embedding cache, which must never contain per-caller private
-    # kits (see app.traits / app.embeddings).
+    # Public catalog only: never per-caller private kits.
     entries, _warnings = _catalog_entries(subject=None)
     return entries
 
@@ -1105,259 +957,6 @@ def list_private_kits(subject: str) -> list[KitInfo]:
         for kit in list_all_kits(subject=subject)
         if kit.source_layer == _PRIVATE_LAYER_NAME
     ]
-
-
-def list_catalog_v2() -> list[dict[str, Any]]:
-    """
-    Return compact V2 applicability metadata for all kits.
-
-    This endpoint is intentionally terse and optimized for candidate
-    narrowing before loading full kit content.
-
-    :returns: List of compact kit metadata objects.
-    """
-    entries, _warnings = _catalog_entries()
-    catalog: list[dict[str, Any]] = []
-    for info, applicability in entries:
-        catalog.append(
-            {
-                "name": info.name,
-                "latest_version": info.latest_version,
-                "kit_type": applicability.kit_type,
-                "summary": applicability.summary,
-                "top_signals": applicability.optional_signals[:3],
-                "requires": {
-                    k: v for k, v in applicability.requires.items() if v
-                },
-                "excludes": {
-                    k: v for k, v in applicability.excludes.items() if v
-                },
-            }
-        )
-    return catalog
-
-
-def list_available_traits_v2() -> dict[str, Any]:
-    """
-    Return normalized trait vocabularies observed across all kit manifests.
-
-    This allows clients to discover valid trait labels for
-    ``select_kits_v2`` and identify unknown traits that may require
-    kit extensions.
-
-    :returns: Dict containing aggregated, sorted trait vocabularies.
-    """
-    trait_keys = ["languages", "frameworks", "capabilities", "contexts"]
-    kit_types: set[str] = set()
-    languages: set[str] = set()
-    frameworks: set[str] = set()
-    capabilities: set[str] = set()
-    contexts: set[str] = set()
-    domains: set[str] = set()
-    optional_signals: set[str] = set()
-
-    entries, warnings = _catalog_entries()
-    for _, applicability in entries:
-        kit_types.add(applicability.kit_type)
-        domains.update(applicability.domains)
-        optional_signals.update(applicability.optional_signals)
-        capabilities.update(applicability.domains)
-        capabilities.update(applicability.optional_signals)
-
-        languages.update(applicability.languages)
-        languages.update(applicability.requires["languages"])
-        languages.update(applicability.excludes["languages"])
-
-        frameworks.update(applicability.frameworks)
-        frameworks.update(applicability.requires["frameworks"])
-        frameworks.update(applicability.excludes["frameworks"])
-
-        contexts.update(applicability.contexts)
-        contexts.update(applicability.requires["contexts"])
-        contexts.update(applicability.excludes["contexts"])
-
-        capabilities.update(applicability.requires["capabilities"])
-        capabilities.update(applicability.excludes["capabilities"])
-
-    return {
-        "trait_keys": trait_keys,
-        "kit_types": sorted(kit_types),
-        "languages": sorted(languages),
-        "frameworks": sorted(frameworks),
-        "capabilities": sorted(capabilities),
-        "contexts": sorted(contexts),
-        "domains": sorted(domains),
-        "optional_signals": sorted(optional_signals),
-        "warnings": warnings,
-    }
-
-
-def select_kits_v2(
-    *,
-    languages: list[str] | None = None,
-    frameworks: list[str] | None = None,
-    capabilities: list[str] | None = None,
-    contexts: list[str] | None = None,
-    broaden: bool = False,
-    limit: int = 8,
-) -> dict[str, Any]:
-    """
-    Rank candidate kits from structured project traits.
-
-    :param languages: Project language hints, e.g. ``["python"]``.
-    :param frameworks: Framework hints, e.g. ``["fastapi"]``.
-    :param capabilities: Capability hints, e.g. ``["auth", "rest-api"]``.
-    :param contexts: Context hints, e.g. ``["docs", "hosting"]``.
-    :param broaden: When true, lower the score threshold to widen recall.
-    :param limit: Max number of score-ranked candidates to return. Kits
-        with the manifest's ``always_select`` flag set are appended after
-        this cut when eligible, so the response may contain more than
-        *limit* candidates.
-    :returns: Ranked candidates and selection diagnostics.
-    """
-    traits = _normalize_traits(
-        languages=languages,
-        frameworks=frameworks,
-        capabilities=capabilities,
-        contexts=contexts,
-    )
-    max_items = max(1, min(limit, 30))
-
-    entries, warnings = _catalog_entries()
-    evaluated = [
-        _evaluate_candidate(info, applicability, traits)
-        for info, applicability in entries
-    ]
-    eligible = [c for c in evaluated if not c["ineligible"]]
-    eligible.sort(key=lambda c: (-c["score"], c["name"]))
-
-    threshold = (
-        SELECT_THRESHOLD_BROADEN if broaden else SELECT_THRESHOLD_DEFAULT
-    )
-    selected = [c for c in eligible if c["score"] >= threshold]
-
-    if not selected and eligible:
-        selected = eligible[:max_items]
-
-    selected = selected[:max_items]
-
-    provided_dimensions = [
-        key
-        for key, values in {
-            "languages": traits.languages,
-            "frameworks": traits.frameworks,
-            "capabilities": traits.capabilities,
-            "contexts": traits.contexts,
-        }.items()
-        if values
-    ]
-    covered = {
-        dim for candidate in selected for dim in candidate["matched_dimensions"]
-    }
-    coverage = (
-        len(covered) / len(provided_dimensions) if provided_dimensions else 0.0
-    )
-
-    top_score = selected[0]["score"] if selected else 0
-    if top_score >= SELECT_HIGH_SCORE and coverage >= SELECT_HIGH_COVERAGE:
-        confidence = "high"
-    elif (
-        top_score >= SELECT_MEDIUM_SCORE and coverage >= SELECT_MEDIUM_COVERAGE
-    ):
-        confidence = "medium"
-    else:
-        confidence = "low"
-
-    broadening_recommended = not broaden and (
-        len(provided_dimensions) <= 1
-        or confidence == "low"
-        or coverage < BROADEN_COVERAGE_FLOOR
-        or any(candidate["uncertain"] for candidate in selected)
-    )
-
-    # ``always_select`` kits bypass score-based ranking and the ``limit``
-    # truncation entirely: append them here, after ``coverage``/
-    # ``confidence``/``broadening_recommended`` are computed from the
-    # genuinely trait-matched selection, so a kit that carries no relevance
-    # signal of its own does not inflate those diagnostics. The
-    # ``excludes``/``requires`` eligibility gate above still applies — this
-    # only skips the *score* competition, not the hard constraints.
-    already_selected = {c["name"] for c in selected}
-    forced = [
-        c
-        for c in eligible
-        if c["always_select"] and c["name"] not in already_selected
-    ]
-    output_candidates = selected + forced
-
-    return {
-        "candidates": [
-            {
-                "name": candidate["name"],
-                "latest_version": candidate["latest_version"],
-                "kit_type": candidate["kit_type"],
-                "score": candidate["score"],
-                "confidence": candidate["confidence"],
-                "reasons": candidate["reasons"],
-                "summary": candidate["summary"],
-            }
-            for candidate in output_candidates
-        ],
-        "confidence": confidence,
-        "coverage": round(coverage, 3),
-        "broadening_recommended": broadening_recommended,
-        "warnings": warnings,
-    }
-
-
-def explain_kit_v2(
-    *,
-    name: str,
-    languages: list[str] | None = None,
-    frameworks: list[str] | None = None,
-    capabilities: list[str] | None = None,
-    contexts: list[str] | None = None,
-) -> dict[str, Any]:
-    """
-    Explain why a specific kit is or is not a good fit.
-
-    :param name: Kit name to evaluate.
-    :param languages: Project language hints.
-    :param frameworks: Framework hints.
-    :param capabilities: Capability hints.
-    :param contexts: Context hints.
-    :returns: Candidate diagnostics with structured constraints.
-    :raises KitNotFoundError: If no kit with *name* exists.
-    """
-    traits = _normalize_traits(
-        languages=languages,
-        frameworks=frameworks,
-        capabilities=capabilities,
-        contexts=contexts,
-    )
-    catalog, _warnings = _catalog_entries()
-    entries = {
-        info.name: (info, applicability) for info, applicability in catalog
-    }
-    if name not in entries:
-        raise KitNotFoundError(name)
-    info, applicability = entries[name]
-    evaluation = _evaluate_candidate(info, applicability, traits)
-    return {
-        "name": info.name,
-        "latest_version": info.latest_version,
-        "summary": applicability.summary,
-        "kit_type": applicability.kit_type,
-        "requires": applicability.requires,
-        "excludes": applicability.excludes,
-        "related_kits": applicability.related_kits,
-        "score": evaluation["score"],
-        "confidence": evaluation["confidence"],
-        "ineligible": evaluation["ineligible"],
-        "uncertain": evaluation["uncertain"],
-        "reasons": evaluation["reasons"],
-        "always_select": evaluation["always_select"],
-    }
 
 
 def _resolve_kit_version(
@@ -1567,18 +1166,8 @@ def read_kit(
     return "\n\n".join(bodies) + "\n"
 
 
-# Field weights for kit-level (applicability) search matches — name/summary
-# are the strongest signals, optional_signals the weakest, mirroring the
-# ordering (if not the exact scale) of WEIGHT_BY_DIMENSION above.
-_SEARCH_FIELD_WEIGHTS = {
-    "name": 30,
-    "summary": 20,
-    "domains": 14,
-    "languages": 10,
-    "frameworks": 10,
-    "contexts": 8,
-    "optional_signals": 6,
-}
+# Field weights for kit-level search matches: the name, then the summary.
+_SEARCH_FIELD_WEIGHTS = {"name": 30, "summary": 20}
 _SEARCH_SECTION_TITLE_WEIGHT = 12
 _SEARCH_SECTION_GLOSS_WEIGHT = 6
 _SEARCH_SECTION_BODY_WEIGHT = 1
@@ -1604,19 +1193,17 @@ def search_catalog(
     query: str, limit: int = 20, subject: Any = _CTX_SUBJECT
 ) -> dict[str, Any]:
     """
-    Free-text search across kit applicability metadata and instruction content.
+    Free-text search across kit names, summaries and instruction content.
 
-    Complements the trait-based selector (:func:`select_kits_v2`) for
-    literal-phrase lookups that don't map cleanly onto the trait
-    vocabulary — e.g. finding which kit documents a specific config key,
+    Complements description-based kit selection
+    (:func:`app.retrieval.select_hybrid`) for literal-phrase lookups — e.g.
+    finding which kit documents a specific config key,
     error message, or code pattern. Scans every visible kit's name,
-    summary, applicability fields, and every section's title/gloss/body
-    (latest version only; broken kits are skipped, same as the selector).
+    summary, and every section's title/gloss/body (latest version only;
+    broken kits are skipped, same as kit selection).
 
     This reads every candidate kit's full section content on every call —
-    there is no index or cache. That is deliberately simple for now; if
-    catalog size makes it slow, ``catalog_fingerprint()`` (see
-    ``app.traits``) is the natural cache key to add later.
+    there is no index or cache.
 
     :param query: Free-text search phrase. A blank/whitespace-only query
         returns no results.
@@ -1628,8 +1215,8 @@ def search_catalog(
     :returns: ``{"query": query, "results": [...]}``, each result being
         ``{name, version, score, summary, matched_fields, sections}``.
         ``sections`` is capped to the top-scoring matches per kit and
-        ``matched_fields`` lists which applicability fields matched (e.g.
-        ``"domains:auth"``), each capped to a small number for brevity.
+        ``matched_fields`` lists which kit fields matched (``name``,
+        ``summary``), capped to a small number for brevity.
     """
     terms = [t for t in query.strip().lower().split() if t]
     if not terms:
@@ -1638,7 +1225,7 @@ def search_catalog(
     entries, _warnings = _catalog_entries(subject=subject)
     results: list[dict[str, Any]] = []
 
-    for info, applicability in entries:
+    for info, _applicability in entries:
         score = 0.0
         matched_fields: list[str] = []
 
@@ -1654,23 +1241,8 @@ def search_catalog(
                     matched_fields.append(field_name)
                     break
 
-        def _match_list(field_name: str, values: list[str]) -> None:
-            nonlocal score
-            for value in values:
-                lowered = value.lower()
-                for term in terms:
-                    if term in lowered:
-                        score += _SEARCH_FIELD_WEIGHTS[field_name]
-                        matched_fields.append(f"{field_name}:{value}")
-                        break
-
         _match_scalar("name", info.name)
-        _match_scalar("summary", applicability.summary)
-        _match_list("domains", applicability.domains)
-        _match_list("languages", applicability.languages)
-        _match_list("frameworks", applicability.frameworks)
-        _match_list("contexts", applicability.contexts)
-        _match_list("optional_signals", applicability.optional_signals)
+        _match_scalar("summary", info.description)
 
         try:
             resolved_version, primary_index_path, binding_contribs = (
@@ -1723,7 +1295,7 @@ def search_catalog(
                 "name": info.name,
                 "version": resolved_version,
                 "score": score,
-                "summary": applicability.summary,
+                "summary": primary_index.summary,
                 "matched_fields": matched_fields[:_SEARCH_MAX_MATCHED_FIELDS],
                 "sections": section_hits[:_SEARCH_MAX_SECTIONS_PER_KIT],
             }
@@ -1826,18 +1398,16 @@ def compare_kit_versions(
 
 
 # ---------------------------------------------------------------------------
-# Version pinning: effective-version resolution and upgrade advisories
+# Version pinning: effective-version resolution and version notes
 # ---------------------------------------------------------------------------
 #
-# A target repo records which *major* version of a kit it follows in a
-# repo-side ``.quartermaster.toml`` file (see the project docs). The server
-# never stores or writes that pin; the calling agent reads the file and passes
-# the pin in. The three agent-facing tools (``get_kit``, ``get_kit_outline``,
-# ``resolve_kits``) resolve an *effective* version conservatively: an explicit
-# version or a valid pin wins; otherwise, when a kit has more than one major,
-# the earliest major is served and an upgrade *advisory* is attached so the
-# agent can prompt the user to confirm or upgrade (and then write the pin).
-# Single-version kits are unaffected — no pin, no advisory.
+# Whoever writes an agent's prompt owns its pins: the agent passes them on each
+# call (from its system prompt, or from a repo's ``.quartermaster.toml`` when
+# it has a workspace). An operator can add server-side pin profiles matched by
+# a token claim. The agent-facing tools (``get_kit``, ``resolve_kits``)
+# resolve an *effective* version: an explicit version, then a caller pin, then
+# a profile pin, then the unpinned policy. An unpinned kit with several majors
+# gets a short *note* on the others, which the agent reports after its work.
 
 
 def _available_versions(name: str, subject: Any = _CTX_SUBJECT) -> list[str]:
@@ -1856,126 +1426,82 @@ def _available_versions(name: str, subject: Any = _CTX_SUBJECT) -> list[str]:
     return sorted(layered[name].keys(), key=_version_key)
 
 
-def _read_changelog_sections(
-    name: str, subject: Any = _CTX_SUBJECT
-) -> dict[str, str]:
-    """
-    Return the parsed ``CHANGELOG.md`` sections for a kit, or ``{}``.
-
-    Unlike :func:`compare_kit_versions`, this never raises when the kit
-    has no changelog — an advisory must degrade gracefully rather than
-    fail a resolve.
-
-    :param name: Kit name.
-    :param subject: Caller identity for layer resolution.
-    :returns: Mapping of version label → section body (empty if absent).
-    """
-    for layer in reversed(_caller_layers(subject)):
-        changelog_path = layer.path / name / "CHANGELOG.md"
-        if changelog_path.exists():
-            return _parse_changelog(changelog_path.read_text(encoding="utf-8"))
-    return {}
-
-
-def _empty_version_policy() -> dict[str, Any]:
-    """Return the default (no-constraint) advisory ``policy`` block."""
-    return {"min_version": None, "deprecated": []}
-
-
 def _version_policy_for(name: str) -> dict[str, Any]:
     """
-    Return the operator version policy for *name*, or the empty policy.
+    Return the operator version policy for *name*, ``{}`` without one.
 
     Settings access is tolerant of an unconfigured/invalid environment
-    (mirrors the resolver's engine-config handling) — any failure yields
+    (mirrors the resolver's engine-config handling): any failure yields
     no policy rather than breaking a resolve.
     """
     try:
-        pol = get_settings().version_policy().get(name)
-    except Exception:  # noqa: BLE001 - policy is advisory, never fatal
-        return _empty_version_policy()
-    if not pol:
-        return _empty_version_policy()
-    return {
-        "min_version": pol.get("min_version"),
-        "deprecated": list(pol.get("deprecated", [])),
-    }
+        return get_settings().version_policy().get(name) or {}
+    except Exception:  # noqa: BLE001 - never fail a resolve over the policy
+        return {}
 
 
-def _conservative_default_enabled() -> bool:
-    """Whether unpinned multi-version kits serve their earliest major."""
+def _pin_context() -> tuple[PinProfile | None, UnpinnedPolicy]:
+    """
+    Return the caller's matching pin profile and the deployment default.
+
+    The first profile whose claim matches the caller's token wins. Settings
+    access is tolerant of an unconfigured environment (no profiles, the
+    ``latest`` default); a broken profiles file already failed startup.
+
+    :returns: ``(profile_or_None, deployment_unpinned_policy)``.
+    """
     try:
-        return bool(get_settings().conservative_default_enabled)
-    except Exception:  # noqa: BLE001
-        return True
+        settings = get_settings()
+        profiles = settings.pin_profiles
+        default: UnpinnedPolicy = settings.unpinned_policy
+    except Exception:  # noqa: BLE001 - unconfigured env: plain defaults
+        return None, "latest"
+    claims = current_claims()
+    profile = next((p for p in profiles if p.matches(claims)), None)
+    return profile, default
 
 
-def _build_version_advisory(
-    name: str,
-    served: str,
-    latest: str,
-    versions: list[str],
-    *,
-    reason: str,
-    policy: dict[str, Any] | None = None,
-    subject: Any = _CTX_SUBJECT,
-) -> dict[str, Any]:
+def _version_note(
+    served: str, versions: list[str], policy: dict[str, Any]
+) -> str | None:
     """
-    Build the ``version_advisory`` block for a served-below-latest kit.
+    Say how the served major relates to the kit's other majors.
 
-    Reuses the changelog machinery (:func:`_parse_changelog`,
-    :data:`_USER_FACING_RE`) to summarise the breaking changes a caller
-    would take on by upgrading from *served* to *latest*. Only changelog
-    entries whose **major** version is greater than *served*'s and up to
-    and including *latest*'s are included, so a v1→v2 advisory surfaces
-    the v2 breaking changes without repeating minor v1.x history.
-
-    :param name: Kit name.
-    :param served: The version actually being served (conservative pick).
-    :param latest: The highest available version.
-    :param versions: All available versions, oldest → newest.
-    :param reason: Why the advisory fired (``unpinned-multi-version``,
-        ``pin-invalid``, or ``policy-min-version``).
-    :param policy: Optional operator policy block; defaults to empty.
-    :param subject: Caller identity for changelog resolution.
-    :returns: The ``version_advisory`` dict.
+    :param served: The major being served without a pin.
+    :param versions: All available majors, oldest → newest.
+    :param policy: The operator's version policy for the kit; majors it
+        rules out are not offered.
+    :returns: One sentence, or ``None`` when there is nothing to switch to.
     """
-    served_major = _version_key(served)
-    latest_major = _version_key(latest)
-    breaking_changes: list[dict[str, str]] = []
-    user_facing = False
-    if served_major < latest_major:
-        sections = _read_changelog_sections(name, subject)
-        selected = {
-            v: body
-            for v, body in sections.items()
-            if served_major < _parse_version_tuple(v)[0] <= latest_major
-        }
-        ordered = sorted(
-            selected.items(), key=lambda kv: _parse_version_tuple(kv[0])
-        )
-        breaking_changes = [
-            {"version": v, "summary": body} for v, body in ordered
-        ]
-        user_facing = any(
-            bool(_USER_FACING_RE.search(body)) for _v, body in ordered
-        )
-    return {
-        "kit": name,
-        "served_version": served,
-        "latest_version": latest,
-        "available_versions": versions,
-        "reason": reason,
-        "breaking_changes": breaking_changes,
-        "user_facing_warning": user_facing,
-        "policy": policy or _empty_version_policy(),
-        "action_required": "confirm_and_pin",
-        "pin_file_hint": {
-            "path": ".quartermaster.toml",
-            "table": "kits",
-            "key": name,
-        },
-    }
+    latest = versions[-1]
+    deprecated = policy.get("deprecated", [])
+    if served != latest:
+        state = "deprecated" if served in deprecated else "not the newest"
+        return f"{served} is {state}; {latest} is available."
+    floor = policy.get("min_version")
+    older = [
+        v
+        for v in versions[:-1]
+        if v not in deprecated
+        and (floor not in versions or _version_key(v) >= _version_key(floor))
+    ]
+    if not older:
+        return None
+    return f"{served} is the newest; {', '.join(older)} also available."
+
+
+class EffectiveVersion(NamedTuple):
+    """
+    The version a caller is served, and why.
+
+    :param version: The major version to serve.
+    :param note: What the caller should know about the choice, or ``None``.
+    :param pinned: Whether a valid pin (caller or profile) chose *version*.
+    """
+
+    version: str
+    note: str | None
+    pinned: bool
 
 
 def resolve_effective_version(
@@ -1984,22 +1510,24 @@ def resolve_effective_version(
     version: str | None = None,
     pin: str | None = None,
     subject: Any = _CTX_SUBJECT,
-) -> tuple[str, dict[str, Any] | None]:
+) -> EffectiveVersion:
     """
-    Resolve the version a caller should be served, plus any advisory.
+    Resolve the version a caller should be served, plus any note on it.
 
     Decision order:
 
-    * an explicit *version* (validated) always wins, no advisory;
-    * a valid *pin* wins, no advisory;
-    * an *invalid* pin (a rolled-back or removed version) falls back to
-      the conservative default with a ``pin-invalid`` advisory — it
-      never raises, so a stale pin cannot brick a resolve;
-    * with no version or pin and a single available version, that
-      version is served with no advisory;
-    * with no version or pin and multiple versions, the **earliest**
-      major is served (an unpinned repo predates the split) with an
-      ``unpinned-multi-version`` advisory.
+    * an explicit *version* (validated) always wins;
+    * otherwise the pin applies: the caller's *pin*, or failing that the
+      matching pin profile's pin for *name*;
+    * a pin to a major that does not exist (rolled back or removed) falls
+      through to the next rule and is named in the note; it never raises,
+      so a stale pin cannot brick a resolve;
+    * the unpinned policy picks the **latest** or **earliest** major: the
+      matching profile's ``unpinned`` if set, else ``QM_UNPINNED_POLICY``;
+    * the operator's ``min_version`` floor then lifts an unpinned pick.
+      Pins are not lifted.
+
+    Only unpinned kits with several majors, or with a stale pin, get a note.
 
     This deliberately does not touch :func:`_resolve_kit_version`'s
     latest-wins default; only the agent-facing tools call this helper and
@@ -2007,53 +1535,35 @@ def resolve_effective_version(
 
     :param name: Kit name.
     :param version: Explicit version override, if any.
-    :param pin: The repo-side pin the agent read, if any.
-    :param subject: Caller identity for version/changelog resolution.
-    :returns: ``(served_version, advisory_or_None)``.
+    :param pin: The caller's pin for this kit, if any.
+    :param subject: Caller identity for version resolution.
+    :returns: The served version, the note on it and whether a pin chose it.
     :raises KitNotFoundError: If no kit with *name* exists.
     :raises KitVersionNotFoundError: If an explicit *version* is unknown.
     """
     versions = _available_versions(name, subject)
-    latest = max(versions, key=_version_key)
-    earliest = min(versions, key=_version_key)
 
-    # An explicit version or a valid pin is authoritative — no advisory.
+    # An explicit version is authoritative.
     if version is not None:
         if version not in versions:
             raise KitVersionNotFoundError(name, version)
-        return version, None
+        return EffectiveVersion(version, None, pinned=False)
+
+    profile, unpinned = _pin_context()
+    if profile is not None:
+        pin = pin if pin is not None else profile.pins.get(name)
+        unpinned = profile.unpinned or unpinned
     if pin is not None and pin in versions:
-        return pin, None
+        return EffectiveVersion(pin, None, pinned=True)
 
-    pin_invalid = pin is not None  # present but not among available versions
-    if len(versions) == 1 and not pin_invalid:
-        return versions[0], None
-
-    # Conservative default: serve the earliest major (an unpinned repo predates
-    # the split) unless the operator reverted to latest-wins.
-    served = earliest if _conservative_default_enabled() else latest
-    reason = "pin-invalid" if pin_invalid else "unpinned-multi-version"
-
-    # Operator policy floor: never serve below a declared minimum major.
+    served = versions[0] if unpinned == "earliest" else versions[-1]
     policy = _version_policy_for(name)
-    min_version = policy.get("min_version")
-    if min_version in versions and _version_key(served) < _version_key(
-        min_version
-    ):
-        served = min_version
-        reason = "policy-min-version"
+    floor = policy.get("min_version")
+    if floor in versions:
+        served = max(served, floor, key=_version_key)
 
-    # Nothing to advise when latest is served for a non-pin, non-policy reason.
-    if served == latest and not pin_invalid and reason != "policy-min-version":
-        return served, None
-
-    advisory = _build_version_advisory(
-        name,
-        served,
-        latest,
-        versions,
-        reason=reason,
-        policy=policy,
-        subject=subject,
-    )
-    return served, advisory
+    note = _version_note(served, versions, policy)
+    if pin is not None:
+        stale = f"The pinned {pin} does not exist; {served} is used instead."
+        note = f"{stale} {note}" if note else stale
+    return EffectiveVersion(served, note, pinned=False)

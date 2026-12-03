@@ -56,24 +56,13 @@ describe('useKitEditor', () => {
     )
   })
 
-  it('caches the trait vocabulary after the first load', async () => {
-    mockApi.get.mockResolvedValue({ languages: ['python'] })
-    const e = useKitEditor()
-    await e.loadTraits()
-    await e.loadTraits()
-    const traitCalls = mockApi.get.mock.calls.filter(
-      (c) => c[0] === '/api/traits'
-    )
-    expect(traitCalls).toHaveLength(1)
-  })
-
   it('puts applicability to the right path', async () => {
     mockApi.put.mockResolvedValue({})
     const e = useKitEditor()
-    await e.saveApplicability('module-a', { priority: 9 } as never)
+    await e.saveApplicability('module-a', { always_select: true })
     expect(mockApi.put).toHaveBeenCalledWith(
       '/api/kits/module-a/applicability',
-      { priority: 9 }
+      { always_select: true }
     )
   })
 })

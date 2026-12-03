@@ -37,7 +37,8 @@ def client(tmp_path: Path) -> TestClient:
 
 _BUNDLE_KEYS = {
     "meta",
-    "kit_usage",
+    "kit_selection",
+    "selection_quality",
     "tokens_timeseries",
     "resolve_health",
     "tool_latency",
@@ -64,30 +65,41 @@ def test_overview_rejects_bare_json(client: TestClient) -> None:
     assert resp.status_code == 406
 
 
-def test_overview_reflects_recorded_usage(client: TestClient) -> None:
-    store = local_store.get_store()
-    store.record_delivery(kit="kit-a", disposition="full", tokens=123)
-    resp = client.get("/api/metrics/overview?window=24h")
-    body = resp.json()
-    assert body["meta"]["window"] == "24h"
-    usage = {r["kit"]: r for r in body["kit_usage"]}
-    assert usage["kit-a"]["tokens"] == 123
-
-
-def test_overview_reports_suppressed_tokens(client: TestClient) -> None:
+def test_overview_reflects_offers_and_fetches(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure offers and fetches feed the selection figures."""
+    _fake_kits(monkeypatch, "kit-a", "kit-idle")
     store = local_store.get_store()
     store.record_resolve(
-        engine="lexical",
-        confidence="high",
-        coverage=1.0,
-        broadening=False,
-        deliveries=[("kit-a", "suppressed", 64)],
-        delivered_tokens=0,
-        offered_tokens=0,
-        suppressed_tokens=64,
+        resolve_id="r1",
+        engine="hybrid",
+        candidates=25,
+        offers=[("kit-a", 1, False)],
+        response_tokens=640,
+        needs_clarification=False,
+    )
+    store.record_fetch(
+        kit="kit-a",
+        version="v1",
+        via="get_kit",
+        linked=True,
+        resolve_id="r1",
+        offered_rank=1,
     )
     body = client.get("/api/metrics/overview?window=24h").json()
-    assert sum(p["suppressed"] for p in body["tokens_timeseries"]) == 64
+    assert body["meta"]["window"] == "24h"
+    rows = {r["kit"]: r for r in body["kit_selection"]}
+    assert rows["kit-a"]["fetched"] == 1
+    # A catalog kit no resolve offered is listed as never offered.
+    assert rows["kit-idle"] == {
+        "kit": "kit-idle",
+        "offered": 0,
+        "fetched": 0,
+        "fetched_unoffered": 0,
+    }
+    assert body["selection_quality"]["recall_proxy"] == 1.0
+    assert body["tokens_timeseries"][0]["mean_tokens"] == 640
 
 
 def test_unknown_window_falls_back_to_default(client: TestClient) -> None:
@@ -116,7 +128,10 @@ def test_overview_without_store_still_serves(tmp_path: Path) -> None:
     http = TestClient(app, headers={"Accept": VENDOR_MEDIA_TYPE})
     body = http.get("/api/metrics/overview").json()
     assert body["meta"]["store_enabled"] is False
-    assert body["kit_usage"] == []
+    assert body["kit_selection"] == [] or all(
+        r["offered"] == 0 for r in body["kit_selection"]
+    )
+    assert body["selection_quality"]["linked"] == 0
     assert "structural_overlap" in body
 
 
@@ -125,19 +140,20 @@ def test_overview_without_store_still_serves(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _fake_kits(monkeypatch: pytest.MonkeyPatch) -> None:
+def _fake_kits(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
     from app.kits import KitInfo
 
     monkeypatch.setattr(
         metrics_router,
         "list_all_kits",
-        lambda: [
+        lambda subject=None: [
             KitInfo(
-                name="kit-alpha",
+                name=name,
                 description="d",
                 versions=["v1", "v2"],
                 latest_version="v2",
             )
+            for name in names or ("kit-alpha",)
         ],
     )
 

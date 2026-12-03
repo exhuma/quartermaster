@@ -7,7 +7,7 @@ import type { EChartsOption } from 'echarts'
 import type {
   CatalogGrowth,
   Heatmap,
-  KitUsage,
+  KitSelection,
   KitVersionAdoption,
   MetricsGranularity,
   TokenPoint,
@@ -60,7 +60,10 @@ export function withChartTheme(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const decorateLegend = (l: any): any => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const one = (x: any) => ({ ...x, textStyle: { color: text, ...x?.textStyle } })
+    const one = (x: any) => ({
+      ...x,
+      textStyle: { color: text, ...x?.textStyle },
+    })
     return Array.isArray(l) ? l.map(one) : l ? one(l) : l
   }
 
@@ -146,21 +149,68 @@ function timeAxis(
   }
 }
 
-export function kitUsageOption(usage: KitUsage[], c: Colors): EChartsOption {
-  // Horizontal bars, busiest on top. The API sorts busiest-first; ECharts
-  // category axes render bottom-up, so reverse to put the top kit at the top.
-  const rows = [...usage].reverse()
+// Per kit, offers against fetches, with fetches nobody offered split out.
+// The API sorts most-offered first; ECharts category axes render bottom-up,
+// so reverse to keep that kit on top. Never-offered kits sit at the bottom.
+export function kitSelectionOption(
+  rows: KitSelection[],
+  c: Colors
+): EChartsOption {
+  const ordered = [...rows].reverse()
   return {
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    grid: { left: 8, right: 24, top: 8, bottom: 8, containLabel: true },
-    xAxis: { type: 'value', minInterval: 1, name: 'deliveries' },
-    yAxis: { type: 'category', data: rows.map((r) => r.kit) },
+    legend: {
+      data: ['Offered', 'Fetched after an offer', 'Fetched, not offered'],
+      top: 0,
+    },
+    grid: { left: 8, right: 24, top: 32, bottom: 8, containLabel: true },
+    xAxis: { type: 'value', minInterval: 1 },
+    yAxis: { type: 'category', data: ordered.map((r) => r.kit) },
+    series: [
+      {
+        name: 'Offered',
+        type: 'bar',
+        data: ordered.map((r) => r.offered),
+        itemStyle: { color: c.primary },
+        barMaxWidth: 14,
+      },
+      {
+        name: 'Fetched after an offer',
+        type: 'bar',
+        stack: 'fetched',
+        data: ordered.map((r) => r.fetched - r.fetched_unoffered),
+        itemStyle: { color: c.success },
+        barMaxWidth: 14,
+      },
+      {
+        name: 'Fetched, not offered',
+        type: 'bar',
+        stack: 'fetched',
+        data: ordered.map((r) => r.fetched_unoffered),
+        itemStyle: { color: c.error },
+        barMaxWidth: 14,
+      },
+    ],
+  }
+}
+
+// How many offered fetches came from each rank, in rank order.
+export function fetchRankOption(
+  byRank: Record<string, number>,
+  c: Colors
+): EChartsOption {
+  const ranks = Object.keys(byRank)
+  return {
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    grid: { left: 8, right: 16, top: 16, bottom: 8, containLabel: true },
+    xAxis: { type: 'category', data: ranks, name: 'rank' },
+    yAxis: { type: 'value', minInterval: 1, name: 'fetches' },
     series: [
       {
         type: 'bar',
-        data: rows.map((r) => r.deliveries),
+        data: ranks.map((r) => byRank[r]),
         itemStyle: { color: c.primary },
-        barMaxWidth: 22,
+        barMaxWidth: 28,
       },
     ],
   }
@@ -174,38 +224,27 @@ export function tokensOption(
 ): EChartsOption {
   return {
     tooltip: { trigger: 'axis', formatter: timeSeriesTooltip(granularity) },
-    legend: {
-      data: ['Delivered', 'Offered (on-demand)', 'Suppressed (dedup savings)'],
-      top: 0,
-    },
+    legend: { data: ['Mean per resolve', 'Largest response'], top: 0 },
     grid: { left: 8, right: 16, top: 32, bottom: 8, containLabel: true },
     xAxis: timeAxis(granularity, bounds),
     yAxis: { type: 'value', name: 'tokens' },
     series: [
       {
-        name: 'Delivered',
+        name: 'Mean per resolve',
         type: 'line',
         smooth: true,
         areaStyle: { opacity: 0.22 },
-        data: points.map((p) => [bucketToEpochMs(p.day), p.delivered]),
+        data: points.map((p) => [bucketToEpochMs(p.day), p.mean_tokens]),
         itemStyle: { color: c.primary },
         lineStyle: { color: c.primary },
       },
       {
-        name: 'Offered (on-demand)',
+        name: 'Largest response',
         type: 'line',
         smooth: true,
-        data: points.map((p) => [bucketToEpochMs(p.day), p.offered]),
+        data: points.map((p) => [bucketToEpochMs(p.day), p.max_tokens]),
         itemStyle: { color: c.secondary },
         lineStyle: { color: c.secondary, type: 'dashed' },
-      },
-      {
-        name: 'Suppressed (dedup savings)',
-        type: 'line',
-        smooth: true,
-        data: points.map((p) => [bucketToEpochMs(p.day), p.suppressed]),
-        itemStyle: { color: c.success },
-        lineStyle: { color: c.success, type: 'dotted' },
       },
     ],
   }
@@ -335,54 +374,38 @@ export function toolLatencyOption(
   }
 }
 
-// The set of domains present in a catalog-growth bundle (union of catalog and
-// delivered rows), sorted — the source of truth for the view's domain dropdown.
-export function catalogGrowthDomains(g: CatalogGrowth): string[] {
-  return Array.from(
-    new Set([
-      ...g.catalog.map((p) => p.domain),
-      ...g.delivered.map((p) => p.domain),
-    ])
-  ).sort()
-}
-
-// A real catalog has many domains; one catalog+delivered line pair per domain
-// makes the legend and plot unreadable. So the view filters by a single domain
-// (or aggregates all of them) and this builder always emits exactly two summed
-// series: `selectedDomain === null` sums across every domain, otherwise it
-// restricts to the chosen one. Points are plotted on a real UTC time axis.
+// Catalog mass (area) against the tokens resolves returned (dashed line) per
+// bucket, on a real UTC time axis. A bucket missing from one series plots as
+// 0.
 export function catalogGrowthOption(
   g: CatalogGrowth,
   colors: string[],
   granularity: MetricsGranularity,
-  bounds?: TimeBounds,
-  selectedDomain: string | null = null
+  bounds?: TimeBounds
 ): EChartsOption {
   const days = Array.from(
     new Set([...g.catalog.map((p) => p.day), ...g.delivered.map((p) => p.day)])
   ).sort()
-
-  const inScope = (domain: string): boolean =>
-    selectedDomain === null || domain === selectedDomain
+  const sumFor = <T extends { day: string }>(
+    rows: T[],
+    day: string,
+    value: (row: T) => number
+  ): number =>
+    rows.filter((p) => p.day === day).reduce((sum, p) => sum + value(p), 0)
 
   const catalogSeries: [number, number][] = days.map((d) => [
     bucketToEpochMs(d),
-    g.catalog
-      .filter((p) => p.day === d && inScope(p.domain))
-      .reduce((sum, p) => sum + p.total_tokens, 0),
+    sumFor(g.catalog, d, (p) => p.total_tokens),
   ])
   const deliveredSeries: [number, number][] = days.map((d) => [
     bucketToEpochMs(d),
-    g.delivered
-      .filter((p) => p.day === d && inScope(p.domain))
-      .reduce((sum, p) => sum + p.tokens, 0),
+    sumFor(g.delivered, d, (p) => p.tokens),
   ])
 
-  const label = selectedDomain ?? 'All domains'
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const series: any[] = [
     {
-      name: `${label} · catalog`,
+      name: 'Catalog',
       type: 'line',
       areaStyle: { opacity: 0.18 },
       showSymbol: false,
@@ -390,7 +413,7 @@ export function catalogGrowthOption(
       itemStyle: { color: colors[0] },
     },
     {
-      name: `${label} · delivered`,
+      name: 'Response tokens',
       type: 'line',
       lineStyle: { type: 'dashed' },
       showSymbol: false,

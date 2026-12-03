@@ -11,6 +11,11 @@ import promptReminder from '@/docs/claude-code/qm-prompt-reminder.sh?raw'
 import editReminder from '@/docs/claude-code/qm-edit-reminder.sh?raw'
 import recordResolve from '@/docs/claude-code/qm-record-resolve.sh?raw'
 import claudeSettings from '@/docs/claude-code/settings.json?raw'
+import {
+  claudeSnippet as buildClaudeSnippet,
+  opencodeSnippet as buildOpencodeSnippet,
+  vscodeSnippet as buildVscodeSnippet,
+} from '@/docs/integrationSnippets'
 
 const { info, error, fetchInfo, registerUserAgent } = useIntegration()
 
@@ -19,64 +24,22 @@ const agentTab = ref('opencode')
 
 const mcpUrl = computed(() => info.value?.mcp_url ?? '')
 
-const vscodeSnippet = computed(
-  () => `// .vscode/mcp.json
-{
-  "servers": {
-    "instructions": {
-      "type": "http",
-      "url": "${mcpUrl.value}"
-    }
-  }
-}
-// VS Code discovers Keycloak via the server's OAuth well-known docs
-// and runs a browser PKCE sign-in automatically.`
-)
+const clientId = computed(() => info.value?.mcp_client_id)
 
-const claudeSnippet = computed(
-  () => `claude mcp add --transport http instructions ${mcpUrl.value}
-# Authenticate via the browser OAuth flow when prompted.`
+const vscodeSnippet = computed(() =>
+  buildVscodeSnippet(mcpUrl.value, clientId.value)
 )
-
-const opencodeSnippet = computed(
-  () => `// ~/.config/opencode/opencode.jsonc
-//
-// RECOMMENDED for opencode: a long-lived token. opencode's OAuth refresh is
-// unreliable, so the OIDC flow below drops the connection once the access
-// token expires. Mint a token in "App tokens" below and send it as a static
-// Authorization header — it never needs refreshing:
-{
-  "mcp": {
-    "instructions": {
-      "type": "remote",
-      "url": "${mcpUrl.value}",
-      "headers": { "Authorization": "Bearer <your-app-token>" }
-    }
-  }
-}
-//
-// --- OR, the OAuth flow (may need periodic re-auth) ---
-// {
-//   "mcp": {
-//     "instructions": {
-//       "type": "remote",
-//       "url": "${mcpUrl.value}",
-//       "oauth": { "clientId": "<public-keycloak-client-id>" }
-//     }
-//   }
-// }
-// Use a PUBLIC Keycloak client (NO secret): Client authentication OFF,
-// Standard flow ON, PKCE S256. A confidential client fails the token
-// exchange with invalid_client.
-// Register opencode's callback as a Valid redirect URI:
-//   http://127.0.0.1:19876/mcp/oauth/callback
-// Then authenticate:  opencode mcp auth instructions`
+const claudeSnippet = computed(() =>
+  buildClaudeSnippet(mcpUrl.value, clientId.value)
+)
+const opencodeSnippet = computed(() =>
+  buildOpencodeSnippet(mcpUrl.value, clientId.value)
 )
 
 const copilotSnippet = computed(
   () => `# Send fixed headers instead of a bearer token:
-X-Client-Id: <your-keycloak-client-id>
-X-Client-Secret: <your-keycloak-client-secret>
+X-Client-Id: <your-client-id>
+X-Client-Secret: <your-client-secret>
 # Endpoint: ${mcpUrl.value}`
 )
 
@@ -84,7 +47,7 @@ const genericSnippet = computed(
   () => `POST ${mcpUrl.value}
 Authorization: Bearer <token>
 # Streamable-HTTP MCP transport. The bearer token may be either a
-# short-lived Keycloak access token or a long-lived app token minted in
+# short-lived provider access token or a long-lived app token minted in
 # "App tokens" below (ideal for clients that can't refresh OAuth).`
 )
 
@@ -96,7 +59,7 @@ const rulesTriggerList = `## Quartermaster — resolve_kits is a STANDING behavi
 Call mcp__quartermaster__resolve_kits(task="…") not once, but AGAIN whenever:
 - I ask you to make or plan a change;
 - you start a new subsystem, feature, or aspect;
-- the direction shifts or new traits appear (e.g. "add login" becoming OIDC);
+- the direction shifts or a new aspect appears (e.g. "add login" becoming OIDC);
 - you resume editing after a context compaction.
 
 Do NOT edit files for a new aspect of the work without first (re-)resolving.
@@ -196,8 +159,8 @@ async function submitRegister(): Promise<void> {
   <v-container>
     <h1 class="text-h5 font-weight-medium mb-1">Connect a coding agent</h1>
     <p class="text-medium-emphasis mb-4">
-      Load instruction kits on demand over MCP. Authentication uses your
-      Keycloak realm.
+      Load instruction kits on demand over MCP. You sign in with your company
+      login.
     </p>
 
     <v-alert
@@ -265,10 +228,14 @@ async function submitRegister(): Promise<void> {
             <v-card-text>
               <v-list density="compact" lines="two">
                 <v-list-item
-                  title="Keycloak realm"
-                  :subtitle="info.keycloak_realm"
+                  title="Identity provider"
+                  :subtitle="info.oidc_issuer"
                 />
-                <v-list-item title="Issuer" :subtitle="info.keycloak_issuer" />
+                <v-list-item
+                  v-if="info.mcp_client_id"
+                  title="Client id for MCP clients"
+                  :subtitle="info.mcp_client_id"
+                />
                 <v-list-item
                   title="Scopes"
                   :subtitle="info.oauth_scopes.join(' ')"

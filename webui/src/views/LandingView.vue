@@ -56,7 +56,7 @@ const steps = [
   },
   {
     title: 'Sign in once',
-    body: 'Authenticate through your Keycloak login, or use a long-lived app token for clients that cannot sign in through a browser.',
+    body: 'Authenticate through your company login, or use a long-lived app token for clients that cannot sign in through a browser.',
   },
   {
     title: 'Let it call resolve_kits',
@@ -69,8 +69,8 @@ const steps = [
 const protocol = [
   {
     icon: 'mdi-brain',
-    title: 'Trait inference',
-    body: 'The server maps your task onto its trait vocabulary — via the connecting client’s own model, local embeddings, or a lexical floor — then ranks the matching kits.',
+    title: 'Description search',
+    body: 'The server matches your task against every kit’s description — by keyword and by meaning, optionally reranked by an LLM — and returns the best kits.',
   },
   {
     icon: 'mdi-history',
@@ -88,7 +88,7 @@ const handshakeLines = [
   { tag: 'OK', text: 'Remote MCP server detected.' },
   {
     tag: 'DISCOVERY',
-    text: 'Tools exposed: resolve_kits, get_kit, list_kits…',
+    text: 'Tools exposed: resolve_kits, get_kit, search_kit_content…',
   },
   { tag: 'READY', text: 'Instruction kits ready on demand.' },
 ]

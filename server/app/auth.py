@@ -1,9 +1,9 @@
 """
 JWT authentication middleware.
 
-Validates Keycloak-issued bearer tokens on every request except those
-on the health-check path.  Uses PyJWKClient for automatic JWKS
-retrieval and key rotation handling.
+Validates bearer tokens of the configured identity provider on every request
+except those on public paths.  Uses PyJWKClient for automatic JWKS retrieval
+and key rotation handling.
 """
 
 from __future__ import annotations
@@ -11,12 +11,13 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
-import ssl
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any
 
 import httpx
 import jwt
 from jwt import PyJWKClient
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -25,38 +26,15 @@ from starlette.types import ASGIApp
 from app.authz import is_editor
 from app.config import Settings, get_settings
 from app.dev_auth import decode_dev_token
+from app.oidc import (
+    PROVIDER_TIMEOUT_SECONDS,
+    IDPUnavailableError,
+    build_ssl_context,
+    provider_metadata,
+)
 from app.storage import app_tokens
 
 logger = logging.getLogger(__name__)
-
-
-def _build_ssl_context(settings: Settings) -> ssl.SSLContext | None:
-    """
-    Build the TLS context for outbound Keycloak calls (JWKS fetch and the
-    optional Copilot token-endpoint check).
-
-    Precedence:
-
-    - ``tls_insecure_skip_verify`` → a context that verifies neither the
-      certificate nor the hostname. **POC/testing only**; logs a warning.
-    - ``tls_ca_bundle`` → trust the given PEM CA bundle (e.g. a private CA).
-    - otherwise → ``None`` so callers use their default system trust store.
-
-    :param settings: Application settings.
-    :returns: An :class:`ssl.SSLContext`, or ``None`` for default behaviour.
-    """
-    if settings.tls_insecure_skip_verify:
-        logger.warning(
-            "TLS verification DISABLED for Keycloak calls "
-            "(TLS_INSECURE_SKIP_VERIFY=true). Never use this in production."
-        )
-        context = ssl.create_default_context()
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        return context
-    if settings.tls_ca_bundle:
-        return ssl.create_default_context(cafile=str(settings.tls_ca_bundle))
-    return None
 
 
 def _select_token_validation_mode(token: str, settings: Settings) -> str:
@@ -107,7 +85,7 @@ _PUBLIC_PATHS: frozenset[str] = frozenset(
 # Only data surfaces are protected: the REST API, the MCP mount, and the
 # WebDAV authoring endpoint. The web-UI shell (index.html, built assets,
 # /config.js) and the OAuth/Swagger discovery docs are public — the SPA is
-# just static JavaScript that then authenticates against Keycloak via OIDC;
+# just static JavaScript that then signs in at the identity provider;
 # it must load before any token exists, and deep-link refreshes on
 # client-side routes must serve the shell. ``/dav`` uses HTTP Basic
 # (username:app-token) instead of bearer because OS mount clients cannot run
@@ -115,6 +93,7 @@ _PUBLIC_PATHS: frozenset[str] = frozenset(
 _PROTECTED_PREFIXES: tuple[str, ...] = ("/api", "/kits", "/dav")
 _DAV_PREFIX = "/dav"
 _METRICS_PATH = "/metrics"
+_BASIC_CHALLENGE = 'Basic realm="Instructions WebDAV"'
 # WebDAV methods that mutate the catalog. Read/discovery methods
 # (GET/PROPFIND/OPTIONS/HEAD) stay open to any authenticated caller; these are
 # gated to editors so a consumer's app token cannot write via the DAV mount
@@ -144,25 +123,35 @@ _COPILOT_CLIENT_ID_HEADER = "X-Client-Id"
 _COPILOT_CLIENT_SECRET_HEADER = "X-Client-Secret"
 
 
-def _set_identity(request: Request, sub: str, label: str) -> None:
+def _set_identity(
+    request: Request,
+    sub: str,
+    label: str,
+    claims: Mapping[str, Any] | None = None,
+) -> None:
     """
     Record the authenticated caller on the request for downstream consumers.
 
-    Writes three attributes onto ``request.state`` (backed by
+    Writes four attributes onto ``request.state`` (backed by
     ``scope["state"]``, which survives the dispatch into the mounted MCP app):
 
     - ``auth_subject`` — kept for back-compat; now the stable ``sub`` so app
       tokens minted going forward bind to the subject, not the username.
     - ``auth_sub`` — the stable IdP subject; the key for ownership and roles.
     - ``auth_label`` — a human-readable label for UIs and logs.
+    - ``auth_claims`` — the caller's validated claims, which server-side pin
+      profiles match on. Callers without a token get ``{"sub": sub}``.
 
     :param request: The incoming request.
     :param sub: Stable subject identifier for the caller.
     :param label: Human-readable label for the caller.
+    :param claims: Validated token claims; ``None`` when the caller
+        authenticated without a JWT.
     """
     request.state.auth_subject = sub
     request.state.auth_sub = sub
     request.state.auth_label = label
+    request.state.auth_claims = dict(claims) if claims else {"sub": sub}
 
 
 # Synthetic caller used when authentication is disabled (``QM_AUTH_DISABLED``).
@@ -200,29 +189,20 @@ class NoAuthMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-class IDPUnavailableError(Exception):
-    """Raised when the identity provider token endpoint is unavailable."""
-
-
 class JWTAuthMiddleware(BaseHTTPMiddleware):
     """
-    Starlette middleware that validates Keycloak-issued JWTs.
+    Starlette middleware that validates the identity provider's JWTs.
 
-        Every request whose path is not in ``_PUBLIC_PATHS`` must be
-        authenticated by either:
+    Every request to a protected path must be authenticated by either:
 
-        - a valid ``Authorization: Bearer <token>`` header, or
-        - Copilot headers (``X-Client-Id`` and ``X-Client-Secret``),
-            validated against the IDP token endpoint when enabled.
+    - a valid ``Authorization: Bearer <token>`` header, or
+    - Copilot headers (``X-Client-Id`` and ``X-Client-Secret``),
+      validated against the provider's token endpoint when enabled.
 
-        Bearer tokens are validated against the JWKS endpoint advertised by
-        the configured Keycloak realm.  JWKS keys are cached for one hour
-        (renewed automatically on key rotation).
-
-    Per-collaborator isolation is enforced at the Keycloak level: each
-    collaborator has their own service-account client.  This middleware
-    only verifies that the token is cryptographically valid and was
-    issued by the expected realm; it does not inspect roles or scopes.
+    Bearer tokens are validated against the provider's signing keys, which
+    are cached for one hour (renewed automatically on key rotation), and must
+    be issued by the configured issuer for the configured audience. The
+    middleware does not inspect roles or scopes.
     """
 
     def __init__(
@@ -231,7 +211,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         settings: Settings | None = None,
     ) -> None:
         """
-        Initialise the middleware and warm up the JWKS client.
+        Initialise the middleware without contacting the provider.
 
         :param app: Inner ASGI application.
         :param settings: Optional Settings override; uses
@@ -241,19 +221,39 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         self._settings: Settings = settings or get_settings()
         self._www_authenticate = (
             'Bearer realm="Instructions MCP", '
-            f'resource_metadata="{self._settings.oauth_metadata_url}"'
+            f'resource_metadata="{self._settings.oauth_metadata_url}", '
+            f'scope="{" ".join(self._settings.oauth_scopes)}"'
         )
-        self._ssl_context = _build_ssl_context(self._settings)
-        self._jwks_client = PyJWKClient(
-            self._settings.jwks_url,
-            cache_keys=True,
-            cache_jwk_set=True,
-            lifespan=3600,
-            ssl_context=self._ssl_context,
-        )
+        self._ssl_context = build_ssl_context(self._settings)
+        self._jwks_client: PyJWKClient | None = None
         self._copilot_auth_enabled = self._settings.copilot_auth_enabled
 
     async def dispatch(
+        self,
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        """
+        Authenticate the request and pass it through, or return 401.
+
+        :param request: Incoming HTTP request.
+        :param call_next: Next middleware or route handler.
+        :returns: The downstream response, or a JSON error response on
+            authentication failure.
+        """
+        try:
+            return await self._authenticate(request, call_next)
+        except app_tokens.OwnerAbsentError as exc:
+            logger.info("App token rejected, owner absent: sub=%s", exc)
+            basic = request.url.path.startswith((_DAV_PREFIX, _METRICS_PATH))
+            return self._unauthorized(
+                "This app token is inactive: its owner has not signed in for "
+                f"{self._settings.app_token_max_absence_days} days. Sign in "
+                "to Quartermaster again to reactivate it.",
+                _BASIC_CHALLENGE if basic else self._www_authenticate,
+            )
+
+    async def _authenticate(
         self,
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
@@ -266,6 +266,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         :param call_next: Next middleware or route handler.
         :returns: The downstream response, or a 401 JSON response on
             authentication failure.
+        :raises OwnerAbsentError: For an app token of an absent owner.
         """
         logger.debug(
             "%s %s (client: %s)",
@@ -299,19 +300,28 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         if auth_header.lower().startswith("bearer "):
             token = auth_header[7:]
             try:
-                decoded = self._validate_bearer_token(token)
+                # In a worker thread: it may have to fetch the provider's
+                # metadata or keys, which must not hold up other requests.
+                decoded = await run_in_threadpool(
+                    self._validate_bearer_token, token
+                )
             except jwt.ExpiredSignatureError:
+                logger.info("Bearer token rejected: expired")
                 return self._unauthorized(
                     "Token has expired", self._www_authenticate
                 )
             except jwt.InvalidIssuerError:
+                logger.warning(
+                    "Token issuer validation failed (expected %r)",
+                    self._settings.oidc_issuer,
+                )
                 return self._unauthorized(
                     "Invalid token issuer", self._www_authenticate
                 )
             except jwt.InvalidAudienceError:
                 logger.warning(
                     "Token audience validation failed (expected %r)",
-                    self._settings.keycloak_audience,
+                    self._settings.oidc_audience,
                 )
                 return self._unauthorized(
                     "Invalid token audience", self._www_authenticate
@@ -324,15 +334,13 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 # store and constant-time check as the DAV/metrics Basic path;
                 # the token binds to its minting subject exactly like an OIDC
                 # session, so ownership and roles are unchanged.
-                record = app_tokens.verify(
-                    self._settings.app_tokens_path, token
-                )
+                record = self._verify_app_token(token)
                 if record:
                     subject = record["user"]
                     logger.debug(
                         "User authenticated via app token: sub=%s", subject
                     )
-                    _set_identity(request, subject, subject)
+                    self._set_app_token_identity(request, subject)
                     return await call_next(request)
                 # Log the detail, but never echo the raw exception text to the
                 # client (module-auth-oidc-python).
@@ -341,10 +349,10 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                     "Invalid token", self._www_authenticate
                 )
             except Exception as exc:  # noqa: BLE001
-                # JWKS fetch failures (network errors, unexpected
-                # Keycloak responses) must not silently pass.
+                # Discovery and JWKS failures (network errors, unexpected
+                # provider responses) must not silently pass.
                 logger.warning(
-                    "Token validation failed (JWKS error): %s",
+                    "Token validation failed (identity provider): %s",
                     exc,
                     exc_info=True,
                 )
@@ -352,19 +360,15 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                     "Token validation failed", self._www_authenticate
                 )
 
-            logger.debug(
-                "User authenticated via bearer token: sub=%s scope=%s",
-                decoded.get("sub", "unknown"),
-                decoded.get("scope", ""),
-            )
             # Expose the caller identity to routes (e.g. app-token minting)
             # and, via scope["state"], to the mounted MCP app. Ownership and
-            # roles key on the stable ``sub``; the label is for UIs/logs only.
-            sub = decoded.get("sub") or ""
+            # roles key on the stable user id; the label is for UIs/logs only.
+            sub = decoded[self._settings.oidc_user_id_claim]
+            logger.debug("User authenticated via bearer token: sub=%s", sub)
             label = (
                 decoded.get("preferred_username") or decoded.get("email") or sub
             )
-            _set_identity(request, sub, label)
+            await self._set_login_identity(request, sub, label, decoded)
             return await call_next(request)
 
         if self._copilot_auth_enabled:
@@ -378,7 +382,18 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                         client_id = request.headers.get(
                             _COPILOT_CLIENT_ID_HEADER, ""
                         )
-                        _set_identity(request, client_id, client_id)
+                        # The client id is also the ``azp`` of this client's
+                        # own tokens, so a pin profile matching
+                        # ``azp`` covers both ways the client authenticates.
+                        await self._set_login_identity(
+                            request,
+                            client_id,
+                            client_id,
+                            {
+                                self._settings.oidc_user_id_claim: client_id,
+                                "azp": client_id,
+                            },
+                        )
                         return await call_next(request)
                 except IDPUnavailableError:
                     return self._service_unavailable(
@@ -417,7 +432,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         record = self._verify_basic_app_token(request)
         if record:
             subject = record["user"]
-            _set_identity(request, subject, subject)
+            self._set_app_token_identity(request, subject)
             if request.method.upper() in _DAV_WRITE_METHODS and not is_editor(
                 subject
             ):
@@ -452,10 +467,60 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         """
         record = self._verify_basic_app_token(request)
         if record:
-            subject = record["user"]
-            _set_identity(request, subject, subject)
+            self._set_app_token_identity(request, record["user"])
             return await call_next(request)
         return self._basic_unauthorized()
+
+    async def _set_login_identity(
+        self, request: Request, sub: str, label: str, claims: Mapping[str, Any]
+    ) -> None:
+        """
+        Record a caller the identity provider vouched for.
+
+        This is the login that keeps the caller's app tokens valid. Failing to
+        store it must not fail the request.
+
+        :param request: The incoming request.
+        :param sub: Stable user id.
+        :param label: Human-readable label for the caller.
+        :param claims: Validated token claims.
+        """
+        _set_identity(request, sub, label, claims)
+        try:
+            await run_in_threadpool(
+                app_tokens.record_login,
+                self._settings.app_tokens_path,
+                sub,
+                label,
+            )
+        except (OSError, ValueError):
+            logger.exception("Could not record the login of sub=%s", sub)
+
+    def _verify_app_token(self, token: str) -> dict | None:
+        """
+        Return the record of a valid app token.
+
+        :param token: Candidate plaintext token.
+        :returns: The token record, or ``None`` when unknown.
+        :raises OwnerAbsentError: If its owner has been absent for too long.
+        """
+        return app_tokens.verify(
+            self._settings.app_tokens_path,
+            token,
+            self._settings.app_token_max_absence_days,
+        )
+
+    def _set_app_token_identity(self, request: Request, user: str) -> None:
+        """
+        Record the owner of a valid app token as the caller.
+
+        :param request: The incoming request.
+        :param user: User id the token is bound to.
+        """
+        _set_identity(
+            request, user, user, {self._settings.oidc_user_id_claim: user}
+        )
+        request.state.auth_app_token = True
 
     def _verify_basic_app_token(self, request: Request) -> dict | None:
         """
@@ -468,7 +533,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         if header.lower().startswith("basic "):
             token = self._basic_app_token(header)
             if token is not None:
-                return app_tokens.verify(self._settings.app_tokens_path, token)
+                return self._verify_app_token(token)
         return None
 
     @staticmethod
@@ -500,7 +565,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                     "one in the web UI)."
                 )
             },
-            headers={"WWW-Authenticate": 'Basic realm="Instructions WebDAV"'},
+            headers={"WWW-Authenticate": _BASIC_CHALLENGE},
         )
 
     def _validate_bearer_token(self, token: str) -> dict:
@@ -513,23 +578,48 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         ``iss``/``aud`` and return the same claim shape.
 
         :param token: Raw bearer token value.
-        :returns: Decoded JWT claims.
+        :returns: Decoded JWT claims, including a usable user id.
         :raises jwt.PyJWTError: If token validation fails.
+        :raises IDPUnavailableError: If the provider's metadata is missing.
         """
         if _select_token_validation_mode(token, self._settings) == (
             "dev-shared-secret"
         ):
-            return decode_dev_token(token, self._settings)
-        signing_key = self._jwks_client.get_signing_key_from_jwt(token)
-        decode_kwargs: dict = {
-            "algorithms": ["RS256", "ES256"],
-            "issuer": self._settings.keycloak_issuer,
-        }
-        if self._settings.keycloak_audience:
-            decode_kwargs["audience"] = self._settings.keycloak_audience
+            claims = decode_dev_token(token, self._settings)
         else:
-            decode_kwargs["options"] = {"verify_aud": False}
-        return jwt.decode(token, signing_key.key, **decode_kwargs)
+            claims = jwt.decode(
+                token,
+                self._signing_keys().get_signing_key_from_jwt(token).key,
+                algorithms=["RS256", "ES256"],
+                issuer=self._settings.oidc_issuer,
+                audience=self._settings.oidc_audience,
+                options={"require": ["exp"]},
+            )
+        user_id = claims.get(self._settings.oidc_user_id_claim)
+        if not user_id or not isinstance(user_id, str):
+            raise jwt.InvalidTokenError(
+                f"Token has no {self._settings.oidc_user_id_claim!r} claim "
+                f"(QM_OIDC_USER_ID_CLAIM)"
+            )
+        return claims
+
+    def _signing_keys(self) -> PyJWKClient:
+        """
+        Return the provider's signing-key client, created on first use.
+
+        :returns: The cached JWKS client.
+        :raises IDPUnavailableError: If the provider's metadata is missing.
+        """
+        if self._jwks_client is None:
+            self._jwks_client = PyJWKClient(
+                provider_metadata(self._settings).jwks_uri,
+                cache_keys=True,
+                cache_jwk_set=True,
+                lifespan=3600,
+                timeout=PROVIDER_TIMEOUT_SECONDS,
+                ssl_context=self._ssl_context,
+            )
+        return self._jwks_client
 
     @staticmethod
     def _has_copilot_auth_headers(request: Request) -> bool:
@@ -548,6 +638,9 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         """
         Validate Copilot credentials against the IDP token endpoint.
 
+        The token the IDP issues in return must be valid for this server, so
+        a client registered for another application is not accepted.
+
         :param request: Incoming HTTP request.
         :returns: ``True`` when credentials are accepted by the IDP.
         :raises IDPUnavailableError: If the IDP is unavailable.
@@ -558,24 +651,35 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             logger.debug("Missing fixed-header client credentials")
             return False
 
+        token_request = {
+            "grant_type": "client_credentials",
+            "client_id": client_id,
+            "client_secret": client_secret,
+        }
+        if self._settings.copilot_auth_scope:
+            token_request["scope"] = self._settings.copilot_auth_scope
+        provider = await run_in_threadpool(provider_metadata, self._settings)
         try:
             async with httpx.AsyncClient(
                 verify=self._ssl_context or True,
                 timeout=self._settings.copilot_auth_timeout_seconds,
             ) as client:
                 response = await client.post(
-                    self._settings.token_endpoint,
-                    data={
-                        "grant_type": "client_credentials",
-                        "client_id": client_id,
-                        "client_secret": client_secret,
-                    },
+                    provider.token_endpoint, data=token_request
                 )
         except httpx.HTTPError as exc:
             logger.warning("IDP request failed: %s", exc)
             raise IDPUnavailableError("Unable to reach IDP") from exc
 
         if response.status_code == 200:
+            try:
+                await run_in_threadpool(
+                    self._validate_bearer_token,
+                    response.json()["access_token"],
+                )
+            except (jwt.PyJWTError, ValueError, KeyError) as exc:
+                logger.warning("Fixed-header client token rejected: %s", exc)
+                return False
             return True
         if response.status_code in {400, 401, 403}:
             logger.info(

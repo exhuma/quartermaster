@@ -1,62 +1,68 @@
-"""Drive the evaluation corpus through the in-process resolver.
+"""Drive the evaluation corpus through the in-process kit selection.
 
-For each case this reproduces the *real* trait-inference + selection path a
-client hits — ``_infer`` (embedding engine, with the lexical floor) followed by
-``select_kits_v2`` — but deliberately bypasses the ``resolve_kits`` wrapper so
-the per-user memory nudge and metrics attribution never fire. A batch eval has
-no authenticated caller and must not pollute anyone's memory profile.
+For each case this runs the *real* selection a client hits —
+:func:`app.retrieval.select_hybrid` with ``resolve_kits``' default ``limit``
+and the configured LLM rerank — over the public catalog, but deliberately
+bypasses the ``resolve_kits`` wrapper so metrics attribution never fires: a
+batch eval has no caller.
 
-The result is a report (see ``report.build_report``) plus an ``engine`` field
-naming the inference engine that actually ran, so a caller can tell when the
-embedding model silently degraded to the lexical floor.
+The result is a report (see ``report.build_report``); each case carries the
+``engine`` that ran, so a caller can tell when selection silently ran without
+embeddings.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from app import kits as kits_mod
-from app.kits import list_catalog_v2, select_kits_v2
-from app.resolver import _infer
-from app.traits import load_vocabulary
+from app.kits import iter_catalog, read_kit_outline
+from app.resolver import assemble, slim_response
+from app.retrieval import select_hybrid
+from app.tokens import count_tokens
 
-from .corpus import Case, build_cases
+from .corpus import Case, build_cases, derive_self_probes, load_cases_file
 from .report import build_report
+from .selection import (
+    CaseResult,
+    Ranking,
+    SelectionPipeline,
+    build_selection_report,
+)
 
-# Bound the per-case candidate list generously; selection is cheap and the
-# report only cares about which kits survived, not their order past the cut.
-_SELECT_LIMIT = 50
+# ``resolve_kits``' default candidate limit (always_select kits come on top).
+RESOLVE_LIMIT = 8
 
 
-def _resolve_case(case: Case, vocab: Any) -> dict[str, Any]:
-    """Run one case through inference + selection; return a record."""
-    _engine, inferred = _infer(case.task, vocab)
-    selection = select_kits_v2(
-        languages=inferred.languages,
-        frameworks=inferred.frameworks,
-        capabilities=inferred.capabilities,
-        contexts=inferred.contexts,
-        limit=_SELECT_LIMIT,
+def _settings_or_none() -> Any:
+    from pydantic import ValidationError
+
+    from app.config import get_settings
+
+    try:
+        return get_settings()
+    except ValidationError:
+        return None
+
+
+def _resolve_case(case: Case, settings: Any) -> dict[str, Any]:
+    """Run one case through kit selection; return a record."""
+    engine, selection = select_hybrid(
+        case.task, limit=RESOLVE_LIMIT, subject=None, settings=settings
     )
-    kits = [
-        {"name": c.get("name"), "score": c.get("score")}
-        for c in selection.get("candidates", [])
-    ]
-    meta = case.to_meta()
     return {
         "id": case.id,
         "task": case.task,
         "source": case.source,
-        "engine": inferred.engine,
-        "inferred_traits": {
-            "languages": inferred.languages,
-            "frameworks": inferred.frameworks,
-            "capabilities": inferred.capabilities,
-            "contexts": inferred.contexts,
-        },
-        "kits": kits,
-        "expect": meta["expect"],
+        "engine": engine,
+        "kits": [
+            {"name": c["name"], "score": c["score"]}
+            for c in selection["candidates"]
+        ],
+        "expect": case.to_meta()["expect"],
     }
 
 
@@ -74,10 +80,9 @@ def run_resolution_eval(
         Lets an interactive caller (the CLI) drive a progress bar while the
         runner itself stays UI-agnostic. Non-interactive callers omit it.
     """
-    catalog = list_catalog_v2()
-    vocab = load_vocabulary()
+    settings = _settings_or_none()
     kits_root = kits_mod.get_settings().kits_root
-    cases = build_cases(which, catalog, kits_root)
+    cases = build_cases(which, _catalog_majors(), kits_root)
     if limit:
         cases = cases[:limit]
 
@@ -86,10 +91,169 @@ def run_resolution_eval(
         on_progress(0, total)
     records = []
     for i, case in enumerate(cases):
-        records.append(_resolve_case(case, vocab))
+        records.append(_resolve_case(case, settings))
         if on_progress is not None:
             on_progress(i + 1, total)
-    report = build_report(records, catalog)
+    report = build_report(records)
     report["params"] = {"cases": which, "limit": limit}
-    report["catalog_size"] = len(catalog)
+    report["catalog_size"] = len(iter_catalog())
+    return report
+
+
+# --- Selection-quality eval ("task -> expected kits") ----------------------
+
+
+class HybridPipeline:
+    """
+    ``resolve_kits``' selection: hybrid retrieval, no rerank.
+
+    Public kits only (no caller); ``always_select`` kits are appended as in
+    the real response.
+    """
+
+    name = "hybrid"
+    _backend: Any = None
+
+    def __init__(self) -> None:
+        self._settings = _settings_or_none()
+
+    def rank(self, task: str) -> Ranking:
+        """Return the kits hybrid selection would deliver for *task*, and
+        the tokens of the ``resolve_kits`` response that delivers them."""
+        engine, selection = select_hybrid(
+            task,
+            limit=RESOLVE_LIMIT,
+            subject=None,
+            settings=self._settings,
+            backend=self._backend,
+        )
+        names = [str(c["name"]) for c in selection["candidates"]]
+        return Ranking(
+            kits=names,
+            engine=engine,
+            tokens=response_tokens(task, engine, selection, self._settings),
+        )
+
+
+class _EchoRerankBackend:
+    """A stub LLM that keeps the candidates in the order it got them."""
+
+    name = "echo"
+
+    def complete_json(self, *, system: str, user: str, timeout: float) -> dict:
+        listing = user.split("Candidate kits:\n", 1)[-1]
+        names = [
+            line.split(". ", 1)[1].split(":", 1)[0]
+            for line in listing.splitlines()
+            if ". " in line
+        ]
+        return {"kits": names}
+
+
+class HybridRerankPipeline(HybridPipeline):
+    """
+    Hybrid selection through the rerank step, with a stub LLM.
+
+    Exercises the wiring only: the stub keeps the fused order, so the
+    numbers equal ``hybrid`` and say nothing about a real model.
+    """
+
+    name = "hybrid+rerank"
+    _backend = _EchoRerankBackend()
+
+
+# Pipeline name -> factory.
+PIPELINES: dict[str, Callable[[], SelectionPipeline]] = {
+    "hybrid": HybridPipeline,
+    "hybrid+rerank": HybridRerankPipeline,
+}
+
+
+def response_tokens(
+    task: str, engine: str, selection: dict[str, Any], settings: Any
+) -> int:
+    """
+    Return the tokens of the ``resolve_kits`` response for a selection.
+
+    The response is assembled by the resolver itself (without a session, so
+    nothing is deduplicated) and measured as the tool returns it by
+    default: diagnostics stripped, ``needs_clarification`` added.
+    """
+    result = assemble(task, engine, selection, settings=settings)
+    payload = {**slim_response(result), "needs_clarification": None}
+    return count_tokens(json.dumps(payload))
+
+
+def _catalog_majors() -> list[tuple[str, str, str]]:
+    """Return ``(kit, version, summary)`` for every servable kit major."""
+    majors: list[tuple[str, str, str]] = []
+    for info, _app in iter_catalog():
+        if info.broken:
+            continue
+        for version in info.versions:
+            outline = read_kit_outline(info.name, version)
+            majors.append((info.name, version, str(outline["summary"])))
+    return majors
+
+
+def run_selection_eval(
+    cases_file: Path | str | None,
+    pipelines: list[str] | None = None,
+    self_probes: bool = True,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> dict[str, Any]:
+    """
+    Score selection pipelines over self-probes and a cases file.
+
+    :param cases_file: Cases in the ``eval-cases.yaml`` format (``None`` for
+        self-probes only).
+    :param pipelines: Names from :data:`PIPELINES` (default: all).
+    :param self_probes: Add one probe per kit major of the active catalog.
+    :param on_progress: ``(completed, total)`` callback, as for
+        :func:`run_resolution_eval`.
+    :returns: :func:`~app.eval.selection.build_selection_report` plus
+        ``catalog_size`` (kits) and ``params``.
+    :raises ValueError: On an unknown pipeline name.
+    """
+    names = pipelines or list(PIPELINES)
+    unknown = sorted(set(names) - set(PIPELINES))
+    if unknown:
+        raise ValueError(f"unknown pipelines {unknown}; have {list(PIPELINES)}")
+    cases: list[Case] = []
+    if self_probes:
+        cases.extend(derive_self_probes(_catalog_majors()))
+    if cases_file:
+        cases.extend(load_cases_file(cases_file, source="realistic"))
+
+    total = len(cases) * len(names)
+    done = 0
+    if on_progress is not None:
+        on_progress(done, total)
+    results: dict[str, list[CaseResult]] = {}
+    for name in names:
+        pipeline = PIPELINES[name]()
+        rows: list[CaseResult] = []
+        for case in cases:
+            ranking = pipeline.rank(case.task)
+            rows.append(
+                CaseResult(
+                    case_id=case.id,
+                    source=case.source,
+                    expected=case.kits_include,
+                    kits=ranking.kits,
+                    engine=ranking.engine,
+                    tokens=ranking.tokens,
+                )
+            )
+            done += 1
+            if on_progress is not None:
+                on_progress(done, total)
+        results[name] = rows
+    report = build_selection_report(cases, results)
+    report["catalog_size"] = len(iter_catalog())
+    report["params"] = {
+        "cases_file": str(cases_file) if cases_file else None,
+        "pipelines": names,
+        "self_probes": self_probes,
+    }
     return report

@@ -5,19 +5,19 @@ Outer FastAPI application that:
 - Exposes a public ``GET /health`` liveness probe.
 - Exposes a public ``GET /.well-known/oauth-protected-resource``
   metadata document (RFC 9728) so that OAuth-aware clients such as
-  VS Code can discover the Keycloak authorization server automatically.
-- Mounts a FastMCP streamable-HTTP endpoint at ``/kits/mcp`` with V2
-    discovery + content tools: ``list_kits``, ``list_available_traits``,
-    ``list_prompts``, ``get_prompt``, ``select_kits``, ``resolve_kits``,
-    ``explain_kit_candidate``, ``get_kit``, ``list_kit_versions``,
-    and ``compare_kit_versions``.  The gap tools
-    ``check_existing_gap_issue`` / ``request_clarification_or_addition``
-    are registered only when a maintainer-notification backend (GitHub or
-    GitLab) is configured.  The mount also ships
-    server-level
-    ``instructions`` (see :data:`MCP_INSTRUCTIONS`) describing the
-    intended per-task trait-reflection workflow; clients receive it in
-    the MCP ``initialize`` response.
+  VS Code can discover the authorization server automatically.
+- Mounts a FastMCP streamable-HTTP endpoint at ``/kits/mcp`` with the
+  kit tools ``resolve_kits`` (the discovery entry point), ``get_kit``,
+  ``search_kit_content`` and ``compare_kit_versions``; ``evaluate_catalog``;
+  the canned-prompt tools ``list_prompts``/``get_prompt``; and the
+  prompts-catalog tools (``list_catalog_prompts`` and friends). The gap
+  tools ``check_existing_gap_issue`` / ``request_clarification_or_addition``
+  are registered only when a maintainer-notification backend (GitHub or
+  GitLab) is configured. Every kit
+  major is also served as an MCP skill (``skill://v<N>/<kit>/``), and the
+  catalog prompts as native MCP prompts. The mount ships server-level
+  ``instructions`` (see :data:`MCP_INSTRUCTIONS`); clients receive them in
+  the MCP ``initialize`` response.
 - Applies :class:`~app.auth.JWTAuthMiddleware` to every request,
   protecting the ``/kits/mcp`` mount while leaving the public endpoints
   open.
@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import threading
@@ -55,12 +56,18 @@ from pydantic import ValidationError
 logger = logging.getLogger(__name__)
 
 from app import health as health_probes
-from app import telemetry
+from app import selection_metrics, telemetry
 from app.auth import JWTAuthMiddleware, NoAuthMiddleware
 from app.authz import EditorRequiredError, PrivateKitAccessError
 from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
 from app.changelog import load_changelog_json
-from app.config import get_settings
+from app.clarification import (
+    EMPTY_TASK_QUESTION,
+    NO_MATCH_QUESTION,
+    needs_clarification,
+    no_kit_matched,
+)
+from app.config import Settings, get_settings
 from app.dav.webdav_app import mount_dav
 from app.docs_site import mount_docs
 from app.eval.jobs import EvalJobNotFoundError
@@ -73,21 +80,16 @@ from app.kits import (
     KitSectionNotFoundError,
     KitValidationError,
     KitVersionNotFoundError,
-    explain_kit_v2,
-    list_all_kits,
-    list_available_traits_v2,
-    list_catalog_v2,
     read_kit,
-    read_kit_outline,
     resolve_effective_version,
     search_catalog,
-    select_kits_v2,
 )
 from app.kits import (
     compare_kit_versions as _compare_kit_versions,
 )
 from app.mcp_identity import MCPIdentityASGI
 from app.mcp_logging import ToolCallAuditMiddleware
+from app.mcp_protocol import client_supports_elicitation, mcp_session_id
 from app.middleware import (
     RequestLoggingMiddleware,
     SecurityHeadersMiddleware,
@@ -99,7 +101,7 @@ from app.notifications import (
 from app.notifications import gap_tools_enabled
 from app.notifications import request_kit_extension as _request_kit_extension
 from app.observability import local_store
-from app.personalization import profile_hint
+from app.oidc import IDPUnavailableError, provider_metadata
 from app.private_prompts import private_root_for
 from app.prompt_catalog import (
     PromptConflictError,
@@ -112,7 +114,7 @@ from app.prompt_catalog import list_all_prompts as list_all_catalog_prompts
 from app.prompt_catalog import read_prompt as read_catalog_prompt
 from app.prompts import get_canned_prompt as _get_canned_prompt
 from app.prompts import list_canned_prompts as _list_canned_prompts
-from app.resolver import build_ranker
+from app.resolver import empty_task_result, slim_response
 from app.resolver import resolve_kits as _resolve_kits
 from app.routers import (
     app_tokens,
@@ -144,18 +146,14 @@ from app.routers import (
 from app.routers import (
     search as search_router,
 )
-from app.sampling import (
-    SamplingTraitEngine,
-    client_supports_elicitation,
-    client_supports_sampling,
-)
 from app.services import prompt_catalog_service as prompt_catalog_svc
-from app.storage import user_memory
+from app.skills.catalog import link_search_results
+from app.skills.provider import KitSkillProvider
+from app.storage import app_tokens as app_tokens_store
 from app.storage.kit_writes import KitPathError
 from app.storage.prompt_writes import PromptPathError
 from app.templating import load_asset
 from app.tokens import count_tokens
-from app.traits import load_vocabulary
 from app.user_agent import UserAgentMiddleware
 from app.version import app_version
 from app.webui import mount_webui
@@ -192,13 +190,47 @@ def _build_mcp_instructions(*, gap_enabled: bool) -> str:
     return f"{_INSTRUCTIONS_BODY}\n{closing}\n"
 
 
+class InstructionsFileError(RuntimeError):
+    """``QM_MCP_INSTRUCTIONS_FILE`` points at a file that cannot be served."""
+
+
+def build_mcp_instructions(settings: Settings, *, gap_enabled: bool) -> str:
+    """
+    Return the MCP instructions for *settings*.
+
+    When ``QM_MCP_INSTRUCTIONS_FILE`` is set its content is served verbatim
+    as the whole string (the operator owns it, including any gap-tools
+    hint). Otherwise the bundled text plus the conditional closing sentences
+    is used.
+
+    :raises InstructionsFileError: The file is missing, unreadable, not
+        UTF-8 or empty.
+    """
+    path = settings.mcp_instructions_file
+    if path is None:
+        return _build_mcp_instructions(gap_enabled=gap_enabled)
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise InstructionsFileError(
+            f"QM_MCP_INSTRUCTIONS_FILE={str(path)!r} cannot be read as "
+            f"UTF-8 text: {exc}"
+        ) from exc
+    if not text.strip():
+        raise InstructionsFileError(
+            f"QM_MCP_INSTRUCTIONS_FILE={str(path)!r} is empty; unset the "
+            "setting to use the bundled instructions."
+        )
+    return text
+
+
 def _gap_tools_enabled() -> bool:
     """Return whether a maintainer-notification backend is configured.
 
     Reads the same source as :func:`app.notifications.get_issue_backend`
     (settings, which also honor ``.env``), but tolerates an incompletely
-    configured environment so it is safe to call at import time: when required
-    Keycloak settings are absent (e.g. during test collection) the gap tools
+    configured environment so it is safe to call at import time: when the
+    required settings are absent (e.g. during test collection) the gap tools
     are simply treated as disabled.
     """
     try:
@@ -211,12 +243,12 @@ def _gap_tools_enabled() -> bool:
 def _warm_embeddings() -> None:
     """Eagerly warm the embedding model in the background (best-effort).
 
-    Moves the fastembed model load + trait-vocabulary embedding off the first
+    Moves the fastembed model load + kit-document embedding off the first
     ``resolve_kits`` request (the cold start that otherwise times out in a
     fresh pod) and onto a dedicated startup thread (see
     :func:`_start_embeddings_warmup`). Any failure is swallowed: the resolver
-    still degrades to lexical inference at request time, so a cold or
-    missing model must never block the app from starting or serving traffic.
+    still selects kits by keyword at request time, so a cold or missing
+    model must never block the app from starting or serving traffic.
     """
     from app import embeddings
 
@@ -250,6 +282,8 @@ def _start_embeddings_warmup() -> threading.Thread:
 
 
 _GAP_TOOLS_ENABLED = _gap_tools_enabled()
+# The bundled text; create_app() replaces it with the deployment's own
+# instructions when QM_MCP_INSTRUCTIONS_FILE is set.
 MCP_INSTRUCTIONS = _build_mcp_instructions(gap_enabled=_GAP_TOOLS_ENABLED)
 
 mcp = FastMCP("quartermaster", instructions=MCP_INSTRUCTIONS)
@@ -259,49 +293,30 @@ mcp.add_middleware(ToolCallAuditMiddleware())
 
 
 @mcp.tool
-def list_kits() -> list[dict]:
-    """
-    List compact V2 discovery metadata for all available kits.
-
-    The response is intentionally signal-dense and short to support
-    trait-driven narrowing before loading full kit content.
-
-    :returns: List of compact kit metadata entries.
-    """
-    return list_catalog_v2()
-
-
-@mcp.tool
 def search_kit_content(query: str, limit: int = 8) -> dict:
     """
     Free-text search across kit metadata and instruction content.
 
-    Complements ``select_kits``/``resolve_kits`` (trait-based) for
-    literal-phrase lookups — e.g. finding which kit documents a specific
-    config key, error message, or code pattern. Searches kit name,
-    summary, applicability fields, and every section's title/gloss/body.
+    Complements ``resolve_kits``, which matches a task against kit
+    descriptions, for literal-phrase lookups — e.g. finding which kit
+    documents a specific config key, error message, or code pattern.
+    Searches kit name, summary, applicability fields, and every section's
+    title/gloss/body.
 
     :param query: Free-text search phrase.
     :param limit: Maximum number of matching kits to return.
-    :returns: Ranked kits with matched applicability fields and matched
-        section snippets.
+    :returns: ``{query, results}``; each result is a kit ``{name, version,
+        score, summary, matched_fields, sections, skill}`` with its
+        matched sections ``{id, title, snippet, score, uri}``. ``skill`` is
+        the kit major's ``SKILL.md`` URI and a section's ``uri`` the skill
+        file that carries it (``SKILL.md`` for an ``always_load``
+        section); read them with ``resources/read``, or pass the section
+        ids to ``get_kit``. Both are absent for a kit not served as a
+        skill.
     """
-    return search_catalog(query, limit=limit)
-
-
-@mcp.tool
-def list_available_traits() -> dict:
-    """
-    List known trait vocabularies across all kit manifests.
-
-    Use this endpoint to discover supported trait values for
-    ``select_kits`` and to identify unknown traits in a project.
-
-    :returns: Aggregated trait keys and normalized vocab lists. The
-        ``warnings`` field lists any kits whose applicability manifest
-        could not be loaded (and were therefore skipped).
-    """
-    return list_available_traits_v2()
+    result = search_catalog(query, limit=limit)
+    link_search_results(result["results"])
+    return result
 
 
 @mcp.tool
@@ -335,10 +350,11 @@ async def evaluate_catalog(cases: str = "all", limit: int = 0) -> dict:
     """
     Evaluate how well THIS instance's kit catalog resolves.
 
-    Runs the resolution-eval corpus (one probe per kit, plus any author-supplied
-    ``eval-cases.yaml`` at the catalog root) against the in-process resolver and
-    returns a scored report: failing cases, catalog-wide false-exclusions,
-    cross-kit interference, and trait contamination. Use this for a deployed
+    Runs the resolution-eval corpus (one probe per kit major, plus any
+    author-supplied ``eval-cases.yaml`` at the catalog root) through the
+    in-process kit selection and returns a scored report: failing cases and
+    cross-kit interference (a kit out-ranking another on its own probe). Use
+    this for a deployed
     catalog's health check; to evaluate not-yet-deployed *local* kits, run the
     eval against that folder instead (see the ``catalog_evaluation`` prompt).
 
@@ -369,7 +385,7 @@ def _register_canned_prompts() -> None:
     autonomous agents through the ``list_prompts``/``get_prompt`` tools above;
     :mod:`app.prompts` is the single source of truth for both surfaces.
     """
-    from fastmcp.prompts.prompt import Prompt
+    from fastmcp.prompts import Prompt
 
     for canned in _list_canned_prompts():
         template = canned["prompt_template"]
@@ -398,6 +414,11 @@ _register_canned_prompts()
 # app.catalog.mcp_prompts_provider for the collision-avoidance note).
 mcp.add_provider(PromptsCatalogProvider())
 
+# Every kit major as an MCP skill (SEP-2640) at skill://v<N>/<kit>/, generated
+# from the catalog per caller. Registers the Skills extension (skills/list,
+# skills/get); the files are plain resources (see app.skills.provider).
+mcp.add_provider(KitSkillProvider())
+
 
 # Gap-filing tools. Defined unconditionally but only registered with the MCP
 # when a notification backend is configured (see the registration block
@@ -406,7 +427,6 @@ mcp.add_provider(PromptsCatalogProvider())
 def check_existing_gap_issue(
     title: str,
     summary: str,
-    discovered_traits: list[str] | None = None,
     missing_tools: list[str] | None = None,
     details: str | None = None,
 ) -> dict:
@@ -418,7 +438,6 @@ def check_existing_gap_issue(
 
     :param title: Short request title.
     :param summary: Short problem summary.
-    :param discovered_traits: Optional trait labels discovered locally.
     :param missing_tools: Optional missing MCP capability names.
     :param details: Optional free-form details.
     :returns: Match status and existing issue metadata when found.
@@ -428,7 +447,6 @@ def check_existing_gap_issue(
     return _check_existing_kit_extension_issue(
         title=title,
         summary=summary,
-        discovered_traits=discovered_traits,
         missing_tools=missing_tools,
         details=details,
     )
@@ -437,7 +455,6 @@ def check_existing_gap_issue(
 def request_clarification_or_addition(
     title: str,
     summary: str,
-    discovered_traits: list[str] | None = None,
     missing_tools: list[str] | None = None,
     details: str | None = None,
 ) -> dict:
@@ -450,7 +467,6 @@ def request_clarification_or_addition(
 
     :param title: Short request title.
     :param summary: Short problem summary.
-    :param discovered_traits: Optional trait labels discovered locally.
     :param missing_tools: Optional missing MCP capability names.
     :param details: Optional free-form details.
     :returns: Created issue metadata or duplicate-match metadata and
@@ -462,7 +478,6 @@ def request_clarification_or_addition(
     return _request_kit_extension(
         title=title,
         summary=summary,
-        discovered_traits=discovered_traits,
         missing_tools=missing_tools,
         details=details,
     )
@@ -475,69 +490,6 @@ def request_clarification_or_addition(
 if _GAP_TOOLS_ENABLED:
     mcp.tool(check_existing_gap_issue)
     mcp.tool(request_clarification_or_addition)
-
-
-def _user_memory_enabled() -> bool:
-    """Return whether per-user memory personalization is enabled.
-
-    Tolerates an incompletely configured environment so it is safe to call
-    at import time (see :func:`_gap_tools_enabled`).
-    """
-    try:
-        settings = get_settings()
-    except ValidationError:
-        return False
-    return bool(getattr(settings, "user_memory_enabled", True))
-
-
-_USER_MEMORY_ENABLED = _user_memory_enabled()
-
-
-def get_my_memory() -> dict:
-    """
-    Return the caller's current derived memory profile.
-
-    A small, capped summary of what the caller's own ``resolve_kits``
-    history tends to touch (top domains/kits/languages/frameworks). Used
-    only as a bounded ranking nudge — never a filter — so it never limits
-    which kits a task can surface.
-
-    :returns: The caller's stored profile, or an empty profile (all lists
-        empty, ``updated`` null) if none has been derived yet or the caller
-        is unauthenticated.
-    """
-    subject = current_sub()
-    if not subject:
-        return user_memory.empty_profile()
-    profile = user_memory.load_profile(
-        get_settings().user_memory_store_path, subject
-    )
-    return profile or user_memory.empty_profile()
-
-
-def reset_my_memory() -> dict:
-    """
-    Clear the caller's derived memory profile.
-
-    Idempotent. The profile is a rebuildable cache derived from the
-    caller's own resolve history, so this only resets the *cached*
-    familiarity nudge — it does not delete any resolve history itself.
-
-    :returns: ``{"cleared": bool}`` — false when there was nothing to clear
-        (including when unauthenticated).
-    """
-    subject = current_sub()
-    if not subject:
-        return {"cleared": False}
-    cleared = user_memory.clear_profile(
-        get_settings().user_memory_store_path, subject
-    )
-    return {"cleared": cleared}
-
-
-if _USER_MEMORY_ENABLED:
-    mcp.tool(get_my_memory)
-    mcp.tool(reset_my_memory)
 
 
 # ---------------------------------------------------------------------------
@@ -679,44 +631,6 @@ def delete_catalog_prompt(name: str) -> None:
     prompt_catalog_svc.delete_prompt(name, root=_caller_private_prompt_root())
 
 
-@mcp.tool
-def select_kits(
-    languages: list[str] | None = None,
-    frameworks: list[str] | None = None,
-    capabilities: list[str] | None = None,
-    contexts: list[str] | None = None,
-    broaden: bool = False,
-    limit: int = 8,
-) -> dict:
-    """
-    Select and rank candidate kits from structured project traits.
-
-    Use this as the primary V2 discovery entry-point. Call again with
-    ``broaden=True`` when ``broadening_recommended`` is true.
-
-    :param languages: Language hints, e.g. ``["python"]``.
-    :param frameworks: Framework hints, e.g. ``["fastapi"]``.
-    :param capabilities: Capability hints, e.g. ``["auth"]``.
-    :param contexts: Context hints, e.g. ``["docs"]``.
-    :param broaden: Lower selection threshold for recall recovery.
-    :param limit: Maximum score-ranked candidates to return (bounded
-        internally). Kits marked ``always_select`` in their manifest are
-        appended after this cut when eligible, so the result may contain
-        more than *limit* candidates.
-    :returns: Candidate list plus confidence and coverage diagnostics. The
-        ``warnings`` field lists any kits whose applicability manifest could
-        not be loaded (and were therefore skipped during ranking).
-    """
-    return select_kits_v2(
-        languages=languages,
-        frameworks=frameworks,
-        capabilities=capabilities,
-        contexts=contexts,
-        broaden=broaden,
-        limit=limit,
-    )
-
-
 def _settings_or_none() -> Any:
     """Return the Settings singleton, or ``None`` if config is incomplete."""
     try:
@@ -725,63 +639,9 @@ def _settings_or_none() -> Any:
         return None
 
 
-def _sampling_memory_hint(settings: Any) -> str:
-    """Return an advisory memory hint for the sampling prompt, or ``""``.
-
-    Best-effort: no authenticated caller, memory disabled, or any failure
-    all return ``""`` so personalization can never block sampling.
-    """
-    subject = current_sub()
-    if not subject:
-        return ""
-    if settings is not None and not getattr(
-        settings, "user_memory_enabled", True
-    ):
-        return ""
-    path = getattr(settings, "user_memory_store_path", None)
-    if path is None:
-        return ""
-    try:
-        profile = user_memory.load_profile(path, subject)
-        return profile_hint(profile)
-    except Exception as exc:  # hint generation must never break sampling
-        logger.warning("memory hint generation failed: %s", exc)
-        return ""
-
-
-async def _infer_via_sampling(task: str, ctx: Context, settings: Any) -> Any:
-    """
-    Infer traits via MCP sampling, or ``None`` to fall back to the chain.
-
-    Returns ``None`` (no sampling) when disabled in settings, when the client
-    does not advertise the sampling capability, or when the sample yields no
-    in-vocabulary traits. Never raises — the engine swallows its own failures.
-
-    :param task: The free-text task description.
-    :param ctx: The active FastMCP request context.
-    :param settings: The Settings singleton, or ``None`` when unconfigured.
-    :returns: ``InferredTraits`` from sampling, or ``None``.
-    """
-    if settings is not None and not getattr(settings, "sampling_enabled", True):
-        return None
-    if not client_supports_sampling(ctx):
-        return None
-    vocab = await asyncio.to_thread(load_vocabulary)
-    hint = await asyncio.to_thread(_sampling_memory_hint, settings)
-    traits = await SamplingTraitEngine().infer_async(
-        task, vocab, ctx, hint=hint
-    )
-    if traits is not None and traits.has_any():
-        return traits
-    return None
-
-
 async def _resolve_once(
     task: str,
     *,
-    ctx: Context | None,
-    settings: Any,
-    broaden: bool,
     limit: int,
     max_sections_per_kit: int,
     pins: dict[str, str] | None = None,
@@ -789,44 +649,20 @@ async def _resolve_once(
     session_id: str | None = None,
 ) -> dict:
     """
-    Run one resolution: sampling inference (if available) + sync assembly.
+    Run one resolution in a worker thread.
 
-    Sampling is preferred when the client supports it; otherwise the resolver
-    runs its own deterministic chain. The synchronous resolver (and its
-    blocking LLM/embedding/file I/O) runs in a worker thread so this async
-    path never stalls the event loop.
+    The synchronous resolver (and its blocking LLM/embedding/file I/O) runs
+    in a worker thread so this async path never stalls the event loop.
     """
-    pre_inferred = None
-    section_ranker = None
-    if ctx is not None:
-        pre_inferred = await _infer_via_sampling(task, ctx, settings)
-        if pre_inferred is not None:
-            section_ranker = await asyncio.to_thread(build_ranker)
-
     return await asyncio.to_thread(
         _resolve_kits,
         task=task,
-        broaden=broaden,
         limit=limit,
         max_sections_per_kit=max_sections_per_kit,
-        pre_inferred=pre_inferred,
-        section_ranker=section_ranker,
         pins=pins,
         project_id=project_id,
         session_id=session_id,
     )
-
-
-_EMPTY_TASK_ELICIT = (
-    "What do you want to build or change? Describe the task in a sentence or "
-    "two so I can recommend the right instruction kits (mention the language, "
-    "framework, or capability if you know them)."
-)
-_LOW_CONFIDENCE_ELICIT = (
-    "I couldn't confidently match kits to that request. Which language, "
-    "framework, or capability does it involve? Add any detail that would "
-    "narrow it down."
-)
 
 
 async def _elicit_text(ctx: Context | None, message: str) -> str | None:
@@ -858,33 +694,12 @@ async def _elicit_text(ctx: Context | None, message: str) -> str | None:
     return text or None
 
 
-def _is_low_confidence(result: dict) -> bool:
-    """
-    Return whether a resolve result is too weak to return without clarifying.
-
-    Low confidence means either nothing was inferred at all, or the scorer
-    recommended broadening *and* rated the selection ``"low"`` (the selector
-    reports confidence as ``"high"``/``"medium"``/``"low"``).
-    """
-    traits = result.get("inferred_traits", {})
-    has_traits = any(
-        traits.get(key)
-        for key in ("languages", "frameworks", "capabilities", "contexts")
-    )
-    if not has_traits:
-        return True
-    return bool(result.get("broadening_recommended")) and (
-        result.get("confidence") == "low"
-    )
-
-
 _REPORT_INSTRUCTION = (
     "Quartermaster diagnostics are active. After completing this task, "
     "present the user with a **Quartermaster Insights report** containing "
     "the following sections:\n"
-    "1. Traits inferred — list the languages, frameworks, capabilities, and "
-    "contexts that were detected from the task description, and note which "
-    "inference engine (sampling / LLM / embedding / lexical) identified them. "
+    "1. Selection — name the selection engine (hybrid / bm25, with +rerank "
+    "when an LLM reordered the kits) and each kit's retrieval reasons. "
     "Mention if you were asked to clarify the task before kits could be "
     "matched.\n"
     "2. Kits selected — for each kit loaded, name it and summarise the key "
@@ -911,11 +726,9 @@ def _build_diagnostics(result: dict, *, clarification_used: bool) -> dict:
     :param clarification_used: Whether an elicitation round refined the task.
     :returns: The diagnostics block to attach under ``result["_diagnostics"]``.
     """
-    traits = result.get("inferred_traits", {})
     return {
         "engine": result.get("engine"),
         "clarification_used": clarification_used,
-        "trait_provenance": traits.get("provenance", []),
         "kit_scores": [
             {
                 "name": kit["name"],
@@ -925,253 +738,191 @@ def _build_diagnostics(result: dict, *, clarification_used: bool) -> dict:
             }
             for kit in result.get("kits", [])
         ],
+        "candidates": result.get("candidates"),
+        "rerank": result.get("rerank"),
         "coverage": result.get("coverage"),
         "selection_confidence": result.get("confidence"),
         "report_instruction": _REPORT_INSTRUCTION,
     }
 
 
-# Fields returned only under ``include_diagnostics`` (they are redundant with
-# the ``_diagnostics`` block); stripped from the lean default response.
-_DIAGNOSTIC_TOP_KEYS = ("engine", "coverage")
-_DIAGNOSTIC_KIT_KEYS = ("score", "confidence", "reasons")
-
-
-def _slim_payload(result: dict) -> dict:
-    """Drop diagnostics-only fields from the default resolve response.
-
-    Keeps the payload focused on what changes a coding agent's decisions
-    (traits, summaries, inlined content, fetch/already-delivered pointers).
-    Everything removed here is available via ``include_diagnostics=True``.
-    Mutates and returns *result*.
+def _may_elicit(ctx: Context | None, *, interactive: bool) -> bool:
     """
-    for key in _DIAGNOSTIC_TOP_KEYS:
-        result.pop(key, None)
-    traits = result.get("inferred_traits")
-    if isinstance(traits, dict):
-        traits.pop("provenance", None)
-    for kit in result.get("kits", []):
-        if isinstance(kit, dict):
-            for key in _DIAGNOSTIC_KIT_KEYS:
-                kit.pop(key, None)
-    return result
+    Return whether this ``resolve_kits`` call may ask the user anything.
+
+    All three must allow it: the deployment (``QM_ELICITATION_ENABLED``,
+    read per call), the call itself (*interactive*), and the connected
+    client (a handshake-era session that advertised elicitation).
+    """
+    if not interactive or ctx is None:
+        return False
+    settings = _settings_or_none()
+    if settings is not None and not settings.elicitation_enabled:
+        return False
+    return client_supports_elicitation(ctx)
 
 
 @mcp.tool
 async def resolve_kits(
     task: str,
-    broaden: bool = False,
     limit: int = 8,
     max_sections_per_kit: int = 8,
     include_diagnostics: bool = False,
     pins: dict[str, str] | None = None,
     project_id: str | None = None,
+    interactive: bool = True,
     ctx: Context | None = None,
 ) -> dict:
     """
-    Resolve a free-text task to ranked kits with core content inlined.
+    Resolve a free-text task to ranked kits, the best one inlined.
 
-    **Start here for kit discovery.** This is the default, one-shot path:
-    instead of running the discovery loop (``list_available_traits`` →
-    ``select_kits`` → ``explain_kit_candidate`` → ``get_kit_outline`` →
-    ``get_kit``) yourself, describe the task and the server infers the
-    traits, ranks kits, and returns the recommendation with each kit's
-    ``always_load`` sections already inlined. Other relevant section ids are
-    returned under ``fetch_on_demand`` to pull later via
-    ``get_kit(name, sections=[…])``.
+    **Start here for kit discovery.** Describe the task and the server
+    selects the kits whose descriptions match it, best first. The first kit
+    comes with its ``always_load`` sections inlined and its other relevant
+    sections listed under ``fetch_on_demand``. Every other kit is a pointer:
+    when the work reaches it, read its ``skill`` (the ``SKILL.md`` holds its
+    core sections and links the rest), or call ``get_kit(name)`` if your
+    client cannot read resources. Read every kit marked ``always_select``
+    once per conversation: it applies to any task.
+
+    When ``confidence`` is ``"low"``, probably no kit applies: the kits are
+    listed but none is inlined. Judge from the descriptions and load one only
+    if it fits the task; otherwise carry on without a kit.
 
     Re-call this whenever the work changes shape — a new change/plan request, a
     new subsystem or aspect, a direction shift, or right after a context
     compaction — not just once per session. This is a standing behavior that
     decays without harness enforcement.
 
-    Trait inference prefers MCP **sampling** (the connecting client's own LLM)
-    when the client supports it, then degrades to a configured HTTP LLM, local
-    embeddings, and a lexical floor; the ``engine`` field reports which
-    produced the result. Use ``select_kits`` directly when you have already
-    mapped the task to explicit traits.
+    Kits are retrieved by keyword and embedding similarity to their
+    descriptions and, when the server has an LLM configured, reranked by it;
+    the ``engine`` field (under *include_diagnostics*) reports which ran.
 
-    :param task: Natural-language description of the work to be done.
-    :param broaden: Lower the selection threshold to widen recall.
-    :param limit: Maximum number of score-ranked candidate kits to return.
-        Kits marked ``always_select`` in their manifest are appended after
-        this cut when eligible, so the response may contain more than
-        *limit* kits.
+    :param task: Natural-language description of the work to be done. An
+        empty task is not an error: the response carries no kits and a
+        ``needs_clarification`` with reason ``"empty_task"``.
+    :param limit: Maximum number of retrieved kits to return. Kits marked
+        ``always_select`` in their manifest are appended after this cut, so
+        the response may contain more than *limit* kits.
     :param max_sections_per_kit: Cap on non-``always_load`` sections offered
-        per kit for on-demand fetching.
+        for on-demand fetching from the inlined kit.
     :param include_diagnostics: When true, attach a ``_diagnostics`` block
-        (inference engine, trait provenance, per-kit scores, coverage, whether
-        a clarification round ran) plus a directive asking the agent to report
+        (selection engine, per-kit scores and retrieval reasons, whether a
+        clarification round ran) plus a directive asking the agent to report
         Quartermaster's impact after the task. Off by default.
-    :param pins: Per-kit major-version pins read from the repo's
-        ``.quartermaster.toml`` (``{"module-auth-oidc": "v2"}``). A pinned kit
-        is inlined at that major; an unpinned kit that has shipped a breaking
-        change is inlined at its earliest major with a ``version_advisory`` —
-        surface it, and on the user's decision write the pin back to
-        ``.quartermaster.toml`` (the server never writes it).
-    :param project_id: Optional stable repo label from ``.quartermaster.toml``,
-        recorded with adoption telemetry only.
-    :returns: A lean ``{inferred_traits, confidence, broadening_recommended,
-        kits, warnings, gap}``; each kit carries ``name``, ``version``,
-        ``summary``, ``always_load_markdown`` and ``fetch_on_demand``
-        (``[{id, title, gloss}]``). ``always_load`` sections already inlined
-        earlier in the same MCP session are omitted from
-        ``always_load_markdown`` and listed under the kit's
-        ``already_delivered`` (each with a ``get_kit`` re-fetch note) — this is
-        skipped when dedup is disabled or no session id is available. When
-        *include_diagnostics* is set, the response also carries ``_diagnostics``
-        and restores the diagnostic fields (``engine``, ``coverage``, trait
-        ``provenance``, per-kit ``score``/``confidence``/``reasons``).
-    :raises ValueError: If *task* is empty and the client cannot be asked to
-        clarify (no elicitation support).
+    :param pins: Per-kit major-version pins (``{"module-auth-oidc": "v2"}``),
+        from wherever your pins come from: your system prompt, or a repo's
+        ``.quartermaster.toml`` when you work in one. A pinned kit is served
+        at that major. An unpinned kit is served per the server's policy (by
+        default its newest major). The server never stores pins.
+    :param project_id: Optional stable label grouping your calls (e.g. the
+        ``project_id`` of a ``.quartermaster.toml``), recorded with adoption
+        telemetry only.
+    :param interactive: Set false when no human can answer (an unattended
+        agent): the server then never asks the user a question (MCP
+        elicitation) and reports open questions only as
+        ``needs_clarification``. True (the default) lets the server ask when
+        the deployment allows it and the client can be asked (a session-based
+        client that advertised elicitation); it cannot override a deployment
+        that disabled asking.
+    :returns: A lean ``{confidence, kits, requires_tools, version_report,
+        needs_clarification, warnings, gap}``. *confidence* is ``"low"`` when
+        the listed kits probably do not apply or no kit matched the task,
+        else ``"medium"``.
+        ``requires_tools`` is the sorted union of the opaque tool IDs the
+        selected kits need (the platform maps them to its own tools), and a
+        kit that needs tools repeats its own under ``requires_tools``.
+        ``needs_clarification`` is ``null`` when nothing is open, else
+        ``{reason, question}``: *reason* is ``"empty_task"`` or
+        ``"no_match"`` (no kit matched), *question* a suggested
+        question for the user; answer it by calling again with the task plus
+        the user's answer.
+        ``version_report`` is ``null`` unless a kit has a ``version_note``
+        (other majors exist), then how to report it to the user. ``gap`` is
+        ``null`` unless no kit matched, then ``{detected, reason,
+        suggested_title, suggested_summary, file_hint}``. Each kit carries
+        ``name``, ``version``, ``description`` and ``skill`` (the
+        ``skill://`` URI of the served major's ``SKILL.md``, readable with
+        ``resources/read``;
+        ``skills/get`` lists its files with digests), plus
+        ``always_select: true``, ``requires_tools`` and
+        ``version_note`` when they apply. Unless *confidence* is
+        ``"low"``, the first kit also carries
+        ``always_load_markdown`` and ``fetch_on_demand``
+        (``[{id, title}]``; fetch with ``get_kit(name, sections=[id])`` or
+        the skill file ``<id>.md``). Reading a skill file in an MCP session
+        counts as delivering its sections there: ``always_load`` sections
+        already delivered earlier in the session are omitted from
+        ``always_load_markdown`` and their ids listed under
+        ``already_delivered`` — re-fetch one with ``get_kit`` if it is no
+        longer in your context. There is no dedup when it is disabled or
+        the request belongs to no MCP session (the sessionless 2026-07-28
+        protocol). When *include_diagnostics* is set, the response also
+        carries ``_diagnostics`` and the diagnostic fields (``engine``,
+        ``candidates``, ``rerank``, ``coverage``, per-kit
+        ``score``/``confidence``/``reasons``).
     """
-    settings = _settings_or_none()
-    elicitation_on = settings is None or getattr(
-        settings, "elicitation_enabled", True
-    )
-    can_elicit = (
-        ctx is not None and elicitation_on and client_supports_elicitation(ctx)
-    )
-    # The MCP session id scopes per-conversation dedup; absent → inline all.
-    session_id = getattr(ctx, "session_id", None) if ctx is not None else None
+    can_elicit = _may_elicit(ctx, interactive=interactive)
+    # The MCP session id scopes per-conversation dedup. Sessionless requests
+    # (the modern protocol) have none, so everything is inlined.
+    session_id = mcp_session_id(ctx)
 
     task = (task or "").strip()
-    # Disambiguate an empty task up front rather than failing outright.
     if not task and can_elicit:
-        clarified = await _elicit_text(ctx, _EMPTY_TASK_ELICIT)
-        if clarified:
-            task = clarified
+        task = await _elicit_text(ctx, EMPTY_TASK_QUESTION) or ""
+
+    clarification_used = False
     if not task:
-        # No task and no way (or no willingness) to clarify: preserve the
-        # resolver's empty-task ValueError contract.
-        return await asyncio.to_thread(
-            _resolve_kits,
-            task=task,
-            broaden=broaden,
+        result = empty_task_result()
+    else:
+        result = await _resolve_once(
+            task,
             limit=limit,
             max_sections_per_kit=max_sections_per_kit,
+            pins=pins,
+            project_id=project_id,
+            session_id=session_id,
         )
+        # One clarification round when nothing matched: ask for detail, then
+        # re-resolve with the enriched task. Declining keeps the first
+        # result.
+        if can_elicit and no_kit_matched(result):
+            extra = await _elicit_text(ctx, NO_MATCH_QUESTION)
+            if extra:
+                clarification_used = True
+                result = await _resolve_once(
+                    f"{task}\n{extra}",
+                    limit=limit,
+                    max_sections_per_kit=max_sections_per_kit,
+                    pins=pins,
+                    project_id=project_id,
+                    session_id=session_id,
+                )
 
-    result = await _resolve_once(
-        task,
-        ctx=ctx,
-        settings=settings,
-        broaden=broaden,
-        limit=limit,
-        max_sections_per_kit=max_sections_per_kit,
-        pins=pins,
-        project_id=project_id,
-        session_id=session_id,
+    # Whatever is still open is returned as data, so a caller that could not
+    # be asked (or declined) can act on it or route it to a human.
+    result["needs_clarification"] = needs_clarification(
+        result, task_given=bool(task)
     )
-
-    # One clarification round on a weak match: ask for detail, then re-resolve
-    # with the enriched task. Declining keeps the best-effort first result.
-    clarification_used = False
-    if can_elicit and _is_low_confidence(result):
-        extra = await _elicit_text(ctx, _LOW_CONFIDENCE_ELICIT)
-        if extra:
-            clarification_used = True
-            result = await _resolve_once(
-                f"{task}\n{extra}",
-                ctx=ctx,
-                settings=settings,
-                broaden=broaden,
-                limit=limit,
-                max_sections_per_kit=max_sections_per_kit,
-                pins=pins,
-                project_id=project_id,
-                session_id=session_id,
-            )
 
     # Full detail on request; otherwise strip the diagnostics-only fields so
     # the default payload stays lean (all values remain available under
     # include_diagnostics). _build_diagnostics must run on the full result.
     if include_diagnostics:
-        result["_diagnostics"] = _build_diagnostics(
-            result, clarification_used=clarification_used
-        )
+        payload = {
+            **result,
+            "_diagnostics": _build_diagnostics(
+                result, clarification_used=clarification_used
+            ),
+        }
     else:
-        result = _slim_payload(result)
-
-    return result
-
-
-@mcp.tool
-def explain_kit_candidate(
-    name: str,
-    languages: list[str] | None = None,
-    frameworks: list[str] | None = None,
-    capabilities: list[str] | None = None,
-    contexts: list[str] | None = None,
-) -> dict:
-    """
-    Explain applicability for one specific kit against project traits.
-
-    Call this after ``select_kits`` for the shortlist only.
-
-    :param name: Kit name to evaluate.
-    :param languages: Language hints.
-    :param frameworks: Framework hints.
-    :param capabilities: Capability hints.
-    :param contexts: Context hints.
-    :returns: Structured explanation with score and constraint details.
-    :raises ValueError: If *name* does not match any known kit.
-    """
-    try:
-        return explain_kit_v2(
-            name=name,
-            languages=languages,
-            frameworks=frameworks,
-            capabilities=capabilities,
-            contexts=contexts,
-        )
-    except KitNotFoundError as exc:
-        raise ValueError(str(exc)) from exc
-
-
-@mcp.tool
-def get_kit_outline(
-    name: str,
-    version: str | None = None,
-    pin: str | None = None,
-) -> dict:
-    """
-    Return a cheap section map for a kit before loading its content.
-
-    Read this first to see which sections a kit contains, then call
-    ``get_kit`` with ``sections=[…]`` to pull only the sections the
-    current step needs. Sections flagged ``always_load`` hold the kit's
-    core invariants and should usually be loaded first.
-
-    When the repo pins this kit in ``.quartermaster.toml``, pass that
-    major as *pin* so the outline describes the version the repo follows.
-    When a kit has more than one major and the caller neither pins nor
-    sets *version*, the **earliest** major is described and a
-    ``version_advisory`` is attached listing the newer version's breaking
-    changes — surface it to the user and, on their decision, write the pin
-    back to ``.quartermaster.toml`` (the server never writes it).
-
-    :param name: Kit name, e.g. ``module-database-postgresql``.
-    :param version: Explicit major version override, e.g. ``"v1"``.
-    :param pin: The repo-side pin from ``.quartermaster.toml``, if any.
-    :returns: ``{name, version, summary, sections}`` where each section
-        is ``{id, title, gloss, always_load, bytes}``; plus
-        ``version_advisory`` when a conservative default was applied.
-    :raises ValueError: If *name* does not match any known kit, or if
-        *version* is not available for that kit.
-    """
-    try:
-        served, advisory = resolve_effective_version(
-            name, version=version, pin=pin
-        )
-        outline = read_kit_outline(name, served)
-    except KitNotFoundError as exc:
-        raise ValueError(str(exc)) from exc
-    except KitVersionNotFoundError as exc:
-        raise ValueError(str(exc)) from exc
-    if advisory is not None:
-        outline["version_advisory"] = advisory
-    return outline
+        payload = slim_response(result)
+    selection_metrics.record_resolve(
+        result,
+        response_tokens=count_tokens(json.dumps(payload)),
+        session_id=session_id,
+    )
+    return payload
 
 
 @mcp.tool
@@ -1181,42 +932,42 @@ def get_kit(
     sections: list[str] | None = None,
     pin: str | None = None,
     project_id: str | None = None,
+    ctx: Context | None = None,
 ) -> str:
     """
     Return instruction content for the named kit.
 
-    Load the kit identified by *name* (as returned by ``list_kits``)
-    and return its Markdown text.  Pass this text to the agent in the
-    system context or as a file reference to activate the kit's
-    guard-rails for the current session.
+    The fallback for clients that cannot read the kit's skill files
+    (``skill://…`` resources, listed under each ``resolve_kits`` kit):
+    load the kit identified by *name* (as returned by ``resolve_kits`` or
+    ``search_kit_content``) and return its Markdown text.
 
-    Prefer loading only what the current step needs: call
-    ``get_kit_outline`` first, then pass *sections* to pull just those
-    sections. Omit *sections* to get the complete instructions.
+    Prefer loading only what the current step needs: pass *sections* with
+    the ids ``resolve_kits`` lists under ``fetch_on_demand`` or
+    ``already_delivered``, or ``search_kit_content`` under ``sections``.
+    Omit *sections* to get the complete instructions.
 
-    Pass *pin* (the repo's major from ``.quartermaster.toml``) so a kit
-    that has shipped a breaking change keeps returning the version the
-    repo follows. Without a pin or explicit *version*, a multi-version
-    kit conservatively returns its **earliest** major; call
-    ``get_kit_outline`` first to see the ``version_advisory`` and prompt
-    the user before upgrading. This return value is plain Markdown, so
-    the advisory is only exposed via ``get_kit_outline``.
+    Pass *pin* (your pin for this kit, from your system prompt or a repo's
+    ``.quartermaster.toml``) so a kit that has shipped a breaking change
+    keeps returning the major you follow. Without a pin or explicit
+    *version*, a multi-version kit is served per the server's policy (by
+    default its newest major).
 
     :param name: Kit name, e.g. ``stack-fastapi-vuetify`` or
         ``module-auth-local``.
     :param version: Explicit major version override, e.g. ``"v1"``.
-    :param sections: Optional section ids from ``get_kit_outline``.
-        When omitted, the full instructions are returned.
-    :param pin: The repo-side pin from ``.quartermaster.toml``, if any.
-    :param project_id: Optional stable repo label from
-        ``.quartermaster.toml`` used only for adoption telemetry.
+    :param sections: Optional section ids (see above). When omitted, the
+        full instructions are returned.
+    :param pin: Your pin for this kit, if any, e.g. ``"v2"``.
+    :param project_id: Optional stable label grouping your calls, used
+        only for adoption telemetry.
     :returns: UTF-8 Markdown for the requested sections (or the whole
         kit when *sections* is omitted).
     :raises ValueError: If *name* does not match any known kit, if
         *version* is not available, or if a section id is unknown.
     """
     try:
-        served, _advisory = resolve_effective_version(
+        served, _note, pinned = resolve_effective_version(
             name, version=version, pin=pin
         )
         markdown = read_kit(name, served, sections)
@@ -1226,42 +977,22 @@ def get_kit(
         raise ValueError(str(exc)) from exc
     except KitSectionNotFoundError as exc:
         raise ValueError(str(exc)) from exc
-    disposition = "sections" if sections else "full"
-    tokens = count_tokens(markdown)
-    telemetry.record_kit_delivery(
+    selection_metrics.record_fetch(
         kit=name,
-        disposition=disposition,
-        tokens=tokens,
+        version=served,
+        via="get_kit",
+        session_id=mcp_session_id(ctx),
         section_ids=sections or [],
-    )
-    local_store.record_delivery(
-        kit=name, disposition=disposition, tokens=tokens
     )
     local_store.record_kit_version_use(
         kit=name,
         version=served,
-        pinned=pin is not None and _advisory is None,
+        pinned=pinned,
         advisory_shown=False,
         subject=current_sub(),
         project_id=project_id,
     )
     return markdown
-
-
-@mcp.tool
-def list_kit_versions(name: str) -> list[str]:
-    """
-    List the available major versions of a single instruction kit.
-
-    :param name: Kit name as returned by ``list_kits``.
-    :returns: List of major version strings, oldest first, e.g.
-        ``["v1", "v2"]``.
-    :raises ValueError: If *name* does not match any known kit.
-    """
-    kits = {k.name: k for k in list_all_kits()}
-    if name not in kits:
-        raise ValueError(f"Kit not found: {name!r}")
-    return kits[name].versions
 
 
 @mcp.tool
@@ -1288,7 +1019,7 @@ def compare_kit_versions(
         flows, API shapes, URL routes, passwords, tokens, sessions, or
         database schemas).  Review carefully before upgrading.
 
-    :param name: Kit name as returned by ``list_kits``.
+    :param name: Kit name, e.g. ``module-auth-oidc``.
     :param from_version: One end of the version range (exclusive),
         e.g. ``"v1.0.0"`` or ``"v1"``.
     :param to_version: Other end of the version range (inclusive),
@@ -1393,7 +1124,7 @@ async def oauth_protected_resource_metadata() -> JSONResponse:
     return JSONResponse(
         {
             "resource": resource,
-            "authorization_servers": [settings.keycloak_issuer],
+            "authorization_servers": [settings.oidc_issuer],
             "bearer_methods_supported": ["header"],
             "scopes_supported": settings.oauth_scopes,
         },
@@ -1426,7 +1157,7 @@ async def oauth_protected_resource_metadata_path(path: str) -> JSONResponse:
     return JSONResponse(
         {
             "resource": resource,
-            "authorization_servers": [settings.keycloak_issuer],
+            "authorization_servers": [settings.oidc_issuer],
             "bearer_methods_supported": ["header"],
             "scopes_supported": settings.oauth_scopes,
         },
@@ -1434,30 +1165,39 @@ async def oauth_protected_resource_metadata_path(path: str) -> JSONResponse:
     )
 
 
-async def oauth_authorization_server_metadata() -> JSONResponse:
+def oauth_authorization_server_metadata() -> JSONResponse:
     """
     OAuth 2.0 Authorization Server Metadata (RFC 8414).
 
     Some OAuth clients (including VS Code's MCP integration) discover
     the authorization server by fetching this document from the
     resource server's origin before following the RFC 9728 chain.
-    This document advertises Keycloak's endpoints directly so that
-    clients redirect the browser to Keycloak without any proxy.
+    This document advertises the identity provider's endpoints directly,
+    so clients redirect the browser there without any proxy. It names no
+    registration endpoint: clients bring a preconfigured client id.
 
     No authentication is required to fetch this document.
 
-    :returns: RFC 8414-compliant JSON metadata document.
+    :returns: RFC 8414-compliant JSON metadata document, or ``503`` while
+        the identity provider's own metadata cannot be fetched.
     """
     settings = get_settings()
+    try:
+        provider = provider_metadata(settings)
+    except IDPUnavailableError as exc:
+        logger.warning("OAuth metadata unavailable: %s", exc)
+        return JSONResponse(
+            {"detail": "Identity provider temporarily unavailable"},
+            status_code=503,
+        )
     return JSONResponse(
         {
-            # issuer MUST match this server's origin per RFC 8414 §3.3,
-            # not the Keycloak URL.  Keycloak's URL is only used internally
-            # for JWT validation (keycloak_issuer) and as the endpoint base.
+            # issuer MUST match this server's origin per RFC 8414 §3.3, not
+            # the provider's issuer, which tokens are validated against.
             "issuer": settings.server_origin,
-            "authorization_endpoint": settings.authorization_endpoint,
-            "token_endpoint": settings.token_endpoint,
-            "jwks_uri": settings.jwks_url,
+            "authorization_endpoint": provider.authorization_endpoint,
+            "token_endpoint": provider.token_endpoint,
+            "jwks_uri": provider.jwks_uri,
             "response_types_supported": ["code"],
             "grant_types_supported": [
                 "authorization_code",
@@ -1525,19 +1265,16 @@ def create_app() -> FastAPI:
 
     :returns: Fully assembled FastAPI application.
     """
-    # Configure OpenTelemetry metrics + traces once. Tolerant of an
-    # incompletely configured environment (e.g. during test collection),
-    # mirroring _gap_tools_enabled.
-    serve_metrics = False
-    try:
-        settings = get_settings()
-        telemetry.init_telemetry(settings)
-        serve_metrics = (
-            settings.metrics_prometheus_enabled
-            and telemetry.prometheus_enabled()
-        )
-    except ValidationError:
-        pass
+    # Invalid settings stop startup here, with pydantic's message, instead
+    # of surfacing later as failing requests.
+    settings = get_settings()
+    telemetry.init_telemetry(settings)
+    serve_metrics = (
+        settings.metrics_prometheus_enabled and telemetry.prometheus_enabled()
+    )
+    mcp.instructions = build_mcp_instructions(
+        settings, gap_enabled=_GAP_TOOLS_ENABLED
+    )
 
     # Auth-less mode gate (QM_AUTH_DISABLED). Read from the environment directly
     # — like the dev-auth gate below — so the decision never depends on a fully
@@ -1560,7 +1297,7 @@ def create_app() -> FastAPI:
         background thread (:func:`_start_embeddings_warmup`) that is started
         but never awaited, so startup completes — and k8s marks the pod
         Ready, and uvicorn opens its listening socket — immediately.
-        ``resolve_kits`` serves lexical-only results until warmup finishes in
+        ``resolve_kits`` selects by keyword only until warmup finishes in
         the background, then picks up embeddings automatically
         (``app.embeddings.is_ready``).
         """
@@ -1568,6 +1305,14 @@ def create_app() -> FastAPI:
             local_store.init(get_settings())
         except Exception:  # noqa: BLE001 - metrics must not block startup
             logger.warning("local metrics store init skipped", exc_info=True)
+        try:
+            app_tokens_store.start_absence_period(
+                get_settings().app_tokens_path
+            )
+        except (OSError, ValueError):
+            logger.exception(
+                "Could not update the app tokens; older ones stay rejected"
+            )
         _start_embeddings_warmup()
         async with mcp_app.lifespan(app):
             yield
@@ -1601,9 +1346,10 @@ def create_app() -> FastAPI:
     application.add_api_route(
         "/healthz", health_probes.healthz, methods=["GET"]
     )
-    # OAuth discovery docs describe how to authenticate against Keycloak, so
-    # they are meaningless (and read now-optional Keycloak config) in auth-less
-    # mode — skip registering them so they 404 like any other unknown path.
+    # OAuth discovery docs describe how to authenticate against the identity
+    # provider, so they are meaningless (and read now-optional OIDC config) in
+    # auth-less mode — skip registering them so they 404 like any other unknown
+    # path.
     if not auth_disabled:
         application.add_api_route(
             "/.well-known/oauth-protected-resource",

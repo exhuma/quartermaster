@@ -32,12 +32,6 @@ router = new_api_router(prefix="/api", tags=["kits"])
 # ---------------------------------------------------------------------------
 
 
-@router.get("/traits")
-def list_traits() -> dict[str, Any]:
-    """Return the trait vocabularies observed across all kit manifests."""
-    return kits_mod.list_available_traits_v2()
-
-
 @router.get("/kits")
 def list_kits() -> list[dict[str, Any]]:
     """List all kits with compact metadata."""

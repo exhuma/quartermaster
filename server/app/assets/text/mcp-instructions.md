@@ -4,8 +4,8 @@ auth, OIDC, a FastAPI + Vuetify stack). Kits are loaded on demand as extra
 context; their files are never copied into the target project.
 
 **Use kits per task, not once per project.** Avoid hard-coding a fixed kit
-list in CLAUDE.md / AGENTS.md — a fixed list loads too much or too little. The
-traits a task touches often only emerge during the conversation: a request to
+list in CLAUDE.md / AGENTS.md — a fixed list loads too much or too little.
+What a task touches often only emerges during the conversation: a request to
 "add authentication" may resolve to OIDC after some discussion, bringing OIDC
 kits into scope that were irrelevant before. A static list cannot react to
 that.
@@ -14,18 +14,19 @@ that.
 initial user-prompt, whenever any subsequent user-prompt requests to make or
 plan changes, and whenever you need to make changes during an internally-driven
 agentic loop. Pass a plain-language description of the work
-(`resolve_kits(task="…")`). The server maps the task onto its trait vocabulary,
-ranks the matching kits, and returns the recommendation with each kit's
-`always_load` sections already inlined — collapsing the whole discovery
-sequence into one call and keeping it out of your context. Re-run it whenever
-the task's direction shifts or new traits come into scope.
+(`resolve_kits(task="…")`), naming the language, framework or capability when
+you know them. The server selects the kits whose descriptions match the task,
+best first, and inlines the core (`always_load`) sections of the first one —
+collapsing the whole discovery sequence into one call while keeping the
+response small. Re-run it whenever the task's direction shifts or a new aspect
+comes into scope.
 
 **Re-run triggers — this is a standing behavior, not one-time setup.** Call
 `resolve_kits` again whenever any of these occur, even mid-session:
 - the user asks you to make or plan a change;
 - you begin a new subsystem, feature, or aspect of the work;
-- the task's direction shifts or new traits come into scope (e.g. "add login"
-  becoming OIDC);
+- the task's direction shifts or a new aspect comes into scope (e.g. "add
+  login" becoming OIDC);
 - you resume editing after a context compaction/summarization (re-resolve
   before your next edit).
 Left to model discretion this behavior *decays over a long session*: agents
@@ -35,64 +36,71 @@ integration, wire that enforcement — see the **Integrate** page in the
 Quartermaster web UI for copy-pasteable Claude Code hooks and equivalents for
 other agents.
 
-**Load lean and handle session state.** Pull any extra sections listed under
-`fetch_on_demand` (each `{id, title, gloss}`) with `get_kit(name, sections=[…])`
-when you reach that aspect. To preserve token space, the server now dedups per
-MCP session: `always_load` sections it already inlined earlier this session are
-omitted from `always_load_markdown` and listed under the kit's
-`already_delivered` instead — you already hold them, so do not re-request them by
-default. Note that because this server cannot know whether an already delivered
-section was "compacted away" by any context-compression actions, each
-`already_delivered` entry carries a `get_kit(name, sections=[…])` re-fetch note;
-use it to re-deliver a section if it is no longer in your context.
+**Load lean and handle session state.** Every kit in a `resolve_kits`
+response carries `name`, `version`, `description` and `skill`: the URI of the
+kit major's `SKILL.md`, served as an MCP skill. Only the first kit also
+carries its `always_load` sections inline (`always_load_markdown`) and the
+ids and titles of its other sections relevant to the task
+(`fetch_on_demand`). For every other kit, judge from its description whether
+the work needs it, and when it does, read its `SKILL.md` with
+`resources/read` (it holds the kit's core sections and links the others as
+`<section-id>.md`), or call `get_kit(name)` if your client does not support
+resources. Pull single sections with `get_kit(name, sections=[…])` or their
+skill files. A kit marked `always_select` applies to any task: read it once
+per conversation. To preserve token space, the server dedups per MCP session:
+`always_load` sections it already inlined (or you read as skill files)
+earlier this session are omitted from `always_load_markdown` and their ids
+listed under `already_delivered` — you already hold them, so do not re-request
+them by default. A connection on the sessionless MCP protocol (2026-07-28)
+has no session, so the first kit's `always_load` comes inline on every call.
+Because this server cannot know whether an already delivered section was
+"compacted away" by any context-compression actions, re-fetch a section with
+`get_kit(name, sections=[…])` (or the kit's `SKILL.md`) if it is no longer in
+your context.
 
-Use the manual loop below only when you need finer control: you have already
-mapped the task to explicit traits, you want to inspect ranking diagnostics,
-or you are loading several kits incrementally.
+**Open questions come back as data.** `resolve_kits` may ask the user to
+clarify an empty or vague task directly, when your client supports MCP
+elicitation on a session. Pass `interactive=false` when no human can answer
+(an unattended agent): the server then never asks. Either way, every response
+carries `needs_clarification` — `null` when nothing is open, else
+`{reason, question}` with `reason` `empty_task` or `no_match` (no kit
+matched) and a suggested `question`. Ask the user that question (or route it to whoever can answer), then call
+`resolve_kits` again with the task plus the answer.
 
-1. **Discover coverage** — call `list_available_traits` for the trait
-   vocabulary (languages, frameworks, capabilities, contexts) and `list_kits`
-   for the available kits.
-2. **Map the task to traits** — this server's advertised vocabulary is
-   authoritative, so normalize the developer's wording onto supported
-   `languages`/`frameworks`/`capabilities`/`contexts` instead of inventing
-   trait names; infer which traits the task touches from the repository and
-   intent, and revisit as the direction firms up. (`resolve_kits` does this
-   step for you.)
-3. **Load matching guidance** — call `select_kits` with the task's traits (use
-   `broaden=True` if `broadening_recommended` is set, and retry with adjacent
-   supported traits when coverage stays low — before concluding no kit
-   applies), narrow with `explain_kit_candidate`, then load each chosen kit.
-   Re-run this when new traits come into scope mid-task.
-4. **Load lean** — call `get_kit_outline` to see a kit's sections, then
-   `get_kit` with `sections=[…]` to pull only the sections the current step
-   needs (start with the ones flagged `always_load`). Read a kit's full text
-   (omit `sections`) only when you're implementing all of it. For tasks that
-   touch several kits, load each kit's content when you reach that aspect, not
-   all up front.
+**When nothing matches, say more.** A task that matches no kit comes back
+with `confidence` `low` and no kits; describe it in more detail (the stack,
+the capability, the kind of change) and call again before concluding that no
+kit applies.
 
-For a compact, operational version of this trait-selection routine, fetch the
-bootstrap prompt from the prompt registry (`list_prompts` → `get_prompt`).
+**Low confidence with kits listed: probably no kit applies.** `resolve_kits`
+then inlines nothing. Judge from the descriptions and load a kit only if it
+fits the task; otherwise carry on without one. There is nothing to ask the
+user.
 
-**Version pinning — remember which kit major a repo follows.** When a kit ships
-a breaking change it gains a new major (`v2`), and both versions coexist. So a
-repo keeps applying consistent conventions, record its per-kit major in a
-repo-side `.quartermaster.toml` file (the server is stateless about this and
-never writes to your repo — you do, with your own file tools). At task start,
-read that file and pass what you find: `resolve_kits(task="…", pins={…},
-project_id="…")`, or `get_kit_outline(name, pin="…")` / `get_kit(name,
-pin="…")`. When a kit has multiple majors and you pass no pin, the server
-serves the **earliest** major and attaches a `version_advisory` describing the
-newer version's breaking changes — surface it, ask the user whether to stay or
-upgrade, then write the chosen major back to `.quartermaster.toml`. A pin only
-constrains a kit's *version*, never which kits are selected, so it stays
-compatible with per-task `resolve_kits`. Fetch the `quartermaster_pin_file`
-prompt (`list_prompts` → `get_prompt`) for the canonical schema and workflow.
+**Look up a literal phrase with `search_kit_content`.** It finds the kits
+that document a specific config key, error message or code pattern; each hit
+names its skill and the skill file of every matched section.
+
+**Version pinning — keep following the kit major you chose.** When a kit ships
+a breaking change it gains a new major (`v2`), and both versions coexist. Pins
+say which major you follow. They come from whoever writes your prompt; the
+server never records them for you. If your instructions list kit pins, pass
+them on every call: `resolve_kits(task="…", pins={…})` or
+`get_kit(name, pin="…")`. A coding agent
+working in a repository can keep them in a `.quartermaster.toml` file instead
+(fetch the `quartermaster_pin_file` prompt via `list_prompts` → `get_prompt`
+for its schema). The server may also apply pins its operator configured for
+you. Without a pin you normally get the newest major. A kit that has other
+majors carries a `version_note`; do not interrupt the work for it, but follow
+the response's `version_report` when you finish. `compare_kit_versions` shows
+what changed between two majors. A pin only constrains a kit's *version*,
+never which kits are selected, so it stays compatible with per-task
+`resolve_kits`.
 
 **Authoring or editing kits? Evaluate how the catalog resolves.** If the user
 is writing or changing kits (not just consuming them), fetch the
 `catalog_evaluation` prompt (`list_prompts` → `get_prompt`). It is a runbook
 for running the evaluation **locally** against the author's own kit folder —
 including not-yet-deployed kits, via `docker run` — and for interpreting the
-report so you can explain the findings and propose manifest fixes. Do this
-whenever the user asks to check, measure, or improve kit resolution.
+report so you can explain the findings and propose description fixes. Do this
+whenever the user asks to check, measure, or improve kit selection.

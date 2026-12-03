@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from starlette.responses import JSONResponse
 
 from app.identity import (
+    current_claims,
     current_label,
     current_sub,
     reset_identity,
@@ -85,3 +86,27 @@ def test_identity_cleared_after_request() -> None:
     assert client.get("/kits/mcp").json() == {"sub": "ephemeral"}
     # Outside any request the module-level contextvar is back to None.
     assert current_sub() is None
+
+
+def test_claims_visible_inside_mounted_app() -> None:
+    """Ensure the caller's token claims reach the mounted app's task."""
+    captured: dict[str, object] = {}
+
+    async def _inner(scope, receive, send):  # noqa: ANN001
+        captured.update(current_claims())
+        response = JSONResponse({"ok": True})
+        await response(scope, receive, send)
+
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def _stash_identity(request: Request, call_next):  # noqa: ANN001
+        request.state.auth_sub = "sub-123"
+        request.state.auth_label = "Alice"
+        request.state.auth_claims = {"sub": "sub-123", "azp": "platform"}
+        return await call_next(request)
+
+    app.mount("/kits", MCPIdentityASGI(_inner))
+    assert TestClient(app).get("/kits/mcp").status_code == 200
+    assert captured == {"sub": "sub-123", "azp": "platform"}
+    assert dict(current_claims()) == {}

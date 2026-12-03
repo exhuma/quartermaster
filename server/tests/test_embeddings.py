@@ -10,18 +10,13 @@ single ``slow`` test that is skipped by default.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
-from app import embeddings, resolver
-from app.embeddings import (
-    EmbeddingTraitEngine,
-    build_trait_embeddings,
-    cosine,
-    get_embedder,
-)
-from app.traits import SectionRef, load_vocabulary
+from app import embeddings
+from app.embeddings import cosine, get_embedder
 
 _KEYWORDS = [
     "python",
@@ -104,29 +99,7 @@ def kit_root(tmp_path: Path) -> Path:
     _manifest(
         tmp_path,
         "kit-alpha",
-        {
-            "kit_type": "module",
-            "summary": "FastAPI backend guidance for Python services.",
-            "domains": ["api", "backend"],
-            "languages": ["python"],
-            "frameworks": ["fastapi"],
-            "contexts": ["backend"],
-            "requires": {
-                "languages": [],
-                "frameworks": [],
-                "capabilities": [],
-                "contexts": [],
-            },
-            "excludes": {
-                "languages": [],
-                "frameworks": [],
-                "capabilities": [],
-                "contexts": [],
-            },
-            "optional_signals": ["rest"],
-            "related_kits": [],
-            "priority": 70,
-        },
+        {},
     )
     return tmp_path
 
@@ -143,100 +116,6 @@ def test_cosine_basic() -> None:
     assert cosine([1.0, 0.0], [1.0, 0.0]) == pytest.approx(1.0)
     assert cosine([1.0, 0.0], [0.0, 1.0]) == pytest.approx(0.0)
     assert cosine([0.0, 0.0], [1.0, 1.0]) == 0.0  # zero vector guard
-
-
-def test_engine_infers_framework_from_task(tmp_path: Path) -> None:
-    engine = EmbeddingTraitEngine(
-        FakeEmbedder(), cache_dir=tmp_path / "emb", min_score=0.3, top_k=4
-    )
-    result = engine.infer("add a fastapi rest endpoint", load_vocabulary())
-    assert result is not None
-    assert "fastapi" in result.frameworks
-    assert result.engine == "embedding"
-    sources = {p.provenance for p in result.provenance}
-    assert sources == {"embedding"}
-
-
-def test_engine_ranks_relevant_section_first(tmp_path: Path) -> None:
-    engine = EmbeddingTraitEngine(
-        FakeEmbedder(), cache_dir=tmp_path / "emb", min_score=0.3, top_k=4
-    )
-    refs = [
-        SectionRef(
-            kit="k",
-            version="v1",
-            section_id="endpoints",
-            title="REST endpoints",
-            gloss="add a rest api endpoint",
-            always_load=False,
-            bytes=10,
-            text="REST endpoints. add a rest api endpoint",
-        ),
-        SectionRef(
-            kit="k",
-            version="v1",
-            section_id="testing",
-            title="Testing",
-            gloss="pytest fixtures",
-            always_load=False,
-            bytes=10,
-            text="Testing. pytest fixtures",
-        ),
-    ]
-    ranked = engine.rank_sections("add a rest api endpoint", refs)
-    assert ranked[0][0].section_id == "endpoints"
-    assert ranked[0][1] > ranked[1][1]
-
-
-def test_build_trait_embeddings_uses_disk_cache(tmp_path: Path) -> None:
-    cache = tmp_path / "emb"
-    fake = FakeEmbedder()
-    first = build_trait_embeddings(fake, cache)
-    calls_after_first = fake.calls
-    assert calls_after_first > 0
-    # Second call with the same catalog reads the cache: no new encoding.
-    second = build_trait_embeddings(fake, cache)
-    assert fake.calls == calls_after_first
-    assert set(first) == set(second)
-
-
-def test_cache_invalidated_when_catalog_changes(
-    tmp_path: Path, kit_root: Path
-) -> None:
-    cache = tmp_path / "emb"
-    fake = FakeEmbedder()
-    build_trait_embeddings(fake, cache)
-    calls_after_first = fake.calls
-    # Edit a manifest -> fingerprint changes -> embeddings recomputed.
-    _manifest(
-        kit_root,
-        "kit-alpha",
-        {
-            "kit_type": "module",
-            "summary": "FastAPI backend guidance for Python services. (v2)",
-            "domains": ["api", "backend"],
-            "languages": ["python"],
-            "frameworks": ["fastapi"],
-            "contexts": ["backend"],
-            "requires": {
-                "languages": [],
-                "frameworks": [],
-                "capabilities": [],
-                "contexts": [],
-            },
-            "excludes": {
-                "languages": [],
-                "frameworks": [],
-                "capabilities": [],
-                "contexts": [],
-            },
-            "optional_signals": ["rest"],
-            "related_kits": [],
-            "priority": 70,
-        },
-    )
-    build_trait_embeddings(fake, cache)
-    assert fake.calls > calls_after_first
 
 
 def test_get_embedder_disabled_returns_none() -> None:
@@ -396,48 +275,6 @@ def test_warm_up_tolerates_niceness_not_supported(
     assert any("niceness" in r.message for r in caplog.records)
 
 
-def test_build_trait_embeddings_reports_progress_on_miss(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Force multiple chunks even for the small fixture catalog so progress
-    # is observed incrementing rather than jumping straight to "done".
-    monkeypatch.setattr(embeddings, "_EMBED_PROGRESS_CHUNK", 1)
-    fake = FakeEmbedder()
-    snapshots: list[tuple[int, int]] = []
-    original_encode = fake.encode
-
-    def _tracking_encode(texts: list[str]) -> list[list[float]]:
-        result = original_encode(texts)
-        snapshots.append(embeddings.warmup_progress())
-        return result
-
-    fake.encode = _tracking_encode  # type: ignore[method-assign]
-
-    assert embeddings.warmup_progress() == (0, 0)
-    embeddings.build_trait_embeddings(fake, tmp_path / "emb")
-
-    total = snapshots[-1][1]
-    assert total > 1  # the fixture catalog yields more than one trait doc
-    # Each snapshot is taken *during* a chunk's encode() call, so it reflects
-    # docs completed by prior chunks, not the in-flight one.
-    assert [done for done, _ in snapshots] == list(range(total))
-    assert embeddings.warmup_progress() == (total, total)
-
-
-def test_build_trait_embeddings_reports_full_progress_on_cache_hit(
-    tmp_path: Path,
-) -> None:
-    cache = tmp_path / "emb"
-    fake = FakeEmbedder()
-    first = build_trait_embeddings(fake, cache)
-    embeddings._warmup_progress.done = 0
-    embeddings._warmup_progress.total = 0
-
-    build_trait_embeddings(fake, cache)
-
-    assert embeddings.warmup_progress() == (len(first), len(first))
-
-
 def test_warmup_thread_niceness_reads_back_applied_value(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -487,72 +324,13 @@ def test_warmup_thread_niceness_none_when_query_unsupported(
     assert embeddings.warmup_thread_niceness() is None
 
 
-def test_build_trait_engines_excludes_embedding_until_warmed(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    fake = FakeEmbedder()
-    settings = type(
-        "S",
-        (),
-        {
-            "embeddings_enabled": True,
-            "embeddings_model": "fake",
-            "embeddings_cache_dir": tmp_path / "emb",
-            "embeddings_min_score": 0.3,
-            "embeddings_top_k_per_category": 4,
-        },
-    )()
-    monkeypatch.setattr("app.config.get_settings", lambda: settings)
-    monkeypatch.setattr(embeddings, "get_embedder", lambda _s: fake)
-
-    # Warmup hasn't completed: a working embedder must not be used yet, so a
-    # request in the gap falls back to the lexical floor instead of racing
-    # the background warmup thread into a second, concurrent model load.
-    engines = resolver._build_trait_engines()
-    assert not any(e.name == "embedding" for e in engines)
-
-    embeddings._ready_event.set()
-    engines = resolver._build_trait_engines()
-    assert any(e.name == "embedding" for e in engines)
-
-
-def test_pipeline_uses_embedding_engine(
+def test_warm_up_loads_model_and_caches_documents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    engine = EmbeddingTraitEngine(
-        FakeEmbedder(), cache_dir=tmp_path / "emb", min_score=0.3, top_k=4
-    )
-    monkeypatch.setattr(resolver, "_build_trait_engines", lambda: [engine])
-    out = resolver.resolve_kits(task="add a fastapi rest endpoint")
-    assert out["engine"] == "embedding"
-    assert "fastapi" in out["inferred_traits"]["frameworks"]
+    """Ensure warmup embeds the kit documents and caches them on disk."""
+    from app import retrieval
 
-
-@pytest.mark.slow
-def test_real_fastembed_model_smoke(tmp_path: Path) -> None:
-    """Exercises the real ONNX model; skipped unless -m slow is requested."""
-    settings = type(
-        "S",
-        (),
-        {
-            "embeddings_enabled": True,
-            "embeddings_model": "BAAI/bge-small-en-v1.5",
-        },
-    )()
-    embedder = get_embedder(settings)
-    if embedder is None:
-        pytest.skip("fastembed not installed")
-    engine = EmbeddingTraitEngine(
-        embedder, cache_dir=tmp_path / "emb", min_score=0.3, top_k=4
-    )
-    result = engine.infer("build a fastapi rest api", load_vocabulary())
-    assert result is not None
-    assert "fastapi" in result.frameworks
-
-
-def test_warm_up_loads_model_and_populates_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+    retrieval.clear_caches()
     fake = FakeEmbedder()
     monkeypatch.setattr(embeddings, "get_embedder", lambda _s: fake)
     settings = type(
@@ -566,14 +344,9 @@ def test_warm_up_loads_model_and_populates_cache(
     )()
 
     assert embeddings.warm_up(settings) is True
-    # The model was exercised (vocab embed + forced load), so the in-memory
-    # ONNX session is live for the first real request.
     assert fake.calls > 0
-    # The trait-embedding disk cache is now warm: a later build reads it
-    # without re-encoding, proving the first request pays no vocab-embed cost.
-    calls_after_warm = fake.calls
-    build_trait_embeddings(fake, tmp_path / "emb")
-    assert fake.calls == calls_after_warm
+    assert list((tmp_path / "emb" / "documents").glob("*.json"))
+    assert embeddings.warmup_progress() == (1, 1)
 
 
 def test_warm_up_returns_false_when_embedder_unavailable(
@@ -585,3 +358,57 @@ def test_warm_up_returns_false_when_embedder_unavailable(
 
 def test_module_exposes_protocol() -> None:
     assert hasattr(embeddings, "Embedder")
+
+
+def test_get_embedder_returns_none_without_fastembed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Ensure a missing ``fastembed`` degrades with one warning."""
+    # A None entry makes ``import fastembed`` raise ImportError.
+    monkeypatch.setitem(sys.modules, "fastembed", None)
+    settings = type(
+        "S",
+        (),
+        {
+            "embeddings_enabled": True,
+            "embeddings_model": "fake",
+            "embeddings_cache_dir": tmp_path,
+            "embeddings_threads": 2,
+        },
+    )()
+    with caplog.at_level("WARNING", logger="app.embeddings"):
+        assert get_embedder(settings) is None
+        assert get_embedder(settings) is None
+    warnings = [r for r in caplog.records if "embeddings unavailable" in r.msg]
+    assert len(warnings) == 1
+
+
+def test_warm_up_embeds_kit_documents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure warmup embeds the documents kit selection retrieves."""
+    from app import retrieval
+
+    fake = FakeEmbedder()
+    monkeypatch.setattr(embeddings, "get_embedder", lambda _s: fake)
+    monkeypatch.setattr(retrieval, "build_documents", lambda _s: (["d"], []))
+    warmed: list[object] = []
+    monkeypatch.setattr(
+        retrieval,
+        "document_vectors",
+        lambda embedder, docs, cache_dir: warmed.append((embedder, docs)),
+    )
+    settings = type(
+        "S",
+        (),
+        {
+            "embeddings_enabled": True,
+            "embeddings_model": "fake",
+            "embeddings_cache_dir": tmp_path,
+            "embeddings_warmup_niceness": 0,
+        },
+    )()
+    assert embeddings.warm_up(settings) is True
+    assert warmed == [(fake, ["d"])]

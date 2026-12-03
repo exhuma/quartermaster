@@ -5,7 +5,8 @@ An OIDC-authenticated user mints a long-lived app token here, then uses it
 as the HTTP Basic password when mounting the kit catalog over WebDAV (OS
 mount dialogs cannot run a browser OIDC flow). The plaintext token is
 returned **once** at mint time and never stored. Tokens are scoped to the
-caller (identified from the validated JWT via ``request.state``).
+caller (identified from the validated JWT via ``request.state``). Editors can
+also list and revoke the tokens of every user.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
+from app.authz import require_editor
 from app.config import get_settings
 from app.media_types import VendorJSONResponse, require_vendor_accept
 from app.rate_limit import enforce_limit_or_429
@@ -53,9 +55,16 @@ def mint_app_token(
     Mint a WebDAV app token for the current user.
 
     The ``token`` field is the plaintext credential — shown once, never
-    stored. Use it as the Basic password when mounting ``/dav``.
+    stored. Use it as the Basic password when mounting ``/dav``. A request
+    authenticated by an app token is refused: otherwise a token could outlive
+    its owner by minting successors.
     """
     subject = _subject(request)
+    if getattr(request.state, "auth_app_token", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Sign in to create an app token; an app token cannot.",
+        )
     enforce_limit_or_429(
         key=f"mint-app-token:{subject}",
         limit=10,
@@ -63,7 +72,10 @@ def mint_app_token(
         scope="app-token minting",
     )
     record, token = app_tokens.mint(
-        get_settings().app_tokens_path, subject, payload.label
+        get_settings().app_tokens_path,
+        subject,
+        payload.label,
+        getattr(request.state, "auth_label", ""),
     )
     response.headers["Location"] = f"/api/app-tokens/{record['id']}"
     return {**record, "token": token}
@@ -83,4 +95,21 @@ def revoke_app_token(token_id: str, request: Request) -> Response:
     app_tokens.revoke(
         get_settings().app_tokens_path, token_id, _subject(request)
     )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/admin/app-tokens", dependencies=[Depends(require_editor)])
+def list_all_app_tokens() -> list[dict[str, Any]]:
+    """List the app tokens of every user (editors only, no secrets)."""
+    return app_tokens.list_all(get_settings().app_tokens_path)
+
+
+@router.delete(
+    "/admin/app-tokens/{token_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_editor)],
+)
+def revoke_any_app_token(token_id: str) -> Response:
+    """Revoke an app token of any user (editors only, idempotent)."""
+    app_tokens.revoke(get_settings().app_tokens_path, token_id, user=None)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

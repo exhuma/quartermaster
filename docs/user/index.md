@@ -26,12 +26,19 @@ loads the right kits on its own.
 - **[Downstream agent guidance](downstream-agent-guidance.md)** — the short
   `AGENTS.md` briefing to add to a Quartermaster-backed repo so agents discover
   kits reliably.
-- **[Per-repo kit pinning (`.quartermaster.toml`)](quartermaster-toml.md)** —
-  remember which kit version a repository follows.
-- **[See what Quartermaster did](diagnostics.md)** — inspect which kits and
-  traits a task resolved to, and the per-user memory it keeps for you.
+- **[Kit version pins](version-pins.md)** — keep following the kit major you
+  chose: pins in a system prompt, server-side pin profiles, and which version
+  is served.
+- **[Pins in a repository (`.quartermaster.toml`)](quartermaster-toml.md)** —
+  keep a repository's kit pins in a file next to its code.
+- **[See what Quartermaster did](diagnostics.md)** — inspect which kits a
+  task resolved to and what it still needs to know.
 - **[The prompts catalog](prompts-catalog.md)** — invoke reusable prompts your
   team maintains, straight from your agent.
+- **[Kits as MCP skills](skills.md)** — read kits as Agent Skills over the MCP
+  Skills extension, and import existing skill folders as kits.
+- **[Upgrading](../upgrading.md)** — what a repository, an agent or a kit
+  catalog must change for a new release.
 
 ## Kit and prompt authors
 
@@ -41,7 +48,7 @@ serves.
 - **[Authoring kits](authoring-kits.md)** — how a kit is structured, and how to
   write one against a running instance.
 - **[Evaluating kits](evaluating-kits.md)** — measure how well a catalog
-  resolves: coverage, false-exclusions, cross-kit interference, and the impact
+  resolves: self-probes, authored cases, cross-kit interference, and the impact
   of a change.
 - **[The prompts catalog](prompts-catalog.md)** — author reusable agent
   instructions Quartermaster serves, and how they differ from the server's
@@ -53,9 +60,11 @@ serves.
 
 connecting-an-agent
 downstream-agent-guidance
+version-pins
 quartermaster-toml
 diagnostics
 authoring-kits
 evaluating-kits
 prompts-catalog
+skills
 ```

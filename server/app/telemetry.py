@@ -7,22 +7,27 @@ helpers that the rest of the app calls. Telemetry must never break a request:
 every public helper swallows its own errors and degrades to a no-op.
 
 **What it measures** (see ``docs/operator/observability.md`` for the full
-reference and KPI recipes). The headline question is *how much content does
-the MCP deliver*, and whether that stays flat per domain as the catalog grows:
+reference and KPI recipes). The headline questions are *does selection offer
+the kits agents go on to fetch* and *how many tokens does a resolve cost*:
 
-- ``qm.catalog.*`` observable gauges — catalog mass per ``domain`` (kits,
-  sections, total tokens, always-load tokens).
-- ``qm.resolve.delivered_tokens`` / ``qm.resolve.offered_tokens`` histograms —
-  per-call inlined vs on-demand size.
-- ``qm.kit.*`` / ``qm.section.*`` counters — which kits/sections get delivered.
-- ``qm.resolve.{calls,engine,confidence,coverage,broadening_recommended}`` and
-  ``qm.trait.matched`` — selection health.
+- ``qm.resolve.{calls,candidates,kits,response_tokens}`` — per resolve: the
+  engine, whether a clarification is pending, the retrieval candidates, the
+  kits offered and the response size.
+- ``qm.rerank.duration`` — LLM rerank latency by outcome (``changed``,
+  ``unchanged``, ``failed``).
+- ``qm.kit.offers`` / ``qm.kit.fetches`` — which kits are offered at which
+  rank, and which are fetched afterwards, with the rank they were offered at
+  (:mod:`app.selection_metrics` links a fetch to its offer).
+- ``qm.section.fetches`` — per-section fetches (opt-in).
+- ``qm.catalog.*`` observable gauges — catalog mass (kits, sections, total
+  tokens, always-load tokens).
 - ``qm.tool.{calls,duration}`` — per-tool latency (every MCP tool).
-- ``qm.embeddings.*`` observable gauges — background warmup readiness, catalog
-  vocabulary embed progress, and the warmup thread's live OS niceness.
+- ``qm.embeddings.*`` observable gauges — background warmup readiness, kit
+  document embed progress, and the warmup thread's live OS niceness.
 
-**Privacy**: no task text is ever recorded. Trait *values*, kit names and
-section ids all come from the catalog vocabulary, not from client input.
+**Privacy**: no task text is ever recorded, and no caller identity is a
+metric label. Kit names and section ids come from the catalog, ranks are
+bounded by the ``resolve_kits`` limit.
 
 **Configuration**: OTLP push is driven by the standard ``OTEL_*`` env vars read
 by the SDK directly; the Prometheus pull endpoint is gated by
@@ -35,6 +40,8 @@ thus OpenTelemetry) is not installed.
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 import logging
 import os
 import time
@@ -106,23 +113,18 @@ _instr_meter: Any = None  # identity of the meter instruments were built from
 _tool_calls: Any = None
 _tool_duration: Any = None
 _resolve_calls: Any = None
-_resolve_engine: Any = None
-_resolve_confidence: Any = None
-_resolve_coverage: Any = None
-_resolve_broadening: Any = None
-_resolve_delivered_tokens: Any = None
-_resolve_offered_tokens: Any = None
-_resolve_suppressed_tokens: Any = None
-_kit_deliveries: Any = None
-_kit_delivered_tokens: Any = None
-_section_deliveries: Any = None
-_trait_matched: Any = None
+_resolve_candidates: Any = None
+_resolve_kits: Any = None
+_resolve_response_tokens: Any = None
+_rerank_duration: Any = None
+_kit_offers: Any = None
+_kit_fetches: Any = None
+_section_fetches: Any = None
 _gap_requested: Any = None
 _gap_detected: Any = None
 
-# Fingerprint-keyed catalog stats cache and a kit -> domains cache.
-_stats_cache: tuple[str, dict[str, _DomainStats]] | None = None
-_domains_cache: dict[str, list[str]] | None = None
+# Fingerprint-keyed catalog stats cache.
+_stats_cache: tuple[str, _CatalogStats] | None = None
 
 # Passive OTLP export health, read by ``/healthz``. One entry per OTLP signal
 # whose exporter is installed; the value records the outcome of the SDK's most
@@ -441,13 +443,18 @@ def _build_logging_handler(logger_provider: Any) -> Any:
 
 def _resource() -> Any:
     """Build the OTEL resource (``service.name`` / ``service.version``)."""
-    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.resources import OTELResourceDetector, Resource
 
-    # OTEL_SERVICE_NAME / OTEL_RESOURCE_ATTRIBUTES in the env override these.
+    # Attributes passed to Resource.create win over OTEL_SERVICE_NAME and
+    # OTEL_RESOURCE_ATTRIBUTES, so apply the environment on top of the defaults.
     # service.version comes from the shared resolver (env override → package
     # metadata) so it matches the X-Quartermaster-Version header and the SPA.
     return Resource.create(
-        {"service.name": "quartermaster", "service.version": app_version()}
+        {
+            "service.name": "quartermaster",
+            "service.version": app_version(),
+            **OTELResourceDetector().detect().attributes,
+        }
     )
 
 
@@ -493,12 +500,10 @@ def _create_instruments(meter: Any) -> None:
     """Create every instrument, once per distinct meter object."""
     global _instr_meter
     global _tool_calls, _tool_duration
-    global _resolve_calls, _resolve_engine, _resolve_confidence
-    global _resolve_coverage, _resolve_broadening
-    global _resolve_delivered_tokens, _resolve_offered_tokens
-    global _resolve_suppressed_tokens
-    global _kit_deliveries, _kit_delivered_tokens, _section_deliveries
-    global _trait_matched, _gap_requested, _gap_detected
+    global _resolve_calls, _resolve_candidates, _resolve_kits
+    global _resolve_response_tokens, _rerank_duration
+    global _kit_offers, _kit_fetches, _section_fetches
+    global _gap_requested, _gap_detected
     if _instr_meter is meter:
         return
     _instr_meter = meter
@@ -510,62 +515,49 @@ def _create_instruments(meter: Any) -> None:
         "qm.tool.duration", unit="ms", description="MCP tool call duration."
     )
     _resolve_calls = meter.create_counter(
-        "qm.resolve.calls", unit="1", description="resolve_kits invocations."
-    )
-    _resolve_engine = meter.create_counter(
-        "qm.resolve.engine",
+        "qm.resolve.calls",
         unit="1",
-        description="Winning trait-inference engine per resolve.",
+        description=(
+            "resolve_kits calls by engine, confidence and pending "
+            "clarification."
+        ),
     )
-    _resolve_confidence = meter.create_counter(
-        "qm.resolve.confidence",
+    _resolve_candidates = meter.create_histogram(
+        "qm.resolve.candidates",
         unit="1",
-        description="Selection confidence per resolve.",
+        description="Retrieval candidates per resolve, before the limit cut.",
     )
-    _resolve_coverage = meter.create_histogram(
-        "qm.resolve.coverage",
+    _resolve_kits = meter.create_histogram(
+        "qm.resolve.kits",
         unit="1",
-        description="Fraction of trait dimensions covered per resolve.",
+        description="Kits offered per resolve.",
     )
-    _resolve_broadening = meter.create_counter(
-        "qm.resolve.broadening_recommended",
-        unit="1",
-        description="Resolves where broadening was recommended.",
-    )
-    _resolve_delivered_tokens = meter.create_histogram(
-        "qm.resolve.delivered_tokens",
+    _resolve_response_tokens = meter.create_histogram(
+        "qm.resolve.response_tokens",
         unit="token",
-        description="Inlined always-load tokens per resolve.",
+        description="Tokens of the resolve_kits response.",
     )
-    _resolve_offered_tokens = meter.create_histogram(
-        "qm.resolve.offered_tokens",
-        unit="token",
-        description="On-demand (offered) tokens per resolve.",
+    _rerank_duration = meter.create_histogram(
+        "qm.rerank.duration",
+        unit="ms",
+        description="LLM rerank latency by outcome.",
     )
-    _resolve_suppressed_tokens = meter.create_histogram(
-        "qm.resolve.suppressed_tokens",
-        unit="token",
-        description="Always-load tokens suppressed by session dedup.",
-    )
-    _kit_deliveries = meter.create_counter(
-        "qm.kit.deliveries",
+    _kit_offers = meter.create_counter(
+        "qm.kit.offers",
         unit="1",
-        description="Kit content deliveries by kit/domain/disposition.",
+        description="Kits offered by resolve_kits, by kit and rank.",
     )
-    _kit_delivered_tokens = meter.create_counter(
-        "qm.kit.delivered_tokens",
-        unit="token",
-        description="Tokens delivered by kit/domain/disposition.",
-    )
-    _section_deliveries = meter.create_counter(
-        "qm.section.deliveries",
+    _kit_fetches = meter.create_counter(
+        "qm.kit.fetches",
         unit="1",
-        description="Section deliveries by kit/section/disposition.",
+        description=(
+            "Kit fetches by kit, channel and the rank the kit was offered at."
+        ),
     )
-    _trait_matched = meter.create_counter(
-        "qm.trait.matched",
+    _section_fetches = meter.create_counter(
+        "qm.section.fetches",
         unit="1",
-        description="Inferred traits by category/value.",
+        description="Section fetches by kit, section and channel.",
     )
     _gap_requested = meter.create_counter(
         "qm.gap.requested",
@@ -584,25 +576,25 @@ def _create_instruments(meter: Any) -> None:
         "qm.catalog.kits",
         callbacks=[_observe("kits")],
         unit="1",
-        description="Kits in the catalog, per domain.",
+        description="Kits in the catalog.",
     )
     meter.create_observable_gauge(
         "qm.catalog.sections",
         callbacks=[_observe("sections")],
         unit="1",
-        description="Sections in the catalog, per domain.",
+        description="Sections in the catalog.",
     )
     meter.create_observable_gauge(
         "qm.catalog.total_tokens",
         callbacks=[_observe("total_tokens")],
         unit="token",
-        description="Total kit tokens in the catalog, per domain.",
+        description="Total kit tokens in the catalog.",
     )
     meter.create_observable_gauge(
         "qm.catalog.always_load_tokens",
         callbacks=[_observe("always_load_tokens")],
         unit="token",
-        description="Always-load kit tokens in the catalog, per domain.",
+        description="Always-load kit tokens in the catalog.",
     )
 
     meter.create_observable_gauge(
@@ -611,7 +603,7 @@ def _create_instruments(meter: Any) -> None:
         unit="1",
         description=(
             "Whether the background embedding warmup has finished (1) or "
-            "resolve_kits is still degraded to the lexical floor (0)."
+            "resolve_kits still selects by keyword only (0)."
         ),
     )
     meter.create_observable_gauge(
@@ -619,8 +611,8 @@ def _create_instruments(meter: Any) -> None:
         callbacks=[_embeddings_progress_observer("total")],
         unit="1",
         description=(
-            "Trait pseudo-documents to embed in the current/last warmup "
-            "pass (the catalog vocabulary size)."
+            "Kit documents to embed in the current/last warmup pass (one "
+            "per public kit major)."
         ),
     )
     meter.create_observable_gauge(
@@ -628,8 +620,7 @@ def _create_instruments(meter: Any) -> None:
         callbacks=[_embeddings_progress_observer("done")],
         unit="1",
         description=(
-            "Trait pseudo-documents embedded so far in the current/last "
-            "warmup pass."
+            "Kit documents embedded so far in the current/last warmup pass."
         ),
     )
     meter.create_observable_gauge(
@@ -649,8 +640,8 @@ def _create_instruments(meter: Any) -> None:
 
 
 @dataclass
-class _DomainStats:
-    """Per-domain catalog aggregates."""
+class _CatalogStats:
+    """Catalog aggregates."""
 
     kits: int = 0
     sections: int = 0
@@ -659,14 +650,11 @@ class _DomainStats:
 
 
 def _observe(field: str) -> Any:
-    """Return an observable-gauge callback yielding *field* per domain."""
+    """Return an observable-gauge callback yielding the catalog's *field*."""
 
     def _callback(_options: Any) -> list[Any]:
         try:
-            return [
-                Observation(getattr(stats, field), {"domain": domain})
-                for domain, stats in _catalog_stats().items()
-            ]
+            return [Observation(getattr(_catalog_stats(), field), {})]
         except Exception:  # noqa: BLE001 - a scrape must never raise
             logger.debug("catalog gauge %r failed", field, exc_info=True)
             return []
@@ -721,13 +709,34 @@ def _embeddings_niceness_observer(_options: Any) -> list[Any]:
         return []
 
 
-def _catalog_stats() -> dict[str, _DomainStats]:
-    """Return per-domain catalog stats, cached by catalog fingerprint."""
+def _catalog_fingerprint() -> str:
+    """Return a hash of the public catalog's manifests and outlines.
+
+    Editing any manifest or section (title, gloss or size) changes it, so it
+    keys the catalog-stats cache.
+    """
+    from dataclasses import asdict
+
+    from app.kits import iter_catalog, read_kit_outline
+
+    parts: list[str] = []
+    for info, app in iter_catalog():
+        manifest = asdict(app)
+        manifest["__name__"] = info.name
+        manifest["__latest__"] = info.latest_version
+        parts.append(json.dumps(manifest, sort_keys=True))
+        outline = read_kit_outline(info.name, subject=None)
+        parts.append(json.dumps(outline, sort_keys=True))
+    blob = "\n".join(parts)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _catalog_stats() -> _CatalogStats:
+    """Return the catalog stats, cached by catalog fingerprint."""
     global _stats_cache
-    from app.traits import catalog_fingerprint
 
     try:
-        fingerprint = catalog_fingerprint()
+        fingerprint = _catalog_fingerprint()
     except Exception:  # noqa: BLE001
         fingerprint = ""
     if (
@@ -742,15 +751,13 @@ def _catalog_stats() -> dict[str, _DomainStats]:
     return stats
 
 
-def _compute_catalog_stats() -> dict[str, _DomainStats]:
-    """Walk the catalog and tally per-domain kit/section/token counts."""
+def _compute_catalog_stats() -> _CatalogStats:
+    """Walk the public catalog and tally kit/section/token counts."""
     from app.kits import iter_catalog, read_kit, read_kit_outline
 
-    stats: dict[str, _DomainStats] = {}
-    for info, applicability in iter_catalog():
-        domains = applicability.domains or ["unknown"]
-        for domain in domains:
-            stats.setdefault(domain, _DomainStats()).kits += 1
+    stats = _CatalogStats()
+    for info, _applicability in iter_catalog():
+        stats.kits += 1
         outline = read_kit_outline(info.name)
         version = outline["version"]
         for section in outline["sections"]:
@@ -759,29 +766,11 @@ def _compute_catalog_stats() -> dict[str, _DomainStats]:
                 toks = count_tokens(body)
             except Exception:  # noqa: BLE001 - estimate if a body won't read
                 toks = estimate_tokens_from_bytes(section["bytes"])
-            for domain in domains:
-                entry = stats[domain]
-                entry.sections += 1
-                entry.total_tokens += toks
-                if section["always_load"]:
-                    entry.always_load_tokens += toks
+            stats.sections += 1
+            stats.total_tokens += toks
+            if section["always_load"]:
+                stats.always_load_tokens += toks
     return stats
-
-
-def _kit_domains(kit: str) -> list[str]:
-    """Return a kit's declared domains, via a refreshing name->domains cache."""
-    global _domains_cache
-    try:
-        if _domains_cache is None or kit not in _domains_cache:
-            from app.kits import iter_catalog
-
-            _domains_cache = {
-                info.name: (applicability.domains or ["unknown"])
-                for info, applicability in iter_catalog()
-            }
-    except Exception:  # noqa: BLE001
-        return ["unknown"]
-    return _domains_cache.get(kit) or ["unknown"]
 
 
 # ---------------------------------------------------------------------------
@@ -801,77 +790,80 @@ def record_tool_call(tool: str | None, ok: bool, duration_ms: float) -> None:
         logger.debug("record_tool_call failed", exc_info=True)
 
 
-def record_kit_delivery(
+def record_resolve(
     *,
-    kit: str,
-    disposition: str,
-    tokens: int,
-    section_ids: list[str],
+    engine: str,
+    confidence: str,
+    needs_clarification: bool,
+    candidates: int,
+    offers: list[tuple[str, str]],
+    response_tokens: int,
+    rerank: dict[str, Any] | None,
 ) -> None:
     """
-    Record that *kit* content was delivered to a client.
+    Record one ``resolve_kits`` response (no task text).
+
+    :param engine: The selection engine that ran.
+    :param confidence: How well the best kit matches (``low`` is a weak
+        match).
+    :param needs_clarification: Whether the response asks for clarification.
+    :param candidates: Retrieval candidates before the limit cut.
+    :param offers: ``(kit, rank)`` per offered kit; *rank* is the 1-based
+        position, or ``always`` for an appended ``always_select`` kit.
+    :param response_tokens: Tokens of the response.
+    :param rerank: ``{ms, outcome}`` when an LLM reranked, else ``None``.
+    """
+    if not _initialized:
+        return
+    try:
+        _resolve_calls.add(
+            1,
+            {
+                "engine": engine,
+                "confidence": confidence,
+                "needs_clarification": needs_clarification,
+            },
+        )
+        _resolve_candidates.record(candidates)
+        _resolve_kits.record(len(offers))
+        _resolve_response_tokens.record(response_tokens)
+        if rerank is not None:
+            _rerank_duration.record(
+                rerank["ms"], {"outcome": rerank["outcome"]}
+            )
+        for kit, rank in offers:
+            _kit_offers.add(1, {"kit": kit, "rank": rank})
+    except Exception:  # noqa: BLE001
+        logger.debug("record_resolve failed", exc_info=True)
+
+
+def record_fetch(
+    *, kit: str, via: str, offered_rank: str, section_ids: list[str]
+) -> None:
+    """
+    Record one fetch of kit content.
 
     :param kit: Kit name.
-    :param disposition: ``inlined`` | ``offered`` | ``suppressed`` | ``full``
-        | ``sections``.
-    :param tokens: Token size of the delivered (or offered) content.
-    :param section_ids: Section ids involved (only emitted when section-level
+    :param via: ``get_kit``, ``resources/read`` or ``skills/get``.
+    :param offered_rank: The rank the kit was offered at (``1``…, or
+        ``always``), ``none`` when the caller's recent resolves did not offer
+        it, ``unlinked`` when the caller cannot be told apart.
+    :param section_ids: Sections fetched (only emitted when section-level
         metrics are enabled).
     """
     if not _initialized:
         return
     try:
-        for domain in _kit_domains(kit):
-            attrs = {
-                "kit": kit,
-                "domain": domain,
-                "disposition": disposition,
-            }
-            _kit_deliveries.add(1, attrs)
-            _kit_delivered_tokens.add(tokens, attrs)
+        _kit_fetches.add(
+            1, {"kit": kit, "via": via, "offered_rank": offered_rank}
+        )
         if _section_level:
             for section_id in section_ids:
-                _section_deliveries.add(
-                    1,
-                    {
-                        "kit": kit,
-                        "section_id": section_id,
-                        "disposition": disposition,
-                    },
+                _section_fetches.add(
+                    1, {"kit": kit, "section_id": section_id, "via": via}
                 )
     except Exception:  # noqa: BLE001
-        logger.debug("record_kit_delivery failed", exc_info=True)
-
-
-def record_resolve(
-    *,
-    engine: str,
-    confidence: str,
-    coverage: float,
-    broadening_recommended: bool,
-    delivered_tokens: int,
-    offered_tokens: int,
-    suppressed_tokens: int = 0,
-    traits: dict[str, list[str]],
-) -> None:
-    """Record per-call ``resolve_kits`` metrics (no task text)."""
-    if not _initialized:
-        return
-    try:
-        _resolve_calls.add(1)
-        _resolve_engine.add(1, {"engine": engine})
-        _resolve_confidence.add(1, {"confidence": confidence})
-        _resolve_coverage.record(float(coverage))
-        if broadening_recommended:
-            _resolve_broadening.add(1)
-        _resolve_delivered_tokens.record(delivered_tokens)
-        _resolve_offered_tokens.record(offered_tokens)
-        _resolve_suppressed_tokens.record(suppressed_tokens)
-        for category, values in traits.items():
-            for value in values:
-                _trait_matched.add(1, {"category": category, "value": value})
-    except Exception:  # noqa: BLE001
-        logger.debug("record_resolve failed", exc_info=True)
+        logger.debug("record_fetch failed", exc_info=True)
 
 
 def record_gap_request() -> None:
@@ -970,13 +962,12 @@ def prometheus_exposition() -> tuple[bytes, str]:
 
 
 def reset_for_test() -> None:
-    """Clear cached catalog/domain state and force instrument rebuild.
+    """Clear cached catalog state and force instrument rebuild.
 
     Test-only helper so a fresh injected provider rebuilds instruments and
     stale per-fixture catalog caches do not leak across tests.
     """
-    global _stats_cache, _domains_cache, _instr_meter
+    global _stats_cache, _instr_meter
     _stats_cache = None
-    _domains_cache = None
     _instr_meter = None
     _export_state.clear()

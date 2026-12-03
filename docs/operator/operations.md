@@ -17,7 +17,7 @@ the operational view: what to mount, what to set, and how to verify.
   Pull `ghcr.io/exhuma/quartermaster` — track a channel
   (`:stable`/`:beta`/`:alpha`) or pin an immutable version.
 - Listens on **port 8000** (HTTP). Put TLS in front of it (Traefik, nginx,
-  a cloud LB). **Auth terminates inside the app** (Keycloak JWT), not at the
+  a cloud LB). **Auth terminates inside the app** (OIDC access tokens), not at the
   proxy — the proxy only needs to terminate TLS and route the host.
 - The **kit catalog is not baked into the image.** You supply it at runtime
   as a mount (see §3).
@@ -30,7 +30,7 @@ Health probes (all unauthenticated):
 |---|---|
 | `GET /livez` (alias `GET /health`) | process is up |
 | `GET /readyz` | the kit catalog is present and loadable |
-| `GET /healthz` | full health, including Keycloak reachability |
+| `GET /healthz` | full health, including whether the identity provider is reachable |
 
 The MCP endpoint is served (authenticated) at `/kits/mcp`.
 
@@ -79,8 +79,8 @@ These four are mandatory; the server will not start without them:
 
 | Variable | Example | Notes |
 |---|---|---|
-| `QM_KEYCLOAK_URL` | `https://auth.example.com` | Base URL of Keycloak, no trailing slash. Optional when `QM_AUTH_DISABLED=true`. |
-| `QM_KEYCLOAK_REALM` | `quartermaster` | Realm that issues tokens. Optional when `QM_AUTH_DISABLED=true`. |
+| `QM_OIDC_ISSUER` | `https://auth.example.com/realms/company` | Issuer URL of your identity provider. See [Authentication](authentication.md) for Keycloak and Entra. Optional when `QM_AUTH_DISABLED=true`. |
+| `QM_OIDC_AUDIENCE` | `quartermaster` | Value the `aud` claim of access tokens must contain. Optional when `QM_AUTH_DISABLED=true`. |
 | `QM_RESOURCE_BASE_URL` | `https://qm.example.com` | Public origin (scheme + host) as the browser/agent reaches it. Drives OAuth metadata and SPA redirect URIs. Required even in auth-less mode. |
 | `QM_KITS_ROOT` | `/data/kits` | Path to the mounted catalog. Defaulted to `/data/kits` **in the image**, so in practice you only mount the volume. |
 
@@ -90,7 +90,7 @@ are covered in §4–§5.
 ### Running without authentication (trusted environments only)
 
 For a laptop, a locked-down internal network, or plain day-to-day feature
-development, standing up Keycloak is friction you may not want. Set
+development, standing up an identity provider is friction you may not want. Set
 **`QM_AUTH_DISABLED=true`** to run **fully auth-less**:
 
 - The JWT auth middleware and the User-Agent registration gate are **not
@@ -100,7 +100,7 @@ development, standing up Keycloak is friction you may not want. Set
   `local`), so kit CRUD, role management, and WebDAV writes all work.
 - The OIDC discovery routes (`/.well-known/oauth-*`) are not served, and the
   web UI skips the login flow entirely (it loads straight to the catalog).
-- `QM_KEYCLOAK_URL` / `QM_KEYCLOAK_REALM` become optional; the server logs a
+- `QM_OIDC_ISSUER` / `QM_OIDC_AUDIENCE` become optional; the server logs a
   loud `AUTH DISABLED` warning at startup.
 
 ```bash
@@ -135,6 +135,7 @@ persist; `/data` itself must be writable by uid 1001.
 | `/data/client_registry.json` | Registered non-browser client User-Agents. | Recommended | `QM_CLIENT_REGISTRY_PATH` |
 | `/data/app_tokens.json` | Hashed WebDAV app tokens. | Recommended (if you use `/dav`) | `QM_APP_TOKENS_PATH` |
 | `/data/logging.toml` | Optional `dictConfig` logging file, if you set `QM_LOG_CONFIG`. | Optional | unset |
+| `/data/pin-profiles.toml`, `/data/version-policy.toml`, `/data/known-tools.txt`, `/data/mcp-instructions.md` | Optional configuration files for `QM_PIN_PROFILES_FILE`, `QM_VERSION_POLICY_FILE`, `QM_KNOWN_TOOLS_FILE` and `QM_MCP_INSTRUCTIONS_FILE`. Read at startup: restart after an edit. A missing or malformed file stops startup. Any path inside the container works; a read-only bind mount is enough. | Optional | unset |
 
 A simple, durable layout is to mount **one named volume at `/data`** (so the
 catalog and the small JSON state files persist together) and, if your catalog
@@ -143,8 +144,8 @@ lives elsewhere, bind-mount it over `/data/kits`:
 ```bash
 docker volume create qm-data
 docker run -d --name quartermaster -p 8000:8000 \
-  -e QM_KEYCLOAK_URL=https://auth.example.com \
-  -e QM_KEYCLOAK_REALM=quartermaster \
+  -e QM_OIDC_ISSUER=https://auth.example.com/realms/company \
+  -e QM_OIDC_AUDIENCE=quartermaster \
   -e QM_RESOURCE_BASE_URL=https://qm.example.com \
   -v qm-data:/data \
   -v /srv/kit-catalog:/data/kits \
@@ -179,16 +180,18 @@ prompts.
 
 ---
 
-## 4. Stage 1 — deterministic inference with local embeddings
+## 4. Stage 1 — retrieval with local embeddings
 
-This is the recommended first deployment of the new `resolve_kits` tool: a
-**local embedding model**, no external services, fully self-hosted. It is on
-by default and needs no setup — the model is baked into the image.
+`resolve_kits` selects kits by retrieving them on their descriptions: BM25
+keyword search and a **local embedding model**, fused by reciprocal rank. No
+external services, fully self-hosted. It is on by default and needs no setup —
+the model is baked into the image. Without embeddings, selection runs on BM25
+only.
 
 :::{important}
 The published image bakes in the embedding model, so first use needs no
 network egress and no writable cache volume. An older image that predates this
-feature silently degrades to the lexical floor — pull a version that ships it
+feature silently degrades to BM25 only — pull a version that ships it
 (this feature version or newer).
 :::
 
@@ -196,20 +199,35 @@ feature silently degrades to the lexical floor — pull a version that ships it
 
 | Variable | Default | Set it if… |
 |---|---|---|
-| `QM_EMBEDDINGS_ENABLED` | `true` | leave as-is to use embeddings; `false` forces the lexical floor. |
+| `QM_EMBEDDINGS_ENABLED` | `true` | leave as-is to use embeddings; `false` selects on BM25 only. |
 | `QM_EMBEDDINGS_MODEL` | `BAAI/bge-small-en-v1.5` | you want a different `fastembed`-supported model. |
-| `QM_EMBEDDINGS_CACHE_DIR` | `/app/embeddings` | you relocate the baked model / trait-embedding cache. Keep it off the `/data` volume — a bind mount there masks the baked model. |
-| `QM_EMBEDDINGS_MIN_SCORE` | `0.30` | tune recall/precision of inferred traits. |
-| `QM_EMBEDDINGS_TOP_K_PER_CATEGORY` | `4` | cap traits emitted per category. |
+| `QM_EMBEDDINGS_CACHE_DIR` | `/app/embeddings` | you relocate the baked model / kit-document embedding cache. Keep it off the `/data` volume — a bind mount there masks the baked model. |
+| `QM_EMBEDDINGS_MIN_SCORE` | `0.30` | tune which on-demand sections are offered. |
+| `QM_SELECTION_MIN_SCORE` | `0.55` | you change the embedding model, or want to turn the check off (`0`). See [Weak matches](#weak-matches). |
 
-No LLM variables are set, so the inference chain is **embeddings → lexical**.
+No LLM variables are set, so selection is **BM25 + embeddings**.
+
+(weak-matches)=
+#### Weak matches
+
+When even the best kit is less similar to the task than
+`QM_SELECTION_MIN_SCORE`, probably no kit applies. `resolve_kits` then lists
+the kits without inlining any and reports `confidence: "low"`, and the agent
+judges from the descriptions. Nobody is asked a question.
+
+- **The value belongs to the embedding model.** `0.55` suits the default
+  model. Choose a new value when you change `QM_EMBEDDINGS_MODEL`.
+- **Other languages are flagged more often.** This happens when people write
+  in another language than the kit descriptions. An LLM rerank or a
+  multilingual embedding model helps.
+- **An LLM decides instead of the score** when one is configured and answers.
 
 ### Run
 
 ```bash
 docker run -d --name quartermaster -p 8000:8000 \
-  -e QM_KEYCLOAK_URL=https://auth.example.com \
-  -e QM_KEYCLOAK_REALM=quartermaster \
+  -e QM_OIDC_ISSUER=https://auth.example.com/realms/company \
+  -e QM_OIDC_AUDIENCE=quartermaster \
   -e QM_RESOURCE_BASE_URL=https://qm.example.com \
   -v qm-data:/data \
   -v /srv/kit-catalog:/data/kits \
@@ -222,14 +240,13 @@ docker run -d --name quartermaster -p 8000:8000 \
 
 Call `resolve_kits` from an authenticated MCP client (your coding agent, or
 VS Code once OAuth discovery has run) with a task like *"add a FastAPI REST
-endpoint"* and inspect the response: the top-level **`engine`** field reports
-which layer answered.
+endpoint"* and with `include_diagnostics=true` and inspect the response: the
+top-level **`engine`** field reports how the kits were retrieved.
 
 ```text
 {
-  "engine": "embedding",          // <- local embeddings are active
-  "inferred_traits": { "frameworks": ["fastapi"], ... },
-  "kits": [ { "name": "...", "always_load_markdown": "…", "fetch_on_demand": ["…"] } ]
+  "engine": "hybrid",             // <- local embeddings are active
+  "kits": [ { "name": "...", "description": "…", "skill": "skill://v1/…/SKILL.md", "always_load_markdown": "…" } ]
 }
 ```
 
@@ -237,13 +254,13 @@ Operational signals:
 
 - The model is baked into the image at `/app/embeddings/models/`; no download
   happens at runtime, so this works on air-gapped hosts out of the box.
-- `engine: "lexical"` instead of `"embedding"` means embeddings did **not**
-  run. Check the logs for `embeddings unavailable, degrading: …` and
-  `trait engine 'embedding' failed: …` (the latter names the underlying
+- `engine: "bm25"` instead of `"hybrid"` means embeddings did **not** run:
+  they are disabled, the dependency is missing, or the startup warmup has not
+  finished yet. Check the logs for `embeddings unavailable, degrading: …` and
+  `embedding retrieval failed, BM25 only: …` (the latter names the underlying
   exception — e.g. a relocated `QM_EMBEDDINGS_CACHE_DIR` that no longer
   contains the baked model, or an unwritable cache dir). The server still
-  works — it has degraded to the deterministic lexical floor — but you are not
-  getting semantic matching.
+  works, but you are not getting semantic matching.
 
 :::{admonition} No cold start
 :class: note
@@ -265,12 +282,13 @@ is normal, not a stuck boot.
 
 ## 5. Stage 2 — add an external LLM
 
-Once embeddings are working, layer an LLM **in front** of them for the fuzzy
-task→trait step. The chain becomes **LLM → embeddings → lexical**: if the LLM
-times out, errors, or returns nothing in-vocabulary, the server falls back
-automatically — so adding an LLM never makes resolution fail, it only sharpens
-it. Section ranking still uses the (cheaper) embedding engine, so a resolve
-costs **at most one LLM call**.
+Once embeddings are working, add an LLM that **reranks** the retrieved kits.
+The top `QM_SELECTION_CANDIDATES` (default `25`, at least the call's `limit`)
+kits go to the LLM, which orders them and may drop kits that do not fit the
+task. If the LLM times out, errors, or names no candidate, the fused order is
+kept — so adding an LLM never makes resolution fail, it only sharpens it.
+Section ranking still uses the (cheaper) embedding engine, so a resolve costs
+**at most one LLM call**.
 
 The LLM layer is **off** until you set a provider and its required fields.
 
@@ -286,8 +304,8 @@ The LLM layer is **off** until you set a provider and its required fields.
 
 ```bash
 docker run -d --name quartermaster -p 8000:8000 \
-  -e QM_KEYCLOAK_URL=https://auth.example.com \
-  -e QM_KEYCLOAK_REALM=quartermaster \
+  -e QM_OIDC_ISSUER=https://auth.example.com/realms/company \
+  -e QM_OIDC_AUDIENCE=quartermaster \
   -e QM_RESOURCE_BASE_URL=https://qm.example.com \
   -e QM_LLM_PROVIDER=openai \
   -e QM_LLM_BASE_URL=http://ollama:11434/v1 \
@@ -312,26 +330,27 @@ service name as the host).
 | `QM_LLM_MODEL` | yes | `claude-haiku-4-5-20251001` |
 | `QM_LLM_TIMEOUT_SECONDS` | no | `8.0` |
 
-A small, fast model (e.g. Claude Haiku) is the right pick here: trait
-extraction is a short, constrained classification task, and using a cheap
+A small, fast model (e.g. Claude Haiku) is the right pick here: reranking
+is a short, constrained ordering task, and using a cheap
 model keeps the whole point — reducing token spend — intact.
 
 ### Verify the LLM is active
 
-Call `resolve_kits` again and check the `engine` field:
+Call `resolve_kits` again with `include_diagnostics=true` and check the
+`engine` field:
 
-- `engine: "llm"` → the LLM produced the traits.
-- `engine: "embedding"` (or `"lexical"`) → the LLM was skipped or fell back.
-  Grep the logs for `LLM inference failed: …` (network/timeout/bad output) or
-  confirm the provider/model variables are all set. Resolution still succeeds
-  via the lower layers.
+- `engine: "hybrid+rerank"` → the LLM reranked the candidates.
+- `engine: "hybrid"` (or `"bm25"`) → the LLM was skipped or fell back.
+  Grep the logs for `LLM rerank failed, keeping fused order: …`
+  (network/timeout/bad output) or confirm the provider/model variables are all
+  set. Resolution still succeeds with the fused order.
 
 ---
 
 ## 6. Compose
 
 A Compose service behind a Traefik v3 front end looks like the following. The
-required and inference variables are the ones tabulated in §2–§5; set them in
+required and selection variables are the ones tabulated in §2–§5; set them in
 your `.env`:
 
 ```yaml
@@ -342,7 +361,7 @@ services:
       - /srv/kit-catalog:/data/kits   # your catalog (existing)
       - qm-data:/data                 # persists the small JSON state files
     # Stage 1 needs nothing extra (embeddings on by default; model is baked in).
-    # Stage 2: set QM_LLM_* in .env to turn on the LLM layer.
+    # Stage 2: set QM_LLM_* in .env to turn on the LLM rerank.
 
 volumes:
   qm-data:
@@ -354,33 +373,35 @@ volumes:
 
 | `engine` in the response | Meaning | If unexpected, check |
 |---|---|---|
-| `llm` | LLM mapped the task to traits | — |
-| `embedding` | local embeddings did | `QM_LLM_PROVIDER` set? logs for `LLM inference failed` |
-| `lexical` | the always-on floor did | logs for `embeddings unavailable, degrading`; cache dir writable? |
+| `hybrid` | BM25 and local embeddings, fused | — |
+| `hybrid+rerank` | the same, reordered by the LLM | — |
+| `bm25` | BM25 only | `QM_EMBEDDINGS_ENABLED`; logs for `embeddings unavailable, degrading`; cache dir writable? startup warmup still running? |
+| `bm25+rerank` | BM25 only, reordered by the LLM | as for `bm25` |
 
-The fallback order is always **LLM → embeddings → lexical**; the first layer
-that yields any in-vocabulary trait wins. The lexical floor needs no
-configuration and never fails, so `resolve_kits` always returns a result.
+The `engine` field appears with `include_diagnostics=true`. The LLM rerank
+applies whenever `QM_LLM_PROVIDER` is configured; any failure keeps the
+retrieved order. Embeddings are the only layer that can be missing, so a drop
+to `bm25` is a visible signal that semantic matching was unavailable.
 
 ```mermaid
 flowchart TB
-  task([Task text]) --> sampling
-  sampling{MCP sampling<br/>or QM_LLM_*?} -->|traits found| done
-  sampling -->|unavailable / empty| embed
-  embed{Embeddings<br/>available?} -->|traits found| done
-  embed -->|unavailable / empty| lexical
-  lexical[Lexical floor<br/>always succeeds] --> done([Inferred traits])
+  task([Task text]) --> bm25[BM25 keyword search]
+  task --> embed{Embeddings<br/>available?}
+  embed -->|yes| cosine[Embedding cosine]
+  bm25 --> fuse[Reciprocal rank fusion]
+  cosine --> fuse
+  fuse --> llm{QM_LLM_*<br/>configured?}
+  llm -->|yes| rerank[LLM rerank of top candidates]
+  llm -->|no| done([Selected kits])
+  rerank --> done
 
   classDef engine fill:#0072B2,color:#fff,stroke:#000;
   classDef floor fill:#009E73,color:#fff,stroke:#000;
   classDef result fill:#E69F00,color:#000,stroke:#000;
-  class sampling,embed engine
-  class lexical floor
+  class embed,llm engine
+  class bm25,cosine,fuse,rerank floor
   class done result
 ```
-
-The `engine` field in the response names which layer produced the result, so a
-drop to `lexical` is a visible signal that the richer engines were unavailable.
 
 ---
 
@@ -388,16 +409,20 @@ drop to `lexical` is a visible signal that the richer engines were unavailable.
 
 - **Image size:** the embedding stack (`fastembed` + ONNX runtime + model)
   adds a few hundred MB — far lighter than a torch-based stack. For a
-  minimal, lexical-only footprint set `QM_EMBEDDINGS_ENABLED=false`.
+  minimal, BM25-only footprint set `QM_EMBEDDINGS_ENABLED=false`.
 - **Determinism:** embedding results are reproducible on identical hardware;
   tiny floating-point differences across CPU microarchitectures can reorder
   near-ties, which a stable tie-break and `QM_EMBEDDINGS_MIN_SCORE` margin
   absorb.
-- **Cache invalidation is automatic:** the embedding cache is keyed by the
-  model id and a fingerprint of the catalog, so editing a kit (including via
-  `/dav`) transparently rebuilds the affected embeddings on the next call.
+- **Cache invalidation is automatic:** each kit document's embedding is cached
+  by a digest of the model id and the document text, so editing a kit
+  (including via `/dav`) transparently re-embeds only the changed documents.
+  Public kits are cached on disk under `<QM_EMBEDDINGS_CACHE_DIR>/documents/`;
+  private kits stay in memory only.
+- **Warmup:** at startup the server embeds the public kit documents. Until it
+  finishes, selection runs on BM25 only.
 - **No outbound calls unless you ask for them:** with `QM_LLM_PROVIDER` unset
-  and the model pre-seeded, the server makes no inference-related network
+  and the model pre-seeded, the server makes no selection-related network
   calls — suitable for air-gapped installs.
 
 ---

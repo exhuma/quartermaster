@@ -18,26 +18,46 @@ export interface MetricsMeta {
   otel_status: string
 }
 
-export interface KitUsage {
+// Per kit: how often resolves offered it, how often it was fetched, and how
+// many of those fetches no recent resolve of the same session or caller had
+// offered (selection misses). Kits never offered come back with zeros.
+export interface KitSelection {
   kit: string
-  deliveries: number
-  tokens: number
+  offered: number
+  fetched: number
+  fetched_unoffered: number
+}
+
+// The production recall proxy: of the fetches that could be linked to a
+// session or caller, the share whose kit a recent resolve offered, and the
+// ranks those kits were offered at ("always" for appended always_select kits).
+export interface SelectionQuality {
+  fetches: number
+  linked: number
+  offered: number
+  missed: number
+  recall_proxy: number
+  by_rank: Record<string, number>
 }
 
 export interface TokenPoint {
   day: string
-  delivered: number
-  offered: number
-  suppressed: number
+  resolves: number
+  mean_tokens: number
+  max_tokens: number
 }
 
 export interface ResolveHealth {
   total_calls: number
   engine_mix: Record<string, number>
-  confidence_mix: Record<string, number>
-  coverage_p50: number
-  coverage_p95: number
-  broadening_rate: number
+  clarification_rate: number
+  candidates_p50: number
+  kits_p50: number
+  response_tokens_p50: number
+  response_tokens_p95: number
+  rerank_mix: Record<string, number>
+  rerank_p50_ms: number
+  rerank_p95_ms: number
 }
 
 export interface ToolLatency {
@@ -62,14 +82,12 @@ export interface Heatmap {
 
 export interface CatalogPoint {
   day: string
-  domain: string
   total_tokens: number
   always_load_tokens: number
 }
 
 export interface DeliveredPoint {
   day: string
-  domain: string
   tokens: number
 }
 
@@ -80,7 +98,8 @@ export interface CatalogGrowth {
 
 export interface MetricsOverview {
   meta: MetricsMeta
-  kit_usage: KitUsage[]
+  kit_selection: KitSelection[]
+  selection_quality: SelectionQuality
   tokens_timeseries: TokenPoint[]
   resolve_health: ResolveHealth
   tool_latency: ToolLatency[]

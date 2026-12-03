@@ -44,7 +44,7 @@ const runtime: RuntimeConfig = window.__APP_CONFIG__ ?? {}
 // Unlike `devAuth`, this IS read from the runtime-config global: it is a
 // legitimate deployment mode the server advertises via /config.js, not a
 // build-time dev escape hatch. When true the SPA skips OIDC entirely — no
-// login redirect, no token, no required Keycloak config.
+// login redirect, no token, no required provider config.
 export const authDisabled: boolean = runtime.authDisabled === true
 
 export const oidcAuthority =
@@ -81,7 +81,7 @@ export function requiredConfigErrors(): string[] {
 }
 
 export function assertRequiredConfig(): void {
-  // Auth-less deployments have no Keycloak authority/client id — there is
+  // Auth-less deployments have no OIDC authority/client id — there is
   // nothing to assert, and demanding them would break the mode.
   if (authDisabled) {
     return

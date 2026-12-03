@@ -2,49 +2,23 @@ import { describe, expect, it } from 'vitest'
 
 import {
   bucketToEpochMs,
-  catalogGrowthDomains,
   catalogGrowthOption,
+  fetchRankOption,
   formatBucketUTC,
   heatmapOption,
+  kitSelectionOption,
   tokensOption,
   withChartTheme,
 } from '@/views/metricsCharts'
-import type { CatalogGrowth, TokenPoint } from '@/types/metrics'
+import type { CatalogGrowth, KitSelection, TokenPoint } from '@/types/metrics'
 
-// A two-domain, two-day bundle. "auth" has catalog on both days but delivery
-// only on day 1; "ui" appears on day 2 only — enough to exercise the union of
-// domains, per-day summing, and single-domain filtering.
+// A two-day bundle: delivery on day 1 only, so day 2 plots as 0.
 const growth: CatalogGrowth = {
   catalog: [
-    {
-      day: '2026-01-01',
-      domain: 'auth',
-      total_tokens: 100,
-      always_load_tokens: 10,
-    },
-    {
-      day: '2026-01-01',
-      domain: 'ui',
-      total_tokens: 40,
-      always_load_tokens: 4,
-    },
-    {
-      day: '2026-01-02',
-      domain: 'auth',
-      total_tokens: 120,
-      always_load_tokens: 12,
-    },
-    {
-      day: '2026-01-02',
-      domain: 'ui',
-      total_tokens: 60,
-      always_load_tokens: 6,
-    },
+    { day: '2026-01-01', total_tokens: 140, always_load_tokens: 14 },
+    { day: '2026-01-02', total_tokens: 180, always_load_tokens: 18 },
   ],
-  delivered: [
-    { day: '2026-01-01', domain: 'auth', tokens: 30 },
-    { day: '2026-01-02', domain: 'ui', tokens: 25 },
-  ],
+  delivered: [{ day: '2026-01-01', tokens: 30 }],
 }
 
 // Series data are [epochMs, value] pairs on the time axis. These helpers pull
@@ -79,19 +53,14 @@ describe('formatBucketUTC', () => {
 })
 
 describe('tokensOption', () => {
-  // A two-day hourly fixture: the old category axis stripped the date and
-  // collapsed missing hours, so these read out of order and looked like a 24h
-  // day. A real time axis must keep them ordered and dated.
+  // A two-day hourly fixture: a category axis would strip the date and
+  // collapse missing hours. A real time axis must keep them ordered and dated.
   const points: TokenPoint[] = [
-    { day: '2026-07-01 23:00', delivered: 10, offered: 1, suppressed: 5 },
-    { day: '2026-07-02 00:00', delivered: 20, offered: 2, suppressed: 6 },
-    { day: '2026-07-02 01:00', delivered: 30, offered: 3, suppressed: 7 },
+    { day: '2026-07-01 23:00', resolves: 1, mean_tokens: 10, max_tokens: 10 },
+    { day: '2026-07-02 00:00', resolves: 2, mean_tokens: 20, max_tokens: 25 },
+    { day: '2026-07-02 01:00', resolves: 1, mean_tokens: 30, max_tokens: 30 },
   ]
-  const cols = {
-    primary: '#111',
-    secondary: '#222',
-    success: '#333',
-  }
+  const cols = { primary: '#111', secondary: '#222' }
   const bounds = { min: Date.UTC(2026, 6, 1, 23), max: Date.UTC(2026, 6, 2, 1) }
 
   it('builds a time axis spanning the given bounds', () => {
@@ -102,17 +71,14 @@ describe('tokensOption', () => {
     expect(opt.xAxis.max).toBe(bounds.max)
   })
 
-  it('emits [epochMs, value] pairs in ascending time order', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const opt = tokensOption(points, cols, '1h', bounds) as any
-    const delivered = opt.series[0].data as [number, number][]
-    expect(delivered).toEqual([
+  it('plots the mean and the largest response per bucket in time order', () => {
+    const opt = tokensOption(points, cols, '1h', bounds)
+    expect(pairs(opt, 'Mean per resolve')).toEqual([
       [Date.UTC(2026, 6, 1, 23), 10],
       [Date.UTC(2026, 6, 2, 0), 20],
       [Date.UTC(2026, 6, 2, 1), 30],
     ])
-    const xs = delivered.map((d) => d[0])
-    expect(xs).toEqual([...xs].sort((a, b) => a - b))
+    expect(values(opt, 'Largest response')).toEqual([10, 25, 30])
   })
 
   it('works without bounds (empty data)', () => {
@@ -122,29 +88,37 @@ describe('tokensOption', () => {
     expect(opt.xAxis.min).toBeUndefined()
     expect(opt.series[0].data).toEqual([])
   })
+})
 
-  it('includes a suppressed (dedup savings) series and legend entry', () => {
+describe('kitSelectionOption', () => {
+  const rows: KitSelection[] = [
+    { kit: 'kit-a', offered: 5, fetched: 3, fetched_unoffered: 1 },
+    { kit: 'kit-idle', offered: 0, fetched: 0, fetched_unoffered: 0 },
+  ]
+  const cols = { primary: '#1', success: '#2', error: '#3' }
+
+  it('keeps the most-offered kit on top of the category axis', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const opt = tokensOption(points, cols, '1h', bounds) as any
-    expect(opt.legend.data).toContain('Suppressed (dedup savings)')
-    const suppressed = opt.series.find(
-      (s: { name: string }) => s.name === 'Suppressed (dedup savings)'
-    )
-    expect(suppressed.data).toEqual([
-      [Date.UTC(2026, 6, 1, 23), 5],
-      [Date.UTC(2026, 6, 2, 0), 6],
-      [Date.UTC(2026, 6, 2, 1), 7],
-    ])
+    const opt = kitSelectionOption(rows, cols) as any
+    expect(opt.yAxis.data).toEqual(['kit-idle', 'kit-a'])
+  })
+
+  it('splits fetches into after-an-offer and not-offered', () => {
+    const opt = kitSelectionOption(rows, cols)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const bars = (name: string) => pairs(opt, name) as any[] as number[]
+    expect(bars('Offered')).toEqual([0, 5])
+    expect(bars('Fetched after an offer')).toEqual([0, 2])
+    expect(bars('Fetched, not offered')).toEqual([0, 1])
   })
 })
 
-describe('catalogGrowthDomains', () => {
-  it('returns the sorted union of catalog and delivered domains', () => {
-    expect(catalogGrowthDomains(growth)).toEqual(['auth', 'ui'])
-  })
-
-  it('handles an empty bundle', () => {
-    expect(catalogGrowthDomains({ catalog: [], delivered: [] })).toEqual([])
+describe('fetchRankOption', () => {
+  it('plots offered fetches per rank in the order given', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const opt = fetchRankOption({ '1': 4, '2': 1, always: 2 }, {}) as any
+    expect(opt.xAxis.data).toEqual(['1', '2', 'always'])
+    expect(opt.series[0].data).toEqual([4, 1, 2])
   })
 })
 
@@ -152,33 +126,18 @@ describe('catalogGrowthOption', () => {
   const ms1 = Date.UTC(2026, 0, 1)
   const ms2 = Date.UTC(2026, 0, 2)
 
-  it('aggregates across all domains when no domain is selected', () => {
+  it('plots catalog and response tokens per day', () => {
     const opt = catalogGrowthOption(growth, colors, '1d')
 
-    // Always exactly two series, regardless of domain count, on a time axis.
+    // Exactly two series on a time axis.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((opt.series as any[]).length).toBe(2)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((opt.xAxis as any).type).toBe('time')
     // x components are the UTC epoch ms of each day, ascending.
-    expect(pairs(opt, 'All domains · catalog').map((d) => d[0])).toEqual([
-      ms1,
-      ms2,
-    ])
-    // Catalog summed per day across auth + ui.
-    expect(values(opt, 'All domains · catalog')).toEqual([140, 180])
-    // Delivered summed per day (auth on day 1, ui on day 2).
-    expect(values(opt, 'All domains · delivered')).toEqual([30, 25])
-  })
-
-  it('restricts to a single domain when selected', () => {
-    const opt = catalogGrowthOption(growth, colors, '1d', undefined, 'auth')
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect((opt.series as any[]).length).toBe(2)
-    expect(values(opt, 'auth · catalog')).toEqual([100, 120])
-    // auth was only delivered on day 1.
-    expect(values(opt, 'auth · delivered')).toEqual([30, 0])
+    expect(pairs(opt, 'Catalog').map((d) => d[0])).toEqual([ms1, ms2])
+    expect(values(opt, 'Catalog')).toEqual([140, 180])
+    expect(values(opt, 'Response tokens')).toEqual([30, 0])
   })
 
   it('spans the given time bounds', () => {
@@ -277,7 +236,7 @@ describe('withChartTheme', () => {
     ) as any
     // The tokens chart names its y-axis and keeps its legend entries.
     expect(themed.yAxis.name).toBe('tokens')
-    expect(themed.legend.data).toContain('Delivered')
+    expect(themed.legend.data).toContain('Mean per resolve')
     // The x-axis formatter (UTC bucket labels) survives decoration.
     expect(typeof themed.xAxis.axisLabel.formatter).toBe('function')
   })

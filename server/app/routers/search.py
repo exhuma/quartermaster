@@ -4,8 +4,8 @@ Free-text search API over the kit catalog (metadata + instruction content).
 Read-only, thin routing layer per the module-fastapi 3-layer rule: parse
 the query params and delegate to :func:`app.kits.search_catalog`, which
 owns all scoring/matching logic. This is the read-side counterpart to
-``resolve_kits``/``select_kits`` — those match a task onto the closed
-trait vocabulary, this matches a literal phrase against kit metadata and
+``resolve_kits``, which matches a task against kit descriptions;
+this matches a literal phrase against kit metadata and
 section content. No ``kit_service`` involvement: there is no mutation.
 """
 

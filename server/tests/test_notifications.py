@@ -68,13 +68,11 @@ def test_request_kit_extension_creates_github_issue(
     result = request_kit_extension(
         title="Need new auth trait",
         summary="Project uses a trait not covered by current manifests",
-        discovered_traits=["Auth0", "AUTH0", ""],
         missing_tools=["suggest_new_module", "suggest_new_module"],
         details="Please add OIDC-provider trait guidance.",
     )
 
     assert result["status"] == "created"
-    assert result["request"]["discovered_traits"] == ["auth0"]
     assert result["request"]["missing_tools"] == ["suggest_new_module"]
     assert result["request"]["details"] == (
         "Please add OIDC-provider trait guidance."
@@ -491,7 +489,7 @@ def test_get_issue_backend_tolerates_settings_validation_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Safe to call at import/module-load time (or mid-resolve) even when
-    # required Keycloak settings are absent, mirroring every other
+    # required settings are absent, mirroring every other
     # "am I configured" gate in this codebase.
     from pydantic import ValidationError
 

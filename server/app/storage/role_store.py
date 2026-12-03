@@ -2,8 +2,9 @@
 
 Two roles exist: ``editor`` (admin — edits the shared kit catalog and
 grants/revokes editor from others) and ``consumer`` (read-only, the default
-for any authenticated user not otherwise listed). Records key on the stable
-Keycloak ``sub`` and carry a human-readable ``label`` for admin UIs.
+for any authenticated user not otherwise listed). Records key on the
+stable user id of the identity provider and carry a human-readable ``label``
+for admin UIs.
 
 Persistence is a single TOML document (per the project's "TOML for now"
 mapping choice), written atomically via :func:`atomic_write_text`. Mirrors the

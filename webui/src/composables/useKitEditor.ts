@@ -1,9 +1,6 @@
 // Kit editor operations. Thin wrappers over the central api module so the
 // detail/editor views stay declarative; validation errors surface as the
 // ApiError thrown by the api module (the server is the source of truth).
-// The trait vocabulary is global, so it is cached in a module-scope ref.
-
-import { ref } from 'vue'
 
 import { api } from '@/api'
 import type {
@@ -11,12 +8,9 @@ import type {
   KitDetail,
   KitOutline,
   SectionContent,
-  TraitVocab,
   VersionCompare,
 } from '@/types/kit'
 import { useLoading } from './useLoading'
-
-const traits = ref<TraitVocab | null>(null)
 
 const { withLoading } = useLoading()
 
@@ -113,15 +107,7 @@ export function useKitEditor() {
     )
   }
 
-  async function loadTraits(): Promise<TraitVocab> {
-    if (!traits.value) {
-      traits.value = await withLoading(api.get<TraitVocab>('/api/traits'))
-    }
-    return traits.value
-  }
-
   return {
-    traits,
     getDetail,
     getApplicability,
     saveApplicability,
@@ -132,6 +118,5 @@ export function useKitEditor() {
     deleteVersion,
     getChangelog,
     compareVersions,
-    loadTraits,
   }
 }

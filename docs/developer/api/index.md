@@ -17,10 +17,6 @@ FastAPI app at import time and is covered narratively in the
 .. automodule:: app.kits
 ```
 
-```{eval-rst}
-.. automodule:: app.traits
-```
-
 ## Resolver pipeline
 
 ```{eval-rst}
@@ -28,14 +24,28 @@ FastAPI app at import time and is covered narratively in the
 ```
 
 ```{eval-rst}
-.. automodule:: app.personalization
+.. automodule:: app.clarification
+```
+
+## Kits as skills
+
+```{eval-rst}
+.. automodule:: app.skills.generate
 ```
 
 ```{eval-rst}
-.. automodule:: app.gap
+.. automodule:: app.skills.catalog
 ```
 
-## Trait inference engines
+## Selection and ranking
+
+```{eval-rst}
+.. automodule:: app.retrieval
+```
+
+```{eval-rst}
+.. automodule:: app.sections
+```
 
 ```{eval-rst}
 .. automodule:: app.embeddings

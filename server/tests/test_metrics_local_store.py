@@ -2,18 +2,19 @@
 Tests for the always-on local metrics store (``app.observability.local_store``).
 
 These exercise the SQLite event store directly against a ``tmp_path`` database:
-schema init, record→aggregate roundtrips, rolling-window pruning, behavioural
-co-occurrence, and the static structural-overlap (trait Jaccard) computation.
+schema init, record→aggregate roundtrips (offers, fetches, the recall proxy),
+rolling-window pruning, behavioural co-occurrence, and the static
+structural-overlap (description Jaccard).
 The store is deliberately OTEL-independent, so nothing here touches telemetry.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from app.kits import KitApplicability, KitInfo
 from app.observability import local_store as ls
 
 
@@ -24,129 +25,123 @@ def store(tmp_path: Path) -> ls.LocalMetricsStore:
     return s
 
 
-def _applicability(**overrides) -> KitApplicability:
-    base = dict(
-        kit_type="module",
-        summary="s",
-        domains=["testing"],
-        languages=["python"],
-        frameworks=[],
-        contexts=["backend"],
-        requires={
-            "languages": [],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        excludes={
-            "languages": [],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        optional_signals=[],
-        related_kits=[],
-        priority=50,
+def _resolve(
+    store: ls.LocalMetricsStore,
+    resolve_id: str,
+    offers: list[tuple[str, int, bool]],
+    *,
+    tokens: int = 100,
+    engine: str = "hybrid",
+    candidates: int = 25,
+    needs_clarification: bool = False,
+    rerank: dict[str, Any] | None = None,
+) -> None:
+    store.record_resolve(
+        resolve_id=resolve_id,
+        engine=engine,
+        candidates=candidates,
+        offers=offers,
+        response_tokens=tokens,
+        needs_clarification=needs_clarification,
+        rerank=rerank,
     )
-    base.update(overrides)
-    return KitApplicability(**base)
 
 
 def test_init_is_idempotent_and_creates_schema(tmp_path: Path) -> None:
+    """Ensure a second init is harmless and an empty store aggregates."""
     s = ls.LocalMetricsStore(tmp_path / "m.db", retention_days=7)
     s.init()
-    s.init()  # second call must not raise
-    # An empty store aggregates cleanly.
-    assert s.kit_usage(0.0) == []
+    s.init()
+    assert s.kit_selection(0.0) == []
     assert s.tokens_timeseries(0.0) == []
     assert s.resolve_health(0.0)["total_calls"] == 0
+    assert s.selection_quality(0.0)["recall_proxy"] == 0.0
 
 
-def test_kit_usage_counts_delivered_not_offered(
+def test_kit_selection_counts_offers_fetches_and_misses(
     store: ls.LocalMetricsStore,
 ) -> None:
-    store.record_resolve(
-        engine="lexical",
-        confidence="high",
-        coverage=0.75,
-        broadening=False,
-        deliveries=[("kit-a", "inlined", 100), ("kit-b", "offered", 40)],
-        delivered_tokens=100,
-        offered_tokens=40,
+    """Ensure per-kit offered/fetched/unoffered counts come from the rows."""
+    _resolve(store, "r1", [("kit-a", 1, False), ("kit-b", 2, False)])
+    store.record_fetch(
+        kit="kit-a",
+        version="v1",
+        via="get_kit",
+        linked=True,
+        resolve_id="r1",
+        offered_rank=1,
     )
-    store.record_delivery(kit="kit-a", disposition="full", tokens=200)
+    store.record_fetch(kit="kit-c", version="v1", via="get_kit", linked=True)
+    store.record_fetch(kit="kit-c", version="v1", via="get_kit", linked=False)
 
-    usage = {r["kit"]: r for r in store.kit_usage(0.0)}
-    # kit-a delivered twice (inlined + full); kit-b was only offered → absent.
-    assert usage["kit-a"]["deliveries"] == 2
-    assert usage["kit-a"]["tokens"] == 300
-    assert "kit-b" not in usage
+    rows = {r["kit"]: r for r in store.kit_selection(0.0)}
+    assert rows["kit-a"] == {
+        "kit": "kit-a",
+        "offered": 1,
+        "fetched": 1,
+        "fetched_unoffered": 0,
+    }
+    assert rows["kit-b"]["fetched"] == 0
+    # Only the linked fetch of an unoffered kit is a miss.
+    assert rows["kit-c"]["offered"] == 0
+    assert rows["kit-c"]["fetched"] == 2
+    assert rows["kit-c"]["fetched_unoffered"] == 1
 
 
-def test_tokens_timeseries_splits_delivered_and_offered(
+def test_selection_quality_recall_proxy_and_ranks(
     store: ls.LocalMetricsStore,
 ) -> None:
-    store.record_resolve(
-        engine="lexical",
-        confidence="low",
-        coverage=0.2,
-        broadening=True,
-        deliveries=[("kit-a", "inlined", 100), ("kit-a", "offered", 25)],
-        delivered_tokens=100,
-        offered_tokens=25,
+    """Ensure the proxy counts linked fetches only, by offered rank."""
+    _resolve(
+        store,
+        "r1",
+        [("kit-a", 1, False), ("kit-b", 2, False), ("kit-v", 3, True)],
     )
-    series = store.tokens_timeseries(0.0)
-    assert len(series) == 1
-    assert series[0]["delivered"] == 100
-    assert series[0]["offered"] == 25
-    assert series[0]["suppressed"] == 0
+    for kit, rank in [("kit-a", 1), ("kit-b", 2), ("kit-v", 3)]:
+        store.record_fetch(
+            kit=kit,
+            version="v1",
+            via="resources/read",
+            linked=True,
+            resolve_id="r1",
+            offered_rank=rank,
+        )
+    store.record_fetch(kit="kit-x", version="v1", via="get_kit", linked=True)
+    store.record_fetch(kit="kit-y", version=None, via="get_kit", linked=False)
 
-
-def test_tokens_timeseries_reports_suppressed_bucket(
-    store: ls.LocalMetricsStore,
-) -> None:
-    store.record_resolve(
-        engine="lexical",
-        confidence="high",
-        coverage=1.0,
-        broadening=False,
-        deliveries=[
-            ("kit-a", "inlined", 0),
-            ("kit-a", "suppressed", 80),
-        ],
-        delivered_tokens=0,
-        offered_tokens=0,
-        suppressed_tokens=80,
-    )
-    series = store.tokens_timeseries(0.0)
-    assert len(series) == 1
-    assert series[0]["suppressed"] == 80
-    # Suppressed content is a saving, not a delivery: its tokens are excluded
-    # from usage (the kit still shows via its 0-token inlined row).
-    usage = {r["kit"]: r for r in store.kit_usage(0.0)}
-    assert usage["kit-a"]["tokens"] == 0
+    quality = store.selection_quality(0.0)
+    assert quality["fetches"] == 5
+    assert quality["linked"] == 4
+    assert quality["offered"] == 3
+    assert quality["missed"] == 1
+    assert quality["recall_proxy"] == pytest.approx(0.75)
+    assert quality["by_rank"] == {"1": 1, "2": 1, "always": 1}
 
 
 def test_tokens_timeseries_hourly_vs_daily_buckets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Ensure response tokens are averaged per hour or per day bucket."""
     clock = {"now": 1_000_000.0}  # 1970-01-12 13:46:40 UTC
     monkeypatch.setattr(ls.time, "time", lambda: clock["now"])
     s = ls.LocalMetricsStore(tmp_path / "m.db", retention_days=7)
     s.init()
 
-    # Two deliveries an hour apart on the same UTC day.
-    s.record_delivery(kit="kit-a", disposition="full", tokens=10)
+    _resolve(s, "r1", [("kit-a", 1, False)], tokens=100)
     clock["now"] += 3600
-    s.record_delivery(kit="kit-a", disposition="full", tokens=20)
+    _resolve(s, "r2", [("kit-a", 1, False)], tokens=300)
 
     hourly = s.tokens_timeseries(0.0, "1h")
-    assert len(hourly) == 2  # two distinct hour buckets
-    assert sum(p["delivered"] for p in hourly) == 30
+    assert [p["mean_tokens"] for p in hourly] == [100, 300]
 
-    daily = s.tokens_timeseries(0.0, "1d")  # default granularity
-    assert len(daily) == 1  # collapsed to one day bucket
-    assert daily[0]["delivered"] == 30
+    daily = s.tokens_timeseries(0.0, "1d")
+    assert len(daily) == 1
+    assert daily[0] == {
+        "day": daily[0]["day"],
+        "resolves": 2,
+        "mean_tokens": 200,
+        "max_tokens": 300,
+    }
 
 
 def test_catalog_growth_hourly_forward_fills_daily_snapshot(
@@ -159,12 +154,12 @@ def test_catalog_growth_hourly_forward_fills_daily_snapshot(
 
     day = ls.time.strftime("%Y-%m-%d", ls.time.gmtime(clock["now"]))
     with s._lock:
-        s._conn.execute("DELETE FROM catalog_snapshots")
+        s._conn.execute("DELETE FROM catalog_daily")
         s._conn.execute(
-            "INSERT INTO catalog_snapshots "
-            "(day, domain, kits, sections, total_tokens, always_load_tokens) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (day, "testing", 1, 1, 500, 100),
+            "INSERT INTO catalog_daily "
+            "(day, kits, sections, total_tokens, always_load_tokens) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (day, 1, 1, 500, 100),
         )
         s._conn.commit()
 
@@ -176,24 +171,34 @@ def test_catalog_growth_hourly_forward_fills_daily_snapshot(
     assert all(p["total_tokens"] == 500 for p in g["catalog"])
 
 
-def test_resolve_health_mixes_and_broadening_rate(
+def test_resolve_health_engine_clarification_and_rerank(
     store: ls.LocalMetricsStore,
 ) -> None:
-    for conf, broad in [("high", False), ("low", True)]:
-        store.record_resolve(
-            engine="embedding",
-            confidence=conf,
-            coverage=0.5,
-            broadening=broad,
-            deliveries=[("kit-a", "inlined", 10)],
-            delivered_tokens=10,
-            offered_tokens=0,
-        )
+    """Ensure engine mix, clarification rate and rerank stats aggregate."""
+    _resolve(
+        store,
+        "r1",
+        [("kit-a", 1, False)],
+        engine="hybrid+rerank",
+        rerank={"ms": 120.0, "outcome": "changed"},
+    )
+    _resolve(
+        store,
+        "r2",
+        [],
+        tokens=10,
+        engine="hybrid",
+        candidates=0,
+        needs_clarification=True,
+        rerank={"ms": 40.0, "outcome": "failed"},
+    )
     health = store.resolve_health(0.0)
     assert health["total_calls"] == 2
-    assert health["engine_mix"] == {"embedding": 2}
-    assert health["confidence_mix"] == {"high": 1, "low": 1}
-    assert health["broadening_rate"] == 0.5
+    assert health["engine_mix"] == {"hybrid+rerank": 1, "hybrid": 1}
+    assert health["clarification_rate"] == 0.5
+    assert health["rerank_mix"] == {"changed": 1, "failed": 1}
+    assert health["rerank_p50_ms"] == pytest.approx(80.0)
+    assert health["response_tokens_p95"] == pytest.approx(95.5)
 
 
 def test_tool_latency_percentiles_and_errors(
@@ -207,25 +212,14 @@ def test_tool_latency_percentiles_and_errors(
     assert rows["get_kit"]["p50_ms"] == 20.0
 
 
-def test_co_occurrence_jaccard(store: ls.LocalMetricsStore) -> None:
-    store.record_resolve(
-        engine="lexical",
-        confidence="high",
-        coverage=1.0,
-        broadening=False,
-        deliveries=[("kit-a", "inlined", 1), ("kit-b", "inlined", 1)],
-        delivered_tokens=2,
-        offered_tokens=0,
+def test_co_occurrence_jaccard_leaves_out_forced_kits(
+    store: ls.LocalMetricsStore,
+) -> None:
+    """Ensure co-offers are Jaccard ratios over retrieved offers only."""
+    _resolve(
+        store, "r1", [("kit-a", 1, False), ("kit-b", 2, False), ("v", 3, True)]
     )
-    store.record_resolve(
-        engine="lexical",
-        confidence="high",
-        coverage=1.0,
-        broadening=False,
-        deliveries=[("kit-a", "inlined", 1), ("kit-c", "inlined", 1)],
-        delivered_tokens=2,
-        offered_tokens=0,
-    )
+    _resolve(store, "r2", [("kit-a", 1, False), ("kit-c", 2, False)])
     result = store.co_occurrence(0.0)
     assert result["kits"] == ["kit-a", "kit-b", "kit-c"]
     idx = {k: i for i, k in enumerate(result["kits"])}
@@ -242,168 +236,107 @@ def test_co_occurrence_jaccard(store: ls.LocalMetricsStore) -> None:
 def test_rolling_window_prunes_old_events(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Ensure rows older than the retention window are pruned."""
     clock = {"now": 1_000_000.0}
     monkeypatch.setattr(ls.time, "time", lambda: clock["now"])
     s = ls.LocalMetricsStore(tmp_path / "m.db", retention_days=1)
     s.init()
 
-    # An old delivery, well outside the 1-day window.
-    s.record_delivery(kit="old", disposition="full", tokens=1)
-    clock["now"] += 2 * 86_400  # advance two days
-    s.record_delivery(kit="new", disposition="full", tokens=1)
+    _resolve(s, "old", [("old", 1, False)])
+    s.record_fetch(kit="old", version="v1", via="get_kit", linked=False)
+    clock["now"] += 2 * 86_400
+    _resolve(s, "new", [("new", 1, False)])
 
     s._prune_locked()
-    kits = {r["kit"] for r in s.kit_usage(0.0)}
-    assert kits == {"new"}
+    assert {r["kit"] for r in s.kit_selection(0.0)} == {"new"}
 
 
 def test_structural_overlap_jaccard(monkeypatch: pytest.MonkeyPatch) -> None:
-    catalog = [
-        (
-            KitInfo("kit-a", "d", ["v1"], "v1"),
-            _applicability(languages=["python"], frameworks=["fastapi"]),
-        ),
-        (
-            KitInfo("kit-b", "d", ["v1"], "v1"),
-            _applicability(languages=["python"], frameworks=["django"]),
-        ),
+    """Ensure overlap is the Jaccard of the kits' description words."""
+    from app.retrieval import KitDocument
+
+    def _doc(name: str, text: str) -> KitDocument:
+        return KitDocument(
+            name=name,
+            version="v1",
+            text=text,
+            summary=text,
+            latest_version="v1",
+            always_select=False,
+            requires_tools=(),
+            private=False,
+        )
+
+    docs = [
+        _doc("kit-a", "python fastapi backend"),
+        _doc("kit-b", "python django backend"),
     ]
-    monkeypatch.setattr("app.kits.iter_catalog", lambda: catalog)
+    monkeypatch.setattr("app.retrieval.build_documents", lambda _s: (docs, []))
     result = ls.structural_overlap()
     assert result["kits"] == ["kit-a", "kit-b"]
-    # Shared traits: lang:python + dom:testing + ctx:backend = 3.
-    # Union adds fw:fastapi and fw:django = 5 total → 3/5 = 0.6.
+    # Shared: python, backend; union adds fastapi, django → 2/4.
     cell = next(c for c in result["cells"] if c["x"] == 0 and c["y"] == 1)
-    assert cell["value"] == pytest.approx(0.6)
+    assert cell["value"] == pytest.approx(0.5)
 
 
-def test_record_resolve_persists_subject_and_traits(
-    store: ls.LocalMetricsStore,
-) -> None:
-    store.record_resolve(
-        engine="lexical",
-        confidence="high",
-        coverage=0.75,
-        broadening=False,
-        deliveries=[],
-        delivered_tokens=0,
-        offered_tokens=0,
-        subject="alice",
-        traits_json='{"languages": ["python"]}',
-    )
-    row = store._conn.execute(
-        "SELECT subject, traits_json FROM resolve_events"
-    ).fetchone()
-    assert row["subject"] == "alice"
-    assert row["traits_json"] == '{"languages": ["python"]}'
+def test_old_per_domain_snapshots_are_dropped(tmp_path: Path) -> None:
+    """Ensure a store from before catalog_daily loses the old table."""
+    import sqlite3
+
+    db_path = tmp_path / "old.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE catalog_snapshots (day TEXT, domain TEXT)")
+    conn.commit()
+    conn.close()
+    s = ls.LocalMetricsStore(db_path, retention_days=7)
+    s.init()
+    tables = {
+        r["name"] for r in s._conn.execute("SELECT name FROM sqlite_master")
+    }
+    assert "catalog_snapshots" not in tables
+    assert "catalog_daily" in tables
 
 
-def test_record_resolve_subject_defaults_to_null(
-    store: ls.LocalMetricsStore,
-) -> None:
-    store.record_resolve(
-        engine="lexical",
-        confidence="high",
-        coverage=0.75,
-        broadening=False,
-        deliveries=[],
-        delivered_tokens=0,
-        offered_tokens=0,
-    )
-    row = store._conn.execute(
-        "SELECT subject, traits_json FROM resolve_events"
-    ).fetchone()
-    assert row["subject"] is None
-    assert row["traits_json"] is None
-
-
-def test_init_migrates_pre_existing_db_missing_subject_columns(
-    tmp_path: Path,
-) -> None:
+def test_old_event_schema_is_dropped(tmp_path: Path) -> None:
+    """Ensure a store from before offers/fetches restarts its event rows."""
     import sqlite3
 
     db_path = tmp_path / "old.db"
     conn = sqlite3.connect(str(db_path))
     conn.execute(
-        """
-        CREATE TABLE resolve_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            ts REAL NOT NULL,
-            engine TEXT,
-            confidence TEXT,
-            coverage REAL,
-            broadening INTEGER NOT NULL DEFAULT 0,
-            delivered_tokens INTEGER NOT NULL DEFAULT 0,
-            offered_tokens INTEGER NOT NULL DEFAULT 0
-        )
-        """
+        "CREATE TABLE resolve_events (id INTEGER PRIMARY KEY, ts REAL, "
+        "engine TEXT, confidence TEXT, subject TEXT)"
     )
-    import time as _time
-
     conn.execute(
-        "INSERT INTO resolve_events "
-        "(ts, engine, confidence, coverage, broadening, delivered_tokens, "
-        " offered_tokens) VALUES (?, 'lexical', 'high', 0.5, 0, 10, 5)",
-        (_time.time(),),
+        "INSERT INTO resolve_events (ts, engine, subject) "
+        "VALUES (1.0, 'lexical', 'alice')"
     )
+    conn.execute("CREATE TABLE deliveries (id INTEGER PRIMARY KEY)")
     conn.commit()
     conn.close()
 
     s = ls.LocalMetricsStore(db_path, retention_days=7)
     s.init()
-
+    tables = {
+        r["name"] for r in s._conn.execute("SELECT name FROM sqlite_master")
+    }
+    assert "deliveries" not in tables
+    assert {"offers", "fetches"} <= tables
     cols = {
         r["name"] for r in s._conn.execute("PRAGMA table_info(resolve_events)")
     }
-    assert "subject" in cols
-    assert "traits_json" in cols
-
-    row = s._conn.execute(
-        "SELECT subject, traits_json, engine FROM resolve_events"
-    ).fetchone()
-    assert row["subject"] is None
-    assert row["traits_json"] is None
-    assert row["engine"] == "lexical"
+    assert "subject" not in cols
+    assert s.resolve_health(0.0)["total_calls"] == 0
 
 
-def test_resolve_history_for_subject_includes_delivered_kits_and_traits(
-    store: ls.LocalMetricsStore,
-) -> None:
-    store.record_resolve(
-        engine="lexical",
-        confidence="high",
-        coverage=0.75,
-        broadening=False,
-        deliveries=[("kit-a", "inlined", 100), ("kit-b", "offered", 40)],
-        delivered_tokens=100,
-        offered_tokens=40,
-        subject="alice",
-        traits_json='{"languages": ["python"], "frameworks": ["fastapi"]}',
-    )
-    # A different subject's resolve must never leak into alice's history.
-    store.record_resolve(
-        engine="lexical",
-        confidence="high",
-        coverage=0.75,
-        broadening=False,
-        deliveries=[("kit-c", "inlined", 10)],
-        delivered_tokens=10,
-        offered_tokens=0,
-        subject="bob",
-        traits_json="{}",
-    )
-
-    history = store.resolve_history_for_subject("alice", 0.0)
-    assert len(history) == 1
-    event = history[0]
-    assert event["kits"] == ["kit-a"]  # only the delivered (not offered) kit
-    assert '"python"' in event["traits_json"]
-
-
-def test_resolve_history_for_subject_empty_for_unknown_subject(
-    store: ls.LocalMetricsStore,
-) -> None:
-    assert store.resolve_history_for_subject("nobody", 0.0) == []
+def test_event_rows_hold_no_caller(store: ls.LocalMetricsStore) -> None:
+    """Ensure no resolve, offer or fetch column can hold a caller."""
+    for table in ("resolve_events", "offers", "fetches"):
+        cols = {
+            r["name"]
+            for r in store._conn.execute(f"PRAGMA table_info({table})")
+        }
+        assert not cols & {"subject", "session_id", "task", "project_id"}
 
 
 # ---------------------------------------------------------------------------
@@ -459,93 +392,3 @@ def test_version_telemetry_gate_disables_recording(tmp_path: Path) -> None:
     s.init()
     s.record_kit_version_use(kit="kit-alpha", version="v1")
     assert s.version_adoption("kit-alpha", 0.0, "1d")["buckets"] == []
-
-
-def test_init_migrates_pre_existing_db_adds_project_id_and_uses_table(
-    tmp_path: Path,
-) -> None:
-    import sqlite3
-    import time as _time
-
-    db_path = tmp_path / "old.db"
-    conn = sqlite3.connect(str(db_path))
-    conn.execute(
-        """
-        CREATE TABLE resolve_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            ts REAL NOT NULL,
-            engine TEXT,
-            confidence TEXT,
-            coverage REAL,
-            broadening INTEGER NOT NULL DEFAULT 0,
-            delivered_tokens INTEGER NOT NULL DEFAULT 0,
-            offered_tokens INTEGER NOT NULL DEFAULT 0,
-            subject TEXT,
-            traits_json TEXT
-        )
-        """
-    )
-    conn.execute(
-        "INSERT INTO resolve_events "
-        "(ts, engine, confidence, coverage, broadening, delivered_tokens, "
-        " offered_tokens) VALUES (?, 'lexical', 'high', 0.5, 0, 10, 5)",
-        (_time.time(),),
-    )
-    conn.commit()
-    conn.close()
-
-    s = ls.LocalMetricsStore(db_path, retention_days=7)
-    s.init()
-
-    cols = {
-        r["name"] for r in s._conn.execute("PRAGMA table_info(resolve_events)")
-    }
-    assert "project_id" in cols
-    assert "suppressed_tokens" in cols
-    # Old row reads back defaults for the new columns, data preserved.
-    row = s._conn.execute(
-        "SELECT project_id, suppressed_tokens, engine FROM resolve_events"
-    ).fetchone()
-    assert row["project_id"] is None
-    assert row["suppressed_tokens"] == 0
-    assert row["engine"] == "lexical"
-    # The new table is usable end-to-end.
-    s.record_kit_version_use(kit="k", version="v1", project_id="qm_x")
-    assert s.version_adoption("k", 0.0, "1d")["buckets"][0]["counts"] == {
-        "v1": 1
-    }
-    # A resolve carrying suppressed_tokens records against the migrated column.
-    s.record_resolve(
-        engine="lexical",
-        confidence="high",
-        coverage=1.0,
-        broadening=False,
-        deliveries=[],
-        delivered_tokens=0,
-        offered_tokens=0,
-        suppressed_tokens=42,
-    )
-    total = s._conn.execute(
-        "SELECT MAX(suppressed_tokens) AS m FROM resolve_events"
-    ).fetchone()
-    assert total["m"] == 42
-
-
-def test_record_resolve_persists_project_id(
-    store: ls.LocalMetricsStore,
-) -> None:
-    store.record_resolve(
-        engine="lexical",
-        confidence="high",
-        coverage=0.9,
-        broadening=False,
-        deliveries=[],
-        delivered_tokens=0,
-        offered_tokens=0,
-        subject="alice",
-        project_id="qm_proj",
-    )
-    row = store._conn.execute(
-        "SELECT project_id FROM resolve_events"
-    ).fetchone()
-    assert row["project_id"] == "qm_proj"

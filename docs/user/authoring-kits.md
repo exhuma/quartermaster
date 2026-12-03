@@ -21,7 +21,7 @@ ship](#validate-before-you-ship)).
 
 ```text
 <kit-name>/
-  applicability.json        # selector metadata (required)
+  applicability.json        # optional: always_select, requires_tools
   CHANGELOG.md              # version history (required)
   v1/                       # one folder per MAJOR version
     instructions/
@@ -75,50 +75,53 @@ Optional per-section field:
   [Binding sections](../developer/migrations/kit-layers.md#binding-sections-the-binding-flag)
   for the full semantics.
 
-## `applicability.json` — the selector metadata
+## Descriptions are how a kit gets selected
 
-Drives trait-based ranking (`select_kits`/`explain_kit_candidate`). **All**
-fields below are required, except `always_select` which is optional:
+`resolve_kits` selects kits by their descriptions only. Each kit major is
+indexed as one document: the kit name, the `summary` from its `index.toml`,
+and one `title: gloss` line per section. Nothing else steers selection, so:
+
+- Write the `summary` to say what the kit is for, in the words of the tasks it
+  should serve ("add login with OIDC to a FastAPI backend", not "auth module").
+- Make each section `title` and `gloss` specific; they are searched too.
+- Check the result with the self-probes of [Evaluating kits](evaluating-kits.md),
+  which write a task from each summary and expect that kit back.
+
+## `applicability.json` — optional
+
+The file is optional; a kit without it gets the defaults. It has two keys,
+both optional:
 
 ```json
 {
-  "kit_type": "module",
-  "summary": "PostgreSQL + SQLAlchemy + Alembic data layer.",
-  "domains": ["database"],
-  "languages": ["python"],
-  "frameworks": ["sqlalchemy", "alembic"],
-  "contexts": ["backend"],
-  "requires":  { "languages": ["python"], "frameworks": [], "capabilities": [], "contexts": [] },
-  "excludes":  { "languages": [], "frameworks": [], "capabilities": [], "contexts": [] },
-  "optional_signals": ["postgres", "asyncpg"],
-  "related_kits": ["stack-fastapi-vuetify"],
-  "priority": 50
+  "always_select": false,
+  "requires_tools": ["mail.send", "files-server/read_file"]
 }
 ```
 
-- `kit_type` — one of `module`, `stack`, `release`.
-- `requires` / `excludes` — objects that **must contain all four trait keys**:
-  `languages`, `frameworks`, `capabilities`, `contexts` (each a string list,
-  empty is fine). Note: the trait category is `capabilities`, distinct from the
-  top-level `domains` field. A satisfied `requires` boosts the kit; any matched
-  `excludes` makes it ineligible.
-- `priority` — integer base score (higher is preferred).
-- `domains`, `languages`, `frameworks`, `contexts`, `optional_signals`,
-  `related_kits` — string lists used for matching/ranking.
-- `always_select` — optional boolean, defaults to `false`. When `true`, the
-  kit bypasses score-based ranking and the `limit` truncation entirely: it is
-  appended to every selection whose traits don't make it ineligible (an
-  unmet `requires` or a matched `excludes` still drops it — this only skips
-  the *score* competition, not the hard constraints).
+- `always_select` — boolean, defaults to `false`. When `true`, the kit is
+  appended to every selection, after the `limit` cut, whatever the task says.
+  Use this only for kits that are genuinely tech-agnostic. Setting it on more
+  than a handful of kits reintroduces the context bloat this flag exists to
+  avoid, since every flagged kit's `always_load` content ships on every
+  resolve.
+- `requires_tools` — optional list of opaque **tool IDs** the agent needs to
+  act on this kit, such as a capability tag (`mail.send`) or
+  `<mcp-server-label>/<tool-name>`. Quartermaster does not know where tools
+  live and never interprets the IDs: `resolve_kits` returns them (the sorted
+  union for all selected kits at the top level, and per kit when non-empty) and
+  the platform maps them onto its own tool registry. Absent means no tools.
 
-  Use this only for kits that are genuinely tech-agnostic — no
-  `languages`/`frameworks`, empty `requires` — and therefore structurally
-  incapable of earning enough trait-match weight to rank alongside
-  implementation-specific kits. A kit with real `requires`/`languages`/
-  `frameworks` values should not need this flag; if it isn't being selected,
-  the fix is a better manifest, not a bypass. Setting it on more than a
-  handful of kits reintroduces the context bloat this flag exists to avoid,
-  since every flagged kit's `always_load` content ships on every resolve.
+  Each ID is case-sensitive, 1 to 200 characters, made of letters, digits and
+  `.` `_` `-` `/` `:` only (no spaces), without surrounding whitespace, and
+  listed once. A manifest that breaks these rules is rejected with an error
+  naming the kit and the field. If the operator sets `QM_KNOWN_TOOLS_FILE`,
+  an ID missing from that list does not fail the kit; it adds an entry to the
+  catalog `warnings`, so a typo shows up without hiding the kit.
+
+Any other key has no effect. The kit still loads, and the catalog `warnings`
+name the keys to remove. Writing such a key over the REST API is rejected
+with a 422, and an empty `{}` manifest removes the file.
 
 ## Versioning
 
@@ -141,6 +144,46 @@ Quartermaster enforces all of the above when it loads or writes a kit:
 - Via the REST API (`PUT /api/kits/...`): writes are validated **before**
   commit and rejected with `422` if invalid, so the catalog can't be left
   unloadable.
+
+## Check the catalog
+
+Before you push, run the catalog check. It needs only the folder that holds
+the kit directories:
+
+```console
+$ docker run --rm -v "$PWD/kits:/data/kits:ro" \
+    ghcr.io/exhuma/quartermaster:<release> \
+    python -m app.catalog_check --kits-root /data/kits
+```
+
+(From a checkout of the server: `uv run python -m app.catalog_check
+--kits-root ../kits`.) `--json` prints the report as data, and `--strict`
+makes the quality findings fail the run.
+
+- **Errors** (exit status 1): a major whose `index.toml` or
+  `applicability.json` does not load, and a major that is not served as a
+  skill (invalid kit name, a section named `SKILL`, over 512 files or 16 MiB).
+- **Warnings**: manifest keys with no effect, `requires_tools` missing from
+  the file named by `QM_KNOWN_TOOLS_FILE` (only checked when set), a
+  description under 20 characters or over 1024.
+- **Quality** (warnings, errors with `--strict`): the task derived from each
+  major's description must retrieve its kit in the top 3, and descriptions
+  of two kits must not overlap by 60 % or more of their keywords. The check
+  retrieves by keywords alone; the server also uses embeddings, so a pass
+  here is the stricter bar. A kit that fails reads too much like its
+  neighbours or says too little: rewrite its description.
+
+To check every push of the catalog repository, add a step to its GitHub
+Actions workflow. The image is public, so no secret is needed:
+
+```yaml
+- uses: actions/checkout@v4
+- name: Check the catalog
+  run: >
+    docker run --rm -v "$PWD/kits:/data/kits:ro"
+    ghcr.io/exhuma/quartermaster:<release>
+    python -m app.catalog_check --kits-root /data/kits --strict
+```
 
 ## Evaluate your kits
 

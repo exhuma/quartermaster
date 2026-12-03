@@ -1,6 +1,6 @@
 """Tests for the startup embedding warmup wired into the app lifespan.
 
-The warmup moves the fastembed model load + trait-vocabulary embedding off the
+The warmup moves the fastembed model load + kit-document embedding off the
 first ``resolve_kits`` request (where it otherwise causes a cold-start timeout)
 and onto a dedicated background thread started at startup. Like the
 metrics-store init, it is best-effort: a failure must never block the app from

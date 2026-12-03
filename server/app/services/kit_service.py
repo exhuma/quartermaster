@@ -343,14 +343,39 @@ def get_applicability(name: str, root: Path | None = None) -> dict[str, Any]:
 
     :param name: Kit name.
     :param root: When given, read from this root only.
-    :returns: The parsed manifest object as stored on disk.
-    :raises KitNotFoundError: If the kit (or its manifest) is missing.
+    :returns: The parsed manifest object as stored on disk; ``{}`` when the
+        kit has none (the file is optional).
+    :raises KitNotFoundError: If the kit is missing.
     """
     effective_root = root or kits_mod._resolve_kit_root(name)[0]
+    if not writes.resolve_within(effective_root, name).is_dir():
+        raise KitNotFoundError(name)
     manifest_file = kits_mod._manifest_path(effective_root, name)
     if not manifest_file.exists():
-        raise KitNotFoundError(name)
+        return {}
     return json.loads(manifest_file.read_text(encoding="utf-8"))
+
+
+def _validate_new_manifest(applicability: dict[str, Any], name: str) -> None:
+    """
+    Validate a manifest about to be written.
+
+    Stricter than the read path: keys without an effect (those of the
+    removed trait vocabulary, or unknown ones) are rejected, so a write
+    never leaves one behind.
+
+    :raises KitValidationError: If the manifest is invalid.
+    """
+    try:
+        manifest = kits_mod._validate_manifest(applicability, name)
+    except ValueError as exc:
+        raise KitValidationError(str(exc)) from exc
+    if manifest.ignored_keys:
+        raise KitValidationError(
+            f"Manifest for kit {name!r} has keys with no effect: "
+            f"{', '.join(manifest.ignored_keys)}; allowed keys are "
+            f"{', '.join(sorted(kits_mod.MANIFEST_KEYS))}"
+        )
 
 
 def get_changelog(name: str, root: Path | None = None) -> str:
@@ -416,8 +441,10 @@ def create_kit(
     atomically.
 
     :param name: New kit name.
-    :param applicability: ``applicability.json`` content.
-    :param summary: Initial version summary (``index.toml`` summary).
+    :param applicability: ``applicability.json`` content; ``{}`` writes no
+        file.
+    :param summary: Initial version summary (``index.toml`` summary), the
+        kit's description for selection.
     :param sections: Initial sections (at least one required).
     :param changelog: Optional initial ``CHANGELOG.md`` text.
     :param version: Initial version label (default ``"v1"``).
@@ -436,10 +463,7 @@ def create_kit(
         raise KitValidationError(
             f"Kit {name!r} must define at least one section"
         )
-    try:
-        kits_mod._validate_manifest(applicability, name)
-    except ValueError as exc:
-        raise KitValidationError(str(exc)) from exc
+    _validate_new_manifest(applicability, name)
 
     effective_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=effective_root) as tmp:
@@ -447,10 +471,11 @@ def create_kit(
         _populate_instructions(
             staging / version / "instructions", summary, sections
         )
-        writes.atomic_write_text(
-            staging / "applicability.json",
-            json.dumps(applicability, indent=2) + "\n",
-        )
+        if applicability:
+            writes.atomic_write_text(
+                staging / "applicability.json",
+                json.dumps(applicability, indent=2) + "\n",
+            )
         default_changelog = (
             f"# Changelog\n\n## {version}.0.0\n\nInitial release.\n"
         )
@@ -482,7 +507,7 @@ def replace_applicability(
     Replace a kit's ``applicability.json`` (idempotent PUT).
 
     :param name: Kit name (must already exist in the target root).
-    :param applicability: New manifest content.
+    :param applicability: New manifest content; ``{}`` removes the file.
     :param root: Target root; defaults to the default writable layer.
     :returns: The stored manifest.
     :raises KitNotFoundError: If the kit does not exist in the target root.
@@ -490,16 +515,16 @@ def replace_applicability(
     """
     effective_root = root or _kits_write_root()
     _require_kit(name, root=effective_root)
-    try:
-        kits_mod._validate_manifest(applicability, name)
-    except ValueError as exc:
-        raise KitValidationError(str(exc)) from exc
+    _validate_new_manifest(applicability, name)
     manifest_file = writes.resolve_within(
         effective_root, name, "applicability.json"
     )
-    writes.atomic_write_text(
-        manifest_file, json.dumps(applicability, indent=2) + "\n"
-    )
+    if applicability:
+        writes.atomic_write_text(
+            manifest_file, json.dumps(applicability, indent=2) + "\n"
+        )
+    else:
+        writes.remove_path(manifest_file)
     return get_applicability(name, root=effective_root)
 
 

@@ -49,17 +49,6 @@ _PROMPTS: list[dict[str, str]] = [
         "template_file": "integrate-project.md",
     },
     {
-        "name": "trait_selection_bootstrap",
-        "title": "Quartermaster Trait-Selection Bootstrap",
-        "intent": (
-            "How to drive Quartermaster's own trait-selection workflow "
-            "efficiently and correctly. This is guidance for *using* "
-            "Quartermaster to find kits — not implementation work on the "
-            "target project."
-        ),
-        "template_file": "trait-selection-bootstrap.md",
-    },
-    {
         "name": "legacy_assessment",
         "title": "Legacy Project Diagnostic",
         "intent": (
@@ -122,8 +111,8 @@ _PROMPTS: list[dict[str, str]] = [
         "title": "Quartermaster Version-Pin File",
         "intent": (
             "The canonical `.quartermaster.toml` schema plus the read/pass/"
-            "write workflow for remembering which major version of a kit a "
-            "repo follows across breaking changes."
+            "write workflow for keeping a repo's kit pins in a file, for "
+            "coding agents that work in a repository."
         ),
         "template_file": "quartermaster-toml.md",
     },

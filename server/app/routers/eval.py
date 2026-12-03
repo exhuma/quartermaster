@@ -1,10 +1,11 @@
 """
 Catalog-evaluation API for kit authors.
 
-Runs a corpus of tasks through the in-process resolver and scores the outcome,
-so authors can judge their catalog's resolution quality, coverage, and hit rate
-(most usefully: which kits get silently excluded by over-inferred traits). The
-run is asynchronous — ``POST`` starts a job, ``GET`` polls it for the report.
+Runs a corpus of tasks through the in-process kit selection and scores the
+outcome, so authors can judge their catalog's selection quality, coverage, and
+hit rate (most usefully: which kits their own probe fails to select, and which
+kit out-ranks another). The run is asynchronous — ``POST`` starts a job,
+``GET`` polls it for the report.
 """
 
 from __future__ import annotations

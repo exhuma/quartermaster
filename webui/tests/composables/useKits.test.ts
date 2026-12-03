@@ -42,7 +42,7 @@ describe('useKits', () => {
     expect(error.value).toBe('boom')
   })
 
-  it('posts a skeleton kit on create then refetches', async () => {
+  it('posts a kit without applicability on create then refetches', async () => {
     mockApi.post.mockResolvedValue({})
     mockApi.get.mockResolvedValue([])
     const { createKit } = useKits()
@@ -51,6 +51,7 @@ describe('useKits', () => {
     expect(path).toBe('/api/kits')
     expect(body.name).toBe('module-new')
     expect(body.sections[0].always_load).toBe(true)
+    expect(body.applicability).toBeUndefined()
     expect(mockApi.get).toHaveBeenCalled()
   })
 

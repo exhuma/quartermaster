@@ -29,7 +29,7 @@ beforeEach(() => {
 })
 
 describe('authGuard', () => {
-  it('redirects unauthenticated users to Keycloak', async () => {
+  it('redirects unauthenticated users to the identity provider', async () => {
     um.getUser.mockResolvedValue(null)
     const result = await authGuard(route(true, '/integration'))
     expect(result).toBe(false)

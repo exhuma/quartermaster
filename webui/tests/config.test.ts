@@ -64,7 +64,7 @@ describe('runtime config', () => {
   })
 
   it('assertRequiredConfig is a no-op when auth is disabled', async () => {
-    // No Keycloak values at all, but the auth-less flag makes them unneeded.
+    // No provider values at all, but the auth-less flag makes them unneeded.
     vi.stubEnv('VITE_OIDC_AUTHORITY', '')
     vi.stubEnv('VITE_OIDC_CLIENT_ID', '')
     vi.stubGlobal('__APP_CONFIG__', { authDisabled: true })

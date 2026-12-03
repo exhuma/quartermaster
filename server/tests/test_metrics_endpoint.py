@@ -27,8 +27,8 @@ def _make_client(
     kits = tmp_path / "kits"
     kits.mkdir()
     env = {
-        "KEYCLOAK_URL": "https://auth.example.com",
-        "KEYCLOAK_REALM": "master",
+        "OIDC_ISSUER": "https://auth.example.com/realms/master",
+        "OIDC_AUDIENCE": "quartermaster",
         "RESOURCE_BASE_URL": "https://x.example.com",
         "KITS_ROOT": str(kits),
         "WEBUI_DIST": "/nonexistent",

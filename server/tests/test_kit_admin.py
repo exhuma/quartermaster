@@ -35,29 +35,7 @@ def kits_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _manifest(**overrides) -> dict:
-    base = {
-        "kit_type": "module",
-        "summary": "A test kit.",
-        "domains": ["testing"],
-        "languages": ["python"],
-        "frameworks": [],
-        "contexts": ["backend"],
-        "requires": {
-            "languages": [],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        "excludes": {
-            "languages": [],
-            "frameworks": [],
-            "capabilities": [],
-            "contexts": [],
-        },
-        "optional_signals": [],
-        "related_kits": [],
-        "priority": 50,
-    }
+    base: dict = {"requires_tools": ["git.tag"]}
     base.update(overrides)
     return base
 
@@ -115,7 +93,7 @@ def test_create_kit_round_trips_through_read_path(kits_root: Path) -> None:
 def test_create_kit_rejects_invalid_manifest_without_writing(
     kits_root: Path,
 ) -> None:
-    bad = _manifest(kit_type="bogus")
+    bad = _manifest(always_select="yes")
     with pytest.raises(KitValidationError):
         svc.create_kit(
             name="module-bad",
@@ -162,21 +140,42 @@ def test_create_kit_rejects_unsafe_name(kits_root: Path) -> None:
 
 def test_replace_applicability(kits_root: Path) -> None:
     _create()
-    updated = _manifest(priority=99, summary="Updated summary.")
-    result = svc.replace_applicability("module-test", updated)
-    assert result["priority"] == 99
+    result = svc.replace_applicability("module-test", {"always_select": True})
+    assert result == {"always_select": True}
     on_disk = json.loads(
         (kits_root / "module-test" / "applicability.json").read_text()
     )
-    assert on_disk["priority"] == 99
+    assert on_disk == {"always_select": True}
 
 
 def test_replace_applicability_invalid_keeps_original(kits_root: Path) -> None:
     _create()
     with pytest.raises(KitValidationError):
-        svc.replace_applicability("module-test", _manifest(priority="high"))
-    on_disk = svc.get_applicability("module-test")
-    assert on_disk["priority"] == 50  # unchanged
+        svc.replace_applicability("module-test", _manifest(always_select=1))
+    assert svc.get_applicability("module-test") == _manifest()
+
+
+def test_replace_applicability_rejects_trait_keys(kits_root: Path) -> None:
+    """Ensure a write cannot bring back a key of the trait vocabulary."""
+    _create()
+    with pytest.raises(KitValidationError, match="domains"):
+        svc.replace_applicability("module-test", _manifest(domains=["x"]))
+
+
+def test_empty_applicability_removes_the_file(kits_root: Path) -> None:
+    """Ensure an empty manifest leaves the kit without the optional file."""
+    _create()
+    assert svc.replace_applicability("module-test", {}) == {}
+    assert not (kits_root / "module-test" / "applicability.json").exists()
+
+
+def test_create_kit_without_applicability(kits_root: Path) -> None:
+    """Ensure a kit can be created without a manifest."""
+    svc.create_kit(
+        name="module-bare", applicability={}, summary="x", sections=_sections()
+    )
+    assert not (kits_root / "module-bare" / "applicability.json").exists()
+    assert svc.get_applicability("module-bare") == {}
 
 
 def test_get_applicability_unknown_kit(kits_root: Path) -> None:
@@ -423,7 +422,7 @@ def test_api_create_conflict(client) -> None:
 
 def test_api_create_invalid_manifest_is_422(client) -> None:
     payload = _create_payload()
-    payload["applicability"]["kit_type"] = "nonsense"
+    payload["applicability"]["priority"] = 50
     assert client.post("/api/kits", json=payload).status_code == 422
 
 
@@ -447,14 +446,6 @@ def test_api_unknown_kit_is_404(client) -> None:
     assert client.get("/api/kits/module-ghost").status_code == 404
 
 
-def test_api_traits_endpoint(client) -> None:
-    _create()
-    body = client.get("/api/traits").json()
-    assert "languages" in body
-    assert "kit_types" in body
-    assert "python" in body["languages"]  # from the created kit's manifest
-
-
 def test_api_outline_changelog_applicability(client) -> None:
     client.post("/api/kits", json=_create_payload())
     outline = client.get("/api/kits/module-test/versions/v1/outline").json()
@@ -462,7 +453,7 @@ def test_api_outline_changelog_applicability(client) -> None:
     cl = client.get("/api/kits/module-test/changelog").json()
     assert "changelog" in cl
     app = client.get("/api/kits/module-test/applicability").json()
-    assert app["kit_type"] == "module"
+    assert app == {"requires_tools": ["git.tag"]}
 
 
 def test_api_compare_versions(client) -> None:

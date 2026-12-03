@@ -1,4 +1,4 @@
-"""Tests for operator version policy: parsing and advisory enforcement."""
+"""Tests for the operator version policy: parsing and effect."""
 
 from __future__ import annotations
 
@@ -44,36 +44,53 @@ def test_load_version_policy_missing_file_is_empty(tmp_path: Path) -> None:
     assert load_version_policy_from_toml(tmp_path / "nope.toml") == {}
 
 
-def test_policy_min_version_raises_the_conservative_floor(
-    multi_kit_root: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("unpinned", "policy", "version", "note"),
+    [
+        (
+            "earliest",
+            {"min_version": "v2", "deprecated": ["v1"]},
+            "v2",
+            "v2 is not the newest; v3 is available.",
+        ),
+        (
+            "earliest",
+            {"min_version": None, "deprecated": ["v1"]},
+            "v1",
+            "v1 is deprecated; v3 is available.",
+        ),
+        (
+            "latest",
+            {"min_version": "v2", "deprecated": []},
+            "v3",
+            "v3 is the newest; v2 also available.",
+        ),
+        (
+            "latest",
+            {"min_version": None, "deprecated": ["v1", "v2"]},
+            "v3",
+            None,
+        ),
+    ],
+)
+def test_policy_shapes_unpinned_version_and_note(
+    multi_kit_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    unpinned: str,
+    policy: dict,
+    version: str,
+    note: str | None,
 ) -> None:
+    """Ensure majors the operator ruled out are neither served nor offered."""
+
     class _Settings:
         kits_root = multi_kit_root
-        conservative_default_enabled = True
+        unpinned_policy = unpinned
+        pin_profiles: list = []
 
         def version_policy(self) -> dict:
-            return {"kit-alpha": {"min_version": "v2", "deprecated": ["v1"]}}
+            return {"kit-alpha": policy}
 
     monkeypatch.setattr("app.kits.get_settings", lambda: _Settings())
-    served, advisory = resolve_effective_version("kit-alpha")
-    # Conservative pick would be v1, but the policy floor lifts it to v2.
-    assert served == "v2"
-    assert advisory is not None
-    assert advisory["reason"] == "policy-min-version"
-    assert advisory["policy"]["min_version"] == "v2"
-
-
-def test_conservative_default_disabled_serves_latest(
-    multi_kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    class _Settings:
-        kits_root = multi_kit_root
-        conservative_default_enabled = False
-
-        def version_policy(self) -> dict:
-            return {}
-
-    monkeypatch.setattr("app.kits.get_settings", lambda: _Settings())
-    served, advisory = resolve_effective_version("kit-alpha")
-    assert served == "v3"
-    assert advisory is None
+    result = resolve_effective_version("kit-alpha")
+    assert (result.version, result.note) == (version, note)

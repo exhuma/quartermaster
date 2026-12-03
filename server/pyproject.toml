@@ -5,13 +5,16 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "quartermaster"
 version = "0.1.0"
-description = "Keycloak-gated MCP server that serves AI instruction kits."
+description = "OIDC-protected MCP server that serves AI instruction kits."
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "a2wsgi>=1.10.10",
+    "bm25s>=0.3",
     "fastapi>=0.115",
-    "fastmcp>=3.1.1",
+    # <4.3: app/skills/provider.py overrides private SkillManifestProvider
+    # internals (see AGENTS.md); re-check them before widening.
+    "fastmcp>=4.2,<4.3",
     "gouge>=2.2.5",
     "httpx>=0.28",
     "limits>=3.13",
@@ -24,8 +27,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Local-embedding inference for `resolve_kits` (ONNX, no torch). Optional:
-# without it the server degrades to the deterministic lexical floor. The
+# Local embeddings for `resolve_kits` kit selection (ONNX, no torch). Optional:
+# without it the server selects kits by keyword search alone. The
 # Docker image installs this extra and prefetches the model.
 embeddings = [
     "fastembed>=0.4",
@@ -56,6 +59,9 @@ dev = [
     # into the root CHANGELOG.md and the served app/assets/text/changelog.json.
     # Dev/build-only — never imported at runtime; run via `task changelog`.
     "clproc>=2024",
+    # Validates skills/list and skills/get results against the SEP-2640
+    # JSON Schema fixture (tests/test_skills_*).
+    "jsonschema>=4",
 ]
 # Documentation site toolchain (Sphinx + furo). Build-time only, never imported
 # at runtime — mirrors how `clproc` sits in the dev group. Autodoc imports the

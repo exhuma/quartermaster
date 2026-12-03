@@ -49,36 +49,11 @@ export interface SectionContent {
   body: string
 }
 
-export interface TraitMap {
-  languages: string[]
-  frameworks: string[]
-  capabilities: string[]
-  contexts: string[]
-}
-
+// A kit's optional applicability.json. Kits are selected by their
+// descriptions; this only adds what a description cannot say.
 export interface Applicability {
-  kit_type: string
-  summary: string
-  domains: string[]
-  languages: string[]
-  frameworks: string[]
-  contexts: string[]
-  requires: TraitMap
-  excludes: TraitMap
-  optional_signals: string[]
-  related_kits: string[]
-  priority: number
-}
-
-export interface TraitVocab {
-  trait_keys: string[]
-  kit_types: string[]
-  languages: string[]
-  frameworks: string[]
-  capabilities: string[]
-  contexts: string[]
-  domains: string[]
-  optional_signals: string[]
+  always_select?: boolean
+  requires_tools?: string[]
 }
 
 export interface KitSearchSectionMatch {
@@ -110,8 +85,10 @@ export interface VersionCompare {
 export interface AppToken {
   id: string
   user: string
+  user_label: string
   label: string
   created: string
+  last_login: string
 }
 
 export interface MintedToken extends AppToken {
@@ -121,13 +98,11 @@ export interface MintedToken extends AppToken {
 export interface IntegrationInfo {
   server_origin: string
   mcp_url: string
-  keycloak_issuer: string
-  keycloak_realm: string
+  oidc_issuer: string
   webui_client_id: string
+  mcp_client_id: string | null
   oauth_scopes: string[]
   oauth_metadata_url: string
-  authorization_endpoint: string
-  token_endpoint: string
   copilot_auth_enabled: boolean
   api_media_type: string
   client_registration_url: string

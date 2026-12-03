@@ -1,16 +1,16 @@
-Remember which major version of each Quartermaster kit this repository follows,
-so future agents keep applying consistent conventions instead of silently
-jumping to a new major when a kit ships a breaking change.
+Remember the Quartermaster kits this repository holds at a chosen major version,
+so future agents apply the same one. Kits without an entry follow the newest.
 
-Quartermaster is stateless about this: the server never writes to your repo and
-never stores per-project state. The pin lives in a small `.quartermaster.toml`
-file in the repo root, which YOU (the coding agent) read and write with your own
-file tools.
+Quartermaster never writes to your repo and never stores per-project state.
+Pins are arguments you pass on each call; in a repository, keep them in a small
+`.quartermaster.toml` file in the repo root, which YOU (the coding agent) read
+and write with your own file tools. (Agents without a repository get their pins
+from their system prompt instead and pass them the same way.)
 
 ## File schema
 
 ```toml
-# .quartermaster.toml — which major version of each kit this repo follows.
+# .quartermaster.toml — kits this repo holds at a chosen major version.
 # Managed by your coding agent via Quartermaster. The server never writes this.
 schema = 1
 
@@ -20,8 +20,7 @@ schema = 1
 project_id = "qm_<random>"
 
 [kits]
-# Only kits that have shipped a breaking change (more than one major) need an
-# entry. A single-version kit needs nothing here.
+# Only kits held at a chosen major need an entry.
 module-auth-oidc = "v2"
 ```
 
@@ -31,17 +30,15 @@ module-auth-oidc = "v2"
    `[kits]` table into a pins map and note its `project_id`.
 2. **Pass what you read** to the tools:
    - `resolve_kits(task="…", pins={…}, project_id="…")`
-   - `get_kit_outline(name, pin="v2")` / `get_kit(name, pin="v2", project_id="…")`
-   A pinned kit is served at that major with no advisory.
-3. **Handle a `version_advisory`.** When a kit has more than one major and you
-   passed no pin, Quartermaster serves the **earliest** major (an unpinned repo
-   predates the split) and attaches a `version_advisory` listing the newer
-   version's breaking changes. Surface it to the user:
-   - present `breaking_changes` (and heed `user_facing_warning`);
-   - ask whether to stay on `served_version` or upgrade to `latest_version`;
-   - on their decision, **write the pin** back to `.quartermaster.toml`
-     (`[kits].<name> = "<chosen major>"`). This makes the choice a one-time
-     cost — subsequent resolves are deterministic.
+   - `get_kit(name, pin="v2", project_id="…")`
+   A pinned kit is served at that major.
+3. **Pin only when the user asks.** Without a pin you get the major the
+   server's policy picks, normally the newest, so most kits need no entry.
+   When kits have other majors, the response's `version_report` says how to
+   mention it once, after the work. When the user then names a version to use:
+   - set `[kits].<name> = "v<N>"` and pass it from then on;
+   - if it differs from the major you worked with, call
+     `compare_kit_versions` and say what changes for the code.
 4. **Generate `project_id` once** if it is absent and you are creating or
    updating the file: a short opaque string (e.g. `qm_` + a random token).
    Never regenerate it if it already exists.
@@ -51,8 +48,8 @@ module-auth-oidc = "v2"
 - A version pin is not a hard-coded kit *list* — it does not select kits, it
   only constrains which version a selected kit resolves to. It is fully
   compatible with per-task `resolve_kits`.
-- Keep entries only for kits that actually have multiple majors; prune stale
+- Keep entries only for kits the user chose a version for; prune stale
   entries for kits that were removed.
 - If a pin references a version that no longer exists, Quartermaster falls back
-  to the conservative default and returns a `pin-invalid` advisory — treat that
-  as a prompt to re-confirm and rewrite the pin.
+  to its unpinned policy and says so in the kit's `version_note` — mention it
+  after the work and correct the pin.

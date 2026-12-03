@@ -25,8 +25,8 @@ from app.storage import role_store
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     for key, value in {
-        "KEYCLOAK_URL": "https://auth.example.com",
-        "KEYCLOAK_REALM": "master",
+        "OIDC_ISSUER": "https://auth.example.com/realms/master",
+        "OIDC_AUDIENCE": "quartermaster",
         "RESOURCE_BASE_URL": "https://x.example.com",
         "ROLE_STORE_PATH": str(tmp_path / "roles.toml"),
         "INITIAL_EDITORS": "boss-sub",
@@ -154,8 +154,8 @@ def test_is_editor_true_for_everyone_when_auth_disabled(
     from app.authz import is_editor
 
     monkeypatch.setenv("QM_AUTH_DISABLED", "true")
-    monkeypatch.setenv("QM_KEYCLOAK_URL", "")
-    monkeypatch.setenv("QM_KEYCLOAK_REALM", "")
+    monkeypatch.setenv("QM_OIDC_ISSUER", "")
+    monkeypatch.setenv("QM_OIDC_AUDIENCE", "")
     monkeypatch.setenv("QM_RESOURCE_BASE_URL", "http://localhost:8000")
     monkeypatch.setenv("QM_ROLE_STORE_PATH", str(tmp_path / "roles.toml"))
     get_settings.cache_clear()

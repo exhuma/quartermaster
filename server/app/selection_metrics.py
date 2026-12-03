@@ -1,0 +1,223 @@
+"""
+Selection-quality telemetry: what ``resolve_kits`` offered, what was fetched.
+
+A ``resolve_kits`` response *offers* kits at ranks; an agent then *fetches*
+some of them (``get_kit``, ``resources/read`` of a skill file,
+``skills/get``). Linking each fetch to the offer that preceded it gives a
+production proxy for selection recall without ever looking at the task:
+
+- a fetch of a kit the caller was recently offered counts as a hit at the
+  rank it was offered at;
+- a fetch of a kit no recent resolve offered is a selection miss (the agent
+  had to find the kit some other way);
+- a fetch that cannot be attributed to anyone says nothing and is
+  ``unlinked``.
+
+**Linking heuristic.** Each response is remembered in memory, keyed by who
+asked: the MCP session id on a handshake-era connection, else the caller's
+authenticated subject. A fetch looks up the newest remembered response of
+the same key that offered the kit, within :data:`SESSION_WINDOW_SECONDS`
+for a session (sessions are long-lived and their id is unambiguous) or
+:data:`CALLER_WINDOW_SECONDS` for a caller (a sessionless caller may run
+several agents at once, so only a short window is meaningful). Without a
+session or subject the fetch is unlinked. The memory holds at most
+:data:`MAX_KEYS` keys and is lost on restart; keys are never persisted,
+exported or used as metric labels.
+
+Every recording is best-effort and never raises into a request.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+import uuid
+from collections import OrderedDict
+from typing import Any
+
+from app import telemetry
+from app.identity import current_sub
+from app.observability import local_store
+from app.retrieval import ALWAYS_SELECT_REASON
+
+logger = logging.getLogger(__name__)
+
+#: How long a session's offers stay linkable.
+SESSION_WINDOW_SECONDS = 8 * 3600
+#: How long a sessionless caller's offers stay linkable.
+CALLER_WINDOW_SECONDS = 30 * 60
+#: Most sessions/callers remembered at once (least recently used dropped).
+MAX_KEYS = 2048
+#: Most responses remembered per session/caller.
+MAX_OFFERS_PER_KEY = 16
+
+#: Rank label of an ``always_select`` kit appended after the limit cut.
+ALWAYS = "always"
+
+
+class _Offer:
+    """One remembered response: when, its id, and each kit's rank."""
+
+    __slots__ = ("forced", "ranks", "resolve_id", "ts")
+
+    def __init__(
+        self, resolve_id: str, ranks: dict[str, int], forced: set[str]
+    ) -> None:
+        self.ts = time.monotonic()
+        self.resolve_id = resolve_id
+        self.ranks = ranks
+        self.forced = forced
+
+
+class OfferLedger:
+    """In-memory, bounded memory of recent offers per session or caller."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._offers: OrderedDict[tuple[str, str], list[_Offer]] = OrderedDict()
+
+    def remember(self, key: tuple[str, str], offer: _Offer) -> None:
+        """Remember *offer* as the newest response for *key*."""
+        with self._lock:
+            offers = self._offers.pop(key, [])
+            offers.append(offer)
+            self._offers[key] = offers[-MAX_OFFERS_PER_KEY:]
+            while len(self._offers) > MAX_KEYS:
+                self._offers.popitem(last=False)
+
+    def find(self, key: tuple[str, str], kit: str) -> _Offer | None:
+        """Return the newest offer of *kit* to *key* within its window."""
+        window = (
+            SESSION_WINDOW_SECONDS
+            if key[0] == "session"
+            else CALLER_WINDOW_SECONDS
+        )
+        horizon = time.monotonic() - window
+        with self._lock:
+            for offer in reversed(self._offers.get(key, [])):
+                if offer.ts < horizon:
+                    return None
+                if kit in offer.ranks:
+                    return offer
+        return None
+
+    def clear(self) -> None:
+        """Forget everything (tests)."""
+        with self._lock:
+            self._offers.clear()
+
+
+_ledger = OfferLedger()
+
+
+def _key(session_id: str | None) -> tuple[str, str] | None:
+    """Return who asked: the session, else the caller, else ``None``."""
+    if session_id:
+        return ("session", session_id)
+    subject = current_sub()
+    return ("caller", subject) if subject else None
+
+
+def record_resolve(
+    result: dict[str, Any],
+    *,
+    response_tokens: int,
+    session_id: str | None,
+) -> None:
+    """
+    Record a ``resolve_kits`` response and remember what it offered.
+
+    :param result: The full resolver result (diagnostic fields included):
+        ``engine``, ``candidates``, ``rerank``, ``confidence`` and ``kits``,
+        each kit with ``name`` and ``reasons``.
+    :param response_tokens: Tokens of the payload returned to the client.
+    :param session_id: The MCP session id, or ``None`` when sessionless.
+    """
+    try:
+        resolve_id = uuid.uuid4().hex
+        ranks: dict[str, int] = {}
+        forced: set[str] = set()
+        for rank, kit in enumerate(result.get("kits", []), start=1):
+            ranks[kit["name"]] = rank
+            if kit.get("reasons") == [ALWAYS_SELECT_REASON]:
+                forced.add(kit["name"])
+        key = _key(session_id)
+        if key is not None and ranks:
+            _ledger.remember(key, _Offer(resolve_id, ranks, forced))
+        needs_clarification = result.get("needs_clarification") is not None
+        engine = result.get("engine") or "none"
+        rerank = result.get("rerank")
+        candidates = int(result.get("candidates") or 0)
+        telemetry.record_resolve(
+            engine=engine,
+            confidence=result.get("confidence") or "none",
+            needs_clarification=needs_clarification,
+            candidates=candidates,
+            offers=[
+                (kit, ALWAYS if kit in forced else str(rank))
+                for kit, rank in ranks.items()
+            ],
+            response_tokens=response_tokens,
+            rerank=rerank,
+        )
+        local_store.record_resolve(
+            resolve_id=resolve_id,
+            engine=engine,
+            candidates=candidates,
+            offers=[(kit, rank, kit in forced) for kit, rank in ranks.items()],
+            response_tokens=response_tokens,
+            needs_clarification=needs_clarification,
+            rerank=rerank,
+        )
+    except Exception:  # noqa: BLE001 - metrics must never break a resolve
+        logger.debug("selection record_resolve failed", exc_info=True)
+
+
+def record_fetch(
+    *,
+    kit: str,
+    version: str | None,
+    via: str,
+    session_id: str | None,
+    section_ids: list[str] | None = None,
+) -> None:
+    """
+    Record a fetch of kit content, linked to the offer that preceded it.
+
+    :param kit: Kit name.
+    :param version: The major served, when known.
+    :param via: ``get_kit``, ``resources/read`` or ``skills/get``.
+    :param session_id: The MCP session id, or ``None`` when sessionless.
+    :param section_ids: Sections the fetch carried, for the opt-in
+        section-level metric.
+    """
+    try:
+        key = _key(session_id)
+        offer = _ledger.find(key, kit) if key is not None else None
+        if key is None:
+            label = "unlinked"
+        elif offer is None:
+            label = "none"
+        elif kit in offer.forced:
+            label = ALWAYS
+        else:
+            label = str(offer.ranks[kit])
+        telemetry.record_fetch(
+            kit=kit, via=via, offered_rank=label, section_ids=section_ids or []
+        )
+        local_store.record_fetch(
+            kit=kit,
+            version=version,
+            via=via,
+            linked=key is not None,
+            resolve_id=offer.resolve_id if offer else None,
+            offered_rank=offer.ranks[kit] if offer else None,
+        )
+    except Exception:  # noqa: BLE001 - metrics must never break a fetch
+        logger.debug("selection record_fetch failed", exc_info=True)
+
+
+def reset_for_tests() -> None:
+    """Forget every remembered offer (test hook only)."""
+    _ledger.clear()

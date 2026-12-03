@@ -14,7 +14,6 @@ def test_list_canned_prompts_has_expected_entries() -> None:
     assert names == {
         "greet",
         "integrate_project",
-        "trait_selection_bootstrap",
         "legacy_assessment",
         "bootstrap_sequence",
         "capability_extension",
@@ -31,7 +30,7 @@ def test_pin_file_prompt_documents_schema_and_workflow() -> None:
     body = get_canned_prompt("quartermaster_pin_file")["prompt_template"]
     assert ".quartermaster.toml" in body
     assert "[kits]" in body
-    assert "version_advisory" in body
+    assert "version_report" in body
     # The server never writes the repo file; the agent does.
     assert "never writes" in body.lower()
 
@@ -48,32 +47,10 @@ def test_render_asset_loads_bundled_prompt() -> None:
     assert "Audit Project Skills" in body
 
 
-def test_trait_selection_bootstrap_prompt_is_quartermaster_usage() -> None:
-    """The bootstrap prompt teaches *using* Quartermaster, not project work.
-
-    It must make the supported trait categories authoritative, cover
-    normalization of free-form wording, and recommend broadening before giving
-    up — the failure mode it exists to prevent.
-    """
-    prompt = get_canned_prompt("trait_selection_bootstrap")
-    intent = prompt["intent"].lower()
-    template = prompt["prompt_template"].lower()
-    # Obviously about driving Quartermaster, not implementing the target repo.
-    assert "quartermaster" in intent
-    assert "not" in intent  # disclaims project-implementation use
-    # The four authoritative trait categories.
-    for category in ("languages", "frameworks", "capabilities", "contexts"):
-        assert category in template
-    assert "normalize" in template
-    assert "broaden" in template
-
-
-def test_bootstrap_prompt_leads_with_resolve_kits() -> None:
-    """The bootstrap routine recommends the one-shot tool before the loop."""
-    template = get_canned_prompt("trait_selection_bootstrap")["prompt_template"]
-    assert "resolve_kits" in template
-    # Introduced ahead of the manual select_kits step.
-    assert template.index("resolve_kits") < template.index("select_kits")
+def test_no_prompt_mentions_traits() -> None:
+    """Ensure no canned prompt still teaches the removed trait vocabulary."""
+    for prompt in list_canned_prompts():
+        assert "trait" not in prompt["prompt_template"].lower(), prompt["name"]
 
 
 def test_get_canned_prompt_returns_prompt() -> None:

@@ -28,25 +28,20 @@ from app.dev_auth import decode_dev_token, mint_dev_token
 SECRET = "dev-shared-secret-0123456789-abcdefghij"
 
 
-def _settings(dev_secret: str | None = None, audience: str | None = None):
+def _settings(dev_secret: str | None = None, audience: str = "quartermaster"):
     return SimpleNamespace(
         oauth_metadata_url=(
             "https://x.example.com/.well-known/oauth-protected-resource"
         ),
-        jwks_url=(
-            "https://auth.example.com/realms/master/"
-            "protocol/openid-connect/certs"
-        ),
-        keycloak_issuer="https://auth.example.com/realms/master",
-        keycloak_audience=audience,
+        oidc_issuer="https://auth.example.com/realms/master",
+        oidc_audience=audience,
+        oidc_user_id_claim="sub",
+        oauth_scopes=["openid"],
+        app_token_max_absence_days=30,
         tls_ca_bundle=None,
         tls_insecure_skip_verify=False,
         copilot_auth_enabled=False,
         copilot_auth_timeout_seconds=3.0,
-        token_endpoint=(
-            "https://auth.example.com/realms/master/"
-            "protocol/openid-connect/token"
-        ),
         dev_shared_secret=dev_secret,
         app_tokens_path=Path("/nonexistent/tokens.json"),
     )
@@ -109,19 +104,18 @@ def test_dev_token_round_trip() -> None:
         mint_dev_token(cast(Settings, s), username="alice"), cast(Settings, s)
     )
     assert claims["preferred_username"] == "alice"
-    assert claims["iss"] == s.keycloak_issuer
+    assert claims["iss"] == s.oidc_issuer
 
 
 def test_dev_token_wrong_issuer_rejected() -> None:
     minted = mint_dev_token(cast(Settings, _settings(SECRET)))
     other = _settings(SECRET)
-    other.keycloak_issuer = "https://evil.example.com/realms/other"
+    other.oidc_issuer = "https://evil.example.com/realms/other"
     with pytest.raises(jwt.InvalidIssuerError):
         decode_dev_token(minted, cast(Settings, other))
 
 
-def test_dev_token_missing_audience_rejected() -> None:
-    # Minted without aud, but the validator requires one.
+def test_dev_token_wrong_audience_rejected() -> None:
     minted = mint_dev_token(cast(Settings, _settings(SECRET)))
     with pytest.raises(jwt.PyJWTError):
         decode_dev_token(minted, cast(Settings, _settings(SECRET, "myaud")))
@@ -169,8 +163,8 @@ def test_middleware_rejects_hs256_when_secret_unset() -> None:
 
 def _make_app(monkeypatch, tmp_path: Path, **env):
     base = {
-        "KEYCLOAK_URL": "https://auth.example.com",
-        "KEYCLOAK_REALM": "master",
+        "OIDC_ISSUER": "https://auth.example.com/realms/master",
+        "OIDC_AUDIENCE": "quartermaster",
         "RESOURCE_BASE_URL": "https://x.example.com",
         "KITS_ROOT": str(tmp_path / "kits"),
         "WEBUI_DIST": "/nonexistent",

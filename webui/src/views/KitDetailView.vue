@@ -11,12 +11,7 @@ import FieldHelp from '@/components/FieldHelp.vue'
 import MarkdownView from '@/components/MarkdownView.vue'
 import { applicabilityHelp } from '@/constants/fieldHelp'
 import { versionAdoptionOption } from '@/views/metricsCharts'
-import type {
-  Applicability,
-  KitDetail,
-  TraitMap,
-  VersionCompare,
-} from '@/types/kit'
+import type { Applicability, KitDetail, VersionCompare } from '@/types/kit'
 
 const props = defineProps<{ name: string }>()
 
@@ -29,7 +24,13 @@ const colors = computed(
 )
 
 const detail = ref<KitDetail | null>(null)
-const manifest = reactive<Applicability>(emptyManifest())
+// The editable keys of applicability.json. Keys the server no longer uses
+// (the removed trait vocabulary) are listed, and dropped by the next save.
+const manifest = reactive({
+  always_select: false,
+  requires_tools: [] as string[],
+})
+const ignoredKeys = ref<string[]>([])
 const manifestError = ref<string | null>(null)
 const manifestSaved = ref(false)
 
@@ -37,13 +38,6 @@ const changelog = ref('')
 const compareFrom = ref('')
 const compareTo = ref('')
 const comparison = ref<VersionCompare | null>(null)
-
-const traitCategories: (keyof TraitMap)[] = [
-  'languages',
-  'frameworks',
-  'capabilities',
-  'contexts',
-]
 
 const versions = computed(() => detail.value?.versions ?? [])
 // The adoption chart is only meaningful once a kit has shipped a breaking
@@ -73,31 +67,18 @@ const adoptionEmpty = computed(
   () => (adoption.value?.buckets.length ?? 0) === 0
 )
 
-function emptyTraitMap(): TraitMap {
-  return { languages: [], frameworks: [], capabilities: [], contexts: [] }
-}
-
-function emptyManifest(): Applicability {
-  return {
-    kit_type: 'module',
-    summary: '',
-    domains: [],
-    languages: [],
-    frameworks: [],
-    contexts: [],
-    requires: emptyTraitMap(),
-    excludes: emptyTraitMap(),
-    optional_signals: [],
-    related_kits: [],
-    priority: 50,
-  }
+function loadManifest(stored: Applicability): void {
+  manifest.always_select = stored.always_select === true
+  manifest.requires_tools = stored.requires_tools ?? []
+  ignoredKeys.value = Object.keys(stored)
+    .filter((k) => k !== 'always_select' && k !== 'requires_tools')
+    .sort()
 }
 
 onMounted(async () => {
   fetchMe()
-  await editor.loadTraits()
   detail.value = await editor.getDetail(props.name)
-  Object.assign(manifest, await editor.getApplicability(props.name))
+  loadManifest(await editor.getApplicability(props.name))
   changelog.value = (await editor.getChangelog(props.name)).changelog
   compareFrom.value = versions.value[0] ?? ''
   compareTo.value = versions.value[versions.value.length - 1] ?? ''
@@ -110,10 +91,13 @@ async function saveManifest(): Promise<void> {
   manifestError.value = null
   manifestSaved.value = false
   try {
-    Object.assign(
-      manifest,
-      await editor.saveApplicability(props.name, { ...manifest })
-    )
+    const body = {
+      ...(manifest.always_select ? { always_select: true } : {}),
+      ...(manifest.requires_tools.length
+        ? { requires_tools: manifest.requires_tools }
+        : {}),
+    }
+    loadManifest(await editor.saveApplicability(props.name, body))
     manifestSaved.value = true
   } catch (err) {
     manifestError.value = err instanceof Error ? err.message : String(err)
@@ -243,134 +227,37 @@ async function runCompare(): Promise<void> {
               class="mb-3"
               text="Saved."
             />
-            <v-select
-              v-model="manifest.kit_type"
-              :items="editor.traits.value?.kit_types ?? []"
-              label="Kit type"
-              density="compact"
-            >
-              <template #append-inner>
-                <FieldHelp :text="applicabilityHelp.kit_type" />
-              </template>
-            </v-select>
-            <v-text-field
-              v-model="manifest.summary"
-              label="Summary"
-              :counter="150"
-              density="compact"
-            >
-              <template #append-inner>
-                <FieldHelp :text="applicabilityHelp.summary" />
-              </template>
-            </v-text-field>
-            <v-text-field
-              v-model.number="manifest.priority"
-              type="number"
-              label="Priority"
-              density="compact"
-            >
-              <template #append-inner>
-                <FieldHelp :text="applicabilityHelp.priority" />
-              </template>
-            </v-text-field>
-            <v-combobox
-              v-model="manifest.domains"
-              :items="editor.traits.value?.domains ?? []"
-              label="Domains"
-              multiple
-              chips
-              density="compact"
-            >
-              <template #append-inner>
-                <FieldHelp :text="applicabilityHelp.domains" />
-              </template>
-            </v-combobox>
-            <v-combobox
-              v-model="manifest.languages"
-              :items="editor.traits.value?.languages ?? []"
-              label="Languages"
-              multiple
-              chips
-              density="compact"
-            >
-              <template #append-inner>
-                <FieldHelp :text="applicabilityHelp.languages" />
-              </template>
-            </v-combobox>
-            <v-combobox
-              v-model="manifest.frameworks"
-              :items="editor.traits.value?.frameworks ?? []"
-              label="Frameworks"
-              multiple
-              chips
-              density="compact"
-            >
-              <template #append-inner>
-                <FieldHelp :text="applicabilityHelp.frameworks" />
-              </template>
-            </v-combobox>
-            <v-combobox
-              v-model="manifest.contexts"
-              :items="editor.traits.value?.contexts ?? []"
-              label="Contexts"
-              multiple
-              chips
-              density="compact"
-            >
-              <template #append-inner>
-                <FieldHelp :text="applicabilityHelp.contexts" />
-              </template>
-            </v-combobox>
-
-            <div class="text-subtitle-2 mt-2 d-flex align-center">
-              Requires <FieldHelp :text="applicabilityHelp.requires" />
-            </div>
-            <v-combobox
-              v-for="cat in traitCategories"
-              :key="`req-${cat}`"
-              v-model="manifest.requires[cat]"
-              :items="editor.traits.value?.[cat] ?? []"
-              :label="cat"
-              multiple
-              chips
-              density="compact"
+            <p class="text-body-2 text-medium-emphasis mb-3">
+              Kits are selected by their description: the summary of each
+              version's index.toml and the section titles and glosses.
+            </p>
+            <v-alert
+              v-if="ignoredKeys.length"
+              type="info"
+              variant="tonal"
+              class="mb-3"
+              :text="`Keys with no effect: ${ignoredKeys.join(', ')}. Saving removes them.`"
             />
-
-            <div class="text-subtitle-2 mt-2 d-flex align-center">
-              Excludes <FieldHelp :text="applicabilityHelp.excludes" />
-            </div>
-            <v-combobox
-              v-for="cat in traitCategories"
-              :key="`exc-${cat}`"
-              v-model="manifest.excludes[cat]"
-              :items="editor.traits.value?.[cat] ?? []"
-              :label="cat"
-              multiple
-              chips
+            <v-switch
+              v-model="manifest.always_select"
+              label="Always select"
+              color="primary"
               density="compact"
-            />
-
-            <v-combobox
-              v-model="manifest.optional_signals"
-              :items="editor.traits.value?.optional_signals ?? []"
-              label="Optional signals"
-              multiple
-              chips
-              density="compact"
+              hide-details
             >
-              <template #append-inner>
-                <FieldHelp :text="applicabilityHelp.optional_signals" />
+              <template #append>
+                <FieldHelp :text="applicabilityHelp.always_select" />
               </template>
-            </v-combobox>
+            </v-switch>
             <v-combobox
-              v-model="manifest.related_kits"
-              label="Related kits"
+              v-model="manifest.requires_tools"
+              label="Requires tools"
               multiple
               chips
               density="compact"
             >
               <template #append-inner>
-                <FieldHelp :text="applicabilityHelp.related_kits" />
+                <FieldHelp :text="applicabilityHelp.requires_tools" />
               </template>
             </v-combobox>
           </v-card-text>

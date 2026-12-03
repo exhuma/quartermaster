@@ -31,31 +31,7 @@ def _write_kit(base: Path, name: str, summary: str) -> None:
         encoding="utf-8",
     )
     (base / name / "applicability.json").write_text(
-        json.dumps(
-            {
-                "kit_type": "module",
-                "summary": summary,
-                "domains": [],
-                "languages": [],
-                "frameworks": [],
-                "contexts": [],
-                "requires": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "excludes": {
-                    "languages": [],
-                    "frameworks": [],
-                    "capabilities": [],
-                    "contexts": [],
-                },
-                "optional_signals": [],
-                "related_kits": [],
-                "priority": 50,
-            }
-        ),
+        json.dumps({}),
         encoding="utf-8",
     )
 
@@ -90,3 +66,22 @@ def test_search_kit_content_never_raises_for_blank_query(
     tool = _get_tool("search_kit_content")
     result = tool.fn(query="", limit=5)
     assert result["results"] == []
+
+
+def test_search_kit_content_links_hits_to_skill_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Ensure each hit names its skill and each section hit its skill file.
+    """
+    _write_kit(tmp_path, "kit-gamma", "Gamma kit for widget frobnication.")
+    monkeypatch.setattr(
+        "app.kits.get_settings",
+        lambda: type("S", (), {"kits_root": tmp_path})(),
+    )
+    tool = _get_tool("search_kit_content")
+    hit = tool.fn(query="gamma", limit=5)["results"][0]
+    assert (hit["skill"], [s["uri"] for s in hit["sections"]]) == (
+        "skill://v1/kit-gamma/SKILL.md",
+        ["skill://v1/kit-gamma/overview.md"],
+    )

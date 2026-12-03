@@ -18,18 +18,18 @@ def _fake_settings() -> SimpleNamespace:
     return SimpleNamespace(
         auth_disabled=False,
         server_origin="https://instructions.example.com",
-        keycloak_issuer="https://auth.example.com/realms/master",
-        webui_keycloak_client_id="quartermaster-webui",
+        oidc_issuer="https://auth.example.com/realms/master",
+        webui_oidc_client_id="quartermaster-webui",
         oauth_scopes=["openid", "profile", "email"],
     )
 
 
 def _fake_noauth_settings() -> SimpleNamespace:
-    """Auth-less settings: no Keycloak config to read at all."""
+    """Auth-less settings: no provider config to read at all."""
     return SimpleNamespace(
         auth_disabled=True,
         server_origin="http://localhost:8000",
-        # Deliberately no keycloak_issuer/client_id/scopes: runtime_config must
+        # Deliberately no oidc_issuer/client_id/scopes: runtime_config must
         # not touch them in auth-less mode.
     )
 
@@ -52,7 +52,7 @@ def test_runtime_config_auth_disabled_omits_oidc() -> None:
     assert cfg["apiBaseUrl"] == ""
     assert "oidcAuthority" not in cfg
     assert "oidcClientId" not in cfg
-    # Rendering must not raise despite absent Keycloak config.
+    # Rendering must not raise despite absent provider config.
     js = webui.render_config_js(_fake_noauth_settings())
     assert '"authDisabled": true' in js
 

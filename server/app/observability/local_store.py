@@ -1,10 +1,11 @@
 """
 Always-on local metrics store (SQLite), independent of OpenTelemetry.
 
-The store records three event streams — resolve calls, kit deliveries, and MCP
-tool calls — plus a daily catalog snapshot, into a single SQLite database on a
-mounted volume (so it survives container restarts). It keeps only a rolling
-window (``retention_days``) to bound storage; long-term history is OTEL's job.
+The store records four event streams — resolve calls, the kits each resolve
+offered, kit fetches and MCP tool calls — plus a daily catalog snapshot, into
+a single SQLite database on a mounted volume (so it survives container
+restarts). It keeps only a rolling window (``retention_days``) to bound
+storage; long-term history is OTEL's job.
 
 Design rules, mirroring :mod:`app.telemetry`:
 
@@ -12,9 +13,13 @@ Design rules, mirroring :mod:`app.telemetry`:
   into the request/tool path.
 * **OTEL-independent.** Recording is *not* gated on ``telemetry._initialized``;
   it runs whether or not an OTLP endpoint is configured.
-* **Event rows, not counters.** Deliveries carry a nullable ``resolve_id`` so
-  the "which kits were delivered together" set survives — that grouping is lost
-  in the OTEL counters and is what powers the behavioural distinctness view.
+* **Event rows, not counters.** Offers carry their resolve's opaque id, so
+  the "which kits were offered together" set survives (the behavioural
+  distinctness view), and a fetch carries the id and rank of the offer
+  :mod:`app.selection_metrics` linked it to (the selection-quality view).
+* **No task text, no caller.** Resolve, offer and fetch rows hold kit names,
+  ranks, counts, tokens and durations; the session or caller only keys the
+  in-memory offer linking and is never written here.
 
 Read/aggregate helpers (used by ``app.routers.metrics``) do all grouping in SQL
 where possible; percentiles are computed in Python since SQLite has none.
@@ -37,37 +42,48 @@ logger = logging.getLogger("app.observability")
 # never pays for a DELETE on every event.
 _PRUNE_EVERY = 200
 
-# Dispositions that represent content actually sent to the client (as opposed
-# to ``offered`` for later on-demand fetch). Used for "usage" and "delivered
-# tokens" so an offered-but-never-fetched kit does not read as used.
-_DELIVERED = ("inlined", "full", "sections")
+# Bumped whenever the event tables change shape. An older database loses
+# its resolve/offer/fetch rows on open (a rolling window, rebuilt in days)
+# instead of carrying migrations for data that expires anyway.
+_SCHEMA_VERSION = 2
+_EVENT_TABLES = ("resolve_events", "deliveries", "offers", "fetches")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS resolve_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL NOT NULL,
+    resolve_id TEXT NOT NULL,
     engine TEXT,
-    confidence TEXT,
-    coverage REAL,
-    broadening INTEGER NOT NULL DEFAULT 0,
-    delivered_tokens INTEGER NOT NULL DEFAULT 0,
-    offered_tokens INTEGER NOT NULL DEFAULT 0,
-    suppressed_tokens INTEGER NOT NULL DEFAULT 0,
-    subject TEXT,
-    traits_json TEXT
+    candidates INTEGER NOT NULL DEFAULT 0,
+    kits INTEGER NOT NULL DEFAULT 0,
+    response_tokens INTEGER NOT NULL DEFAULT 0,
+    needs_clarification INTEGER NOT NULL DEFAULT 0,
+    rerank_outcome TEXT,
+    rerank_ms REAL
 );
 CREATE INDEX IF NOT EXISTS ix_resolve_ts ON resolve_events (ts);
 
-CREATE TABLE IF NOT EXISTS deliveries (
+CREATE TABLE IF NOT EXISTS offers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    resolve_id TEXT NOT NULL,
+    kit TEXT NOT NULL,
+    rank INTEGER NOT NULL,
+    forced INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_offers_ts ON offers (ts);
+
+CREATE TABLE IF NOT EXISTS fetches (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL NOT NULL,
     kit TEXT NOT NULL,
-    disposition TEXT NOT NULL,
-    tokens INTEGER NOT NULL DEFAULT 0,
-    resolve_id INTEGER
+    version TEXT,
+    via TEXT NOT NULL,
+    linked INTEGER NOT NULL DEFAULT 0,
+    resolve_id TEXT,
+    offered_rank INTEGER
 );
-CREATE INDEX IF NOT EXISTS ix_deliveries_ts ON deliveries (ts);
-CREATE INDEX IF NOT EXISTS ix_deliveries_resolve ON deliveries (resolve_id);
+CREATE INDEX IF NOT EXISTS ix_fetches_ts ON fetches (ts);
 
 CREATE TABLE IF NOT EXISTS tool_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -78,14 +94,12 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 );
 CREATE INDEX IF NOT EXISTS ix_tool_ts ON tool_calls (ts);
 
-CREATE TABLE IF NOT EXISTS catalog_snapshots (
-    day TEXT NOT NULL,
-    domain TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS catalog_daily (
+    day TEXT PRIMARY KEY,
     kits INTEGER NOT NULL DEFAULT 0,
     sections INTEGER NOT NULL DEFAULT 0,
     total_tokens INTEGER NOT NULL DEFAULT 0,
-    always_load_tokens INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (day, domain)
+    always_load_tokens INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS kit_version_uses (
@@ -161,8 +175,8 @@ class LocalMetricsStore:
             self._conn.row_factory = sqlite3.Row
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
-            self._conn.executescript(_SCHEMA)
             self._migrate_locked()
+            self._conn.executescript(_SCHEMA)
             self._conn.commit()
             self._prune_locked()
         # Snapshot outside the lock (it reads the catalog, which can be slow)
@@ -181,32 +195,25 @@ class LocalMetricsStore:
     def record_resolve(
         self,
         *,
+        resolve_id: str,
         engine: str,
-        confidence: str,
-        coverage: float,
-        broadening: bool,
-        deliveries: list[tuple[str, str, int]],
-        delivered_tokens: int,
-        offered_tokens: int,
-        suppressed_tokens: int = 0,
-        subject: str | None = None,
-        project_id: str | None = None,
-        traits_json: str | None = None,
+        candidates: int,
+        offers: list[tuple[str, int, bool]],
+        response_tokens: int,
+        needs_clarification: bool,
+        rerank: dict[str, Any] | None = None,
     ) -> None:
-        """Record one ``resolve_kits`` call plus its per-kit deliveries.
+        """Record one ``resolve_kits`` response plus the kits it offered.
 
-        :param deliveries: ``(kit, disposition, tokens)`` triples delivered by
-            this resolve. Written with the new resolve's id so co-occurrence
-            (which kits travelled together) is recoverable.
-        :param suppressed_tokens: Always-load tokens omitted by session dedup
-            (already delivered earlier this session); a context-saving figure.
-        :param subject: The caller's stable IdP subject, when authenticated.
-            ``None`` for unattributed/anonymous resolves. Feeds per-user
-            memory derivation (see ``app.storage.user_memory``).
-        :param project_id: Optional stable repo label from the caller's
-            ``.quartermaster.toml`` (a telemetry grouping label only).
-        :param traits_json: The four inferred trait lists, JSON-encoded, for
-            per-user language/framework affinity derivation.
+        :param resolve_id: The opaque id :mod:`app.selection_metrics`
+            minted for the response.
+        :param engine: The selection engine that ran.
+        :param candidates: Retrieval candidates before the limit cut.
+        :param offers: ``(kit, rank, forced)`` per offered kit; *forced*
+            marks an ``always_select`` kit appended after the cut.
+        :param response_tokens: Tokens of the response.
+        :param needs_clarification: Whether the response asks to clarify.
+        :param rerank: ``{ms, outcome}`` when an LLM reranked, else ``None``.
         """
         now = time.time()
         try:
@@ -214,46 +221,56 @@ class LocalMetricsStore:
                 conn = self._conn
                 if conn is None:
                     return
-                cur = conn.execute(
+                conn.execute(
                     "INSERT INTO resolve_events "
-                    "(ts, engine, confidence, coverage, broadening, "
-                    " delivered_tokens, offered_tokens, suppressed_tokens, "
-                    " subject, project_id, traits_json) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "(ts, resolve_id, engine, candidates, kits, "
+                    " response_tokens, needs_clarification, rerank_outcome, "
+                    " rerank_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         now,
+                        resolve_id,
                         engine,
-                        confidence,
-                        float(coverage),
-                        1 if broadening else 0,
-                        int(delivered_tokens),
-                        int(offered_tokens),
-                        int(suppressed_tokens),
-                        subject,
-                        project_id,
-                        traits_json,
+                        int(candidates),
+                        len(offers),
+                        int(response_tokens),
+                        1 if needs_clarification else 0,
+                        rerank["outcome"] if rerank else None,
+                        float(rerank["ms"]) if rerank else None,
                     ),
                 )
-                resolve_id = cur.lastrowid
-                if deliveries:
-                    conn.executemany(
-                        "INSERT INTO deliveries "
-                        "(ts, kit, disposition, tokens, resolve_id) "
-                        "VALUES (?, ?, ?, ?, ?)",
-                        [
-                            (now, kit, disp, int(tokens), resolve_id)
-                            for (kit, disp, tokens) in deliveries
-                        ],
-                    )
+                conn.executemany(
+                    "INSERT INTO offers (ts, resolve_id, kit, rank, forced) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    [
+                        (now, resolve_id, kit, int(rank), 1 if forced else 0)
+                        for kit, rank, forced in offers
+                    ],
+                )
                 conn.commit()
                 self._after_write_locked()
         except Exception:  # noqa: BLE001 - metrics must never break a resolve
             logger.debug("record_resolve failed", exc_info=True)
 
-    def record_delivery(
-        self, *, kit: str, disposition: str, tokens: int
+    def record_fetch(
+        self,
+        *,
+        kit: str,
+        version: str | None,
+        via: str,
+        linked: bool,
+        resolve_id: str | None = None,
+        offered_rank: int | None = None,
     ) -> None:
-        """Record a standalone kit delivery (e.g. a direct ``get_kit`` call)."""
+        """Record one fetch of kit content, with the offer it was linked to.
+
+        :param kit: Kit name.
+        :param version: The major served, when known.
+        :param via: ``get_kit``, ``resources/read`` or ``skills/get``.
+        :param linked: Whether the fetch could be attributed to a session or
+            caller at all; an unlinked fetch says nothing about selection.
+        :param resolve_id: The resolve that offered the kit, if any.
+        :param offered_rank: The rank it was offered at, if offered.
+        """
         now = time.time()
         try:
             with self._lock:
@@ -261,15 +278,23 @@ class LocalMetricsStore:
                 if conn is None:
                     return
                 conn.execute(
-                    "INSERT INTO deliveries "
-                    "(ts, kit, disposition, tokens, resolve_id) "
-                    "VALUES (?, ?, ?, ?, NULL)",
-                    (now, kit, disposition, int(tokens)),
+                    "INSERT INTO fetches "
+                    "(ts, kit, version, via, linked, resolve_id, "
+                    " offered_rank) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        now,
+                        kit,
+                        version,
+                        via,
+                        1 if linked else 0,
+                        resolve_id,
+                        offered_rank,
+                    ),
                 )
                 conn.commit()
                 self._after_write_locked()
         except Exception:  # noqa: BLE001
-            logger.debug("record_delivery failed", exc_info=True)
+            logger.debug("record_fetch failed", exc_info=True)
 
     def record_kit_version_use(
         self,
@@ -284,15 +309,15 @@ class LocalMetricsStore:
     ) -> None:
         """Record which major version of a kit was served to a caller.
 
-        Kept in its own table (not ``deliveries``, which feeds per-user
-        memory and co-occurrence) so version/pin semantics stay isolated.
+        Kept in its own table so version/pin semantics stay isolated.
         Feeds the per-kit version-adoption chart and operator telemetry.
 
         :param kit: Kit name.
         :param version: The major version actually served (``v<N>``).
-        :param pinned: Whether the served version came from a valid repo pin.
-        :param advisory_shown: Whether a ``version_advisory`` was attached
-            (i.e. a conservative default was applied).
+        :param pinned: Whether the served version came from a valid pin
+            (the caller's or a server-side pin profile's).
+        :param advisory_shown: Whether a ``version_note`` was attached
+            (the kit has other majors).
         :param subject: The caller's stable IdP subject, when authenticated.
         :param project_id: Optional stable repo label (telemetry grouping).
         :param resolve_id: The owning ``resolve_events`` id, when this use
@@ -354,7 +379,7 @@ class LocalMetricsStore:
             logger.debug("record_tool_call failed", exc_info=True)
 
     def maybe_snapshot_catalog(self) -> None:
-        """Write today's per-domain catalog snapshot if not already present.
+        """Write today's catalog snapshot if not already present.
 
         Opportunistic (no scheduler): the first event of each UTC day pays the
         catalog walk; subsequent calls short-circuit on the ``day`` check. Gives
@@ -367,34 +392,30 @@ class LocalMetricsStore:
                 if conn is None:
                     return
                 row = conn.execute(
-                    "SELECT 1 FROM catalog_snapshots WHERE day = ? LIMIT 1",
+                    "SELECT 1 FROM catalog_daily WHERE day = ? LIMIT 1",
                     (day,),
                 ).fetchone()
                 if row is not None:
                     return
             # Compute the (potentially slow) stats outside the lock.
             stats = _compute_catalog_stats()
-            if not stats:
+            if not stats["kits"]:
                 return
             with self._lock:
                 conn = self._conn
                 if conn is None:
                     return
-                conn.executemany(
-                    "INSERT OR REPLACE INTO catalog_snapshots "
-                    "(day, domain, kits, sections, total_tokens, "
-                    " always_load_tokens) VALUES (?, ?, ?, ?, ?, ?)",
-                    [
-                        (
-                            day,
-                            domain,
-                            s["kits"],
-                            s["sections"],
-                            s["total_tokens"],
-                            s["always_load_tokens"],
-                        )
-                        for domain, s in stats.items()
-                    ],
+                conn.execute(
+                    "INSERT OR REPLACE INTO catalog_daily "
+                    "(day, kits, sections, total_tokens, always_load_tokens) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (
+                        day,
+                        stats["kits"],
+                        stats["sections"],
+                        stats["total_tokens"],
+                        stats["always_load_tokens"],
+                    ),
                 )
                 conn.commit()
         except Exception:  # noqa: BLE001
@@ -412,82 +433,31 @@ class LocalMetricsStore:
         if conn is None:
             return
         cutoff = time.time() - self._retention_seconds
-        conn.execute("DELETE FROM resolve_events WHERE ts < ?", (cutoff,))
-        conn.execute("DELETE FROM deliveries WHERE ts < ?", (cutoff,))
-        conn.execute("DELETE FROM tool_calls WHERE ts < ?", (cutoff,))
+        for table in ("resolve_events", "offers", "fetches", "tool_calls"):
+            conn.execute(f"DELETE FROM {table} WHERE ts < ?", (cutoff,))
         conn.execute("DELETE FROM kit_version_uses WHERE ts < ?", (cutoff,))
         day_cutoff = time.strftime("%Y-%m-%d", time.gmtime(cutoff - 86_400))
-        conn.execute(
-            "DELETE FROM catalog_snapshots WHERE day < ?", (day_cutoff,)
-        )
+        conn.execute("DELETE FROM catalog_daily WHERE day < ?", (day_cutoff,))
         conn.commit()
 
     def _migrate_locked(self) -> None:
-        """Add columns introduced after initial release; caller holds the lock.
+        """Drop event tables of an older schema; caller holds the lock.
 
-        ``CREATE TABLE IF NOT EXISTS`` leaves a pre-existing table unchanged,
-        so new columns need an idempotent ``ALTER TABLE`` guard here. Old
-        rows read back ``NULL`` for the new columns (unattributed).
+        Runs before the schema script, which then recreates them empty.
         """
         conn = self._conn
         if conn is None:
             return
-        cols = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(resolve_events)")
-        }
-        if "subject" not in cols:
-            conn.execute("ALTER TABLE resolve_events ADD COLUMN subject TEXT")
-        if "traits_json" not in cols:
-            conn.execute(
-                "ALTER TABLE resolve_events ADD COLUMN traits_json TEXT"
-            )
-        if "project_id" not in cols:
-            conn.execute(
-                "ALTER TABLE resolve_events ADD COLUMN project_id TEXT"
-            )
-        if "suppressed_tokens" not in cols:
-            conn.execute(
-                "ALTER TABLE resolve_events ADD COLUMN "
-                "suppressed_tokens INTEGER NOT NULL DEFAULT 0"
-            )
+        (version,) = conn.execute("PRAGMA user_version").fetchone()
+        if version >= _SCHEMA_VERSION:
+            return
+        for table in _EVENT_TABLES:
+            conn.execute(f"DROP TABLE IF EXISTS {table}")
+        # Per-domain catalog snapshots, replaced by catalog_daily when kit
+        # manifests stopped declaring domains.
+        conn.execute("DROP TABLE IF EXISTS catalog_snapshots")
+        conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
         conn.commit()
-
-    def resolve_history_for_subject(
-        self, sub: str, cutoff: float
-    ) -> list[dict[str, Any]]:
-        """Return *sub*'s resolve events (with delivered kits) since *cutoff*.
-
-        Feeds per-user memory derivation (see ``app.storage.user_memory``):
-        each item is ``{"ts", "traits_json", "kits"}`` where ``kits`` are the
-        *delivered* (not merely offered) kit names for that resolve.
-        """
-        rows = self._query(
-            "SELECT id, ts, traits_json FROM resolve_events "
-            "WHERE subject = ? AND ts >= ? ORDER BY ts",
-            (sub, cutoff),
-        )
-        if not rows:
-            return []
-        ids = [r["id"] for r in rows]
-        placeholders = ",".join("?" for _ in ids)
-        delivery_rows = self._query(
-            f"SELECT resolve_id, kit FROM deliveries "
-            f"WHERE resolve_id IN ({placeholders}) "
-            f"AND disposition IN ({','.join('?' for _ in _DELIVERED)})",
-            (*ids, *_DELIVERED),
-        )
-        kits_by_resolve: dict[int, list[str]] = {}
-        for row in delivery_rows:
-            kits_by_resolve.setdefault(row["resolve_id"], []).append(row["kit"])
-        return [
-            {
-                "ts": row["ts"],
-                "traits_json": row["traits_json"],
-                "kits": kits_by_resolve.get(row["id"], []),
-            }
-            for row in rows
-        ]
 
     # -- read/aggregate path (used by the /api/metrics endpoint) -----------
 
@@ -498,67 +468,93 @@ class LocalMetricsStore:
                 return []
             return conn.execute(sql, params).fetchall()
 
-    def kit_usage(self, cutoff: float) -> list[dict[str, Any]]:
-        """Per-kit delivery counts + delivered tokens, busiest first.
+    def kit_selection(self, cutoff: float) -> list[dict[str, Any]]:
+        """Per kit: how often it was offered, fetched, and fetched unoffered.
 
-        Answers "which kits are used a lot / almost none". Counts only
-        *delivered* dispositions (excludes ``offered``).
+        ``fetched_unoffered`` counts linked fetches no recent resolve of the
+        same session or caller had offered: a selection miss. Kits the
+        catalog holds but no row names are added by the caller (the router),
+        which knows the catalog.
         """
-        placeholders = ",".join("?" for _ in _DELIVERED)
-        rows = self._query(
-            f"SELECT kit, COUNT(*) AS deliveries, "
-            f"COALESCE(SUM(tokens), 0) AS tokens "
-            f"FROM deliveries "
-            f"WHERE ts >= ? AND disposition IN ({placeholders}) "
-            f"GROUP BY kit ORDER BY deliveries DESC, kit ASC",
-            (cutoff, *_DELIVERED),
+        offered = self._query(
+            "SELECT kit, COUNT(*) AS n FROM offers WHERE ts >= ? GROUP BY kit",
+            (cutoff,),
         )
-        return [
-            {
-                "kit": r["kit"],
-                "deliveries": r["deliveries"],
-                "tokens": r["tokens"],
-            }
-            for r in rows
-        ]
+        fetched = self._query(
+            "SELECT kit, COUNT(*) AS n, "
+            "SUM(CASE WHEN linked = 1 AND offered_rank IS NULL "
+            "    THEN 1 ELSE 0 END) AS missed "
+            "FROM fetches WHERE ts >= ? GROUP BY kit",
+            (cutoff,),
+        )
+        by_kit: dict[str, dict[str, Any]] = {}
+        for r in offered:
+            by_kit.setdefault(r["kit"], _kit_row(r["kit"]))["offered"] = r["n"]
+        for r in fetched:
+            row = by_kit.setdefault(r["kit"], _kit_row(r["kit"]))
+            row["fetched"] = r["n"]
+            row["fetched_unoffered"] = r["missed"] or 0
+        return sorted(
+            by_kit.values(),
+            key=lambda e: (-e["offered"], -e["fetched"], e["kit"]),
+        )
+
+    def selection_quality(self, cutoff: float) -> dict[str, Any]:
+        """The production recall proxy, from fetches linked to offers.
+
+        Only *linked* fetches count (a session or caller was known): of
+        those, ``offered`` were offered by a recent resolve of the same
+        session or caller, ``missed`` were not. ``recall_proxy`` is
+        ``offered / linked``; ``by_rank`` counts offered fetches by the rank
+        the kit was offered at (``always`` for appended ``always_select``
+        kits).
+        """
+        rows = self._query(
+            "SELECT f.linked, f.offered_rank, o.forced FROM fetches f "
+            "LEFT JOIN offers o ON o.resolve_id = f.resolve_id "
+            "AND o.kit = f.kit WHERE f.ts >= ?",
+            (cutoff,),
+        )
+        linked = [r for r in rows if r["linked"]]
+        hits = [r for r in linked if r["offered_rank"] is not None]
+        by_rank: dict[str, int] = {}
+        for r in hits:
+            key = "always" if r["forced"] else str(r["offered_rank"])
+            by_rank[key] = by_rank.get(key, 0) + 1
+        return {
+            "fetches": len(rows),
+            "linked": len(linked),
+            "offered": len(hits),
+            "missed": len(linked) - len(hits),
+            "recall_proxy": (len(hits) / len(linked)) if linked else 0.0,
+            "by_rank": dict(sorted(by_rank.items(), key=_rank_sort_key)),
+        }
 
     def tokens_timeseries(
         self, cutoff: float, granularity: str = "1d"
     ) -> list[dict[str, Any]]:
-        """Per-bucket delivered vs offered vs suppressed tokens.
+        """Per-bucket resolve count and mean/max response tokens.
 
-        ``suppressed`` is the always-load content session dedup kept out of the
-        caller's context (a saving, not a delivery). *granularity* selects the
-        bucket size (``1h``/``1d``); the ``day`` key is an opaque, sorted bucket
-        label (a date, or ``YYYY-MM-DD HH:00`` hourly).
+        *granularity* selects the bucket size (``1h``/``1d``); the ``day``
+        key is an opaque, sorted bucket label (a date, or
+        ``YYYY-MM-DD HH:00`` hourly).
         """
         fmt = _GRANULARITY_FORMATS.get(granularity, _GRANULARITY_FORMATS["1d"])
         rows = self._query(
             f"SELECT strftime('{fmt}', ts, 'unixepoch') AS day, "
-            "disposition, COALESCE(SUM(tokens), 0) AS tokens "
-            "FROM deliveries WHERE ts >= ? "
-            "GROUP BY day, disposition ORDER BY day ASC",
+            "COUNT(*) AS resolves, AVG(response_tokens) AS mean, "
+            "MAX(response_tokens) AS max FROM resolve_events WHERE ts >= ? "
+            "GROUP BY day ORDER BY day ASC",
             (cutoff,),
         )
-        by_day: dict[str, dict[str, int]] = {}
-        for r in rows:
-            bucket = by_day.setdefault(
-                r["day"], {"delivered": 0, "offered": 0, "suppressed": 0}
-            )
-            if r["disposition"] == "offered":
-                bucket["offered"] += r["tokens"]
-            elif r["disposition"] == "suppressed":
-                bucket["suppressed"] += r["tokens"]
-            else:
-                bucket["delivered"] += r["tokens"]
         return [
             {
-                "day": day,
-                "delivered": v["delivered"],
-                "offered": v["offered"],
-                "suppressed": v["suppressed"],
+                "day": r["day"],
+                "resolves": r["resolves"],
+                "mean_tokens": round(r["mean"] or 0),
+                "max_tokens": r["max"] or 0,
             }
-            for day, v in sorted(by_day.items())
+            for r in rows
         ]
 
     def version_adoption(
@@ -567,7 +563,7 @@ class LocalMetricsStore:
         """Per-bucket count of which major versions of *kit* were served.
 
         Powers the per-kit version-adoption chart on the kit detail page.
-        Reads ``kit_version_uses`` (never ``deliveries``). *granularity*
+        Reads ``kit_version_uses``. *granularity*
         selects the bucket size (``1h``/``1d``); the ``day`` key is an
         opaque, sorted bucket label.
 
@@ -599,37 +595,42 @@ class LocalMetricsStore:
         }
 
     def resolve_health(self, cutoff: float) -> dict[str, Any]:
-        """Engine/confidence mix, coverage percentiles, broadening rate."""
-        engine_rows = self._query(
-            "SELECT engine, COUNT(*) AS n FROM resolve_events "
-            "WHERE ts >= ? GROUP BY engine",
+        """Engine mix, clarification rate, candidate/kit/token percentiles,
+        and the LLM rerank's outcomes and latency."""
+        rows = self._query(
+            "SELECT engine, candidates, kits, response_tokens, "
+            "needs_clarification, rerank_outcome, rerank_ms "
+            "FROM resolve_events WHERE ts >= ?",
             (cutoff,),
         )
-        conf_rows = self._query(
-            "SELECT confidence, COUNT(*) AS n FROM resolve_events "
-            "WHERE ts >= ? GROUP BY confidence",
-            (cutoff,),
-        )
-        cov_rows = self._query(
-            "SELECT coverage, broadening FROM resolve_events WHERE ts >= ?",
-            (cutoff,),
-        )
-        coverages = [
-            r["coverage"] for r in cov_rows if r["coverage"] is not None
-        ]
-        total = len(cov_rows)
-        broadening = sum(1 for r in cov_rows if r["broadening"])
+        engine_mix: dict[str, int] = {}
+        rerank_mix: dict[str, int] = {}
+        for r in rows:
+            engine = r["engine"] or "unknown"
+            engine_mix[engine] = engine_mix.get(engine, 0) + 1
+            if r["rerank_outcome"]:
+                outcome = r["rerank_outcome"]
+                rerank_mix[outcome] = rerank_mix.get(outcome, 0) + 1
+        total = len(rows)
+        tokens = [float(r["response_tokens"]) for r in rows]
+        rerank_ms = [r["rerank_ms"] for r in rows if r["rerank_ms"] is not None]
         return {
             "total_calls": total,
-            "engine_mix": {
-                (r["engine"] or "unknown"): r["n"] for r in engine_rows
-            },
-            "confidence_mix": {
-                (r["confidence"] or "unknown"): r["n"] for r in conf_rows
-            },
-            "coverage_p50": _percentile(coverages, 0.5),
-            "coverage_p95": _percentile(coverages, 0.95),
-            "broadening_rate": (broadening / total) if total else 0.0,
+            "engine_mix": engine_mix,
+            "clarification_rate": (
+                sum(1 for r in rows if r["needs_clarification"]) / total
+                if total
+                else 0.0
+            ),
+            "candidates_p50": _percentile(
+                [float(r["candidates"]) for r in rows], 0.5
+            ),
+            "kits_p50": _percentile([float(r["kits"]) for r in rows], 0.5),
+            "response_tokens_p50": _percentile(tokens, 0.5),
+            "response_tokens_p95": _percentile(tokens, 0.95),
+            "rerank_mix": rerank_mix,
+            "rerank_p50_ms": _percentile(rerank_ms, 0.5),
+            "rerank_p95_ms": _percentile(rerank_ms, 0.95),
         }
 
     def tool_latency(self, cutoff: float) -> list[dict[str, Any]]:
@@ -660,19 +661,20 @@ class LocalMetricsStore:
         return out
 
     def co_occurrence(self, cutoff: float) -> dict[str, Any]:
-        """Behavioural distinctness: how often two kits are delivered together.
+        """Behavioural distinctness: how often two kits are offered together.
 
-        Built from the distinct ``(resolve_id, kit)`` set so a kit inlined *and*
-        offered in one resolve counts once. Cell value is the Jaccard ratio
+        Built from the retrieved offers of each resolve; appended
+        ``always_select`` kits are left out, as they travel with every
+        resolve. Cell value is the Jaccard ratio
         ``together / (times_a + times_b - together)`` in ``[0, 1]``;
         ``count`` is the raw co-occurrence for tooltips.
         """
         rows = self._query(
-            "SELECT DISTINCT resolve_id, kit FROM deliveries "
-            "WHERE ts >= ? AND resolve_id IS NOT NULL",
+            "SELECT DISTINCT resolve_id, kit FROM offers "
+            "WHERE ts >= ? AND forced = 0",
             (cutoff,),
         )
-        by_resolve: dict[int, set[str]] = {}
+        by_resolve: dict[str, set[str]] = {}
         for r in rows:
             by_resolve.setdefault(r["resolve_id"], set()).add(r["kit"])
 
@@ -703,56 +705,35 @@ class LocalMetricsStore:
     def catalog_growth(
         self, cutoff: float, granularity: str = "1d"
     ) -> dict[str, Any]:
-        """Per-bucket, per-domain catalog token mass, with delivered overlaid.
+        """Per-bucket catalog token mass, with response tokens overlaid.
 
-        Tells the "flattening" story: catalog mass can climb per domain while
-        delivered volume for established domains stays flat. Catalog snapshots
-        are stored once per UTC day, so under hourly *granularity* each day's
-        snapshot is forward-filled across that day's hourly buckets — the
-        catalog area holds flat while the delivered line moves — keeping both
+        Tells the "flattening" story: catalog mass can climb while the
+        tokens resolves return stay flat. Catalog snapshots are stored once
+        per UTC day, so under hourly *granularity* each day's snapshot is
+        forward-filled across that day's hourly buckets — the catalog area
+        holds flat while the response-token line moves — keeping both
         series on one aligned x-axis.
         """
         fmt = _GRANULARITY_FORMATS.get(granularity, _GRANULARITY_FORMATS["1d"])
         day_cutoff = time.strftime("%Y-%m-%d", time.gmtime(cutoff))
         snap_rows = self._query(
-            "SELECT day, domain, total_tokens, always_load_tokens "
-            "FROM catalog_snapshots WHERE day >= ? ORDER BY day ASC",
+            "SELECT day, total_tokens, always_load_tokens "
+            "FROM catalog_daily WHERE day >= ? ORDER BY day ASC",
             (day_cutoff,),
         )
         if granularity == "1h":
             catalog = self._catalog_snapshots_hourly(snap_rows, cutoff)
         else:
-            catalog = [
-                {
-                    "day": r["day"],
-                    "domain": r["domain"],
-                    "total_tokens": r["total_tokens"],
-                    "always_load_tokens": r["always_load_tokens"],
-                }
-                for r in snap_rows
-            ]
+            catalog = [_snapshot_point(r["day"], r) for r in snap_rows]
 
-        # Delivered tokens per bucket per domain: map kit -> domains at query
-        # time (the catalog is small) since deliveries carry no domain column.
-        kit_to_domains = kit_domain_map()
         del_rows = self._query(
-            f"SELECT strftime('{fmt}', ts, 'unixepoch') AS day, kit, "
-            "COALESCE(SUM(tokens), 0) AS tokens FROM deliveries "
-            "WHERE ts >= ? AND disposition IN "
-            "('inlined', 'full', 'sections') GROUP BY day, kit",
+            f"SELECT strftime('{fmt}', ts, 'unixepoch') AS day, "
+            "COALESCE(SUM(response_tokens), 0) AS tokens "
+            "FROM resolve_events WHERE ts >= ? GROUP BY day ORDER BY day",
             (cutoff,),
         )
-        delivered: dict[tuple[str, str], int] = {}
-        for r in del_rows:
-            for domain in kit_to_domains.get(r["kit"], ["unknown"]):
-                delivered[(r["day"], domain)] = (
-                    delivered.get((r["day"], domain), 0) + r["tokens"]
-                )
-        delivered_series = [
-            {"day": day, "domain": domain, "tokens": tokens}
-            for (day, domain), tokens in sorted(delivered.items())
-        ]
-        return {"catalog": catalog, "delivered": delivered_series}
+        delivered = [{"day": r["day"], "tokens": r["tokens"]} for r in del_rows]
+        return {"catalog": catalog, "delivered": delivered}
 
     @staticmethod
     def _catalog_snapshots_hourly(
@@ -764,9 +745,7 @@ class LocalMetricsStore:
         the snapshot of the UTC day it falls in — so the catalog area stays flat
         within a day while aligning to the hourly delivered series.
         """
-        by_day: dict[str, list[Any]] = {}
-        for r in snap_rows:
-            by_day.setdefault(r["day"], []).append(r)
+        by_day = {r["day"]: r for r in snap_rows}
         if not by_day:
             return []
         out: list[dict[str, Any]] = []
@@ -775,17 +754,28 @@ class LocalMetricsStore:
         while step <= now:
             day = time.strftime("%Y-%m-%d", time.gmtime(step))
             bucket = time.strftime("%Y-%m-%d %H:00", time.gmtime(step))
-            for r in by_day.get(day, ()):
-                out.append(
-                    {
-                        "day": bucket,
-                        "domain": r["domain"],
-                        "total_tokens": r["total_tokens"],
-                        "always_load_tokens": r["always_load_tokens"],
-                    }
-                )
+            if day in by_day:
+                out.append(_snapshot_point(bucket, by_day[day]))
             step += 3600
         return out
+
+
+def _kit_row(kit: str) -> dict[str, Any]:
+    return {"kit": kit, "offered": 0, "fetched": 0, "fetched_unoffered": 0}
+
+
+def _rank_sort_key(item: tuple[str, int]) -> tuple[int, str]:
+    """Sort rank labels numerically, ``always`` last."""
+    rank = item[0]
+    return (int(rank), "") if rank.isdigit() else (10**9, rank)
+
+
+def _snapshot_point(bucket: str, row: Any) -> dict[str, Any]:
+    return {
+        "day": bucket,
+        "total_tokens": row["total_tokens"],
+        "always_load_tokens": row["always_load_tokens"],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -793,38 +783,28 @@ class LocalMetricsStore:
 # ---------------------------------------------------------------------------
 
 
-def _kit_trait_sets() -> dict[str, set[str]]:
-    """Return each kit's declared trait set (languages/frameworks/contexts/
-    domains + hard ``requires``), namespaced so identical values in different
-    categories don't collide. Used for structural distinctness."""
-    from app.kits import iter_catalog
+def _kit_word_sets() -> dict[str, set[str]]:
+    """Return each public kit's description words: the stopword-free tokens
+    of its latest major's retrieval document (name, summary, section titles
+    and glosses). Used for structural distinctness."""
+    from app.retrieval import build_documents, tokenize
 
-    sets: dict[str, set[str]] = {}
-    for info, applicability in iter_catalog():
-        traits: set[str] = set()
-        for category, values in (
-            ("lang", applicability.languages),
-            ("fw", applicability.frameworks),
-            ("ctx", applicability.contexts),
-            ("dom", applicability.domains),
-        ):
-            for value in values or []:
-                traits.add(f"{category}:{value}")
-        for category, values in (applicability.requires or {}).items():
-            for value in values or []:
-                traits.add(f"req-{category}:{value}")
-        sets[info.name] = traits
-    return sets
+    docs = [
+        d for d in build_documents(None)[0] if d.version == d.latest_version
+    ]
+    tokens = tokenize([d.text for d in docs])
+    return {d.name: set(t) for d, t in zip(docs, tokens, strict=True)}
 
 
 def structural_overlap() -> dict[str, Any]:
-    """Structural distinctness: pairwise trait-set Jaccard across the catalog.
+    """Structural distinctness: pairwise description-word Jaccard.
 
     Static (needs no usage data), so it works on day one. A bright off-diagonal
-    cell = two kits claim overlapping applicability → possible redundancy.
+    cell = two kits describe overlapping work → they compete for the same
+    tasks in selection, or are redundant.
     """
     try:
-        sets = _kit_trait_sets()
+        sets = _kit_word_sets()
     except Exception:  # noqa: BLE001
         logger.debug("structural_overlap failed", exc_info=True)
         return {"kits": [], "cells": []}
@@ -841,46 +821,24 @@ def structural_overlap() -> dict[str, Any]:
     return {"kits": kits, "cells": cells}
 
 
-def kit_domain_map() -> dict[str, list[str]]:
-    """Map kit name -> declared domains (``["unknown"]`` when none)."""
-    try:
-        from app.kits import iter_catalog
-
-        return {
-            info.name: (applicability.domains or ["unknown"])
-            for info, applicability in iter_catalog()
-        }
-    except Exception:  # noqa: BLE001
-        return {}
-
-
-def _compute_catalog_stats() -> dict[str, dict[str, int]]:
-    """Per-domain kit/section/token tallies for the daily snapshot.
+def _compute_catalog_stats() -> dict[str, int]:
+    """Kit/section/token tallies of the public catalog for the daily snapshot.
 
     Walks the catalog like ``telemetry._compute_catalog_stats`` but returns
-    plain dicts and lives here so the local store never depends on OTEL being
-    importable/initialised.
+    a plain dict and lives here so the local store never depends on OTEL
+    being importable/initialised.
     """
     from app.kits import iter_catalog, read_kit, read_kit_outline
     from app.tokens import count_tokens, estimate_tokens_from_bytes
 
-    stats: dict[str, dict[str, int]] = {}
-
-    def _bucket(domain: str) -> dict[str, int]:
-        return stats.setdefault(
-            domain,
-            {
-                "kits": 0,
-                "sections": 0,
-                "total_tokens": 0,
-                "always_load_tokens": 0,
-            },
-        )
-
-    for info, applicability in iter_catalog():
-        domains = applicability.domains or ["unknown"]
-        for domain in domains:
-            _bucket(domain)["kits"] += 1
+    stats = {
+        "kits": 0,
+        "sections": 0,
+        "total_tokens": 0,
+        "always_load_tokens": 0,
+    }
+    for info, _applicability in iter_catalog():
+        stats["kits"] += 1
         outline = read_kit_outline(info.name)
         version = outline["version"]
         for section in outline["sections"]:
@@ -889,12 +847,10 @@ def _compute_catalog_stats() -> dict[str, dict[str, int]]:
                 toks = count_tokens(body)
             except Exception:  # noqa: BLE001
                 toks = estimate_tokens_from_bytes(section["bytes"])
-            for domain in domains:
-                entry = _bucket(domain)
-                entry["sections"] += 1
-                entry["total_tokens"] += toks
-                if section["always_load"]:
-                    entry["always_load_tokens"] += toks
+            stats["sections"] += 1
+            stats["total_tokens"] += toks
+            if section["always_load"]:
+                stats["always_load_tokens"] += toks
     return stats
 
 
@@ -981,11 +937,11 @@ def record_resolve(**kwargs: Any) -> None:
         store.record_resolve(**kwargs)
 
 
-def record_delivery(**kwargs: Any) -> None:
-    """Best-effort tap: forward a standalone delivery to the store."""
+def record_fetch(**kwargs: Any) -> None:
+    """Best-effort tap: forward a kit fetch to the store."""
     store = _store
     if store is not None:
-        store.record_delivery(**kwargs)
+        store.record_fetch(**kwargs)
 
 
 def record_kit_version_use(**kwargs: Any) -> None:
