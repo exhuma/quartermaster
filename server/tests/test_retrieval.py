@@ -469,4 +469,4 @@ def test_rerank_rejecting_every_kit_is_a_gap(
     assert result["gap"]["reason"] == "no-catalog-match"
     question = needs_clarification(result, task_given=True)
     assert question is not None
-    assert question["reason"] == "low_confidence"
+    assert question["reason"] == "no_match"

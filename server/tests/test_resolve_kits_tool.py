@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.clarification import EMPTY_TASK_QUESTION, LOW_CONFIDENCE_QUESTION
+from app.clarification import EMPTY_TASK_QUESTION, NO_MATCH_QUESTION
 from app.main import MCP_INSTRUCTIONS, mcp
 
 
@@ -191,7 +191,7 @@ def test_deployment_setting_overrides_interactive_call(monkeypatch) -> None:
     )
 
 
-def test_low_confidence_without_elicitation_needs_clarification(
+def test_no_match_without_elicitation_needs_clarification(
     monkeypatch,
 ) -> None:
     """
@@ -205,8 +205,8 @@ def test_low_confidence_without_elicitation_needs_clarification(
     monkeypatch.setattr("app.main._resolve_once", _fake_resolve_once)
     result = _run(tool.fn(task="do stuff", interactive=False))
     assert result["needs_clarification"] == {
-        "reason": "low_confidence",
-        "question": LOW_CONFIDENCE_QUESTION,
+        "reason": "no_match",
+        "question": NO_MATCH_QUESTION,
     }
 
 
@@ -221,7 +221,7 @@ def test_confident_result_needs_no_clarification(monkeypatch) -> None:
     assert result["needs_clarification"] is None
 
 
-def test_low_confidence_elicits_and_reresolves(monkeypatch) -> None:
+def test_no_match_elicits_and_reresolves(monkeypatch) -> None:
     tool = _get_tool("resolve_kits")
     calls: list[str] = []
 
@@ -254,7 +254,7 @@ def test_low_confidence_elicits_and_reresolves(monkeypatch) -> None:
     assert result["needs_clarification"] is None
 
 
-def test_low_confidence_no_reresolve_when_user_declines(monkeypatch) -> None:
+def test_no_match_no_reresolve_when_user_declines(monkeypatch) -> None:
     tool = _get_tool("resolve_kits")
     calls: list[str] = []
 
@@ -277,7 +277,7 @@ def test_low_confidence_no_reresolve_when_user_declines(monkeypatch) -> None:
     # question still open.
     assert len(calls) == 1
     assert result["confidence"] == "low"
-    assert result["needs_clarification"]["reason"] == "low_confidence"
+    assert result["needs_clarification"]["reason"] == "no_match"
 
 
 def _weak_result(confidence: str) -> dict:
@@ -477,7 +477,7 @@ def test_slim_payload_keeps_open_questions() -> None:
     """
     from app.resolver import slim_response
 
-    question = {"reason": "low_confidence", "question": "?"}
+    question = {"reason": "no_match", "question": "?"}
     decisions = [{"kit": "k", "action_required": "confirm_and_pin"}]
     slim = slim_response(
         {

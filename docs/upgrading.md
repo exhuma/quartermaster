@@ -617,7 +617,7 @@ Only relevant for your own MCP client code or agent platforms:
   unless retrieval ranks them first; read them once per conversation.
 - **Open questions as data.** Every response carries `needs_clarification`
   (`null`, or `{reason, question}` with reason `empty_task` or
-  `low_confidence`) and `pending_decisions` (one `{kit, action_required}` per
+  `no_match`) and `pending_decisions` (one `{kit, action_required}` per
   kit whose `version_advisory` awaits a decision). See
   [See what Quartermaster did](user/diagnostics.md#what-is-still-open).
 - **Non-interactive calls.** Pass `interactive=false` so the server never asks

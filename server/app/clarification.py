@@ -20,7 +20,7 @@ EMPTY_TASK_QUESTION = (
     "two so I can recommend the right instruction kits (mention the language, "
     "framework, or capability if you know them)."
 )
-LOW_CONFIDENCE_QUESTION = (
+NO_MATCH_QUESTION = (
     "I couldn't confidently match kits to that request. Which language, "
     "framework, or capability does it involve? Add any detail that would "
     "narrow it down."
@@ -49,13 +49,13 @@ def needs_clarification(
     :param result: The final resolve result (after any elicitation round).
     :param task_given: Whether the call ended up with a non-empty task.
     :returns: ``None`` when nothing is pending, else ``{reason, question}``:
-        *reason* is ``"empty_task"`` or ``"low_confidence"``, *question* a
+        *reason* is ``"empty_task"`` or ``"no_match"``, *question* a
         suggested question for the user.
     """
     if not task_given:
         reason, question = "empty_task", EMPTY_TASK_QUESTION
     elif no_kit_matched(result):
-        reason, question = "low_confidence", LOW_CONFIDENCE_QUESTION
+        reason, question = "no_match", NO_MATCH_QUESTION
     else:
         return None
     return {"reason": reason, "question": question}

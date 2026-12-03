@@ -63,7 +63,7 @@ clarify an empty or vague task directly, when your client supports MCP
 elicitation on a session. Pass `interactive=false` when no human can answer
 (an unattended agent): the server then never asks. Either way, every response
 carries `needs_clarification` — `null` when nothing is open, else
-`{reason, question}` with `reason` `empty_task` or `low_confidence` (no kit
+`{reason, question}` with `reason` `empty_task` or `no_match` (no kit
 matched) and a suggested `question`. Ask the user that question (or route it to whoever can answer), then call
 `resolve_kits` again with the task plus the answer. `pending_decisions` lists
 `{kit, action_required}` for each kit whose `version_advisory` awaits a

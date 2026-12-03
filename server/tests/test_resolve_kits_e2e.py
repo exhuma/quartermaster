@@ -124,7 +124,7 @@ def test_default_client_negotiates_the_modern_protocol() -> None:
     assert _run(_go()) in MODERN_PROTOCOL_VERSIONS
 
 
-def test_resolve_kits_elicits_on_low_confidence_on_legacy() -> None:
+def test_resolve_kits_elicits_on_no_match_on_legacy() -> None:
     # A task that matches no kit → low confidence →
     # the server elicits clarification; the handler supplies "fastapi", which
     # the re-resolve matches kit-alpha by keyword.
@@ -154,7 +154,7 @@ def test_resolve_kits_returns_best_effort_when_user_declines() -> None:
     data = _run(_go()).data
     # No clarification → the best-effort (empty) result and the question.
     assert data["kits"] == []
-    assert data["needs_clarification"]["reason"] == "low_confidence"
+    assert data["needs_clarification"]["reason"] == "no_match"
 
 
 def test_resolve_kits_never_elicits_on_modern_protocol() -> None:
@@ -232,7 +232,7 @@ def test_non_interactive_call_never_elicits_on_legacy(task: str) -> None:
             )
 
     data = _run(_go()).data
-    reason = "low_confidence" if task else "empty_task"
+    reason = "no_match" if task else "empty_task"
     assert (asked, data["needs_clarification"]["reason"]) == ([], reason)
 
 
@@ -259,7 +259,7 @@ def test_disabled_deployment_never_elicits_on_legacy(
     data = _run(_go()).data
     assert (asked, data["needs_clarification"]["reason"]) == (
         [],
-        "low_confidence",
+        "no_match",
     )
 
 

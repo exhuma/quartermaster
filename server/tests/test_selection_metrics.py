@@ -154,7 +154,7 @@ def test_forced_kits_are_offered_as_always(store) -> None:
 def test_resolve_row_holds_the_response_figures(store) -> None:
     """Ensure engine, candidates, kits, tokens and clarification persist."""
     result = _result("kit-a", "kit-b")
-    result["needs_clarification"] = {"reason": "low_confidence"}
+    result["needs_clarification"] = {"reason": "no_match"}
     result["rerank"] = {"ms": 12.5, "outcome": "changed"}
     sm.record_resolve(result, response_tokens=777, session_id=None)
 

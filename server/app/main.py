@@ -63,7 +63,7 @@ from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
 from app.changelog import load_changelog_json
 from app.clarification import (
     EMPTY_TASK_QUESTION,
-    LOW_CONFIDENCE_QUESTION,
+    NO_MATCH_QUESTION,
     needs_clarification,
     no_kit_matched,
 )
@@ -835,7 +835,7 @@ async def resolve_kits(
         kit that needs tools repeats its own under ``requires_tools``.
         ``needs_clarification`` is ``null`` when nothing is open, else
         ``{reason, question}``: *reason* is ``"empty_task"`` or
-        ``"low_confidence"`` (no kit matched), *question* a suggested
+        ``"no_match"`` (no kit matched), *question* a suggested
         question for the user; answer it by calling again with the task plus
         the user's answer.
         ``pending_decisions`` lists ``{kit, action_required}`` for every kit
@@ -887,7 +887,7 @@ async def resolve_kits(
         # re-resolve with the enriched task. Declining keeps the first
         # result.
         if can_elicit and no_kit_matched(result):
-            extra = await _elicit_text(ctx, LOW_CONFIDENCE_QUESTION)
+            extra = await _elicit_text(ctx, NO_MATCH_QUESTION)
             if extra:
                 clarification_used = True
                 result = await _resolve_once(

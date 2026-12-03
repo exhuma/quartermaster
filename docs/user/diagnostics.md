@@ -39,12 +39,12 @@ settle on its own:
 
   ```json
   {
-    "reason": "low_confidence",
+    "reason": "no_match",
     "question": "I couldn't confidently match kits to that request. What does the work involve? Add any detail that would narrow it down."
   }
   ```
 
-  `reason` is `empty_task` or `low_confidence` (no kit matched). The agent asks you the
+  `reason` is `empty_task` or `no_match` (no kit matched). The agent asks you the
   `question` (or passes it to whoever can answer) and calls `resolve_kits` again with the
   task plus your answer. An empty task is not an error: the response has no
   kits and `reason` `empty_task`.
