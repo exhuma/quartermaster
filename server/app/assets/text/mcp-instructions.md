@@ -32,7 +32,7 @@ comes into scope.
 Left to model discretion this behavior *decays over a long session*: agents
 reliably resolve at the start and drift off it later. It stays reliable only
 when the client harness enforces it. If you operate a Quartermaster
-integration, wire that enforcement — see the **Integrate** page in the
+integration, wire that enforcement — see the **Connect** page in the
 Quartermaster web UI for copy-pasteable Claude Code hooks and equivalents for
 other agents.
 

@@ -14,7 +14,7 @@ token for Quartermaster has access.
 | `QM_OIDC_USER_ID_CLAIM` | No | The claim that identifies a user for good. Default `sub`; use `oid` for Entra. |
 | `QM_OAUTH_SCOPES` | No | Space-separated scopes the web UI and MCP clients request. Default `openid profile email`. |
 | `QM_WEBUI_OIDC_CLIENT_ID` | No | Public client id of the web UI. Default `quartermaster-webui`. |
-| `QM_MCP_CLIENT_ID` | No | Public client id for MCP clients. The *Integrate* page puts it into its setup snippets. |
+| `QM_MCP_CLIENT_ID` | No | Public client id for MCP clients. The *Connect* page puts it into its setup snippets. |
 | `QM_APP_TOKEN_MAX_ABSENCE_DAYS` | No | Days without a login after which a user's app tokens stop working. Default `30`. |
 
 :::{warning}

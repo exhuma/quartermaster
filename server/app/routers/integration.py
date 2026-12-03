@@ -32,7 +32,7 @@ router = APIRouter(
 @router.get("/integration")
 def integration() -> dict[str, Any]:
     """
-    Return the data the web UI's integration page needs.
+    Return the data the web UI's Connect page needs.
 
     :returns: Server origin, MCP URL, OAuth discovery details,
         the SPA public client id, and which auth modes are enabled. In

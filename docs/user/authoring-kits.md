@@ -8,7 +8,7 @@ project.
 You author against a running instance in one of two ways, whichever suits you:
 
 - **Mount the catalog as a drive** over the instance's `/dav` endpoint (get a
-  mount token from the web UI's **Mount** page) and edit kits with your usual
+  app token from the web UI's **Connect** page) and edit kits with your usual
   tools or a coding agent; writes are visible to the server immediately.
 - **Edit the kit-catalog repository** directly, if you have access to the
   checkout the instance serves.
