@@ -24,17 +24,18 @@ into, the front-end bundle and never read by the server's `Settings`.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `QM_KEYCLOAK_URL` | yes | Base URL of the Keycloak server (no trailing slash). |
-| `QM_KEYCLOAK_REALM` | yes | Realm that issues tokens. |
+| `QM_OIDC_ISSUER` | yes | Issuer URL of the OpenID Connect provider; endpoints and keys are discovered from it. |
+| `QM_OIDC_AUDIENCE` | yes | Value the `aud` claim of access tokens must contain. |
+| `QM_OIDC_USER_ID_CLAIM` | no | Claim holding the stable user id (default `sub`). |
 | `QM_RESOURCE_BASE_URL` | yes | Public origin (scheme+host) as reached by the browser; drives OAuth metadata + SPA redirect URIs. |
-| `QM_KEYCLOAK_AUDIENCE` | no | Expected `aud` claim; unset skips audience validation. |
+| `QM_WEBUI_OIDC_CLIENT_ID` / `QM_MCP_CLIENT_ID` | no | Public client ids of the web UI and of MCP clients. |
 | `QM_KITS_ROOT` | no* | Kit catalog directory. Required at runtime (the catalog is external); the Docker image defaults it to `/data/kits`. |
 | `QM_CLIENT_REGISTRY_PATH` / `QM_APP_TOKENS_PATH` | no | JSON state files; persist on the data volume in production. |
 | `QM_DAV_REQUIRE_TLS` | no | Refuse WebDAV Basic over plain HTTP (default true). |
 | `QM_WEBUI_DIST` | no | Built SPA directory; unset → SPA not served. |
-| `QM_OAUTH_SCOPES` | no | Scopes advertised in OAuth metadata. |
-| `QM_COPILOT_AUTH_ENABLED` / `QM_COPILOT_AUTH_TIMEOUT_SECONDS` | no | Fixed-header auth for clients that cannot present a bearer token. |
-| `QM_TLS_CA_BUNDLE` / `QM_TLS_INSECURE_SKIP_VERIFY` | no | TLS verification for outbound Keycloak calls. |
+| `QM_OAUTH_SCOPES` | no | Scopes the web UI requests and MCP clients are told to request. |
+| `QM_COPILOT_AUTH_ENABLED` / `QM_COPILOT_AUTH_TIMEOUT_SECONDS` / `QM_COPILOT_AUTH_SCOPE` | no | Fixed-header auth for clients that cannot present a bearer token. |
+| `QM_TLS_CA_BUNDLE` / `QM_TLS_INSECURE_SKIP_VERIFY` | no | TLS verification for calls to the identity provider. |
 | `QM_GITHUB_OWNER` / `QM_GITHUB_REPO` / `QM_GITHUB_TOKEN` / `QM_GITHUB_DEFAULT_ASSIGNEE` | no | Enable GitHub issue materialization for gap requests. |
 | `QM_DEV_AUTH_ENABLED` / `QM_DEV_SHARED_SECRET` | no | **Dev only** — local auth bypass. Never set in production. |
 | `QM_SELECTION_CANDIDATES` / `QM_SELECTION_MIN_SCORE` | no | `resolve_kits` selects kits by their descriptions (BM25 + embeddings, reciprocal rank fusion), only over kits the caller may see; with `QM_LLM_*` set, the LLM reranks the top `QM_SELECTION_CANDIDATES` (default 25). `QM_SELECTION_MIN_SCORE` (default 0.55, for the default embedding model; 0 turns it off) is the cosine similarity the best kit must reach: below it the kits are listed with `confidence` `low` and none is inlined, unless the LLM rerank succeeded. The `engine` diagnostic is `hybrid`, `bm25` (no embeddings) or either with `+rerank`. Read per request. |
@@ -70,8 +71,9 @@ carries a `version_advisory`. The server stores no per-caller pins: callers
 pass them on every call, from their prompt or a repo's `.quartermaster.toml`.
 
 Claims reach the MCP tools through `app.identity.current_claims()`: the full
-claim set of a validated JWT, `{"sub", "azp"}` set to the client id for
-fixed-header clients, and `{"sub"}` for app tokens and auth-less mode.
+claim set of a validated JWT, the user id claim and `azp` set to the client id
+for fixed-header clients, the user id claim alone for app tokens, and `sub` in
+auth-less mode.
 
 ## Kits as MCP skills
 
@@ -166,12 +168,13 @@ Design follows `module-api-design`.
 Architecture follows `module-auth-oidc`; the Python resource server follows
 `module-auth-oidc-python`; the SPA follows `module-auth-oidc-vue`.
 
-- **Provider strategy: Option A — true OIDC via Keycloak.** There is no
-  `/auth/exchange` endpoint and no provider-adapter layer; the only IdP is
-  Keycloak, a standards-compliant OIDC provider.
+- **Provider strategy: Option A — true OIDC.** Any provider with a discovery
+  document and JWT access tokens works. There is no `/auth/exchange` endpoint
+  and no provider-adapter layer.
 - **Resource server.** `JWTAuthMiddleware` validates RS256/ES256 bearer JWTs
-  against the realm JWKS (cached, auto-rotating). `iss` is always verified;
-  `aud` is verified when `QM_KEYCLOAK_AUDIENCE` is set. Only `/api` and `/kits`
+  against the provider's signing keys (discovered, cached, auto-rotating).
+  `iss`, `aud`, `exp` and the user id claim are required; a token that cannot
+  be checked because the provider is unreachable gets 503. Only `/api` and `/kits`
   require auth; the SPA shell, `/config.js`, health probes, and the well-known
   documents are public. Validation is enforced in middleware (not a per-route
   `Depends`) because the protected surface is the mounted FastMCP ASGI app, not
@@ -189,8 +192,8 @@ Architecture follows `module-auth-oidc`; the Python resource server follows
   production, and the `/auth/dev/*` router is a plain 404 unless explicitly
   enabled.
 - **WebDAV (`/dav`).** HTTP Basic `username:app-token`; app tokens are
-  server-issued opaque secrets stored hashed and bound to the minting OIDC
-  subject. Basic over non-TLS is refused unless `QM_DAV_REQUIRE_TLS=false`.
+  server-issued opaque secrets stored hashed and bound to the minting
+  user id. Basic over non-TLS is refused unless `QM_DAV_REQUIRE_TLS=false`.
 
 ## Shared data types
 
@@ -206,6 +209,6 @@ by hand.
 Per `module-runtime-config-spa`, the SPA is built once and configured at
 runtime: the server renders `/config.js` (`window.__APP_CONFIG__`) from
 `Settings`, with `VITE_*` build-time values as a dev fallback. Only public,
-non-secret values are exposed (Keycloak authority, public client id, redirect
+non-secret values are exposed (OIDC authority, public client id, redirect
 URIs, same-origin API base). Security toggles (e.g. the dev-auth flag) are
 never placed in the runtime global.

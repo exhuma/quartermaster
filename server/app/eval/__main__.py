@@ -38,8 +38,8 @@ from pathlib import Path
 # values. Default them to inert placeholders so the CLI runs standalone with
 # nothing but a kit folder. Real deployments set them for real.
 _PLACEHOLDER_ENV = {
-    "QM_KEYCLOAK_URL": "https://placeholder.invalid",
-    "QM_KEYCLOAK_REALM": "placeholder",
+    "QM_OIDC_ISSUER": "https://placeholder.invalid",
+    "QM_OIDC_AUDIENCE": "placeholder",
     "QM_RESOURCE_BASE_URL": "http://localhost",
 }
 

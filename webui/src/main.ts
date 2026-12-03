@@ -29,7 +29,7 @@ async function bootstrap(): Promise<void> {
   } else {
     // Production path: fail loudly on a misconfigured environment, then wire
     // oidc-client-ts into the api module's TokenProvider seam. The re-auth
-    // loop guard (handleUnauthorized) redirects to Keycloak on a 401 but trips
+    // loop guard (handleUnauthorized) redirects to the provider on a 401 but trips
     // a circuit breaker if a fresh token is still rejected, so a misconfigured
     // audience/issuer surfaces an error instead of looping.
     assertRequiredConfig()

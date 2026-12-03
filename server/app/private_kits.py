@@ -9,7 +9,7 @@ self-contained unit that could later become an opaque encrypted blob (see
 ``docs/research/private-kits-e2ee.md``).
 
 The owner directory name is a hash of the stable subject, not the subject
-itself: Keycloak ``sub``s are UUIDs (safe) but Copilot client-ids and legacy
+itself: OIDC subjects are usually UUIDs (safe) but Copilot client-ids and legacy
 usernames may not be, so hashing sidesteps every path-escape question and keeps
 the raw subject off disk. Reads/writes still pass through
 :func:`~app.storage.kit_writes.resolve_within` for defence in depth.

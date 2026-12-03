@@ -5,7 +5,7 @@ Outer FastAPI application that:
 - Exposes a public ``GET /health`` liveness probe.
 - Exposes a public ``GET /.well-known/oauth-protected-resource``
   metadata document (RFC 9728) so that OAuth-aware clients such as
-  VS Code can discover the Keycloak authorization server automatically.
+  VS Code can discover the authorization server automatically.
 - Mounts a FastMCP streamable-HTTP endpoint at ``/kits/mcp`` with the
   kit tools ``resolve_kits`` (the discovery entry point), ``get_kit``,
   ``search_kit_content`` and ``compare_kit_versions``; ``evaluate_catalog``;
@@ -101,6 +101,7 @@ from app.notifications import (
 from app.notifications import gap_tools_enabled
 from app.notifications import request_kit_extension as _request_kit_extension
 from app.observability import local_store
+from app.oidc import IDPUnavailableError, provider_metadata
 from app.private_prompts import private_root_for
 from app.prompt_catalog import (
     PromptConflictError,
@@ -227,8 +228,8 @@ def _gap_tools_enabled() -> bool:
 
     Reads the same source as :func:`app.notifications.get_issue_backend`
     (settings, which also honor ``.env``), but tolerates an incompletely
-    configured environment so it is safe to call at import time: when required
-    Keycloak settings are absent (e.g. during test collection) the gap tools
+    configured environment so it is safe to call at import time: when the
+    required settings are absent (e.g. during test collection) the gap tools
     are simply treated as disabled.
     """
     try:
@@ -1125,7 +1126,7 @@ async def oauth_protected_resource_metadata() -> JSONResponse:
     return JSONResponse(
         {
             "resource": resource,
-            "authorization_servers": [settings.keycloak_issuer],
+            "authorization_servers": [settings.oidc_issuer],
             "bearer_methods_supported": ["header"],
             "scopes_supported": settings.oauth_scopes,
         },
@@ -1158,7 +1159,7 @@ async def oauth_protected_resource_metadata_path(path: str) -> JSONResponse:
     return JSONResponse(
         {
             "resource": resource,
-            "authorization_servers": [settings.keycloak_issuer],
+            "authorization_servers": [settings.oidc_issuer],
             "bearer_methods_supported": ["header"],
             "scopes_supported": settings.oauth_scopes,
         },
@@ -1166,30 +1167,39 @@ async def oauth_protected_resource_metadata_path(path: str) -> JSONResponse:
     )
 
 
-async def oauth_authorization_server_metadata() -> JSONResponse:
+def oauth_authorization_server_metadata() -> JSONResponse:
     """
     OAuth 2.0 Authorization Server Metadata (RFC 8414).
 
     Some OAuth clients (including VS Code's MCP integration) discover
     the authorization server by fetching this document from the
     resource server's origin before following the RFC 9728 chain.
-    This document advertises Keycloak's endpoints directly so that
-    clients redirect the browser to Keycloak without any proxy.
+    This document advertises the identity provider's endpoints directly,
+    so clients redirect the browser there without any proxy. It names no
+    registration endpoint: clients bring a preconfigured client id.
 
     No authentication is required to fetch this document.
 
-    :returns: RFC 8414-compliant JSON metadata document.
+    :returns: RFC 8414-compliant JSON metadata document, or ``503`` while
+        the identity provider's own metadata cannot be fetched.
     """
     settings = get_settings()
+    try:
+        provider = provider_metadata(settings)
+    except IDPUnavailableError as exc:
+        logger.warning("OAuth metadata unavailable: %s", exc)
+        return JSONResponse(
+            {"detail": "Identity provider temporarily unavailable"},
+            status_code=503,
+        )
     return JSONResponse(
         {
-            # issuer MUST match this server's origin per RFC 8414 §3.3,
-            # not the Keycloak URL.  Keycloak's URL is only used internally
-            # for JWT validation (keycloak_issuer) and as the endpoint base.
+            # issuer MUST match this server's origin per RFC 8414 §3.3, not
+            # the provider's issuer, which tokens are validated against.
             "issuer": settings.server_origin,
-            "authorization_endpoint": settings.authorization_endpoint,
-            "token_endpoint": settings.token_endpoint,
-            "jwks_uri": settings.jwks_url,
+            "authorization_endpoint": provider.authorization_endpoint,
+            "token_endpoint": provider.token_endpoint,
+            "jwks_uri": provider.jwks_uri,
             "response_types_supported": ["code"],
             "grant_types_supported": [
                 "authorization_code",
@@ -1330,9 +1340,10 @@ def create_app() -> FastAPI:
     application.add_api_route(
         "/healthz", health_probes.healthz, methods=["GET"]
     )
-    # OAuth discovery docs describe how to authenticate against Keycloak, so
-    # they are meaningless (and read now-optional Keycloak config) in auth-less
-    # mode — skip registering them so they 404 like any other unknown path.
+    # OAuth discovery docs describe how to authenticate against the identity
+    # provider, so they are meaningless (and read now-optional OIDC config) in
+    # auth-less mode — skip registering them so they 404 like any other unknown
+    # path.
     if not auth_disabled:
         application.add_api_route(
             "/.well-known/oauth-protected-resource",

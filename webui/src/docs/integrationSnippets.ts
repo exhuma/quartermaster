@@ -4,24 +4,29 @@
 // (tests/docs/integrationSnippets.test.ts ties the two together).
 export const MCP_SERVER_NAME = 'quartermaster'
 
-export const vscodeSnippet = (url: string): string =>
+// Public client id for providers where clients cannot register themselves.
+type ClientId = string | null | undefined
+
+export const vscodeSnippet = (url: string, clientId?: ClientId): string =>
   `// .vscode/mcp.json
 {
   "servers": {
     "${MCP_SERVER_NAME}": {
       "type": "http",
-      "url": "${url}"
+      "url": "${url}"${clientId ? `,\n      "oauth": { "clientId": "${clientId}" }` : ''}
     }
   }
 }
-// VS Code discovers Keycloak via the server's OAuth well-known docs
+// VS Code discovers the identity provider via the server's OAuth well-known docs
 // and runs a browser PKCE sign-in automatically.`
 
-export const claudeSnippet = (url: string): string =>
-  `claude mcp add --transport http ${MCP_SERVER_NAME} ${url}
+export const claudeSnippet = (url: string, clientId?: ClientId): string =>
+  `claude mcp add --transport http ${MCP_SERVER_NAME} ${url}${
+    clientId ? ` \\\n  --client-id ${clientId} --callback-port 8080` : ''
+  }
 # Authenticate via the browser OAuth flow when prompted.`
 
-export const opencodeSnippet = (url: string): string =>
+export const opencodeSnippet = (url: string, clientId?: ClientId): string =>
   `// ~/.config/opencode/opencode.jsonc
 //
 // RECOMMENDED for opencode: a long-lived token. opencode's OAuth refresh is
@@ -44,13 +49,12 @@ export const opencodeSnippet = (url: string): string =>
 //     "${MCP_SERVER_NAME}": {
 //       "type": "remote",
 //       "url": "${url}",
-//       "oauth": { "clientId": "<public-keycloak-client-id>" }
+//       "oauth": { "clientId": "${clientId ?? '<public-client-id>'}" }
 //     }
 //   }
 // }
-// Use a PUBLIC Keycloak client (NO secret): Client authentication OFF,
-// Standard flow ON, PKCE S256. A confidential client fails the token
-// exchange with invalid_client.
-// Register opencode's callback as a Valid redirect URI:
+// Use a PUBLIC client (no secret) with the authorization code flow and PKCE.
+// A confidential client fails the token exchange with invalid_client.
+// opencode's callback must be registered as a redirect URI of that client:
 //   http://127.0.0.1:19876/mcp/oauth/callback
 // Then authenticate:  opencode mcp auth ${MCP_SERVER_NAME}`

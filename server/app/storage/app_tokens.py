@@ -9,7 +9,7 @@ when mounting the kit catalog. Tokens are bound to the minting user, stored
 individually revocable.
 
 This is a server-issued credential bound to the OIDC identity at mint time
-— deliberately self-contained rather than a Keycloak offline-token /
+— deliberately self-contained rather than an offline-token /
 introspection round-trip per WebDAV request. Records:
 ``{"id", "user", "label", "token_hash", "created"}``.
 """

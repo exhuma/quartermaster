@@ -1,7 +1,7 @@
 """
 Dev-only authentication bypass (module-dev-auth-bypass).
 
-Lets the app run locally and in E2E without standing up Keycloak, by
+Lets the app run locally and in E2E without standing up an identity provider, by
 accepting **self-minted HS256 dev tokens** alongside real RS256/ES256 IdP
 tokens. The two halves are independent and both default off:
 
@@ -38,8 +38,8 @@ def mint_dev_token(
     """
     Mint an HS256 dev token signed with the dev shared secret.
 
-    The token carries the same ``iss`` (and ``aud`` when configured) as a
-    real Keycloak token, so it satisfies the identical validation contract.
+    The token carries the same ``iss``, ``aud`` and user id claim as a real
+    provider token, so it satisfies the identical validation contract.
 
     :param settings: Application settings (must have ``dev_shared_secret``).
     :param sub: Subject claim for the dev identity.
@@ -53,15 +53,15 @@ def mint_dev_token(
         raise RuntimeError("dev_shared_secret is not configured")
     now = int(time.time())
     payload: dict[str, object] = {
-        "iss": settings.keycloak_issuer,
+        "iss": settings.oidc_issuer,
+        "aud": settings.oidc_audience,
         "sub": sub,
+        settings.oidc_user_id_claim: sub,
         "preferred_username": username,
         "scope": "openid profile email",
         "iat": now,
         "exp": now + ttl_seconds,
     }
-    if settings.keycloak_audience:
-        payload["aud"] = settings.keycloak_audience
     return jwt.encode(payload, secret, algorithm=ALGORITHM)
 
 
@@ -70,22 +70,20 @@ def decode_dev_token(token: str, settings: Settings) -> dict:
     Validate an HS256 dev token, enforcing the same ``iss``/``aud``.
 
     :param token: The HS256 token.
-    :param settings: Application settings (provides the secret + issuer).
+    :param settings: Application settings (provides secret, issuer, audience).
     :returns: Decoded claims.
     :raises jwt.PyJWTError: If validation fails.
     """
     secret = settings.dev_shared_secret
     if not secret:
         raise jwt.InvalidKeyError("dev_shared_secret is not configured")
-    decode_kwargs: dict = {
-        "algorithms": [ALGORITHM],
-        "issuer": settings.keycloak_issuer,
-    }
-    if settings.keycloak_audience:
-        decode_kwargs["audience"] = settings.keycloak_audience
-    else:
-        decode_kwargs["options"] = {"verify_aud": False}
-    return jwt.decode(token, secret, **decode_kwargs)
+    return jwt.decode(
+        token,
+        secret,
+        algorithms=[ALGORITHM],
+        issuer=settings.oidc_issuer,
+        audience=settings.oidc_audience,
+    )
 
 
 def _main() -> None:

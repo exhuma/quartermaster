@@ -88,8 +88,8 @@ controls for a REST-read-only kit.
 
 ```bash
 docker run -d --name quartermaster -p 8000:8000 \
-  -e QM_KEYCLOAK_URL=https://auth.example.com \
-  -e QM_KEYCLOAK_REALM=quartermaster \
+  -e QM_OIDC_ISSUER=https://auth.example.com/realms/company \
+  -e QM_OIDC_AUDIENCE=quartermaster \
   -e QM_RESOURCE_BASE_URL=https://qm.example.com \
   -e QM_KIT_LAYERS_FILE=/data/layers.toml \
   -v qm-data:/data \

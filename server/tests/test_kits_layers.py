@@ -221,8 +221,10 @@ def test_settings_kit_layers_file_precedence(
         encoding="utf-8",
     )
     # Required base settings for a constructable Settings object.
-    monkeypatch.setenv("QM_KEYCLOAK_URL", "https://auth.example.com")
-    monkeypatch.setenv("QM_KEYCLOAK_REALM", "master")
+    monkeypatch.setenv(
+        "QM_OIDC_ISSUER", "https://auth.example.com/realms/master"
+    )
+    monkeypatch.setenv("QM_OIDC_AUDIENCE", "quartermaster")
     monkeypatch.setenv("QM_RESOURCE_BASE_URL", "http://localhost:8000")
     monkeypatch.setenv("QM_KITS_ROOT", str(tmp_path / "ignored-root"))
     monkeypatch.setenv("QM_KIT_LAYERS_FILE", str(toml_file))
@@ -244,8 +246,10 @@ def test_settings_kit_layers_file_all_readonly_rejected(
         '[[layer]]\nname = "ro"\npath = "/a"\nreadonly = true\n',
         encoding="utf-8",
     )
-    monkeypatch.setenv("QM_KEYCLOAK_URL", "https://auth.example.com")
-    monkeypatch.setenv("QM_KEYCLOAK_REALM", "master")
+    monkeypatch.setenv(
+        "QM_OIDC_ISSUER", "https://auth.example.com/realms/master"
+    )
+    monkeypatch.setenv("QM_OIDC_AUDIENCE", "quartermaster")
     monkeypatch.setenv("QM_RESOURCE_BASE_URL", "http://localhost:8000")
     monkeypatch.delenv("QM_KITS_ROOT", raising=False)
     monkeypatch.setenv("QM_KIT_LAYERS_FILE", str(toml_file))

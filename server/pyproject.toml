@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "quartermaster"
 version = "0.1.0"
-description = "Keycloak-gated MCP server that serves AI instruction kits."
+description = "OIDC-protected MCP server that serves AI instruction kits."
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [

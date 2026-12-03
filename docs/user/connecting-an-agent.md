@@ -32,6 +32,10 @@ instance and run a browser sign-in for you. Give the client only the MCP
 endpoint URL; it handles the rest and refreshes tokens on its own. This is the
 smoothest path when your client supports it.
 
+Some identity providers, such as Microsoft Entra ID, need a client id as well.
+The **Integrate** page of the web UI shows ready-made setup snippets that
+include it.
+
 ### Option B — a bearer token
 
 Clients that take a static header use a token issued by the instance's identity

@@ -19,7 +19,7 @@ coordinate disclosure with you.
 ## Scope
 
 Quartermaster terminates authentication **inside the application**
-(`JWTAuthMiddleware`), validating Keycloak-issued JWTs. Of particular
+(`JWTAuthMiddleware`), validating the JWTs of the configured identity provider. Of particular
 interest:
 
 - Authentication / authorization bypass on `/api`, `/kits`, or `/dav`.

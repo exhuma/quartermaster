@@ -373,6 +373,14 @@ _ROLE_STORE_DEFAULT = _SERVER_ROOT / "var" / "roles.toml"
 _PRIVATE_KITS_DEFAULT = _SERVER_ROOT / "var" / "private-kits"
 _PRIVATE_PROMPTS_DEFAULT = _SERVER_ROOT / "var" / "private-prompts"
 
+# Settings of releases that only supported Keycloak, and what replaces them.
+_REPLACED_SETTINGS = {
+    "QM_KEYCLOAK_URL": "QM_OIDC_ISSUER",
+    "QM_KEYCLOAK_REALM": "QM_OIDC_ISSUER",
+    "QM_KEYCLOAK_AUDIENCE": "QM_OIDC_AUDIENCE",
+    "QM_WEBUI_KEYCLOAK_CLIENT_ID": "QM_WEBUI_OIDC_CLIENT_ID",
+}
+
 
 class Settings(BaseSettings):
     """
@@ -386,26 +394,29 @@ class Settings(BaseSettings):
         and authorization off) for trusted environments — the JWT middleware
         and User-Agent gate are not installed, every caller is a single
         synthetic local editor, and the OIDC well-known routes are not served.
-        Makes ``keycloak_url``/``keycloak_realm`` optional. **Never enable in
+        Makes ``oidc_issuer``/``oidc_audience`` optional. **Never enable in
         production.** Defaults false; logs a loud startup warning when on.
-    :param keycloak_url: Base URL of the Keycloak server,
-        e.g. ``https://auth.example.com``.  Trailing slash is stripped
-        automatically.  Required unless ``auth_disabled`` is true.
-    :param keycloak_realm: Name of the Keycloak realm that issues tokens.
-        Required unless ``auth_disabled`` is true.
-    :param keycloak_audience: If set, the ``aud`` claim in incoming JWTs
-        must contain this value.  Leave unset to skip audience validation
-        (useful when service-account tokens do not carry an explicit
-        audience).
+    :param oidc_issuer: Issuer URL of the OpenID Connect provider
+        (``QM_OIDC_ISSUER``), exactly as its discovery document and the
+        ``iss`` claim of its tokens state it. The endpoints and signing keys
+        are discovered from it (:mod:`app.oidc`).  Required unless
+        ``auth_disabled`` is true.
+    :param oidc_audience: Value the ``aud`` claim of an access token must
+        contain (``QM_OIDC_AUDIENCE``), so that tokens issued for other
+        applications are rejected.  Required unless ``auth_disabled`` is true.
+    :param oidc_user_id_claim: Token claim that identifies a user for good
+        (``QM_OIDC_USER_ID_CLAIM``, default ``sub``). Roles, private kits, app
+        tokens and metrics are keyed on its value, so changing it on a running
+        deployment detaches users from what they own.
     :param tls_ca_bundle: Optional path to a PEM CA bundle used to verify
-        Keycloak's TLS certificate on outbound calls (JWKS fetch and the
-        optional Copilot token-endpoint check).  Set this when Keycloak is
-        served by a private/internal CA that is not in the system trust
-        store.  Ignored when ``tls_insecure_skip_verify`` is true.
+        the identity provider's TLS certificate on outbound calls.  Set this
+        when the provider is served by a private/internal CA that is not in
+        the system trust store.  Ignored when ``tls_insecure_skip_verify`` is
+        true.
     :param tls_insecure_skip_verify: When true, disables TLS certificate
-        and hostname verification for outbound Keycloak calls.  **For quick
-        POC/testing only — never use in production.**  Takes precedence over
-        ``tls_ca_bundle``.
+        and hostname verification for outbound identity provider calls.
+        **For quick POC/testing only — never use in production.**  Takes
+        precedence over ``tls_ca_bundle``.
     :param kits_root: Path to a single-root kit catalog directory.
         Single-root option; set ``QM_KITS_ROOT`` when you have one catalog.
         Superseded by ``kit_layers_file`` / ``QM_KIT_LAYERS_FILE`` for
@@ -426,9 +437,13 @@ class Settings(BaseSettings):
         Relative layer ``path`` values are resolved against the file's own
         directory.  If set, ``kits_root`` is ignored.  At least one layer
         must be writable (``readonly`` omitted or ``false``).
-    :param webui_keycloak_client_id: Keycloak public client id used by
-        the browser web UI for the OIDC authorization-code + PKCE flow.
-        Advertised to the SPA via runtime config.
+    :param webui_oidc_client_id: Public client id used by the browser web UI for
+        the OIDC authorization-code + PKCE flow.  Advertised to the SPA via
+        runtime config.
+    :param mcp_client_id: Public client id that MCP clients sign in with
+        (``QM_MCP_CLIENT_ID``), shown in the setup snippets of the Integrate
+        page. Set it when the provider does not let clients register
+        themselves, as Entra ID does not.
     :param client_registry_path: Path to the JSON file recording
         registered client User-Agents. Non-browser clients must register
         their User-Agent before calling the API or MCP endpoint. Defaults
@@ -451,14 +466,14 @@ class Settings(BaseSettings):
     :param resource_base_url: Public origin (scheme + host, no path) of
         this server, e.g. ``https://instructions.example.com``.  Used
         to construct the OAuth metadata URLs and ``WWW-Authenticate``
-        headers that enable OAuth-aware clients to discover Keycloak
-        automatically.  Must not include a trailing slash or path.
-    :param oauth_scopes: Whitespace-separated list of OAuth scopes that
-        this Keycloak client accepts.  Advertised in the
-        ``/.well-known/oauth-authorization-server`` metadata so that
-        OAuth clients (e.g. VS Code) request only these scopes and
-        Keycloak does not reject the authorization request.  Defaults
-        to ``openid profile email``.
+        headers that enable OAuth-aware clients to discover the identity
+        provider automatically.  Must not include a trailing slash or path.
+    :param oauth_scopes: Whitespace-separated list of OAuth scopes the web UI
+        requests and the well-known documents advertise, so that OAuth
+        clients (e.g. VS Code) request the same ones.  Some providers only
+        issue a token for this server when one of its own scopes is
+        requested (Entra ID: ``api://<client id>/<scope>``).  Defaults to
+        ``openid profile email``.
     :param dev_auth_enabled: Dev-only gate. When true, the ``/auth/dev/*``
         token-minting router is mounted so the app can run locally without
         an IdP. **Must be unset/false in production** (deploy invariant);
@@ -475,6 +490,8 @@ class Settings(BaseSettings):
         validation.
     :param copilot_auth_timeout_seconds: Timeout for token-endpoint
         requests used for fixed-header validation.
+    :param copilot_auth_scope: ``scope`` sent with those requests. Unset by
+        default; Entra ID requires one (``api://<client id>/.default``).
     :param github_owner: Optional GitHub repository owner used when
         materializing kit extension requests as repository issues.
     :param github_repo: Optional GitHub repository name used when
@@ -620,7 +637,7 @@ class Settings(BaseSettings):
     """
 
     # All environment variables are prefixed with the application name
-    # (``QM_``) per the module-fastapi kit, e.g. ``QM_KEYCLOAK_URL``. The few
+    # (``QM_``) per the module-fastapi kit, e.g. ``QM_OIDC_ISSUER``. The few
     # values read at import/bootstrap time outside this class (LOG_CONFIG,
     # KITS_ROOT for the /dav mount, etc.) use the same ``QM_`` prefix
     # explicitly.
@@ -631,22 +648,23 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
     )
 
-    # Keycloak is required for the normal (authenticated) deployment, but
-    # optional when auth is disabled (``auth_disabled`` below). The
-    # ``_validate_kit_config`` model validator enforces their presence only
-    # when auth is on, so a trusted no-auth deployment needs no IdP at all.
-    keycloak_url: str | None = None
-    keycloak_realm: str | None = None
-    keycloak_audience: str | None = None
+    # The issuer and audience are required for the normal (authenticated)
+    # deployment, but optional when auth is disabled (``auth_disabled`` below).
+    # The ``_validate_auth_config`` model validator enforces them only when
+    # auth is on, so a trusted no-auth deployment needs no IdP at all.
+    oidc_issuer: str = ""
+    oidc_audience: str = ""
+    oidc_user_id_claim: str = Field(default="sub", min_length=1)
     tls_ca_bundle: Path | None = None
     tls_insecure_skip_verify: bool = False
     kits_root: Path | None = None
     kit_layers_file: Path | None = None
     resource_base_url: str
-    webui_keycloak_client_id: str = "quartermaster-webui"
+    webui_oidc_client_id: str = "quartermaster-webui"
+    mcp_client_id: str | None = None
     client_registry_path: Path = _CLIENT_REGISTRY_DEFAULT
     app_tokens_path: Path = _APP_TOKENS_DEFAULT
-    # Authorization (module-authz). Roles map an IdP subject (Keycloak ``sub``)
+    # Authorization (module-authz). Roles map a user id (``oidc_user_id_claim``)
     # to ``editor``/``consumer``; the store defaults to consumer for unknown
     # users. ``initial_editors`` seeds bootstrap editors that can never be
     # locked out (they always resolve to editor and cannot be revoked via the
@@ -670,7 +688,7 @@ class Settings(BaseSettings):
     # authentication and authorization are turned off: the JWT middleware and
     # the User-Agent gate are not installed, every caller is treated as a
     # single synthetic local editor, and the OIDC well-known routes are not
-    # served. Keycloak config becomes optional (see the validator). Defaults
+    # served. The OIDC config becomes optional (see the validator). Defaults
     # off; the app logs a loud warning at startup when it is on. **For trusted
     # environments only — never enable in production.**
     auth_disabled: bool = False
@@ -679,9 +697,14 @@ class Settings(BaseSettings):
     # is what makes HS256 rejection the safe default.
     dev_auth_enabled: bool = False
     dev_shared_secret: str | None = None
-    oauth_scopes: list[str] = ["openid", "profile", "email"]
+    oauth_scopes: Annotated[list[str], NoDecode] = [
+        "openid",
+        "profile",
+        "email",
+    ]
     copilot_auth_enabled: bool = False
     copilot_auth_timeout_seconds: float = 3.0
+    copilot_auth_scope: str | None = None
     github_owner: str | None = None
     github_repo: str | None = None
     github_token: str | None = None
@@ -792,7 +815,7 @@ class Settings(BaseSettings):
     def _split_initial_editors(cls, value: object) -> object:
         """Accept a comma-separated ``QM_INITIAL_EDITORS`` in addition to JSON.
 
-        Keycloak subjects are comma-free, so a plain ``sub-a,sub-b`` string is
+        User ids are comma-free, so a plain ``sub-a,sub-b`` string is
         the friendliest ops input; a JSON array still works too.
         """
         if isinstance(value, str):
@@ -809,22 +832,36 @@ class Settings(BaseSettings):
             return [s.strip() for s in stripped.split(",") if s.strip()]
         return value
 
+    @field_validator("oauth_scopes", mode="before")
+    @classmethod
+    def _split_oauth_scopes(cls, value: object) -> object:
+        """Accept space-separated ``QM_OAUTH_SCOPES`` besides a JSON array."""
+        if isinstance(value, str):
+            if value.lstrip().startswith("["):
+                return json.loads(value)
+            return value.split()
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_replaced_settings(cls, data: dict[str, Any]) -> dict[str, Any]:
+        """Name the new setting for a replaced one left in a ``.env`` file."""
+        for old, new in _REPLACED_SETTINGS.items():
+            if old.lower() in data:
+                raise ValueError(f"{old} was replaced by {new}.")
+        return data
+
     @model_validator(mode="after")
     def _validate_auth_config(self) -> Settings:
-        """Require Keycloak config unless auth is disabled.
-
-        ``keycloak_url``/``keycloak_realm`` are optional at the field level so a
-        trusted ``QM_AUTH_DISABLED=true`` deployment needs no IdP. When auth is
-        on (the default), both are mandatory — enforced here so the failure is a
-        clear config error at startup rather than a broken JWKS client later.
-        """
-        if not self.auth_disabled and (
-            not self.keycloak_url or not self.keycloak_realm
+        """Require the provider's issuer and an audience unless auth is off."""
+        if not self.auth_disabled and not (
+            self.oidc_issuer and self.oidc_audience
         ):
             raise ValueError(
-                "QM_KEYCLOAK_URL and QM_KEYCLOAK_REALM are required unless "
-                "QM_AUTH_DISABLED=true (auth-less mode for trusted "
-                "environments only)."
+                "QM_OIDC_ISSUER and QM_OIDC_AUDIENCE are required (they "
+                "replace QM_KEYCLOAK_URL, QM_KEYCLOAK_REALM and "
+                "QM_KEYCLOAK_AUDIENCE), unless QM_AUTH_DISABLED=true "
+                "(auth-less mode for trusted environments only)."
             )
         return self
 
@@ -966,38 +1003,6 @@ class Settings(BaseSettings):
 
     @computed_field  # type: ignore[prop-decorator]
     @property
-    def jwks_url(self) -> str:
-        """
-        JWKS endpoint for the configured Keycloak realm.
-
-        :returns: Full JWKS URL string, or ``""`` when Keycloak is unset
-            (auth-less mode — the JWKS client is never constructed then).
-        """
-        if not self.keycloak_url:
-            return ""
-        base = self.keycloak_url.rstrip("/")
-        return (
-            f"{base}/realms/{self.keycloak_realm}/protocol/openid-connect/certs"
-        )
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def keycloak_issuer(self) -> str:
-        """
-        Expected ``iss`` claim value for tokens issued by this realm.
-
-        Used only for JWT validation; never advertised to OAuth clients.
-
-        :returns: Issuer URL string, or ``""`` when Keycloak is unset
-            (auth-less mode).
-        """
-        if not self.keycloak_url:
-            return ""
-        base = self.keycloak_url.rstrip("/")
-        return f"{base}/realms/{self.keycloak_realm}"
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
     def server_origin(self) -> str:
         """
         Scheme + host extracted from ``resource_base_url``.
@@ -1024,30 +1029,6 @@ class Settings(BaseSettings):
         :returns: Full URL to ``/.well-known/oauth-protected-resource``.
         """
         return f"{self.server_origin}/.well-known/oauth-protected-resource"
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def authorization_endpoint(self) -> str:
-        """
-        Keycloak authorization endpoint for the configured realm.
-
-        :returns: Full authorization endpoint URL, or ``""`` in auth-less mode.
-        """
-        if not self.keycloak_issuer:
-            return ""
-        return f"{self.keycloak_issuer}/protocol/openid-connect/auth"
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def token_endpoint(self) -> str:
-        """
-        Keycloak token endpoint for the configured realm.
-
-        :returns: Full token endpoint URL, or ``""`` in auth-less mode.
-        """
-        if not self.keycloak_issuer:
-            return ""
-        return f"{self.keycloak_issuer}/protocol/openid-connect/token"
 
 
 @lru_cache(maxsize=1)

@@ -3,12 +3,12 @@
 How to run the project locally: the FastAPI backend (MCP + REST API +
 WebDAV), the Vue web UI, and the test suites.
 
-## Fast start (no Keycloak)
+## Fast start (no identity provider)
 
 If you have [`task`](https://taskfile.dev) installed, `task setup && task run`
 boots the backend and web UI together with the [dev-auth
-bypass](#dev-auth-bypass-no-keycloak) already enabled — no manual env editing
-and no Keycloak. The rest of this document is the fuller reference behind that
+bypass](#dev-auth-bypass-no-identity-provider) already enabled — no manual env editing
+and no identity provider. The rest of this document is the fuller reference behind that
 shortcut.
 
 The server serves kits from a directory (`QM_KITS_ROOT`) and is not bundled
@@ -42,7 +42,7 @@ MD
 ```
 
 Then `task setup && task run` and open <http://localhost:5173>: you are
-auto-logged-in (no Keycloak) and the kit list shows **hello-kit**. Authoring
+auto-logged-in (no identity provider) and the kit list shows **hello-kit**. Authoring
 real kits is covered in [Authoring kits](../user/authoring-kits.md). The
 manual, Task-free equivalents are the sections below.
 
@@ -50,9 +50,9 @@ manual, Task-free equivalents are the sections below.
 
 - **Python** with [`uv`](https://docs.astral.sh/uv/) (backend).
 - **Node 22+ and npm** (web UI).
-- A **Keycloak realm** — for production-like auth. For day-to-day local
+- An **OIDC provider** — for production-like auth. For day-to-day local
   work you can skip it entirely with the
-  [dev auth bypass](#dev-auth-bypass-no-keycloak).
+  [dev auth bypass](#dev-auth-bypass-no-identity-provider).
 - Docker is only needed for the production-style container build (see the
   README's self-hosting section), not for day-to-day development.
 
@@ -79,15 +79,15 @@ uv run uvicorn app.main:app --reload
 
 The backend listens on <http://localhost:8000>.
 
-**Required settings** (in `server/.env`, or as env vars): `QM_KEYCLOAK_URL`,
-`QM_KEYCLOAK_REALM`, `QM_RESOURCE_BASE_URL`, `QM_KITS_ROOT`. For local use,
+**Required settings** (in `server/.env`, or as env vars): `QM_OIDC_ISSUER`,
+`QM_OIDC_AUDIENCE`, `QM_RESOURCE_BASE_URL`, `QM_KITS_ROOT`. For local use,
 `QM_RESOURCE_BASE_URL` can be `http://localhost:8000`, and `QM_KITS_ROOT` must
 point at a local checkout of your kit catalog. Without a `.env` you can pass
 them inline:
 
 ```bash
-QM_KEYCLOAK_URL=https://auth.example.com \
-QM_KEYCLOAK_REALM=master \
+QM_OIDC_ISSUER=https://auth.example.com/realms/master \
+QM_OIDC_AUDIENCE=quartermaster \
 QM_RESOURCE_BASE_URL=http://localhost:8000 \
 QM_KITS_ROOT=/path/to/your/kit-catalog \
 uv run uvicorn app.main:app --reload
@@ -189,8 +189,8 @@ npm run dev            # → http://localhost:5173
 ```
 
 `VITE_OIDC_AUTHORITY` and `VITE_OIDC_CLIENT_ID` are **required** — the app
-fails loudly at boot if they are missing. `VITE_OIDC_AUTHORITY` is
-`{QM_KEYCLOAK_URL}/realms/{QM_KEYCLOAK_REALM}`.
+fails loudly at boot if they are missing. `VITE_OIDC_AUTHORITY` has the
+same value as `QM_OIDC_ISSUER`.
 
 Run the **backend too** (previous section): the Vite dev server proxies
 `/api` and `/kits` to `http://localhost:8000`, so the browser sees one
@@ -215,15 +215,15 @@ the UI, the API, the MCP endpoint, and a runtime-rendered `/config.js`
 cd webui && npm run build
 cd ../server
 QM_WEBUI_DIST=../webui/dist \
-QM_KEYCLOAK_URL=https://auth.example.com \
-QM_KEYCLOAK_REALM=master \
+QM_OIDC_ISSUER=https://auth.example.com/realms/master \
+QM_OIDC_AUDIENCE=quartermaster \
 QM_RESOURCE_BASE_URL=http://localhost:8000 \
 uv run uvicorn app.main:app --reload
 ```
 
-## Dev auth bypass (no Keycloak)
+## Dev auth bypass (no identity provider)
 
-The project enforces Keycloak auth everywhere — but for local development
+The project enforces OIDC auth everywhere — but for local development
 you can bypass it instead of standing up an IdP. The bypass accepts
 self-minted **HS256** dev tokens alongside real tokens and is **inert in
 production**: it is off by default, gated independently on the backend and
@@ -250,7 +250,7 @@ VITE_DEV_AUTH=true
 ```
 
 Now `npm run dev` auto-logs-in by fetching a dev token from the server's
-`/auth/dev/token` endpoint — no Keycloak, no `VITE_OIDC_*` needed. For
+`/auth/dev/token` endpoint — no provider, no `VITE_OIDC_*` needed. For
 scripts/E2E, mint a token directly:
 
 ```bash
@@ -263,21 +263,22 @@ rejected; `QM_DEV_AUTH_ENABLED` unset ⇒ `/auth/dev/*` is a 404; and the SPA's
 `devAuth` gate folds to `false` at build time, so the dev-login code never
 ships. Never set any of these in a deployed environment.
 
-## Keycloak for the web UI
+## An OIDC provider for the web UI
 
 To develop against real OIDC (instead of the bypass above), the browser UI
-uses authorization code + PKCE, so you need a realm with a **public**
-client:
+uses authorization code + PKCE, so you need a provider with a **public**
+client (for Keycloak and Entra, see
+[Authentication](../operator/authentication.md)):
 
 - **Client ID:** `quartermaster-webui` (override via `VITE_OIDC_CLIENT_ID`
-  for the SPA and `QM_WEBUI_KEYCLOAK_CLIENT_ID` for the backend's `/config.js`).
+  for the SPA and `QM_WEBUI_OIDC_CLIENT_ID` for the backend's `/config.js`).
 - **Client authentication:** OFF (public). PKCE method `S256`.
 - **Standard flow:** ON.
 - **Valid redirect URIs:** `http://localhost:5173/auth/callback` (Vite dev)
   and/or `http://localhost:8000/auth/callback` (production-style).
 - **Web origins:** `http://localhost:5173` (and `http://localhost:8000`).
 
-Without Keycloak you can still run the backend, the test suites, and the
+Without a provider you can still run the backend, the test suites, and the
 production build — but the interactive browser UI needs a working OIDC
 provider. To exercise the API directly without the UI, obtain a token via
 the `client_credentials` flow (see the README's "Obtaining a token").
@@ -298,7 +299,7 @@ QM_RESOURCE_BASE_URL=http://localhost:50007
 ```
 
 Then register `<QM_RESOURCE_BASE_URL>/auth/callback` (and that origin under
-**Web origins**) in the Keycloak client. The same value also drives the OAuth
+**Web origins**) in the client. The same value also drives the OAuth
 metadata URLs, so it stays consistent for MCP clients. (This only affects the
 production-style/served-SPA mode; the Vite dev server uses its own origin.)
 

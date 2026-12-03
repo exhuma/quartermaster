@@ -50,8 +50,8 @@ def get_issue_backend(settings: Any = None) -> IssueBackend | None:
 
     Tolerates a missing/incomplete configuration (returns ``None`` instead
     of raising) so it is safe to call for feature-gating (e.g. deciding
-    whether to register the gap-filing MCP tools) even when required
-    Keycloak settings are absent (e.g. during test collection).
+    whether to register the gap-filing MCP tools) even when
+    required settings are absent (e.g. during test collection).
     """
     from pydantic import ValidationError
 

@@ -17,7 +17,7 @@ API or WebDAV. Reading kits over the MCP is unaffected.
 
 ## 1. What changed
 
-- **Roles:** an IdP subject (Keycloak `sub`) maps to `editor` or `consumer`.
+- **Roles:** a user id (the `sub` claim by default) maps to `editor` or `consumer`.
   The mapping is a TOML file (default `server/var/roles.toml`, override with
   `QM_ROLE_STORE_PATH`). Unknown users default to `consumer`.
 - **Write authorization:** every kit-mutating REST route (`POST/PUT/DELETE`
@@ -59,7 +59,7 @@ for existing users.
 
 ## 3. Naming your editors (required to keep editing)
 
-Set `QM_INITIAL_EDITORS` to the **stable Keycloak `sub`** of each admin. Roles
+Set `QM_INITIAL_EDITORS` to the **stable user id** (`sub` by default) of each admin. Roles
 key on `sub` (immutable), not the username (which can change).
 
 ```bash
@@ -70,7 +70,7 @@ QM_INITIAL_EDITORS='["4f9c…-sub-a","7b21…-sub-b"]'
 ```
 
 Find a user's `sub` from `GET /api/me` while signed in as them, or from their
-Keycloak user record. Bootstrap editors appear in `GET /api/roles` as
+identity provider record. Bootstrap editors appear in `GET /api/roles` as
 read-only `source: "bootstrap"` rows and can then grant `editor` to others from
 the **Users** screen in the web UI (or `PUT /api/roles/{sub}`).
 
@@ -82,7 +82,7 @@ grants survive restarts.
 
 ## 4. App-token identity change (WebDAV / metrics)
 
-Previously the caller identity used the Keycloak `preferred_username`; it is now
+Previously the caller identity used the `preferred_username`; it is now
 the stable `sub`. App tokens minted **before** this release stored the username
 as their owner, so their identity no longer matches the `sub`-keyed role
 lookup. App tokens only grant WebDAV/metrics access (low blast radius), so:

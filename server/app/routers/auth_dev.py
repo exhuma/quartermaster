@@ -2,9 +2,9 @@
 Dev-only login router (module-dev-auth-bypass).
 
 Mints HS256 dev tokens so the SPA (and scripts/E2E) can authenticate
-without Keycloak. This router is imported and mounted **only** inside the
-``dev_auth_enabled`` branch of the app factory, so ``/auth/dev/*`` is a
-plain 404 in production rather than a route that merely rejects.
+without an identity provider. This router is imported and mounted **only**
+inside the ``dev_auth_enabled`` branch of the app factory, so ``/auth/dev/*``
+is a plain 404 in production rather than a route that merely rejects.
 """
 
 from __future__ import annotations

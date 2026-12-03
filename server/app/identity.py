@@ -27,7 +27,7 @@ from contextvars import ContextVar, Token
 from types import MappingProxyType
 from typing import Any
 
-# The caller's stable, immutable IdP subject (Keycloak ``sub``). ``None``
+# The caller's stable user id (claim ``QM_OIDC_USER_ID_CLAIM``). ``None``
 # outside an authenticated request — callers MUST treat that as "public only".
 _auth_sub: ContextVar[str | None] = ContextVar("auth_sub", default=None)
 # A human-readable label (preferred_username/email/sub) for UIs and logs.

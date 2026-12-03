@@ -2,9 +2,9 @@
 Integration metadata API for the web UI.
 
 Read-only endpoint that feeds the "how to integrate the MCP into a coding
-agent" page: the MCP endpoint URL, the Keycloak realm/endpoints the SPA and
-agents authenticate against, and which auth modes are enabled. All values
-derive from :class:`~app.config.Settings`; nothing here touches the catalog.
+agent" page: the MCP endpoint URL, the identity provider the SPA and agents
+authenticate against, and which auth modes are enabled. Nothing here touches
+the catalog.
 """
 
 from __future__ import annotations
@@ -34,9 +34,9 @@ def integration() -> dict[str, Any]:
     """
     Return the data the web UI's integration page needs.
 
-    :returns: Server origin, MCP URL, Keycloak/OAuth discovery details,
+    :returns: Server origin, MCP URL, OAuth discovery details,
         the SPA public client id, and which auth modes are enabled. In
-        auth-less mode the Keycloak fields are null and ``auth_disabled`` is
+        auth-less mode the provider fields are null and ``auth_disabled`` is
         true — the client presents no token.
     """
     settings = get_settings()
@@ -45,13 +45,11 @@ def integration() -> dict[str, Any]:
             "server_origin": settings.server_origin,
             "mcp_url": f"{settings.server_origin}/kits/mcp",
             "auth_disabled": True,
-            "keycloak_issuer": None,
-            "keycloak_realm": None,
+            "oidc_issuer": None,
             "webui_client_id": None,
+            "mcp_client_id": None,
             "oauth_scopes": [],
             "oauth_metadata_url": None,
-            "authorization_endpoint": None,
-            "token_endpoint": None,
             "copilot_auth_enabled": False,
             "api_media_type": VENDOR_MEDIA_TYPE,
             "client_registration_url": (
@@ -62,13 +60,11 @@ def integration() -> dict[str, Any]:
         "server_origin": settings.server_origin,
         "mcp_url": f"{settings.server_origin}/kits/mcp",
         "auth_disabled": False,
-        "keycloak_issuer": settings.keycloak_issuer,
-        "keycloak_realm": settings.keycloak_realm,
-        "webui_client_id": settings.webui_keycloak_client_id,
+        "oidc_issuer": settings.oidc_issuer,
+        "webui_client_id": settings.webui_oidc_client_id,
+        "mcp_client_id": settings.mcp_client_id,
         "oauth_scopes": settings.oauth_scopes,
         "oauth_metadata_url": settings.oauth_metadata_url,
-        "authorization_endpoint": settings.authorization_endpoint,
-        "token_endpoint": settings.token_endpoint,
         "copilot_auth_enabled": settings.copilot_auth_enabled,
         "api_media_type": VENDOR_MEDIA_TYPE,
         "client_registration_url": f"{settings.server_origin}/api/clients",

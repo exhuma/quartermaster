@@ -56,7 +56,7 @@ const steps = [
   },
   {
     title: 'Sign in once',
-    body: 'Authenticate through your Keycloak login, or use a long-lived app token for clients that cannot sign in through a browser.',
+    body: 'Authenticate through your company login, or use a long-lived app token for clients that cannot sign in through a browser.',
   },
   {
     title: 'Let it call resolve_kits',

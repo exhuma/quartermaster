@@ -489,7 +489,7 @@ def test_get_issue_backend_tolerates_settings_validation_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Safe to call at import/module-load time (or mid-resolve) even when
-    # required Keycloak settings are absent, mirroring every other
+    # required settings are absent, mirroring every other
     # "am I configured" gate in this codebase.
     from pydantic import ValidationError
 

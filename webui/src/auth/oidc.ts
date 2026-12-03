@@ -1,6 +1,6 @@
 // oidc-client-ts UserManager — the only OIDC library (module-auth-oidc-vue).
-// Public client, authorization-code + PKCE, against the same Keycloak realm
-// the server validates tokens from. Values come from the typed runtime
+// Public client, authorization-code + PKCE, against the same identity
+// provider the server validates tokens from. Values come from the typed runtime
 // config module (never read directly from env/global here).
 
 import { UserManager, WebStorageStateStore } from 'oidc-client-ts'

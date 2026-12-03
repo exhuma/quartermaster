@@ -96,13 +96,11 @@ export interface MintedToken extends AppToken {
 export interface IntegrationInfo {
   server_origin: string
   mcp_url: string
-  keycloak_issuer: string
-  keycloak_realm: string
+  oidc_issuer: string
   webui_client_id: string
+  mcp_client_id: string | null
   oauth_scopes: string[]
   oauth_metadata_url: string
-  authorization_endpoint: string
-  token_endpoint: string
   copilot_auth_enabled: boolean
   api_media_type: string
   client_registration_url: string

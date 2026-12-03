@@ -20,7 +20,7 @@ and token counter.
 Command (from `server/`, catalog cloned to `/tmp/qm-catalog`):
 
 ```bash
-QM_KEYCLOAK_URL=https://auth.example.test QM_KEYCLOAK_REALM=t \
+QM_OIDC_ISSUER=https://auth.example.test QM_OIDC_AUDIENCE=t \
 QM_RESOURCE_BASE_URL=http://localhost:8000 \
 uv run python -m app.eval --kits-root /tmp/qm-catalog/kits \
     --selection tests/fixtures/eval/description-selection-cases.yaml

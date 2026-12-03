@@ -24,14 +24,22 @@ const agentTab = ref('opencode')
 
 const mcpUrl = computed(() => info.value?.mcp_url ?? '')
 
-const vscodeSnippet = computed(() => buildVscodeSnippet(mcpUrl.value))
-const claudeSnippet = computed(() => buildClaudeSnippet(mcpUrl.value))
-const opencodeSnippet = computed(() => buildOpencodeSnippet(mcpUrl.value))
+const clientId = computed(() => info.value?.mcp_client_id)
+
+const vscodeSnippet = computed(() =>
+  buildVscodeSnippet(mcpUrl.value, clientId.value)
+)
+const claudeSnippet = computed(() =>
+  buildClaudeSnippet(mcpUrl.value, clientId.value)
+)
+const opencodeSnippet = computed(() =>
+  buildOpencodeSnippet(mcpUrl.value, clientId.value)
+)
 
 const copilotSnippet = computed(
   () => `# Send fixed headers instead of a bearer token:
-X-Client-Id: <your-keycloak-client-id>
-X-Client-Secret: <your-keycloak-client-secret>
+X-Client-Id: <your-client-id>
+X-Client-Secret: <your-client-secret>
 # Endpoint: ${mcpUrl.value}`
 )
 
@@ -39,7 +47,7 @@ const genericSnippet = computed(
   () => `POST ${mcpUrl.value}
 Authorization: Bearer <token>
 # Streamable-HTTP MCP transport. The bearer token may be either a
-# short-lived Keycloak access token or a long-lived app token minted in
+# short-lived provider access token or a long-lived app token minted in
 # "App tokens" below (ideal for clients that can't refresh OAuth).`
 )
 
@@ -151,8 +159,8 @@ async function submitRegister(): Promise<void> {
   <v-container>
     <h1 class="text-h5 font-weight-medium mb-1">Connect a coding agent</h1>
     <p class="text-medium-emphasis mb-4">
-      Load instruction kits on demand over MCP. Authentication uses your
-      Keycloak realm.
+      Load instruction kits on demand over MCP. You sign in with your company
+      login.
     </p>
 
     <v-alert
@@ -220,10 +228,14 @@ async function submitRegister(): Promise<void> {
             <v-card-text>
               <v-list density="compact" lines="two">
                 <v-list-item
-                  title="Keycloak realm"
-                  :subtitle="info.keycloak_realm"
+                  title="Identity provider"
+                  :subtitle="info.oidc_issuer"
                 />
-                <v-list-item title="Issuer" :subtitle="info.keycloak_issuer" />
+                <v-list-item
+                  v-if="info.mcp_client_id"
+                  title="Client id for MCP clients"
+                  :subtitle="info.mcp_client_id"
+                />
                 <v-list-item
                   title="Scopes"
                   :subtitle="info.oauth_scopes.join(' ')"

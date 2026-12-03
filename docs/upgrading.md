@@ -22,6 +22,7 @@ per-user memory, and replaces some settings. In short:
 | --- | --- |
 | Settings | `QM_SAMPLING_ENABLED`, `QM_CONSERVATIVE_DEFAULT_ENABLED`, `QM_EMBEDDINGS_TOP_K_PER_CATEGORY`, `QM_GAP_*` or `QM_USER_MEMORY_*` in a `.env` file stops startup. |
 | Settings | `QM_CONSERVATIVE_DEFAULT_ENABLED=false` passed as a container variable is ignored: multi-version kits switch from latest to earliest. |
+| Sign-in | The `QM_KEYCLOAK_*` settings are replaced and an audience is required: without the new settings the server does not start, and tokens without the audience are rejected. |
 | Selection | `resolve_kits` matches the task against each kit's description (the `summary` of its `index.toml` and its section titles and glosses). A kit with a vague summary is selected less often. |
 | MCP tools | Calls to `list_kits`, `select_kits`, `explain_kit_candidate`, `get_kit_outline`, `list_available_traits`, `list_kit_versions`, `get_my_memory` and `reset_my_memory` fail. The gap tools reject `discovered_traits`. |
 | `resolve_kits` | Only the first kit is inlined; the others are pointers (`description` replaces `summary`, `skill` is a URI string without digests), and `fetch_on_demand` and `already_delivered` hold ids and titles only. `inferred_traits` is gone; `needs_clarification` loses `missing`; `version_advisory.pin_file_hint` is gone (now `pin_hint`); an empty task no longer raises. |
@@ -63,6 +64,40 @@ grep -rnE 'QM_(SAMPLING_ENABLED|CONSERVATIVE_DEFAULT_ENABLED|EMBEDDINGS_TOP_K|GA
 
 prints nothing. Also search wherever else you keep the deployment's
 configuration.
+
+#### Step 1b: Connect the identity provider
+
+| Before | After |
+| --- | --- |
+| `QM_KEYCLOAK_URL=https://auth.example.com` and `QM_KEYCLOAK_REALM=company` | `QM_OIDC_ISSUER=https://auth.example.com/realms/company` |
+| `QM_KEYCLOAK_AUDIENCE=…` (optional) | `QM_OIDC_AUDIENCE=…` (required) |
+| `QM_WEBUI_KEYCLOAK_CLIENT_ID=…` | `QM_WEBUI_OIDC_CLIENT_ID=…` |
+
+Leave `QM_OIDC_USER_ID_CLAIM` unset: users keep their ids, roles, private kits
+and app tokens.
+
+:::{warning}
+Left as a container variable, `QM_WEBUI_KEYCLOAK_CLIENT_ID` is silently ignored
+and the web UI signs in as `quartermaster-webui`.
+:::
+
+If you had no audience set, add it to your Keycloak tokens **before** you
+switch; the old release ignores it:
+
+1. *Client scopes → Create client scope*: name `quartermaster`, type *Default*.
+2. In the new scope, *Mappers → Configure a new mapper → Audience*: set
+   *Included Custom Audience* to `quartermaster` and *Add to access token* on.
+3. In every existing client that calls Quartermaster (web UI, MCP clients,
+   service accounts), *Client scopes → Add client scope*: add `quartermaster`
+   as *Default*. This includes clients that send `X-Client-Id` and
+   `X-Client-Secret`.
+4. Set `QM_OIDC_AUDIENCE=quartermaster`.
+
+**Check:** in each of these clients, *Client scopes → Evaluate → Generated
+access token* shows `quartermaster` in `aud`.
+
+`GET /api/integration` returns `oidc_issuer` instead of `keycloak_issuer` and
+`keycloak_realm`, and no longer lists the provider's endpoints.
 
 #### Step 2: Decide on the new optional settings
 
@@ -171,8 +206,8 @@ No action is needed for these, but they change what you observe:
 - **Warmup.** The startup warmup embeds one document per public kit major;
   `qm.embeddings.warmup_docs_*` count those documents.
 - **Outbound TLS.** HTTPS requests made by the MCP framework itself use the
-  operating system's trust store. Quartermaster's own calls to Keycloak still
-  follow `QM_TLS_CA_BUNDLE`.
+  operating system's trust store. Quartermaster's own calls to the identity
+  provider still follow `QM_TLS_CA_BUNDLE`.
 
 If you build your own image or install extra packages into it: the server
 requires `fastmcp>=4.2,<4.3`, and OpenTelemetry moves to 1.45.3. Extra

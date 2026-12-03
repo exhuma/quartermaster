@@ -27,8 +27,8 @@ def dav(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     tokens = tmp_path / "tokens.json"
 
     for key, value in {
-        "KEYCLOAK_URL": "https://auth.example.com",
-        "KEYCLOAK_REALM": "master",
+        "OIDC_ISSUER": "https://auth.example.com/realms/master",
+        "OIDC_AUDIENCE": "quartermaster",
         "RESOURCE_BASE_URL": "https://x.example.com",
         "KITS_ROOT": str(kits),
         "APP_TOKENS_PATH": str(tokens),
@@ -157,8 +157,8 @@ def test_dav_requires_tls_when_configured(
     kits.mkdir()
     tokens = tmp_path / "tokens.json"
     for key, value in {
-        "KEYCLOAK_URL": "https://auth.example.com",
-        "KEYCLOAK_REALM": "master",
+        "OIDC_ISSUER": "https://auth.example.com/realms/master",
+        "OIDC_AUDIENCE": "quartermaster",
         "RESOURCE_BASE_URL": "https://x.example.com",
         "KITS_ROOT": str(kits),
         "APP_TOKENS_PATH": str(tokens),

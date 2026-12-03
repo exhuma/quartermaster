@@ -64,7 +64,7 @@ tasks:
     # real kit-catalog checkout.
     #
     # `task run` is a local-dev command, so it also enables the dev-auth bypass
-    # (module-dev-auth-bypass) so a fresh clone is usable with NO Keycloak: the
+    # (module-dev-auth-bypass) so a fresh clone is usable with NO identity provider: the
     # SPA auto-logs-in via the server's /auth/dev token endpoint. These are
     # DEV-ONLY — never used by the Docker/uvicorn production path, and inert
     # unless BOTH are set. Override or disable per-run via server/.env or the
@@ -89,7 +89,7 @@ tasks:
     desc: Run the Vue/Vuetify dev server on http://localhost:5173
     dir: webui
     # Enable the frontend half of the dev-auth bypass so `task run` auto-logs-in
-    # locally without Keycloak (pairs with the backend task's QM_DEV_AUTH_ENABLED).
+    # locally without an identity provider (pairs with the backend task's QM_DEV_AUTH_ENABLED).
     # Vite reads VITE_-prefixed vars straight from the process env, so no
     # webui/.env file is needed. Dev-only: it folds to `false` in any production
     # build (import.meta.env.DEV is false there). Override via VITE_DEV_AUTH.

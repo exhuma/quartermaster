@@ -138,13 +138,13 @@ async function promote(row: RoleRow): Promise<void> {
         <v-card-text>
           <v-text-field
             v-model="newSub"
-            label="Subject (Keycloak sub)"
-            placeholder="the user's stable subject id"
+            label="User id"
+            placeholder="the user's stable id"
           />
           <v-text-field v-model="newLabel" label="Label (optional)" />
           <p class="text-caption text-medium-emphasis">
-            Use the user's stable subject (<code>sub</code>) — you can read it
-            from their profile or the /api/me endpoint.
+            The stable id from the identity provider, shown as
+            <code>sub</code> by the user's /api/me endpoint.
           </p>
         </v-card-text>
         <v-card-actions>

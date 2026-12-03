@@ -17,7 +17,7 @@ the operational view: what to mount, what to set, and how to verify.
   Pull `ghcr.io/exhuma/quartermaster` — track a channel
   (`:stable`/`:beta`/`:alpha`) or pin an immutable version.
 - Listens on **port 8000** (HTTP). Put TLS in front of it (Traefik, nginx,
-  a cloud LB). **Auth terminates inside the app** (Keycloak JWT), not at the
+  a cloud LB). **Auth terminates inside the app** (OIDC access tokens), not at the
   proxy — the proxy only needs to terminate TLS and route the host.
 - The **kit catalog is not baked into the image.** You supply it at runtime
   as a mount (see §3).
@@ -30,7 +30,7 @@ Health probes (all unauthenticated):
 |---|---|
 | `GET /livez` (alias `GET /health`) | process is up |
 | `GET /readyz` | the kit catalog is present and loadable |
-| `GET /healthz` | full health, including Keycloak reachability |
+| `GET /healthz` | full health, including whether the identity provider is reachable |
 
 The MCP endpoint is served (authenticated) at `/kits/mcp`.
 
@@ -79,8 +79,8 @@ These four are mandatory; the server will not start without them:
 
 | Variable | Example | Notes |
 |---|---|---|
-| `QM_KEYCLOAK_URL` | `https://auth.example.com` | Base URL of Keycloak, no trailing slash. Optional when `QM_AUTH_DISABLED=true`. |
-| `QM_KEYCLOAK_REALM` | `quartermaster` | Realm that issues tokens. Optional when `QM_AUTH_DISABLED=true`. |
+| `QM_OIDC_ISSUER` | `https://auth.example.com/realms/company` | Issuer URL of your identity provider. See [Authentication](authentication.md) for Keycloak and Entra. Optional when `QM_AUTH_DISABLED=true`. |
+| `QM_OIDC_AUDIENCE` | `quartermaster` | Value the `aud` claim of access tokens must contain. Optional when `QM_AUTH_DISABLED=true`. |
 | `QM_RESOURCE_BASE_URL` | `https://qm.example.com` | Public origin (scheme + host) as the browser/agent reaches it. Drives OAuth metadata and SPA redirect URIs. Required even in auth-less mode. |
 | `QM_KITS_ROOT` | `/data/kits` | Path to the mounted catalog. Defaulted to `/data/kits` **in the image**, so in practice you only mount the volume. |
 
@@ -90,7 +90,7 @@ are covered in §4–§5.
 ### Running without authentication (trusted environments only)
 
 For a laptop, a locked-down internal network, or plain day-to-day feature
-development, standing up Keycloak is friction you may not want. Set
+development, standing up an identity provider is friction you may not want. Set
 **`QM_AUTH_DISABLED=true`** to run **fully auth-less**:
 
 - The JWT auth middleware and the User-Agent registration gate are **not
@@ -100,7 +100,7 @@ development, standing up Keycloak is friction you may not want. Set
   `local`), so kit CRUD, role management, and WebDAV writes all work.
 - The OIDC discovery routes (`/.well-known/oauth-*`) are not served, and the
   web UI skips the login flow entirely (it loads straight to the catalog).
-- `QM_KEYCLOAK_URL` / `QM_KEYCLOAK_REALM` become optional; the server logs a
+- `QM_OIDC_ISSUER` / `QM_OIDC_AUDIENCE` become optional; the server logs a
   loud `AUTH DISABLED` warning at startup.
 
 ```bash
@@ -144,8 +144,8 @@ lives elsewhere, bind-mount it over `/data/kits`:
 ```bash
 docker volume create qm-data
 docker run -d --name quartermaster -p 8000:8000 \
-  -e QM_KEYCLOAK_URL=https://auth.example.com \
-  -e QM_KEYCLOAK_REALM=quartermaster \
+  -e QM_OIDC_ISSUER=https://auth.example.com/realms/company \
+  -e QM_OIDC_AUDIENCE=quartermaster \
   -e QM_RESOURCE_BASE_URL=https://qm.example.com \
   -v qm-data:/data \
   -v /srv/kit-catalog:/data/kits \
@@ -226,8 +226,8 @@ judges from the descriptions. Nobody is asked a question.
 
 ```bash
 docker run -d --name quartermaster -p 8000:8000 \
-  -e QM_KEYCLOAK_URL=https://auth.example.com \
-  -e QM_KEYCLOAK_REALM=quartermaster \
+  -e QM_OIDC_ISSUER=https://auth.example.com/realms/company \
+  -e QM_OIDC_AUDIENCE=quartermaster \
   -e QM_RESOURCE_BASE_URL=https://qm.example.com \
   -v qm-data:/data \
   -v /srv/kit-catalog:/data/kits \
@@ -304,8 +304,8 @@ The LLM layer is **off** until you set a provider and its required fields.
 
 ```bash
 docker run -d --name quartermaster -p 8000:8000 \
-  -e QM_KEYCLOAK_URL=https://auth.example.com \
-  -e QM_KEYCLOAK_REALM=quartermaster \
+  -e QM_OIDC_ISSUER=https://auth.example.com/realms/company \
+  -e QM_OIDC_AUDIENCE=quartermaster \
   -e QM_RESOURCE_BASE_URL=https://qm.example.com \
   -e QM_LLM_PROVIDER=openai \
   -e QM_LLM_BASE_URL=http://ollama:11434/v1 \

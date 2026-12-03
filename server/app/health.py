@@ -5,10 +5,11 @@ Three endpoints with distinct semantics:
 - ``GET /livez`` — process liveness only; never calls external dependencies.
 - ``GET /readyz`` — readiness to serve core traffic; checks only the required
   dependency (the kit catalog at ``kits_root``).
-- ``GET /healthz`` — summarized operational health; adds the optional Keycloak
-  JWKS reachability check and, when OTLP export is configured, a passive
-  per-signal telemetry-export check (reflecting the SDK's last real export, so
-  the probe sends nothing). Both degrade (rather than fail) when unhealthy.
+- ``GET /healthz`` — summarized operational health; adds the optional identity
+  provider check (discovery and signing keys) and, when OTLP export is
+  configured, a passive per-signal telemetry-export check (reflecting the
+  SDK's last real export, so the probe sends nothing). Both degrade (rather
+  than fail) when unhealthy.
 
 Payloads are security-minimized: no secrets, hostnames, ports, versions, or
 exception text — only abstract, stable ``reason_code`` values. Status maps to
@@ -25,15 +26,19 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app import telemetry
-from app.auth import _build_ssl_context
 from app.config import Settings, get_settings
+from app.oidc import (
+    IDPUnavailableError,
+    build_ssl_context,
+    provider_metadata,
+)
 
 OK = "ok"
 DEGRADED = "degraded"
 FAIL = "fail"
 UNKNOWN = "unknown"
 
-_KEYCLOAK_TIMEOUT_SECONDS = 2.0
+_PROVIDER_TIMEOUT_SECONDS = 2.0
 
 
 class ComponentHealth(BaseModel):
@@ -77,17 +82,16 @@ def _check_kits_root(settings: Settings) -> ComponentHealth:
     )
 
 
-def _check_keycloak(settings: Settings) -> ComponentHealth:
-    """Probe Keycloak JWKS reachability (optional, bounded timeout)."""
+def _check_identity_provider(settings: Settings) -> ComponentHealth:
+    """Probe the provider's signing keys (optional, bounded timeout)."""
     start = time.monotonic()
     status = UNKNOWN
     reason = "timeout"
-    verify = _build_ssl_context(settings) or True
     try:
         resp = httpx.get(
-            settings.jwks_url,
-            timeout=_KEYCLOAK_TIMEOUT_SECONDS,
-            verify=verify,
+            provider_metadata(settings).jwks_uri,
+            timeout=_PROVIDER_TIMEOUT_SECONDS,
+            verify=build_ssl_context(settings) or True,
         )
         if resp.status_code == 200:
             status, reason = OK, "ok"
@@ -95,7 +99,7 @@ def _check_keycloak(settings: Settings) -> ComponentHealth:
             status, reason = FAIL, "unexpected_status"
     except httpx.TimeoutException:
         status, reason = UNKNOWN, "timeout"
-    except httpx.HTTPError:
+    except (httpx.HTTPError, IDPUnavailableError):
         status, reason = FAIL, "unreachable"
     latency = round((time.monotonic() - start) * 1000)
     return ComponentHealth(
@@ -178,12 +182,16 @@ async def readyz() -> JSONResponse:
     return _response(body)
 
 
-async def healthz() -> JSONResponse:
-    """Summarized health — required plus optional (Keycloak) dependencies."""
+def healthz() -> JSONResponse:
+    """Summarized health — required plus optional dependencies.
+
+    Synchronous, so that FastAPI runs the provider check in a worker thread
+    and a slow provider does not hold up other requests.
+    """
     settings = get_settings()
     components = [
         _check_kits_root(settings),
-        _check_keycloak(settings),
+        _check_identity_provider(settings),
         *_check_otlp(),
     ]
     required_bad = any(

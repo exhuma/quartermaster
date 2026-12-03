@@ -20,8 +20,8 @@ def _make_client(
     if kits_exist:
         kits.mkdir()
     env = {
-        "KEYCLOAK_URL": "https://auth.example.com",
-        "KEYCLOAK_REALM": "master",
+        "OIDC_ISSUER": "https://auth.example.com/realms/master",
+        "OIDC_AUDIENCE": "quartermaster",
         "RESOURCE_BASE_URL": "https://x.example.com",
         "KITS_ROOT": str(kits),
         "WEBUI_DIST": "/nonexistent",
@@ -35,8 +35,8 @@ def _make_client(
 
 
 @pytest.fixture(autouse=True)
-def _no_network_keycloak(monkeypatch) -> Iterator[None]:
-    """Default the optional Keycloak check to ok (no real network call)."""
+def _no_network_provider(monkeypatch) -> Iterator[None]:
+    """Default the optional provider check to ok (no real network call)."""
 
     def _ok(_settings) -> ComponentHealth:
         return ComponentHealth(
@@ -48,7 +48,7 @@ def _no_network_keycloak(monkeypatch) -> Iterator[None]:
             latency_ms=1,
         )
 
-    monkeypatch.setattr(health_mod, "_check_keycloak", _ok)
+    monkeypatch.setattr(health_mod, "_check_identity_provider", _ok)
     yield
 
 
@@ -113,7 +113,7 @@ def test_healthz_degraded_when_optional_down(monkeypatch, tmp_path) -> None:
             latency_ms=1,
         )
 
-    monkeypatch.setattr(health_mod, "_check_keycloak", _fail)
+    monkeypatch.setattr(health_mod, "_check_identity_provider", _fail)
     client = _make_client(monkeypatch, tmp_path, kits_exist=True)
     resp = client.get("/healthz")
     # Optional dependency down + required ok => degraded, still HTTP 200.
