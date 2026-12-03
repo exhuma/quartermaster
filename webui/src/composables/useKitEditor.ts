@@ -1,6 +1,5 @@
-// Kit editor operations. Thin wrappers over the central api module so the
-// detail/editor views stay declarative; validation errors surface as the
-// ApiError thrown by the api module (the server is the source of truth).
+// Reading and changing one kit, shared or private. Errors are thrown to the
+// caller; the server validates everything.
 
 import { api } from '@/api'
 import type {
@@ -10,113 +9,42 @@ import type {
   SectionContent,
   VersionCompare,
 } from '@/types/kit'
+import { kitsPath } from './useKits'
 import { useLoading } from './useLoading'
 
 const { withLoading } = useLoading()
+const enc = encodeURIComponent
 
-function enc(part: string): string {
-  return encodeURIComponent(part)
-}
-
-export function useKitEditor() {
-  function getDetail(name: string): Promise<KitDetail> {
-    return withLoading(api.get<KitDetail>(`/api/kits/${enc(name)}`))
-  }
-
-  function getApplicability(name: string): Promise<Applicability> {
-    return withLoading(
-      api.get<Applicability>(`/api/kits/${enc(name)}/applicability`)
-    )
-  }
-
-  function saveApplicability(
-    name: string,
-    manifest: Applicability
-  ): Promise<Applicability> {
-    return withLoading(
-      api.put<Applicability>(`/api/kits/${enc(name)}/applicability`, manifest)
-    )
-  }
-
-  function getOutline(name: string, version: string): Promise<KitOutline> {
-    return withLoading(
-      api.get<KitOutline>(
-        `/api/kits/${enc(name)}/versions/${enc(version)}/outline`
-      )
-    )
-  }
-
-  function getSection(
-    name: string,
-    version: string,
-    id: string
-  ): Promise<SectionContent> {
-    return withLoading(
-      api.get<SectionContent>(
-        `/api/kits/${enc(name)}/versions/${enc(version)}/sections/${enc(id)}`
-      )
-    )
-  }
-
-  function saveSection(
-    name: string,
-    version: string,
-    id: string,
-    payload: Omit<SectionContent, 'id'>
-  ): Promise<SectionContent> {
-    return withLoading(
-      api.put<SectionContent>(
-        `/api/kits/${enc(name)}/versions/${enc(version)}/sections/${enc(id)}`,
-        payload
-      )
-    )
-  }
-
-  function deleteSection(
-    name: string,
-    version: string,
-    id: string
-  ): Promise<string[]> {
-    return withLoading(
-      api.delete<string[]>(
-        `/api/kits/${enc(name)}/versions/${enc(version)}/sections/${enc(id)}`
-      )
-    )
-  }
-
-  function deleteVersion(name: string, version: string): Promise<string[]> {
-    return withLoading(
-      api.delete<string[]>(`/api/kits/${enc(name)}/versions/${enc(version)}`)
-    )
-  }
-
-  function getChangelog(name: string): Promise<{ changelog: string }> {
-    return withLoading(
-      api.get<{ changelog: string }>(`/api/kits/${enc(name)}/changelog`)
-    )
-  }
-
-  function compareVersions(
-    name: string,
-    from: string,
-    to: string
-  ): Promise<VersionCompare> {
-    const query = `from=${enc(from)}&to=${enc(to)}`
-    return withLoading(
-      api.get<VersionCompare>(`/api/kits/${enc(name)}/compare?${query}`)
-    )
-  }
+export function useKitEditor(name: string, isPrivate = false) {
+  const kit = `${kitsPath(isPrivate)}/${enc(name)}`
+  const section = (version: string, id: string) =>
+    `${kit}/versions/${enc(version)}/sections/${enc(id)}`
 
   return {
-    getDetail,
-    getApplicability,
-    saveApplicability,
-    getOutline,
-    getSection,
-    saveSection,
-    deleteSection,
-    deleteVersion,
-    getChangelog,
-    compareVersions,
+    getDetail: () => withLoading(api.get<KitDetail>(kit)),
+    getOutline: (version: string) =>
+      withLoading(
+        api.get<KitOutline>(`${kit}/versions/${enc(version)}/outline`)
+      ),
+    getSection: (version: string, id: string) =>
+      withLoading(api.get<SectionContent>(section(version, id))),
+    saveSection: (version: string, { id, ...content }: SectionContent) =>
+      withLoading(api.put<SectionContent>(section(version, id), content)),
+    deleteSection: (version: string, id: string) =>
+      withLoading(api.delete<string[]>(section(version, id))),
+
+    // Shared kits only.
+    getApplicability: () =>
+      withLoading(api.get<Applicability>(`${kit}/applicability`)),
+    saveApplicability: (manifest: Applicability) =>
+      withLoading(api.put<Applicability>(`${kit}/applicability`, manifest)),
+    getChangelog: () =>
+      withLoading(api.get<{ changelog: string }>(`${kit}/changelog`)),
+    compareVersions: (from: string, to: string) =>
+      withLoading(
+        api.get<VersionCompare>(
+          `${kit}/compare?from=${enc(from)}&to=${enc(to)}`
+        )
+      ),
   }
 }

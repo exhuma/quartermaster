@@ -1,161 +1,121 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 
+import { errorMessage } from '@/api'
+import AllAppTokens from '@/components/AllAppTokens.vue'
+import ShortId from '@/components/ShortId.vue'
 import { useRoles } from '@/composables/useRoles'
-import type { RoleRow } from '@/composables/useRoles'
-import AllAppTokensCard from '@/components/AllAppTokensCard.vue'
-import SectionHeader from '@/components/SectionHeader.vue'
 
 const { roles, error, fetchRoles, setRole, removeRole } = useRoles()
 
-const headers = [
-  { title: 'Subject', key: 'sub' },
-  { title: 'Label', key: 'label' },
-  { title: 'Role', key: 'role' },
-  { title: 'Source', key: 'source' },
-  { title: '', key: 'actions', sortable: false, align: 'end' as const },
-]
-
-const grantOpen = ref(false)
-const newSub = ref('')
+const adding = ref(false)
+const newId = ref('')
 const newLabel = ref('')
-const actionError = ref<string | null>(null)
+const actionError = ref('')
 
 onMounted(fetchRoles)
 
-async function grantEditor(): Promise<void> {
-  actionError.value = null
+async function attempt(work: Promise<void>): Promise<boolean> {
+  actionError.value = ''
   try {
-    await setRole(newSub.value, 'editor', newLabel.value)
-    grantOpen.value = false
-    newSub.value = ''
-    newLabel.value = ''
+    await work
+    return true
   } catch (err) {
-    actionError.value = err instanceof Error ? err.message : String(err)
+    actionError.value = errorMessage(err)
+    return false
   }
 }
 
-async function demote(row: RoleRow): Promise<void> {
-  actionError.value = null
-  try {
-    // Reverting to the default role removes the stored record.
-    await removeRole(row.sub)
-  } catch (err) {
-    actionError.value = err instanceof Error ? err.message : String(err)
-  }
-}
-
-async function promote(row: RoleRow): Promise<void> {
-  actionError.value = null
-  try {
-    await setRole(row.sub, 'editor', row.label)
-  } catch (err) {
-    actionError.value = err instanceof Error ? err.message : String(err)
+async function add(): Promise<void> {
+  if (await attempt(setRole(newId.value, 'editor', newLabel.value))) {
+    adding.value = false
+    newId.value = newLabel.value = ''
   }
 }
 </script>
 
 <template>
-  <v-container>
-    <SectionHeader
-      title="Users &amp; roles"
-      subtitle="Editors can modify the shared kit catalog and manage roles. Everyone else is a read-only consumer. Bootstrap editors (from QM_INITIAL_EDITORS) cannot be revoked here."
-      tag="ACCESS_CONTROL"
-    />
-    <div class="d-flex align-center mb-4">
+  <div class="page">
+    <header class="d-flex align-center ga-3">
+      <h1>Users</h1>
       <v-spacer />
-      <v-btn
-        color="primary"
-        prepend-icon="mdi-account-plus"
-        @click="grantOpen = true"
-      >
-        Grant editor
+      <v-btn color="primary" variant="flat" @click="adding = true">
+        Add editor
       </v-btn>
-    </div>
+    </header>
+    <p class="mb-4 text-medium-emphasis">
+      Editors can change the shared kits and prompts. Everyone else can read
+      them.
+    </p>
 
     <v-alert
-      v-if="error || actionError"
+      v-if="error || (actionError && !adding)"
       type="error"
-      variant="tonal"
       class="mb-4"
-      :text="error || actionError || ''"
+      :text="error || actionError"
     />
 
-    <v-card>
-      <v-data-table :headers="headers" :items="roles" item-value="sub">
-        <template #item.role="{ item }">
-          <v-chip
-            size="small"
-            :color="item.role === 'editor' ? 'primary' : undefined"
-            variant="tonal"
-          >
-            {{ item.role }}
-          </v-chip>
-        </template>
-        <template #item.source="{ item }">
-          <v-chip
-            v-if="item.source === 'bootstrap'"
-            size="small"
-            variant="tonal"
-            color="warning"
-          >
-            bootstrap
-          </v-chip>
-          <span v-else class="text-medium-emphasis">store</span>
-        </template>
-        <template #item.actions="{ item }">
-          <v-btn
-            v-if="item.source === 'bootstrap'"
-            size="small"
-            variant="text"
-            disabled
-          >
-            locked
-          </v-btn>
-          <v-btn
-            v-else-if="item.role === 'editor'"
-            size="small"
-            variant="text"
-            color="error"
-            @click="demote(item)"
-          >
-            Revoke editor
-          </v-btn>
-          <v-btn
-            v-else
-            size="small"
-            variant="text"
-            color="primary"
-            @click="promote(item)"
-          >
-            Make editor
-          </v-btn>
-        </template>
-      </v-data-table>
-    </v-card>
+    <v-table>
+      <thead>
+        <tr>
+          <th>User</th>
+          <th>Id</th>
+          <th>Role</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="user in roles" :key="user.sub">
+          <td>{{ user.label || 'No name' }}</td>
+          <td><ShortId :id="user.sub" /></td>
+          <td>{{ user.role === 'editor' ? 'Editor' : 'Reader' }}</td>
+          <td class="text-right">
+            <span
+              v-if="user.source === 'bootstrap'"
+              class="text-medium-emphasis"
+            >
+              set in the server configuration
+            </span>
+            <v-btn
+              v-else-if="user.role === 'editor'"
+              @click="attempt(removeRole(user.sub))"
+            >
+              Make reader
+            </v-btn>
+            <v-btn
+              v-else
+              @click="attempt(setRole(user.sub, 'editor', user.label))"
+            >
+              Make editor
+            </v-btn>
+          </td>
+        </tr>
+      </tbody>
+    </v-table>
 
-    <AllAppTokensCard />
+    <AllAppTokens class="mt-8" />
 
-    <v-dialog v-model="grantOpen" max-width="520">
-      <v-card title="Grant editor role">
-        <v-card-text>
+    <v-dialog v-model="adding" max-width="480">
+      <v-card title="Add editor">
+        <v-card-text class="d-flex flex-column ga-4">
+          <v-alert v-if="actionError" type="error" :text="actionError" />
           <v-text-field
-            v-model="newSub"
+            v-model="newId"
             label="User id"
-            placeholder="the user's stable id"
+            hint="Their id at the identity provider. They find it as “sub” at /api/me."
+            persistent-hint
+            autofocus
           />
-          <v-text-field v-model="newLabel" label="Label (optional)" />
-          <p class="text-caption text-medium-emphasis">
-            The stable id from the identity provider, shown as
-            <code>sub</code> by the user's /api/me endpoint.
-          </p>
+          <v-text-field v-model="newLabel" label="Name (optional)" />
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="grantOpen = false">Cancel</v-btn>
-          <v-btn color="primary" @click="grantEditor">Grant</v-btn>
+          <v-btn @click="adding = false">Cancel</v-btn>
+          <v-btn color="primary" variant="flat" :disabled="!newId" @click="add">
+            Add
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
-  </v-container>
+  </div>
 </template>

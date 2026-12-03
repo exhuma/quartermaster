@@ -1,141 +1,73 @@
 <script setup lang="ts">
-import { onMounted, watch } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 
+import { authError, retryAuthentication } from '@/auth/reauthGuard'
+import UserMenu from '@/components/UserMenu.vue'
 import { useAuth } from '@/composables/useAuth'
 import { useLoading } from '@/composables/useLoading'
 import { useMe } from '@/composables/useMe'
-import { useThemeMode } from '@/composables/useThemeMode'
-import { authError, retryAuthentication } from '@/auth/reauthGuard'
 import { authDisabled } from '@/config'
-import BuildMeta from '@/components/BuildMeta.vue'
-import ThemeToggle from '@/components/ThemeToggle.vue'
 
-const { isAuthenticated, displayName, refresh, login, logout } = useAuth()
+const { isAuthenticated, refresh, login, logout } = useAuth()
 const { isLoading } = useLoading()
 const { isEditor, fetchMe } = useMe()
 
-// Keep the active Vuetify theme in sync with the resolved preference. This
-// covers a live OS `prefers-color-scheme` change while in 'system' mode; an
-// explicit toggle applies itself immediately via setMode.
-const { effectiveName, apply } = useThemeMode()
-watch(effectiveName, apply, { immediate: true })
+// Each entry stays marked while any of its pages is open.
+const entries = computed(() => [
+  { title: 'Kits', to: 'kits', pages: ['kits', 'kit', 'private-kit'] },
+  {
+    title: 'Prompts',
+    to: 'prompts',
+    pages: ['prompts', 'prompt', 'private-prompt'],
+  },
+  { title: 'Metrics', to: 'metrics', pages: ['metrics'] },
+  { title: 'Connect', to: 'connect', pages: ['connect'] },
+  ...(isEditor.value
+    ? [{ title: 'Users', to: 'admin-users', pages: ['admin-users'] }]
+    : []),
+])
 
 onMounted(refresh)
 
-// Load the caller's role once authenticated so nav gating reflects it.
-watch(
-  isAuthenticated,
-  (authed) => {
-    if (authed) {
-      fetchMe()
-    }
-  },
-  { immediate: true }
-)
+watch(isAuthenticated, (signedIn) => signedIn && fetchMe(), { immediate: true })
 </script>
 
 <template>
   <v-app>
-    <v-app-bar color="surface-container-low" flat class="app-bar-tactical">
-      <v-app-bar-title>
-        <router-link
-          :to="{ name: 'home' }"
-          class="brand brand-mark text-primary text-decoration-none"
-        >
-          Quartermaster
-        </router-link>
-      </v-app-bar-title>
+    <v-app-bar color="surface" height="44" border="b" flat>
+      <router-link to="/" class="brand">Quartermaster</router-link>
 
-      <!-- Primary navigation, absolutely centered within the app bar so it
-           stays centered independent of the title/auth widths on either side.
-           Hidden for anonymous visitors: every target requires auth, so the
-           pre-login shell shows only the brand and Sign in. -->
-      <nav v-if="isAuthenticated" class="app-nav">
-        <v-btn variant="text" class="nav-btn" :to="{ name: 'kits' }"
-          >Kits</v-btn
+      <nav v-if="isAuthenticated" class="app-nav" aria-label="Main">
+        <router-link
+          v-for="entry in entries"
+          :key="entry.to"
+          :to="{ name: entry.to }"
+          :class="{ current: entry.pages.includes(String($route.name)) }"
         >
-        <v-btn variant="text" class="nav-btn" :to="{ name: 'private-kits' }">
-          Private
-        </v-btn>
-        <v-btn variant="text" class="nav-btn" :to="{ name: 'prompts' }">
-          Prompts
-        </v-btn>
-        <v-btn variant="text" class="nav-btn" :to="{ name: 'private-prompts' }">
-          Private Prompts
-        </v-btn>
-        <v-btn variant="text" class="nav-btn" :to="{ name: 'integration' }">
-          Integrate
-        </v-btn>
-        <v-btn variant="text" class="nav-btn" :to="{ name: 'mount' }"
-          >Mount</v-btn
-        >
-        <v-btn variant="text" class="nav-btn" :to="{ name: 'metrics' }">
-          Metrics
-        </v-btn>
-        <v-btn
-          v-if="isEditor"
-          variant="text"
-          class="nav-btn"
-          :to="{ name: 'admin-users' }"
-        >
-          Users
-        </v-btn>
+          {{ entry.title }}
+        </router-link>
       </nav>
 
       <v-spacer />
 
-      <!-- Docs + Changelog: public (no auth), so they stay visible for
-           anonymous visitors too — outside the auth-gated centered <nav> above.
-           Docs is a native anchor (not a router-link): the rendered Sphinx site
-           is served by the backend at /docs/, so it must do a real navigation
-           rather than be intercepted by vue-router. -->
-      <v-btn
-        variant="text"
-        class="nav-btn"
-        href="/docs/"
-        target="_blank"
-        rel="noopener"
-      >
-        Docs
-      </v-btn>
-      <v-btn variant="text" class="nav-btn" :to="{ name: 'changelog' }">
-        Changelog
-      </v-btn>
+      <v-menu>
+        <template #activator="{ props }">
+          <v-btn v-bind="props" append-icon="mdi-chevron-down">Help</v-btn>
+        </template>
+        <v-list>
+          <!-- Served by the backend, so not a router link. -->
+          <v-list-item
+            title="Documentation"
+            href="/docs/"
+            target="_blank"
+            rel="noopener"
+          />
+          <v-list-item title="Changelog" :to="{ name: 'changelog' }" />
+        </v-list>
+      </v-menu>
+      <UserMenu v-if="isAuthenticated" />
+      <v-btn v-else @click="login('/')">Sign in</v-btn>
 
-      <!-- Auth-less mode: no sign-in/out — just a static, non-interactive
-           indicator of the synthetic local caller. -->
-      <span
-        v-if="authDisabled"
-        class="mr-2 text-body-2 font-mono text-on-surface-variant"
-      >
-        {{ displayName }}
-      </span>
-      <template v-else-if="isAuthenticated">
-        <span class="mr-2 text-body-2 font-mono text-on-surface-variant">
-          {{ displayName }}
-        </span>
-        <v-btn variant="text" prepend-icon="mdi-logout" @click="logout()">
-          Sign out
-        </v-btn>
-      </template>
-      <v-btn
-        v-else
-        variant="text"
-        prepend-icon="mdi-login"
-        @click="login('/catalog')"
-      >
-        Sign in
-      </v-btn>
-
-      <!-- Light/dark/system colour-scheme switcher. Always available, signed
-           in or not; follows the OS by default and persists an explicit pick. -->
-      <ThemeToggle class="ml-1" />
-
-      <!-- Build identity (repo link + commit). Hidden when its build-time
-           env vars are unset; low-visibility so it does not distract. -->
-      <BuildMeta class="ml-2 build-meta-bar" />
-
-      <!-- Page-level loading feedback anchored under the app bar. -->
       <v-progress-linear
         :active="isLoading"
         indeterminate
@@ -149,20 +81,18 @@ watch(
       <router-view />
     </v-main>
 
-    <!-- Re-auth loop guard: shown when a fresh token is still rejected, so the
-         user sees a clear error instead of an endless redirect loop. Never
-         shown in auth-less mode, where there is no token flow to fail. -->
+    <!-- A fresh token is still rejected: say so instead of redirecting again. -->
     <v-dialog
       :model-value="!authDisabled && authError !== null"
       persistent
       max-width="480"
     >
-      <v-card title="Authentication failed">
+      <v-card title="Sign-in failed">
         <v-card-text>{{ authError }}</v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="logout()">Sign out</v-btn>
-          <v-btn color="primary" @click="retryAuthentication()">
+          <v-btn @click="logout()">Sign out</v-btn>
+          <v-btn color="primary" variant="flat" @click="retryAuthentication()">
             Sign in again
           </v-btn>
         </v-card-actions>
@@ -172,50 +102,56 @@ watch(
 </template>
 
 <style scoped>
-/* Blueprint casing: separate the bar from the navy canvas with a 1px outline
-   rather than an elevation shadow. */
-.app-bar-tactical {
-  border-bottom: 1px solid rgb(var(--v-theme-outline-variant));
+.brand,
+.app-nav a {
+  color: inherit;
+  text-decoration: none;
 }
 
-/* Brand: brass, heavy, tightly tracked, displayed uppercase (the DOM text
-   stays "Quartermaster" so tests and screen readers read it normally). */
-.brand-mark {
-  font-weight: 800;
-  font-size: 1.15rem;
-  letter-spacing: -0.01em;
-  text-transform: uppercase;
+.brand {
+  font-weight: 600;
+  margin: 0 24px 0 20px;
 }
 
-/* Primary nav centered within the app bar regardless of the differing
-   widths of the title (left) and auth controls (right). */
 .app-nav {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
   display: flex;
-  gap: 0.25rem;
+  gap: 20px;
+  overflow-x: auto;
 }
 
-/* Mono, uppercase "stamped" nav labels; the active route gets a brass
-   underline (the treatment from the mockups). */
-.nav-btn {
-  font-family: 'JetBrains Mono', ui-monospace, monospace;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  font-size: 0.8rem;
-}
-.nav-btn.v-btn--active {
-  color: rgb(var(--v-theme-primary));
-  border-bottom: 2px solid rgb(var(--v-theme-primary));
-  border-radius: 0;
+.app-nav a {
+  line-height: 44px;
+  opacity: var(--v-medium-emphasis-opacity);
 }
 
-/* Low-visibility build-identity strip; full opacity on hover. */
-.build-meta-bar {
-  opacity: 0.55;
-}
-.build-meta-bar:hover {
+.app-nav a:hover,
+.app-nav a.current {
   opacity: 1;
+}
+
+.app-nav a.current {
+  font-weight: 600;
+  box-shadow: inset 0 -2px rgb(var(--v-theme-primary));
+}
+
+@media (max-width: 600px) {
+  .brand {
+    display: none;
+  }
+
+  .app-nav {
+    padding-left: 12px;
+    gap: 14px;
+  }
+
+  /* Leaves room for all pages. */
+  .v-app-bar :deep(.v-btn) {
+    min-width: 0;
+    padding-inline: 8px;
+  }
+
+  .v-app-bar :deep(.v-btn__append) {
+    display: none;
+  }
 }
 </style>

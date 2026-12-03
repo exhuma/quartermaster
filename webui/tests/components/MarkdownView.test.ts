@@ -9,9 +9,7 @@ function render(source: string | null | undefined) {
 
 describe('MarkdownView', () => {
   it('renders block markdown (headings, lists, fenced code)', () => {
-    const wrapper = render(
-      '# Title\n\n- one\n- two\n\n```\ncode block\n```\n'
-    )
+    const wrapper = render('# Title\n\n- one\n- two\n\n```\ncode block\n```\n')
     expect(wrapper.find('h1').text()).toBe('Title')
     const items = wrapper.findAll('li')
     expect(items).toHaveLength(2)

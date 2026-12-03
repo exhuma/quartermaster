@@ -42,6 +42,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     include: ['tests/**/*.test.ts'],
+    setupFiles: ['tests/setup.ts'],
     // Process Vuetify through Vite so its `.css` side-effect imports resolve
     // when mounting components in jsdom.
     server: { deps: { inline: ['vuetify'] } },

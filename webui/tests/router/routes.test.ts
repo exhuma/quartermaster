@@ -13,10 +13,9 @@ vi.mock('@/auth/oidc', () => ({
 import router from '@/router'
 
 describe('router table', () => {
-  it('serves a public landing at /', () => {
-    const resolved = router.resolve('/')
-    expect(resolved.name).toBe('home')
-    expect(resolved.meta.requiresAuth).toBeFalsy()
+  it('opens on the kits', () => {
+    const start = router.getRoutes().find((route) => route.path === '/')
+    expect(start?.redirect).toEqual({ name: 'kits' })
   })
 
   it('serves the kit list at /catalog, still named "kits"', () => {

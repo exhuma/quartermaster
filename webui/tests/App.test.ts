@@ -1,10 +1,7 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createRouter, createMemoryHistory } from 'vue-router'
-import { createVuetify } from 'vuetify'
-import * as components from 'vuetify/components'
-import * as directives from 'vuetify/directives'
 
 vi.mock('@/composables/useAuth')
 vi.mock('@/composables/useMe')
@@ -24,41 +21,17 @@ import { useAuth } from '@/composables/useAuth'
 import { useMe } from '@/composables/useMe'
 import { useLoading } from '@/composables/useLoading'
 
-beforeAll(() => {
-  globalThis.matchMedia ??= ((query: string) => ({
-    matches: false,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    onchange: null,
-    dispatchEvent: () => false,
-  })) as unknown as typeof globalThis.matchMedia
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  }
-})
-
-const vuetify = createVuetify({ components, directives })
-
 const stub = { template: '<div />' }
 const router = createRouter({
   history: createMemoryHistory(),
   routes: [
-    { path: '/', name: 'home', component: stub },
-    { path: '/catalog', name: 'kits', component: stub },
-    { path: '/integration', name: 'integration', component: stub },
-    { path: '/private-kits', name: 'private-kits', component: stub },
-    { path: '/prompts', name: 'prompts', component: stub },
-    { path: '/private-prompts', name: 'private-prompts', component: stub },
-    { path: '/mount', name: 'mount', component: stub },
-    { path: '/metrics', name: 'metrics', component: stub },
-    { path: '/admin/users', name: 'admin-users', component: stub },
-    { path: '/changelog', name: 'changelog', component: stub },
-  ],
+    'kits',
+    'prompts',
+    'metrics',
+    'connect',
+    'admin-users',
+    'changelog',
+  ].map((name) => ({ path: `/${name}`, name, component: stub })),
 })
 
 function mockAuth(isAuthenticated: boolean) {
@@ -85,10 +58,10 @@ beforeEach(() => {
 })
 
 async function mountApp() {
-  router.push('/')
+  router.push('/kits')
   await router.isReady()
   return mount(App, {
-    global: { plugins: [vuetify, router] },
+    global: { plugins: [router] },
     attachTo: document.body,
   })
 }
@@ -114,32 +87,17 @@ describe('App shell', () => {
     wrapper.unmount()
   })
 
-  it('shows the full nav (incl. Users for editors) when authenticated', async () => {
-    mockAuth(true)
-    mockMe(true)
-    const wrapper = await mountApp()
-    expect(wrapper.find('.app-nav').exists()).toBe(true)
-    const nav = wrapper.find('.app-nav').text()
-    for (const label of [
-      'Kits',
-      'Private',
-      'Prompts',
-      'Private Prompts',
-      'Integrate',
-      'Mount',
-      'Metrics',
-      'Users',
-    ]) {
-      expect(nav).toContain(label)
+  it('shows the main pages when signed in, and Users to editors only', async () => {
+    const pages = async () => {
+      const wrapper = await mountApp()
+      const titles = wrapper.findAll('.app-nav a').map((a) => a.text())
+      wrapper.unmount()
+      return titles
     }
-    wrapper.unmount()
-  })
-
-  it('omits the Users nav item for non-editors', async () => {
     mockAuth(true)
     mockMe(false)
-    const wrapper = await mountApp()
-    expect(wrapper.find('.app-nav').text()).not.toContain('Users')
-    wrapper.unmount()
+    expect(await pages()).toEqual(['Kits', 'Prompts', 'Metrics', 'Connect'])
+    mockMe(true)
+    expect(await pages()).toContain('Users')
   })
 })

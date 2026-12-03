@@ -1,9 +1,11 @@
 import { createApp } from 'vue'
 
+// First, because it sets the order of the CSS layers.
+import vuetify from './plugins/vuetify'
+import './styles/fonts.css'
 import './styles/app.css'
 import App from './App.vue'
 import router from './router'
-import vuetify from './plugins/vuetify'
 import { assertRequiredConfig, authDisabled, devAuth } from './config'
 import {
   setAuthSuccessHandler,

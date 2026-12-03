@@ -3,6 +3,8 @@
 
 export interface KitInfo {
   name: string
+  // Visible only to its owner, who may always edit it.
+  private: boolean
   description: string
   versions: string[]
   latest_version: string

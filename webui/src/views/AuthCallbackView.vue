@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { errorMessage } from '@/api'
 import { userManager } from '@/auth/oidc'
 import { useAuth } from '@/composables/useAuth'
 
@@ -17,23 +18,14 @@ onMounted(async () => {
       typeof user.state === 'string' && user.state ? user.state : '/'
     await router.replace(returnTo)
   } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err)
+    error.value = errorMessage(err)
   }
 })
 </script>
 
 <template>
-  <v-container
-    class="d-flex justify-center align-center"
-    style="min-height: 60vh"
-  >
-    <v-alert v-if="error" type="error" variant="tonal" max-width="480">
-      <div class="text-subtitle-1 mb-1">Sign-in failed</div>
-      {{ error }}
-    </v-alert>
-    <div v-else class="text-center">
-      <v-progress-circular indeterminate color="primary" />
-      <div class="mt-3 text-medium-emphasis">Completing sign-in…</div>
-    </div>
-  </v-container>
+  <div class="page">
+    <v-alert v-if="error" type="error" title="Sign-in failed" :text="error" />
+    <p v-else class="text-medium-emphasis">Signing in…</p>
+  </div>
 </template>

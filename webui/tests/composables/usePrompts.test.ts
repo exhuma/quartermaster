@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/api', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
   ApiError: class ApiError extends Error {},
+  errorMessage: (err: Error) => err.message,
 }))
 
 import { api } from '@/api'
@@ -15,25 +16,30 @@ const mockApi = api as unknown as {
   delete: ReturnType<typeof vi.fn>
 }
 
+const prompt = {
+  name: 'release-notes',
+  title: 'Title',
+  description: 'Desc',
+  body: 'Body',
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
 })
 
 describe('usePrompts', () => {
-  it('populates prompts from the API', async () => {
-    mockApi.get.mockResolvedValue([
-      {
-        name: 'p',
-        title: 't',
-        description: 'd',
-        source_layer: 'base',
-        editable: true,
-      },
-    ])
+  it('lists private prompts before the shared ones', async () => {
+    mockApi.get.mockImplementation(async (path: string) =>
+      path === '/api/private-prompts'
+        ? [{ name: 'mine' }]
+        : [{ name: 'shared' }]
+    )
     const { prompts, fetchPrompts } = usePrompts()
     await fetchPrompts()
-    expect(prompts.value).toHaveLength(1)
-    expect(mockApi.get).toHaveBeenCalledWith('/api/prompts')
+    expect(prompts.value).toEqual([
+      { name: 'mine', private: true },
+      { name: 'shared', private: false },
+    ])
   })
 
   it('captures an error message on failure', async () => {
@@ -53,7 +59,7 @@ describe('usePrompts', () => {
       body: 'body text',
     })
     const { fetchPrompt } = usePrompts()
-    const detail = await fetchPrompt('p')
+    const detail = await fetchPrompt('p', false)
     expect(mockApi.get).toHaveBeenCalledWith('/api/prompts/p')
     expect(detail.body).toBe('body text')
   })
@@ -62,15 +68,10 @@ describe('usePrompts', () => {
     mockApi.post.mockResolvedValue({})
     mockApi.get.mockResolvedValue([])
     const { createPrompt } = usePrompts()
-    await createPrompt('release-notes', 'Title', 'Desc', 'Body')
+    await createPrompt(prompt, false)
     const [path, body] = mockApi.post.mock.calls[0]
     expect(path).toBe('/api/prompts')
-    expect(body).toEqual({
-      name: 'release-notes',
-      title: 'Title',
-      description: 'Desc',
-      body: 'Body',
-    })
+    expect(body).toEqual(prompt)
     expect(mockApi.get).toHaveBeenCalled()
   })
 
@@ -78,9 +79,9 @@ describe('usePrompts', () => {
     mockApi.put.mockResolvedValue({})
     mockApi.get.mockResolvedValue([])
     const { updatePrompt } = usePrompts()
-    await updatePrompt('release-notes', 'Title', 'Desc', 'Body')
+    await updatePrompt(prompt, true)
     const [path, body] = mockApi.put.mock.calls[0]
-    expect(path).toBe('/api/prompts/release-notes')
+    expect(path).toBe('/api/private-prompts/release-notes')
     expect(body).toEqual({ title: 'Title', description: 'Desc', body: 'Body' })
     expect(mockApi.get).toHaveBeenCalled()
   })
@@ -89,7 +90,7 @@ describe('usePrompts', () => {
     mockApi.delete.mockResolvedValue(null)
     mockApi.get.mockResolvedValue([])
     const { deletePrompt } = usePrompts()
-    await deletePrompt('release-notes')
+    await deletePrompt('release-notes', false)
     expect(mockApi.delete).toHaveBeenCalledWith('/api/prompts/release-notes')
     expect(mockApi.get).toHaveBeenCalled()
   })

@@ -5,7 +5,7 @@
 
 import { computed, ref } from 'vue'
 
-import { api, ApiError } from '@/api'
+import { api, errorMessage } from '@/api'
 
 export interface Me {
   sub: string
@@ -27,12 +27,7 @@ export function useMe() {
       // On failure the role is unknown — fall back to non-editor rather than
       // leaving a stale role that could reveal editor controls.
       me.value = null
-      error.value =
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : String(err)
+      error.value = errorMessage(err)
     }
   }
 

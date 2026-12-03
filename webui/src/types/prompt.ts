@@ -5,6 +5,8 @@
 
 export interface PromptInfo {
   name: string
+  // Visible only to its owner, who may always edit it.
+  private: boolean
   title: string
   description: string
   source_layer: string | null

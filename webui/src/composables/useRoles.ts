@@ -5,7 +5,7 @@
 
 import { ref } from 'vue'
 
-import { api, ApiError } from '@/api'
+import { api, errorMessage } from '@/api'
 
 export interface RoleRow {
   sub: string
@@ -24,7 +24,7 @@ export function useRoles() {
     try {
       roles.value = await api.get<RoleRow[]>('/api/roles')
     } catch (err) {
-      error.value = messageOf(err)
+      error.value = errorMessage(err)
     }
   }
 
@@ -38,7 +38,7 @@ export function useRoles() {
       await api.put(`/api/roles/${encodeURIComponent(sub)}`, { role, label })
       await fetchRoles()
     } catch (err) {
-      error.value = messageOf(err)
+      error.value = errorMessage(err)
       throw err
     }
   }
@@ -49,17 +49,10 @@ export function useRoles() {
       await api.delete(`/api/roles/${encodeURIComponent(sub)}`)
       await fetchRoles()
     } catch (err) {
-      error.value = messageOf(err)
+      error.value = errorMessage(err)
       throw err
     }
   }
 
   return { roles, error, fetchRoles, setRole, removeRole }
-}
-
-function messageOf(err: unknown): string {
-  if (err instanceof ApiError) {
-    return err.message
-  }
-  return err instanceof Error ? err.message : String(err)
 }
