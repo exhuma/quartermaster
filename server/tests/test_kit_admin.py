@@ -243,6 +243,45 @@ def test_delete_absent_section_is_noop(kits_root: Path) -> None:
     assert remaining == ["invariant", "details"]
 
 
+def test_section_writes_keep_the_flags_of_other_sections(
+    kits_root: Path,
+) -> None:
+    """Ensure saving or deleting a section keeps every ``binding`` flag."""
+    _create()
+    index = kits_root / "module-test/v1/instructions/index.toml"
+    index.write_text(
+        """summary = "A test kit."
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+always_load = true
+binding = true
+
+[[sections]]
+file = "details.md"
+title = "Details"
+""",
+        encoding="utf-8",
+    )
+
+    for section_id in ("invariant", "extra"):
+        svc.put_section(
+            "module-test",
+            "v1",
+            section_id,
+            title="New",
+            gloss="New",
+            always_load=False,
+            body="New.\n",
+        )
+    svc.delete_section("module-test", "v1", "extra")
+
+    outline = kits_mod.read_kit_outline("module-test")
+    binding = {s["id"]: s["binding"] for s in outline["sections"]}
+    assert binding == {"invariant": True, "details": False}
+
+
 def test_put_section_with_quotes_in_title(kits_root: Path) -> None:
     # Titles with quotes must survive the hand-rolled TOML emitter.
     _create()

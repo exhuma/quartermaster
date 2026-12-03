@@ -152,8 +152,8 @@ def _render_index_toml(summary: str, sections: list[dict[str, Any]]) -> str:
     Render an ``index.toml`` document from a summary and section list.
 
     :param summary: Kit version summary.
-    :param sections: Ordered section dicts with keys ``file``, ``title``,
-        ``gloss``, ``always_load``.
+    :param sections: Ordered section dicts with keys ``file``, ``title``
+        and optionally ``gloss``, ``always_load``, ``binding``.
     :returns: TOML text with a ``summary`` and ordered ``[[sections]]``.
     """
     lines = [f"summary = {_toml_basic_string(summary)}", ""]
@@ -162,8 +162,10 @@ def _render_index_toml(summary: str, sections: list[dict[str, Any]]) -> str:
         lines.append(f"file = {_toml_basic_string(section['file'])}")
         lines.append(f"title = {_toml_basic_string(section['title'])}")
         lines.append(f"gloss = {_toml_basic_string(section.get('gloss', ''))}")
-        flag = "true" if section["always_load"] else "false"
+        flag = "true" if section.get("always_load") else "false"
         lines.append(f"always_load = {flag}")
+        if section.get("binding"):
+            lines.append("binding = true")
         lines.append("")
     return "\n".join(lines).rstrip("\n") + "\n"
 
@@ -692,9 +694,9 @@ def put_section(
             "gloss": gloss,
             "always_load": always_load,
         }
-        for pos, existing in enumerate(sections):
+        for existing in sections:
             if existing.get("file") == file:
-                sections[pos] = entry
+                existing.update(entry)
                 break
         else:
             sections.append(entry)
