@@ -48,10 +48,6 @@ settle on its own:
   `question` (or passes it to whoever can answer) and calls `resolve_kits` again with the
   task plus your answer. An empty task is not an error: the response has no
   kits and `reason` `empty_task`.
-- **`pending_decisions`** — one `{"kit", "action_required"}` entry for each
-  kit served below its latest major without a pin. The kit's own
-  `version_advisory` explains the choice; see
-  [Kit version pins](version-pins.md).
 
 If your agent connects with a session-based MCP client that supports
 elicitation, Quartermaster may ask you these questions directly instead, and

@@ -923,7 +923,7 @@ def test_real_kit_sections_are_retrievable(real_kits: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# resolve_effective_version + version advisories
+# resolve_effective_version + version notes
 # ---------------------------------------------------------------------------
 
 
@@ -934,61 +934,51 @@ def _use_root(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     )
 
 
-def test_effective_version_single_version_no_advisory(
+def test_effective_version_single_version_no_note(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _use_root(monkeypatch, kit_root)
-    served, advisory, _pinned = resolve_effective_version("kit-beta")
+    served, note, _pinned = resolve_effective_version("kit-beta")
     assert served == "v1"
-    assert advisory is None
+    assert note is None
 
 
-def test_effective_version_unpinned_multi_serves_earliest_with_advisory(
+def test_effective_version_unpinned_multi_serves_latest_with_note(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _use_root(monkeypatch, kit_root)
-    served, advisory, _pinned = resolve_effective_version("kit-alpha")
-    assert served == "v1"
-    assert advisory is not None
-    assert advisory["reason"] == "unpinned-multi-version"
-    assert advisory["served_version"] == "v1"
-    assert advisory["latest_version"] == "v2"
-    assert advisory["available_versions"] == ["v1", "v2"]
-    assert advisory["pin_hint"]["key"] == "kit-alpha"
-    # kit-alpha has no CHANGELOG in the fixture: degrade to an empty list.
-    assert advisory["breaking_changes"] == []
-    assert advisory["user_facing_warning"] is False
-
-
-def test_effective_version_valid_pin_no_advisory(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _use_root(monkeypatch, kit_root)
-    served, advisory, pinned = resolve_effective_version("kit-alpha", pin="v2")
+    served, note, _pinned = resolve_effective_version("kit-alpha")
     assert served == "v2"
-    assert advisory is None
+    assert note == "v2 is the newest; v1 also available."
+
+
+def test_effective_version_valid_pin_no_note(
+    kit_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use_root(monkeypatch, kit_root)
+    served, note, pinned = resolve_effective_version("kit-alpha", pin="v2")
+    assert served == "v2"
+    assert note is None
     assert pinned is True
 
 
-def test_effective_version_invalid_pin_falls_back_with_advisory(
+def test_effective_version_invalid_pin_falls_back_with_note(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _use_root(monkeypatch, kit_root)
-    served, advisory, _pinned = resolve_effective_version("kit-alpha", pin="v9")
-    assert served == "v1"
-    assert advisory is not None
-    assert advisory["reason"] == "pin-invalid"
+    served, note, _pinned = resolve_effective_version("kit-alpha", pin="v9")
+    assert served == "v2"
+    assert note is not None
+    assert "pinned v9 does not exist" in note
 
 
 def test_effective_version_explicit_version_wins(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _use_root(monkeypatch, kit_root)
-    served, advisory, _pinned = resolve_effective_version(
-        "kit-alpha", version="v1"
-    )
+    served, note, _pinned = resolve_effective_version("kit-alpha", version="v1")
     assert served == "v1"
-    assert advisory is None
+    assert note is None
 
 
 def test_effective_version_explicit_unknown_version_raises(
@@ -1005,26 +995,3 @@ def test_effective_version_unknown_kit_raises(
     _use_root(monkeypatch, kit_root)
     with pytest.raises(KitNotFoundError):
         resolve_effective_version("does-not-exist")
-
-
-def test_advisory_populates_breaking_changes_from_changelog(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Add a CHANGELOG so the advisory carries the v2 breaking summary, and only
-    # the entries whose *major* is above the served major (excludes v1.x).
-    (kit_root / "kit-alpha" / "CHANGELOG.md").write_text(
-        "# Changelog: kit-alpha\n\n"
-        "## v2.0.0 — Major refactor\n\n"
-        "- Replaced the authentication flow (breaking).\n\n"
-        "## v1.1.0 — Minor\n\n"
-        "- Fixed a typo.\n\n"
-        "## v1.0.0 — Initial\n\n"
-        "- Initial release.\n",
-        encoding="utf-8",
-    )
-    _use_root(monkeypatch, kit_root)
-    _served, advisory, _pinned = resolve_effective_version("kit-alpha")
-    assert advisory is not None
-    versions = [c["version"] for c in advisory["breaking_changes"]]
-    assert versions == ["v2.0.0"]
-    assert advisory["user_facing_warning"] is True

@@ -478,18 +478,17 @@ def test_slim_payload_keeps_open_questions() -> None:
     from app.resolver import slim_response
 
     question = {"reason": "no_match", "question": "?"}
-    decisions = [{"kit": "k", "action_required": "confirm_and_pin"}]
     slim = slim_response(
         {
             "engine": "hybrid",
             "kits": [],
             "needs_clarification": question,
-            "pending_decisions": decisions,
+            "version_report": "report",
         }
     )
-    assert (slim["needs_clarification"], slim["pending_decisions"]) == (
+    assert (slim["needs_clarification"], slim["version_report"]) == (
         question,
-        decisions,
+        "report",
     )
 
 

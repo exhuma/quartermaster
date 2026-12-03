@@ -345,7 +345,7 @@ def test_resolve_kits_inlines_only_the_top_kit(hybrid_runtime) -> None:
             "skill",
             "always_select",
             "requires_tools",
-            "version_advisory",
+            "version_note",
         }
         assert kit["skill"] == f"skill://v1/{kit['name']}/SKILL.md"
 

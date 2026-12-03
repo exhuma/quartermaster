@@ -220,26 +220,25 @@ def test_profile_does_not_match_other_callers(claims: dict[str, Any]) -> None:
 # --- Each source on its own -------------------------------------------------
 
 
-def test_no_pin_serves_earliest_by_default(
+def test_earliest_policy_serves_oldest(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ensure the deployment default serves the earliest major."""
+    """Ensure ``earliest`` serves the oldest major and names the newest."""
     _use_settings(monkeypatch, kit_root)
     result = resolve_effective_version("kit-alpha")
     assert (result.version, result.pinned) == ("v1", False)
-    assert result.advisory is not None
-    assert result.advisory["reason"] == "unpinned-multi-version"
+    assert result.note == "v1 is not the newest; v3 is available."
 
 
-def test_deployment_default_latest_serves_latest(
+def test_latest_policy_serves_newest(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ensure ``QM_UNPINNED_POLICY=latest`` serves the newest major."""
+    """Ensure ``latest`` serves the newest major and names the others."""
     _use_settings(monkeypatch, kit_root, unpinned_policy="latest")
     result = resolve_effective_version("kit-alpha")
-    assert (result.version, result.advisory, result.pinned) == (
+    assert (result.version, result.note, result.pinned) == (
         "v3",
-        None,
+        "v3 is the newest; v1, v2 also available.",
         False,
     )
 
@@ -250,7 +249,7 @@ def test_caller_pin_without_any_file_or_profile(
     """Ensure a caller pin alone selects its major, no file involved."""
     _use_settings(monkeypatch, kit_root)
     result = resolve_effective_version("kit-alpha", pin="v2")
-    assert (result.version, result.advisory, result.pinned) == (
+    assert (result.version, result.note, result.pinned) == (
         "v2",
         None,
         True,
@@ -265,7 +264,7 @@ def test_profile_pin_applies_to_matching_caller(
         monkeypatch, kit_root, profiles=[_profile(pins={"kit-alpha": "v2"})]
     )
     result = resolve_effective_version("kit-alpha")
-    assert (result.version, result.advisory, result.pinned) == (
+    assert (result.version, result.note, result.pinned) == (
         "v2",
         None,
         True,
@@ -293,7 +292,7 @@ def test_profile_unpinned_latest_serves_latest(
     """Ensure a profile's ``unpinned = "latest"`` overrides the default."""
     _use_settings(monkeypatch, kit_root, profiles=[_profile(unpinned="latest")])
     result = resolve_effective_version("kit-alpha")
-    assert (result.version, result.advisory) == ("v3", None)
+    assert result.version == "v3"
 
 
 def test_profile_unpinned_earliest_overrides_latest_default(
@@ -308,7 +307,6 @@ def test_profile_unpinned_earliest_overrides_latest_default(
     )
     result = resolve_effective_version("kit-alpha")
     assert result.version == "v1"
-    assert result.advisory is not None
 
 
 def test_profile_without_unpinned_keeps_deployment_default(
@@ -351,7 +349,7 @@ def test_explicit_version_beats_every_pin(
         monkeypatch, kit_root, profiles=[_profile(pins={"kit-alpha": "v2"})]
     )
     result = resolve_effective_version("kit-alpha", version="v1", pin="v3")
-    assert (result.version, result.advisory, result.pinned) == (
+    assert (result.version, result.note, result.pinned) == (
         "v1",
         None,
         False,
@@ -376,21 +374,21 @@ def test_invalid_caller_pin_falls_back_to_unpinned_policy(
     _use_settings(monkeypatch, kit_root, profiles=[profile])
     result = resolve_effective_version("kit-alpha", pin="v9")
     assert (result.version, result.pinned) == ("v3", False)
-    assert result.advisory is not None
-    assert result.advisory["reason"] == "pin-invalid"
+    assert result.note is not None
+    assert "pinned v9 does not exist" in result.note
 
 
 def test_invalid_profile_pin_is_flagged(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch, platform_caller: None
 ) -> None:
-    """Ensure a profile pin to a missing major yields a pin-invalid advisory."""
+    """Ensure a profile pin to a missing major yields a note."""
     _use_settings(
         monkeypatch, kit_root, profiles=[_profile(pins={"kit-alpha": "v9"})]
     )
     result = resolve_effective_version("kit-alpha")
     assert result.version == "v1"
-    assert result.advisory is not None
-    assert result.advisory["reason"] == "pin-invalid"
+    assert result.note is not None
+    assert "pinned v9 does not exist" in result.note
 
 
 def test_policy_floor_lifts_profile_unpinned_pick(
@@ -405,8 +403,6 @@ def test_policy_floor_lifts_profile_unpinned_pick(
     )
     result = resolve_effective_version("kit-alpha")
     assert result.version == "v2"
-    assert result.advisory is not None
-    assert result.advisory["reason"] == "policy-min-version"
 
 
 def test_policy_floor_does_not_lift_profile_pin(
@@ -420,22 +416,3 @@ def test_policy_floor_does_not_lift_profile_pin(
         version_policy={"kit-alpha": {"min_version": "v2", "deprecated": []}},
     )
     assert resolve_effective_version("kit-alpha").version == "v1"
-
-
-# --- Advisory ---------------------------------------------------------------
-
-
-def test_advisory_pin_hint_covers_arguments_and_file(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Ensure the pin hint names the pin arguments, the file only as option."""
-    _use_settings(monkeypatch, kit_root)
-    advisory = resolve_effective_version("kit-alpha").advisory
-    assert advisory is not None
-    assert "pin_file_hint" not in advisory
-    hint = advisory["pin_hint"]
-    assert hint["key"] == "kit-alpha"
-    assert hint["resolve_kits"] == 'pins={"kit-alpha": "<major>"}'
-    assert hint["get_kit"] == 'pin="<major>"'
-    assert "system prompt" in hint["note"]
-    assert ".quartermaster.toml" in hint["note"]

@@ -46,10 +46,9 @@ module-auth-oidc = "v2"
 1. **At task start**, read `.quartermaster.toml` and collect its `[kits]` map.
 2. **Pass it to the tools**: `resolve_kits(task="…", pins={…}, project_id="…")`,
    or `get_kit(name, pin="…")`.
-3. **On a `version_advisory`** (returned when a multi-version kit is served
-   below its latest major without a pin), surface the breaking changes, ask the
-   user whether to stay or upgrade, then write the chosen major back to
-   `[kits]`. This makes the decision a one-time cost.
+3. **When you ask for a version** ("use module-auth-oidc v1"), write it to
+   `[kits]`. The agent mentions other versions once, after its work; see
+   [What the user sees](version-pins.md#what-the-user-sees).
 
 The server ships this workflow as the `quartermaster_pin_file` prompt
 (`list_prompts` → `get_prompt`). See [Kit version pins](version-pins.md) for how
