@@ -14,10 +14,10 @@ defineProps<{
 <template>
   <div class="split" :class="{ open }">
     <div class="list"><slot name="list" /></div>
-    <main class="item">
+    <section class="item">
       <router-link :to="back" class="back text-primary">Back</router-link>
       <slot />
-    </main>
+    </section>
   </div>
 </template>
 
