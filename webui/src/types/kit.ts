@@ -85,8 +85,10 @@ export interface VersionCompare {
 export interface AppToken {
   id: string
   user: string
+  user_label: string
   label: string
   created: string
+  last_login: string
 }
 
 export interface MintedToken extends AppToken {

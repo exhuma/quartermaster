@@ -34,6 +34,7 @@ def _settings(
         oidc_audience="quartermaster",
         oidc_user_id_claim="sub",
         oauth_scopes=["openid"],
+        app_token_max_absence_days=30,
         tls_ca_bundle=None,
         tls_insecure_skip_verify=False,
         copilot_auth_enabled=copilot_auth_enabled,

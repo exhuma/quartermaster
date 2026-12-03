@@ -492,6 +492,7 @@ to `.env`, but the table below is the authoritative reference.
 | `QM_PRIVATE_PROMPTS_ROOT` | No | Per-owner private prompt overlay root, mirrors `QM_PRIVATE_KITS_ROOT`. Point at a writable data volume in production. | `server/var/private-prompts` |
 | `QM_CLIENT_REGISTRY_PATH` | No | Registered-client state file. | `/data/client_registry.json` (Docker image) |
 | `QM_APP_TOKENS_PATH` | No | Hashed WebDAV app-token store. | `/data/app_tokens.json` (Docker image) |
+| `QM_APP_TOKEN_MAX_ABSENCE_DAYS` | No | Days without a login at the identity provider after which a user's app tokens stop working. See [App tokens](docs/operator/authentication.md#app-tokens). | `30` |
 | `QM_DAV_REQUIRE_TLS` | No | Refuse WebDAV Basic credentials over plain HTTP. | `true` |
 | `QM_WEBUI_DIST` | No | Built SPA directory; unset means the SPA is not served. | unset |
 | `QM_OAUTH_SCOPES` | No | Space-separated scopes requested by the web UI and advertised to MCP clients. | `openid profile email` |

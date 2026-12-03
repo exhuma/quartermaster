@@ -15,6 +15,7 @@ token for Quartermaster has access.
 | `QM_OAUTH_SCOPES` | No | Space-separated scopes the web UI and MCP clients request. Default `openid profile email`. |
 | `QM_WEBUI_OIDC_CLIENT_ID` | No | Public client id of the web UI. Default `quartermaster-webui`. |
 | `QM_MCP_CLIENT_ID` | No | Public client id for MCP clients. The *Integrate* page puts it into its setup snippets. |
+| `QM_APP_TOKEN_MAX_ABSENCE_DAYS` | No | Days without a login after which a user's app tokens stop working. Default `30`. |
 
 :::{warning}
 Choose the user id claim before the first users sign in. Roles, private kits
@@ -22,9 +23,9 @@ and app tokens belong to its value: changing it later detaches users from what
 they own.
 :::
 
-While the provider is unreachable, `GET /healthz` reports `degraded` and
-requests whose token cannot be checked get HTTP 503. The server starts without
-the provider and recovers on its own.
+While the provider is unreachable, `GET /healthz` reports `degraded` and tokens
+that cannot be checked are rejected. App tokens keep working. The server starts
+without the provider and recovers on its own.
 
 ## Keycloak
 
@@ -155,3 +156,34 @@ Clients that can only send fixed headers use `X-Client-Id` and
 then requests the token itself, so the client's tokens need the audience like
 any other. With Entra, also set
 `QM_COPILOT_AUTH_SCOPE=api://<api-client-id>/.default`.
+
+(app-tokens)=
+## App tokens
+
+Users create app tokens in the web UI for clients that cannot sign in through
+the provider: WebDAV mounts, metrics scrapers and some MCP clients. A token acts
+as its owner and ends with the owner's access:
+
+- It is rejected once its owner has not signed in for
+  `QM_APP_TOKEN_MAX_ABSENCE_DAYS` days. Any request with a valid token of the
+  identity provider counts as signing in; using the app token does not.
+- When the owner signs in again, the token works again.
+- Editors can list and revoke the tokens of all users in the web UI under
+  *Users*. Revoking takes effect at once.
+
+A metrics scraper stops when the owner of its token does not sign in. To avoid
+that, restrict `/metrics` at the network and set `QM_METRICS_ALLOW_ANONYMOUS=true`.
+
+(ending-access)=
+## Ending someone's access
+
+1. Disable the account at the identity provider and end its sessions.
+   - **Keycloak:** *Users → the user*: switch *Enabled* off, then *Sessions →
+     Logout all sessions*.
+   - **Entra:** *Users → the user → Account status → Edit*: clear *Account
+     enabled*. Then *Overview → Revoke sessions*. Both are needed.
+2. Revoke the person's app tokens in Quartermaster (*Users → App tokens*).
+   Without this they stop on their own after the absence period.
+
+Access tokens already issued stay valid until they expire: one hour by default
+with Entra, the realm's *Access Token Lifespan* with Keycloak.

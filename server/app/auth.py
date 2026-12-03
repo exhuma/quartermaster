@@ -93,6 +93,7 @@ _PUBLIC_PATHS: frozenset[str] = frozenset(
 _PROTECTED_PREFIXES: tuple[str, ...] = ("/api", "/kits", "/dav")
 _DAV_PREFIX = "/dav"
 _METRICS_PATH = "/metrics"
+_BASIC_CHALLENGE = 'Basic realm="Instructions WebDAV"'
 # WebDAV methods that mutate the catalog. Read/discovery methods
 # (GET/PROPFIND/OPTIONS/HEAD) stay open to any authenticated caller; these are
 # gated to editors so a consumer's app token cannot write via the DAV mount
@@ -233,6 +234,31 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         """
+        Authenticate the request and pass it through, or return 401.
+
+        :param request: Incoming HTTP request.
+        :param call_next: Next middleware or route handler.
+        :returns: The downstream response, or a JSON error response on
+            authentication failure.
+        """
+        try:
+            return await self._authenticate(request, call_next)
+        except app_tokens.OwnerAbsentError as exc:
+            logger.info("App token rejected, owner absent: sub=%s", exc)
+            basic = request.url.path.startswith((_DAV_PREFIX, _METRICS_PATH))
+            return self._unauthorized(
+                "This app token is inactive: its owner has not signed in for "
+                f"{self._settings.app_token_max_absence_days} days. Sign in "
+                "to Quartermaster again to reactivate it.",
+                _BASIC_CHALLENGE if basic else self._www_authenticate,
+            )
+
+    async def _authenticate(
+        self,
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        """
         Validate the bearer token and pass the request through, or
         return 401.
 
@@ -240,6 +266,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         :param call_next: Next middleware or route handler.
         :returns: The downstream response, or a 401 JSON response on
             authentication failure.
+        :raises OwnerAbsentError: For an app token of an absent owner.
         """
         logger.debug(
             "%s %s (client: %s)",
@@ -302,9 +329,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 # store and constant-time check as the DAV/metrics Basic path;
                 # the token binds to its minting subject exactly like an OIDC
                 # session, so ownership and roles are unchanged.
-                record = app_tokens.verify(
-                    self._settings.app_tokens_path, token
-                )
+                record = self._verify_app_token(token)
                 if record:
                     subject = record["user"]
                     logger.debug(
@@ -338,7 +363,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             label = (
                 decoded.get("preferred_username") or decoded.get("email") or sub
             )
-            _set_identity(request, sub, label, decoded)
+            await self._set_login_identity(request, sub, label, decoded)
             return await call_next(request)
 
         if self._copilot_auth_enabled:
@@ -355,7 +380,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                         # The client id is also the ``azp`` of this client's
                         # own tokens, so a pin profile matching
                         # ``azp`` covers both ways the client authenticates.
-                        _set_identity(
+                        await self._set_login_identity(
                             request,
                             client_id,
                             client_id,
@@ -441,6 +466,45 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         return self._basic_unauthorized()
 
+    async def _set_login_identity(
+        self, request: Request, sub: str, label: str, claims: Mapping[str, Any]
+    ) -> None:
+        """
+        Record a caller the identity provider vouched for.
+
+        This is the login that keeps the caller's app tokens valid. Failing to
+        store it must not fail the request.
+
+        :param request: The incoming request.
+        :param sub: Stable user id.
+        :param label: Human-readable label for the caller.
+        :param claims: Validated token claims.
+        """
+        _set_identity(request, sub, label, claims)
+        try:
+            await run_in_threadpool(
+                app_tokens.record_login,
+                self._settings.app_tokens_path,
+                sub,
+                label,
+            )
+        except (OSError, ValueError):
+            logger.exception("Could not record the login of sub=%s", sub)
+
+    def _verify_app_token(self, token: str) -> dict | None:
+        """
+        Return the record of a valid app token.
+
+        :param token: Candidate plaintext token.
+        :returns: The token record, or ``None`` when unknown.
+        :raises OwnerAbsentError: If its owner has been absent for too long.
+        """
+        return app_tokens.verify(
+            self._settings.app_tokens_path,
+            token,
+            self._settings.app_token_max_absence_days,
+        )
+
     def _set_app_token_identity(self, request: Request, user: str) -> None:
         """
         Record the owner of a valid app token as the caller.
@@ -451,6 +515,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         _set_identity(
             request, user, user, {self._settings.oidc_user_id_claim: user}
         )
+        request.state.auth_app_token = True
 
     def _verify_basic_app_token(self, request: Request) -> dict | None:
         """
@@ -463,7 +528,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         if header.lower().startswith("basic "):
             token = self._basic_app_token(header)
             if token is not None:
-                return app_tokens.verify(self._settings.app_tokens_path, token)
+                return self._verify_app_token(token)
         return None
 
     @staticmethod
@@ -495,7 +560,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                     "one in the web UI)."
                 )
             },
-            headers={"WWW-Authenticate": 'Basic realm="Instructions WebDAV"'},
+            headers={"WWW-Authenticate": _BASIC_CHALLENGE},
         )
 
     def _validate_bearer_token(self, token: str) -> dict:

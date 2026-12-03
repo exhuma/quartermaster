@@ -128,7 +128,8 @@ tracer is a no-op.
 `/metrics` is **authenticated by default**. Prometheus cannot run an OIDC
 browser flow, so it uses **app-token HTTP Basic** — the same per-user app tokens
 as `/dav` (mint one via `POST /api/app-tokens` from the web UI). Any username
-works; the app token is the password:
+works; the app token is the password. The token stops working when its owner
+no longer signs in (see [App tokens](authentication.md#app-tokens)):
 
 ```yaml
 scrape_configs:

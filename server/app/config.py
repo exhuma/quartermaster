@@ -460,6 +460,10 @@ class Settings(BaseSettings):
     :param app_tokens_path: Path to the JSON file storing hashed per-user
         WebDAV app tokens. Defaults to a dev-only path under ``server/var/``;
         set to a writable data-volume path in production.
+    :param app_token_max_absence_days: Days without a login at the identity
+        provider after which a user's app tokens are rejected
+        (``QM_APP_TOKEN_MAX_ABSENCE_DAYS``, default 30). The next login
+        reactivates them.
     :param dav_require_tls: When true (default), the ``/dav`` WebDAV
         endpoint refuses HTTP Basic over plain HTTP — credentials must
         travel over TLS. Set false only for local non-TLS testing.
@@ -664,6 +668,7 @@ class Settings(BaseSettings):
     mcp_client_id: str | None = None
     client_registry_path: Path = _CLIENT_REGISTRY_DEFAULT
     app_tokens_path: Path = _APP_TOKENS_DEFAULT
+    app_token_max_absence_days: int = Field(default=30, ge=1)
     # Authorization (module-authz). Roles map a user id (``oidc_user_id_claim``)
     # to ``editor``/``consumer``; the store defaults to consumer for unknown
     # users. ``initial_editors`` seeds bootstrap editors that can never be

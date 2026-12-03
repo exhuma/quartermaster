@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 
 import { useRoles } from '@/composables/useRoles'
 import type { RoleRow } from '@/composables/useRoles'
+import AllAppTokensCard from '@/components/AllAppTokensCard.vue'
 import SectionHeader from '@/components/SectionHeader.vue'
 
 const { roles, error, fetchRoles, setRole, removeRole } = useRoles()
@@ -132,6 +133,8 @@ async function promote(row: RoleRow): Promise<void> {
         </template>
       </v-data-table>
     </v-card>
+
+    <AllAppTokensCard />
 
     <v-dialog v-model="grantOpen" max-width="520">
       <v-card title="Grant editor role">

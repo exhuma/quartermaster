@@ -31,6 +31,7 @@ into, the front-end bundle and never read by the server's `Settings`.
 | `QM_WEBUI_OIDC_CLIENT_ID` / `QM_MCP_CLIENT_ID` | no | Public client ids of the web UI and of MCP clients. |
 | `QM_KITS_ROOT` | no* | Kit catalog directory. Required at runtime (the catalog is external); the Docker image defaults it to `/data/kits`. |
 | `QM_CLIENT_REGISTRY_PATH` / `QM_APP_TOKENS_PATH` | no | JSON state files; persist on the data volume in production. |
+| `QM_APP_TOKEN_MAX_ABSENCE_DAYS` | no | Days without a login of the owner after which app tokens are rejected (default 30). |
 | `QM_DAV_REQUIRE_TLS` | no | Refuse WebDAV Basic over plain HTTP (default true). |
 | `QM_WEBUI_DIST` | no | Built SPA directory; unset → SPA not served. |
 | `QM_OAUTH_SCOPES` | no | Scopes the web UI requests and MCP clients are told to request. |
@@ -174,7 +175,7 @@ Architecture follows `module-auth-oidc`; the Python resource server follows
 - **Resource server.** `JWTAuthMiddleware` validates RS256/ES256 bearer JWTs
   against the provider's signing keys (discovered, cached, auto-rotating).
   `iss`, `aud`, `exp` and the user id claim are required; a token that cannot
-  be checked because the provider is unreachable gets 503. Only `/api` and `/kits`
+  be checked because the provider is unreachable is rejected. Only `/api` and `/kits`
   require auth; the SPA shell, `/config.js`, health probes, and the well-known
   documents are public. Validation is enforced in middleware (not a per-route
   `Depends`) because the protected surface is the mounted FastMCP ASGI app, not
@@ -193,7 +194,11 @@ Architecture follows `module-auth-oidc`; the Python resource server follows
   enabled.
 - **WebDAV (`/dav`).** HTTP Basic `username:app-token`; app tokens are
   server-issued opaque secrets stored hashed and bound to the minting
-  user id. Basic over non-TLS is refused unless `QM_DAV_REQUIRE_TLS=false`.
+  user id. They also work as bearer tokens on `/api` and `/kits`, and as Basic
+  password on `/metrics`. A token is rejected once its owner has not signed in
+  at the identity provider for `QM_APP_TOKEN_MAX_ABSENCE_DAYS` (default 30), and
+  an app token cannot mint another. Editors list and revoke all tokens through
+  `GET /api/admin/app-tokens` and `DELETE /api/admin/app-tokens/{id}`. Basic over non-TLS is refused unless `QM_DAV_REQUIRE_TLS=false`.
 
 ## Shared data types
 

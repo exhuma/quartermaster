@@ -30,7 +30,9 @@ async function submitMint(): Promise<void> {
         Long-lived tokens for clients that can't refresh OAuth — WebDAV mounts
         (the HTTP Basic password) and MCP clients such as opencode (sent as
         <code>Authorization: Bearer &lt;token&gt;</code>). Each token is bound
-        to your account, shown once, and revocable here.
+        to your account, shown once, and revocable here. Tokens stop working
+        when you have not signed in for a while (30 days by default); signing in
+        again reactivates them.
       </p>
 
       <v-alert v-if="minted" type="success" variant="tonal" class="mb-3">

@@ -149,6 +149,7 @@ from app.routers import (
 from app.services import prompt_catalog_service as prompt_catalog_svc
 from app.skills.catalog import link_search_results
 from app.skills.provider import KitSkillProvider
+from app.storage import app_tokens as app_tokens_store
 from app.storage.kit_writes import KitPathError
 from app.storage.prompt_writes import PromptPathError
 from app.templating import load_asset
@@ -1307,6 +1308,14 @@ def create_app() -> FastAPI:
             local_store.init(get_settings())
         except Exception:  # noqa: BLE001 - metrics must not block startup
             logger.warning("local metrics store init skipped", exc_info=True)
+        try:
+            app_tokens_store.start_absence_period(
+                get_settings().app_tokens_path
+            )
+        except (OSError, ValueError):
+            logger.exception(
+                "Could not update the app tokens; older ones stay rejected"
+            )
         _start_embeddings_warmup()
         async with mcp_app.lifespan(app):
             yield

@@ -37,6 +37,7 @@ def _settings(dev_secret: str | None = None, audience: str = "quartermaster"):
         oidc_audience=audience,
         oidc_user_id_claim="sub",
         oauth_scopes=["openid"],
+        app_token_max_absence_days=30,
         tls_ca_bundle=None,
         tls_insecure_skip_verify=False,
         copilot_auth_enabled=False,

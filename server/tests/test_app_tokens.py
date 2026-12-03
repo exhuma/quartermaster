@@ -26,9 +26,9 @@ def test_mint_returns_plaintext_once_and_stores_hash(tmp_path: Path) -> None:
 def test_verify_matches_only_the_right_token(tmp_path: Path) -> None:
     path = tmp_path / "tokens.json"
     _, token = app_tokens.mint(path, "alice")
-    assert app_tokens.verify(path, token)["user"] == "alice"
-    assert app_tokens.verify(path, "wrong") is None
-    assert app_tokens.verify(path, "") is None
+    assert app_tokens.verify(path, token, 30)["user"] == "alice"
+    assert app_tokens.verify(path, "wrong", 30) is None
+    assert app_tokens.verify(path, "", 30) is None
 
 
 def test_list_is_scoped_to_user(tmp_path: Path) -> None:
@@ -46,10 +46,10 @@ def test_revoke_only_own_token(tmp_path: Path) -> None:
     record, token = app_tokens.mint(path, "alice")
     # Another user cannot revoke it.
     assert app_tokens.revoke(path, record["id"], "bob") is False
-    assert app_tokens.verify(path, token) is not None
+    assert app_tokens.verify(path, token, 30) is not None
     # The owner can.
     assert app_tokens.revoke(path, record["id"], "alice") is True
-    assert app_tokens.verify(path, token) is None
+    assert app_tokens.verify(path, token, 30) is None
     # Idempotent.
     assert app_tokens.revoke(path, record["id"], "alice") is False
 
