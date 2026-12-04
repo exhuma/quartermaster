@@ -1,5 +1,5 @@
 {
-  "//": "Dogfoods Quartermaster's own resolve_kits enforcement. Points at the canonical, tested hook scripts under webui/src/docs/claude-code/ (single source of truth) rather than duplicating them into .claude/hooks/. The Integrate page documents these for downstream integrators.",
+  "//": "Dogfoods Quartermaster's own resolve_kits enforcement. Points at the canonical, tested hook scripts under webui/src/docs/claude-code/ (single source of truth) rather than duplicating them into .claude/hooks/. The Connect page documents these for downstream integrators.",
   "hooks": {
     "UserPromptSubmit": [
       {

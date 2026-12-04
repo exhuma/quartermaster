@@ -442,7 +442,7 @@ class Settings(BaseSettings):
         the OIDC authorization-code + PKCE flow.  Advertised to the SPA via
         runtime config.
     :param mcp_client_id: Public client id that MCP clients sign in with
-        (``QM_MCP_CLIENT_ID``), shown in the setup snippets of the Integrate
+        (``QM_MCP_CLIENT_ID``), shown in the setup snippets of the Connect
         page. Set it when the provider does not let clients register
         themselves, as Entra ID does not.
     :param client_registry_path: Path to the JSON file recording

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/api', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
   ApiError: class ApiError extends Error {},
+  errorMessage: (err: Error) => err.message,
 }))
 
 import { api } from '@/api'
@@ -16,53 +17,37 @@ const mockApi = api as unknown as {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  for (const call of Object.values(mockApi)) call.mockResolvedValue({})
 })
 
 describe('useKitEditor', () => {
-  it('builds the correct section paths', async () => {
-    mockApi.get.mockResolvedValue({})
-    mockApi.put.mockResolvedValue({})
-    const e = useKitEditor()
-    await e.getSection('module-a', 'v1', 'invariant')
-    expect(mockApi.get).toHaveBeenCalledWith(
-      '/api/kits/module-a/versions/v1/sections/invariant'
+  it('saves a section under its id', async () => {
+    const content = { title: 'T', gloss: 'G', always_load: true, body: 'B' }
+    await useKitEditor('a').saveSection('v1', { id: 'invariant', ...content })
+    expect(mockApi.put).toHaveBeenCalledWith(
+      '/api/kits/a/versions/v1/sections/invariant',
+      content
     )
-    await e.saveSection('module-a', 'v1', 'invariant', {
-      title: 'T',
-      gloss: 'G',
-      always_load: true,
-      body: 'B',
-    })
-    const [path, payload] = mockApi.put.mock.calls[0]
-    expect(path).toBe('/api/kits/module-a/versions/v1/sections/invariant')
-    expect(payload.always_load).toBe(true)
   })
 
-  it('encodes path segments', async () => {
-    mockApi.get.mockResolvedValue({})
-    const e = useKitEditor()
-    await e.getOutline('weird name', 'v1')
+  it('reads private kits from their own endpoint', async () => {
+    await useKitEditor('a', true).getSection('v1', 'invariant')
+    expect(mockApi.get).toHaveBeenCalledWith(
+      '/api/private-kits/a/versions/v1/sections/invariant'
+    )
+  })
+
+  it('encodes names in paths', async () => {
+    await useKitEditor('weird name').getOutline('v1')
     expect(mockApi.get).toHaveBeenCalledWith(
       '/api/kits/weird%20name/versions/v1/outline'
     )
   })
 
-  it('builds the compare query', async () => {
-    mockApi.get.mockResolvedValue({ changes: [], user_facing_warning: false })
-    const e = useKitEditor()
-    await e.compareVersions('module-a', 'v1.0.0', 'v2.0.0')
+  it('names both versions to compare', async () => {
+    await useKitEditor('a').compareVersions('v1', 'v2')
     expect(mockApi.get).toHaveBeenCalledWith(
-      '/api/kits/module-a/compare?from=v1.0.0&to=v2.0.0'
-    )
-  })
-
-  it('puts applicability to the right path', async () => {
-    mockApi.put.mockResolvedValue({})
-    const e = useKitEditor()
-    await e.saveApplicability('module-a', { always_select: true })
-    expect(mockApi.put).toHaveBeenCalledWith(
-      '/api/kits/module-a/applicability',
-      { always_select: true }
+      '/api/kits/a/compare?from=v1&to=v2'
     )
   })
 })

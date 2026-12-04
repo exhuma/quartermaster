@@ -15,8 +15,8 @@ Quartermaster ships as two parts:
 
 - **`server/`** — a FastAPI + FastMCP backend exposing the MCP endpoint,
   a `/api` REST admin API, and a `/dav` WebDAV authoring endpoint.
-- **`webui/`** — a Vue 3 + Vuetify single-page app for kit CRUD, MCP
-  integration instructions, and local WebDAV authoring.
+- **`webui/`** — a Vue 3 + Vuetify single-page app to read and edit kits and
+  prompts, connect agents and see how the catalog is used.
 
 **The kit catalog is *not* part of this repository.** Kits are *data*,
 supplied at runtime from a separate kit-catalog checkout (dev) or a
@@ -484,7 +484,7 @@ to `.env`, but the table below is the authoritative reference.
 | `QM_OIDC_AUDIENCE` | Yes† | Value the `aud` claim of access tokens must contain. †Optional when `QM_AUTH_DISABLED=true`. | — |
 | `QM_OIDC_USER_ID_CLAIM` | No | Claim that identifies a user for good; roles, private kits and app tokens belong to its value. Use `oid` for Entra. | `sub` |
 | `QM_WEBUI_OIDC_CLIENT_ID` | No | Public client id of the web UI. | `quartermaster-webui` |
-| `QM_MCP_CLIENT_ID` | No | Public client id for MCP clients, shown in the snippets of the *Integrate* page. | unset |
+| `QM_MCP_CLIENT_ID` | No | Public client id for MCP clients, shown in the snippets of the *Connect* page. | unset |
 | `QM_RESOURCE_BASE_URL` | Yes | Public origin (scheme + host) as reached by the browser; drives OAuth metadata and the SPA redirect URIs. Required even in auth-less mode. | — |
 | `QM_KITS_ROOT` | No* | Kit catalog directory. Required at runtime (the catalog is external). | `/data/kits` (Docker image) |
 | `QM_PROMPTS_ROOT` | No | Single-root prompts catalog directory, mirrors `QM_KITS_ROOT` for the separate prompts catalog. Unlike kits, no root is required at all — omitting it (and `QM_PROMPT_LAYERS_FILE`) is valid; private-overlay prompts still work. | unset |

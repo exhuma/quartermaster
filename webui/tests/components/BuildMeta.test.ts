@@ -1,37 +1,11 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { createVuetify } from 'vuetify'
-import * as components from 'vuetify/components'
-import * as directives from 'vuetify/directives'
 
 import BuildMeta from '@/components/BuildMeta.vue'
-
-// Vuetify's display composable reads matchMedia / ResizeObserver, which jsdom
-// does not implement. Stub them so components mount.
-beforeAll(() => {
-  globalThis.matchMedia ??= ((query: string) => ({
-    matches: false,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    onchange: null,
-    dispatchEvent: () => false,
-  })) as unknown as typeof globalThis.matchMedia
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  }
-})
-
-const vuetify = createVuetify({ components, directives })
 
 function mountBuildMeta(props: Record<string, unknown> = {}) {
   return mount(BuildMeta, {
     props,
-    global: { plugins: [vuetify] },
     attachTo: document.body,
   })
 }

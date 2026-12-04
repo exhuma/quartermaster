@@ -243,6 +243,45 @@ def test_delete_absent_section_is_noop(kits_root: Path) -> None:
     assert remaining == ["invariant", "details"]
 
 
+def test_section_writes_keep_the_flags_of_other_sections(
+    kits_root: Path,
+) -> None:
+    """Ensure saving or deleting a section keeps every ``binding`` flag."""
+    _create()
+    index = kits_root / "module-test/v1/instructions/index.toml"
+    index.write_text(
+        """summary = "A test kit."
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+always_load = true
+binding = true
+
+[[sections]]
+file = "details.md"
+title = "Details"
+""",
+        encoding="utf-8",
+    )
+
+    for section_id in ("invariant", "extra"):
+        svc.put_section(
+            "module-test",
+            "v1",
+            section_id,
+            title="New",
+            gloss="New",
+            always_load=False,
+            body="New.\n",
+        )
+    svc.delete_section("module-test", "v1", "extra")
+
+    outline = kits_mod.read_kit_outline("module-test")
+    binding = {s["id"]: s["binding"] for s in outline["sections"]}
+    assert binding == {"invariant": True, "details": False}
+
+
 def test_put_section_with_quotes_in_title(kits_root: Path) -> None:
     # Titles with quotes must survive the hand-rolled TOML emitter.
     _create()
@@ -329,7 +368,7 @@ def client(kits_root: Path, monkeypatch: pytest.MonkeyPatch):
 
     from app.main import _register_exception_handlers
     from app.media_types import VENDOR_MEDIA_TYPE
-    from app.routers import kits_admin
+    from app.routers import kits_admin, search
 
     # These tests cover CRUD behavior, not authorization (see test_authz.py);
     # act as an editor so the write-gate dependency is satisfied.
@@ -337,6 +376,7 @@ def client(kits_root: Path, monkeypatch: pytest.MonkeyPatch):
 
     app = FastAPI()
     app.include_router(kits_admin.router)
+    app.include_router(search.router)
     _register_exception_handlers(app)
     # The router enforces the vendor Accept type; send it by default.
     return TestClient(app, headers={"Accept": VENDOR_MEDIA_TYPE})
@@ -440,6 +480,13 @@ def test_api_put_and_get_section(client) -> None:
     assert resp.status_code == 200, resp.text
     got = client.get("/api/kits/module-test/versions/v1/sections/extra").json()
     assert "Extra" in got["body"]
+
+
+def test_api_suggests_kits_for_a_task(client) -> None:
+    client.post("/api/kits", json=_create_payload())
+    resp = client.get("/api/kit-suggestions", params={"task": "a test kit"})
+    assert [k["name"] for k in resp.json()["kits"]] == ["module-test"]
+    assert client.get("/api/kit-suggestions?task=").status_code == 422
 
 
 def test_api_unknown_kit_is_404(client) -> None:

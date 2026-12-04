@@ -1,76 +1,44 @@
-// Metrics dashboard state singleton. Fetches the aggregated overview bundle
-// from the OTEL-independent local store via the central api module; no
-// analysis logic lives here (the server aggregates, the view renders).
+// What the server recorded about the use of the catalog in a period.
 
 import { ref } from 'vue'
 
-import { api, ApiError } from '@/api'
-import type {
-  MetricsGranularity,
-  MetricsOverview,
-  MetricsWindow,
-} from '@/types/metrics'
+import { api, errorMessage } from '@/api'
+import type { MetricsOverview, MetricsWindow } from '@/types/metrics'
 import { useLoading } from './useLoading'
 
 const overview = ref<MetricsOverview | null>(null)
 const error = ref<string | null>(null)
 const window = ref<MetricsWindow>('7d')
-const granularity = ref<MetricsGranularity>('1d')
 
 const { withLoading } = useLoading()
 
-// The 24h window is watched live, so it defaults to hourly buckets; the wider
-// windows default to daily. Switching windows resets to this default, which the
-// user can then override with the granularity toggle.
-function defaultGranularity(w: MetricsWindow): MetricsGranularity {
-  return w === '24h' ? '1h' : '1d'
+/** Read the figures of one period. */
+export function getOverview(period: MetricsWindow): Promise<MetricsOverview> {
+  const granularity = period === '24h' ? '1h' : '1d'
+  return api.get<MetricsOverview>(
+    `/api/metrics/overview?window=${period}&granularity=${granularity}`
+  )
 }
 
 export function useMetrics() {
+  /** Load the selected period. The previous figures stay until it arrives. */
   async function fetchMetrics(): Promise<void> {
+    const requested = window.value
     error.value = null
     try {
-      overview.value = await withLoading(
-        api.get<MetricsOverview>(
-          `/api/metrics/overview?window=${window.value}&granularity=${granularity.value}`
-        )
-      )
+      const loaded = await withLoading(getOverview(requested))
+      if (requested === window.value) overview.value = loaded
     } catch (err) {
-      error.value = messageOf(err)
+      if (requested !== window.value) return
+      overview.value = null
+      error.value = errorMessage(err)
     }
   }
 
   async function setWindow(next: MetricsWindow): Promise<void> {
-    if (next === window.value) {
-      return
-    }
     window.value = next
-    granularity.value = defaultGranularity(next)
     await fetchMetrics()
   }
 
-  async function setGranularity(next: MetricsGranularity): Promise<void> {
-    if (next === granularity.value) {
-      return
-    }
-    granularity.value = next
-    await fetchMetrics()
-  }
-
-  return {
-    overview,
-    error,
-    window,
-    granularity,
-    fetchMetrics,
-    setWindow,
-    setGranularity,
-  }
-}
-
-function messageOf(err: unknown): string {
-  if (err instanceof ApiError) {
-    return err.message
-  }
-  return err instanceof Error ? err.message : String(err)
+  return { overview, error, window, fetchMetrics, setWindow }
 }

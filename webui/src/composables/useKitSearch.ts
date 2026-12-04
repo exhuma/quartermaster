@@ -4,7 +4,7 @@
 
 import { ref } from 'vue'
 
-import { api, ApiError } from '@/api'
+import { api, errorMessage } from '@/api'
 import type { KitSearchResponse, KitSearchResult } from '@/types/kit'
 import { useLoading } from './useLoading'
 
@@ -24,7 +24,7 @@ export function useKitSearch() {
       )
       results.value = response.results
     } catch (err) {
-      error.value = messageOf(err)
+      error.value = errorMessage(err)
     }
   }
 
@@ -34,11 +34,4 @@ export function useKitSearch() {
   }
 
   return { results, error, search, clear }
-}
-
-function messageOf(err: unknown): string {
-  if (err instanceof ApiError) {
-    return err.message
-  }
-  return err instanceof Error ? err.message : String(err)
 }

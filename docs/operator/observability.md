@@ -32,8 +32,7 @@ small, **always-on local store** that feeds a **Metrics** page in the web UI.
 - **Independent of OTEL.** Usage is recorded into a local SQLite database at the
   same call sites as the OTEL helpers, but *not* gated on OTEL being
   initialised. The dashboard reads that store, never the OTLP exporters — so it
-  works regardless of OTEL health (it shows the current OTLP state as a badge:
-  `exporting` / `configured` / `failing` / `not configured`).
+  works regardless of OTEL health.
 - **Short rolling window.** Only the last `QM_METRICS_LOCAL_RETENTION_DAYS`
   (default **30**) of events are kept; older rows are pruned to bound storage.
   **Long-term history is delegated to OTEL → Grafana** (sections below); this
@@ -45,18 +44,21 @@ small, **always-on local store** that feeds a **Metrics** page in the web UI.
   engine labels, token counts and durations — never task text, and never the
   caller or session (those only key the in-memory offer linking below).
 
-The dashboard answers, with a plain-language "what it shows / how to read it"
-caption on every chart:
+The page shows, for the last 24 hours, 7 days or 30 days:
 
-| Question | Chart |
+| Figure | What it tells |
 |---|---|
-| Does selection offer what agents fetch? | **Selection quality** — the production recall proxy (share of linked fetches whose kit was offered), the misses (fetched without being offered) and the ranks fetched kits were offered at. |
-| Which kits are offered, fetched, or never offered? | **Offered vs fetched per kit**, every catalog kit included (zero bars are kits no resolve offered). |
-| How many tokens does a resolve cost? | **Response tokens** time-series (mean and max per bucket). |
-| How distinct are kits (overlap vs synergy)? | Two heatmaps — **by description** (Jaccard of the kits' description words, works day one) and **behavioural** (offered together per resolve, `always_select` kits left out). Bright in *both* → redundant; bright behavioural only → complementary. |
-| Is the selector healthy? | **Selection health** — engine mix, clarification rate, median candidates and kits per resolve, LLM rerank outcomes and latency. |
-| Is the server slow / erroring? | **Tool latency** p50/p95 per tool. |
-| Can the catalog grow without bloating context? | **Catalog growth vs response tokens**, catalog-wide. |
+| **Searches**, per period and over time | How often agents called `resolve_kits`. |
+| **Found no kit** | Share of searches without a match. If it grows, kits are missing or their summaries don't fit. |
+| **Opened kits that were suggested** | The production recall proxy: share of linked fetches whose kit was offered. |
+| **Tokens per answer** | What a typical response costs an agent. |
+| **Most suggested kits** | How often each kit was offered and fetched. |
+| **Never used** | Catalog kits that were neither offered nor fetched. |
+| **Missed by search** | Kits fetched without having been offered. |
+| **Tool calls** | Calls, failures and latency (p50, p95) per tool. |
+
+Kit overlap, catalog growth and the figures of the selection engine are in the
+response of `GET /api/metrics/overview`.
 
 ### Linking fetches to offers
 

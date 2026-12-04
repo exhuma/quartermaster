@@ -3,6 +3,8 @@
 
 export interface KitInfo {
   name: string
+  // Visible only to its owner, who may always edit it.
+  private: boolean
   description: string
   versions: string[]
   latest_version: string
@@ -75,6 +77,21 @@ export interface KitSearchResult {
 export interface KitSearchResponse {
   query: string
   results: KitSearchResult[]
+}
+
+/** The kits an agent would get for a task (GET /api/kit-suggestions). */
+export interface KitSuggestions {
+  /** `low` when probably no kit fits the task. */
+  confidence: 'low' | 'medium'
+  /** Best match first. */
+  kits: KitSuggestion[]
+}
+
+export interface KitSuggestion {
+  name: string
+  description: string
+  /** Sent with its content, offered to open, or offered for every task. */
+  delivery: 'inlined' | 'listed' | 'always'
 }
 
 export interface VersionCompare {

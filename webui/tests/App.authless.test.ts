@@ -1,10 +1,7 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createRouter, createMemoryHistory } from 'vue-router'
-import { createVuetify } from 'vuetify'
-import * as components from 'vuetify/components'
-import * as directives from 'vuetify/directives'
 
 // Auth-less mode: the config module reports authDisabled=true. Preserve the
 // module's other exports so unrelated importers keep working.
@@ -29,40 +26,17 @@ import { useAuth } from '@/composables/useAuth'
 import { useMe } from '@/composables/useMe'
 import { useLoading } from '@/composables/useLoading'
 
-beforeAll(() => {
-  globalThis.matchMedia ??= ((query: string) => ({
-    matches: false,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    onchange: null,
-    dispatchEvent: () => false,
-  })) as unknown as typeof globalThis.matchMedia
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  }
-})
-
-const vuetify = createVuetify({ components, directives })
 const stub = { template: '<div />' }
 const router = createRouter({
   history: createMemoryHistory(),
   routes: [
-    { path: '/', name: 'home', component: stub },
-    { path: '/catalog', name: 'kits', component: stub },
-    { path: '/integration', name: 'integration', component: stub },
-    { path: '/private-kits', name: 'private-kits', component: stub },
-    { path: '/prompts', name: 'prompts', component: stub },
-    { path: '/private-prompts', name: 'private-prompts', component: stub },
-    { path: '/mount', name: 'mount', component: stub },
-    { path: '/metrics', name: 'metrics', component: stub },
-    { path: '/admin/users', name: 'admin-users', component: stub },
-    { path: '/changelog', name: 'changelog', component: stub },
-  ],
+    'kits',
+    'prompts',
+    'metrics',
+    'connect',
+    'admin-users',
+    'changelog',
+  ].map((name) => ({ path: `/${name}`, name, component: stub })),
 })
 
 beforeEach(() => {
@@ -84,10 +58,10 @@ beforeEach(() => {
 })
 
 async function mountApp() {
-  router.push('/')
+  router.push('/kits')
   await router.isReady()
   return mount(App, {
-    global: { plugins: [vuetify, router] },
+    global: { plugins: [router] },
     attachTo: document.body,
   })
 }
@@ -101,7 +75,9 @@ describe('App shell in auth-less mode', () => {
     // The synthetic label shows, but neither auth button is offered.
     expect(wrapper.text()).toContain('local')
     expect(wrapper.text()).not.toContain('Sign in')
-    expect(wrapper.text()).not.toContain('Sign out')
+    await wrapper.findAll('header button').at(-1)!.trigger('click')
+    expect(document.body.textContent).toContain('System colours')
+    expect(document.body.textContent).not.toContain('Sign out')
     wrapper.unmount()
   })
 })

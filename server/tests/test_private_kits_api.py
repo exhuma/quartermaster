@@ -92,6 +92,17 @@ def test_other_user_cannot_see_or_read_private_kit(client: TestClient) -> None:
     )
 
 
+def test_owner_reads_a_section(client: TestClient) -> None:
+    """Ensure only the owner can read a section of a private kit."""
+    client.post("/api/private-kits", headers=_as("alice"), json=_payload())
+    url = "/api/private-kits/my-notes/versions/v1/sections/invariant"
+
+    section = client.get(url, headers=_as("alice"))
+    assert section.status_code == 200
+    assert "Secret." in section.json()["body"]
+    assert client.get(url, headers=_as("bob")).status_code == 404
+
+
 def test_requires_authentication(client: TestClient) -> None:
     resp = client.get("/api/private-kits", headers=_as(""))
     assert resp.status_code == 401

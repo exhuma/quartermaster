@@ -10,7 +10,11 @@
 import MarkdownIt from 'markdown-it'
 import { computed } from 'vue'
 
-const props = defineProps<{ source: string | null | undefined }>()
+const props = defineProps<{
+  source: string | null | undefined
+  /** Render a single line of text, without paragraphs. */
+  inline?: boolean
+}>()
 
 // A single shared parser instance; markdown-it is stateless across render().
 const md = new MarkdownIt({
@@ -22,21 +26,27 @@ const md = new MarkdownIt({
 // Open links in a new tab safely (rel guards against reverse-tabnabbing).
 const defaultLinkOpen =
   md.renderer.rules.link_open ??
-  ((tokens, idx, options, _env, self) =>
-    self.renderToken(tokens, idx, options))
+  ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   tokens[idx].attrSet('target', '_blank')
   tokens[idx].attrSet('rel', 'noopener noreferrer')
   return defaultLinkOpen(tokens, idx, options, env, self)
 }
 
-const html = computed(() => md.render(props.source ?? ''))
+const html = computed(() => {
+  const source = props.source ?? ''
+  return props.inline ? md.renderInline(source) : md.render(source)
+})
 </script>
 
 <template>
   <!-- eslint-disable-next-line vue/no-v-html -- output is markdown-it with
        html:false + link validation; see the component comment. -->
-  <div class="markdown-body" v-html="html" />
+  <component
+    :is="inline ? 'span' : 'div'"
+    class="markdown-body"
+    v-html="html"
+  />
 </template>
 
 <style scoped>
@@ -50,15 +60,15 @@ const html = computed(() => md.render(props.source ?? ''))
 }
 
 .markdown-body :deep(h1) {
-  font-size: 1.4rem;
+  font-size: 1.15rem;
 }
 
 .markdown-body :deep(h2) {
-  font-size: 1.2rem;
+  font-size: 1.15rem;
 }
 
 .markdown-body :deep(h3) {
-  font-size: 1.05rem;
+  font-size: 1rem;
 }
 
 .markdown-body :deep(p),
@@ -76,23 +86,15 @@ const html = computed(() => md.render(props.source ?? ''))
 }
 
 .markdown-body :deep(code) {
-  font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 0.85em;
-  background: rgba(var(--v-theme-on-surface), 0.08);
-  padding: 0.05rem 0.3rem;
-  border-radius: 3px;
 }
 
 .markdown-body :deep(pre) {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  padding: 0.75rem 1rem;
-  border-radius: 6px;
+  background: rgb(var(--v-theme-surface));
+  border: 1px solid rgb(var(--v-border-color));
+  border-radius: 4px;
+  padding: 10px 12px;
   overflow-x: auto;
-}
-
-.markdown-body :deep(pre code) {
-  background: none;
-  padding: 0;
 }
 
 .markdown-body :deep(a) {
@@ -100,9 +102,8 @@ const html = computed(() => md.render(props.source ?? ''))
 }
 
 .markdown-body :deep(blockquote) {
-  border-left: 2px solid rgba(var(--v-theme-on-surface), 0.2);
+  border-left: 2px solid rgb(var(--v-border-color));
   padding-left: 1rem;
   margin: 0.5rem 0;
-  color: rgba(var(--v-theme-on-surface), 0.8);
 }
 </style>

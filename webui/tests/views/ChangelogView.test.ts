@@ -1,9 +1,6 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+import { nextTick, ref } from 'vue'
 import { mount } from '@vue/test-utils'
-import { createVuetify } from 'vuetify'
-import * as components from 'vuetify/components'
-import * as directives from 'vuetify/directives'
 
 // Feed the view controlled data via the mocked composable rather than a real
 // network fetch.
@@ -11,26 +8,6 @@ vi.mock('@/composables/useChangelog')
 
 import ChangelogView from '@/views/ChangelogView.vue'
 import { useChangelog } from '@/composables/useChangelog'
-
-beforeAll(() => {
-  globalThis.matchMedia ??= ((query: string) => ({
-    matches: false,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    onchange: null,
-    dispatchEvent: () => false,
-  })) as unknown as typeof globalThis.matchMedia
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  }
-})
-
-const vuetify = createVuetify({ components, directives })
 
 function entry(overrides: Record<string, unknown> = {}) {
   return {
@@ -80,7 +57,6 @@ function mockChangelog(data = SAMPLE) {
 
 function mountView() {
   return mount(ChangelogView, {
-    global: { plugins: [vuetify] },
     attachTo: document.body,
   })
 }
@@ -103,12 +79,8 @@ describe('ChangelogView', () => {
   it('filters entries by audience', async () => {
     mockChangelog()
     const wrapper = mountView()
-    // Click the "REST API" filter chip.
-    const chip = wrapper
-      .findAll('.v-chip')
-      .find((c) => c.text().includes('REST API'))
-    expect(chip).toBeTruthy()
-    await chip!.trigger('click')
+    wrapper.findComponent({ name: 'VSelect' }).setValue('API')
+    await nextTick()
     const text = wrapper.text()
     expect(text).toContain('Endpoint returns 204')
     expect(text).not.toContain('Big new behaviour')

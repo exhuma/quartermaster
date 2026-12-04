@@ -5,7 +5,7 @@
 
 import { ref } from 'vue'
 
-import { api, ApiError } from '@/api'
+import { api, errorMessage } from '@/api'
 import type {
   KitVersionAdoption,
   MetricsGranularity,
@@ -33,16 +33,9 @@ export function useKitMetrics() {
         )
       )
     } catch (err) {
-      error.value = messageOf(err)
+      error.value = errorMessage(err)
     }
   }
 
   return { adoption, error, fetchAdoption }
-}
-
-function messageOf(err: unknown): string {
-  if (err instanceof ApiError) {
-    return err.message
-  }
-  return err instanceof Error ? err.message : String(err)
 }

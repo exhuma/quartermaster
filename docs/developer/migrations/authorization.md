@@ -99,7 +99,7 @@ Point `QM_PRIVATE_KITS_ROOT` at a writable directory (default
 `server/var/private-kits/`; use a mounted volume in production). Each owner's
 kits live under a per-owner hashed subtree, isolated from the public catalog so
 a missed enumeration path cannot leak them. Users manage theirs from the
-**Private** screen in the web UI or the `/api/private-kits` API. No other user —
+**Kits** page of the web UI or the `/api/private-kits` API. No other user —
 and no public MCP caller — can see them.
 
 :::{important}

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/api', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
   ApiError: class ApiError extends Error {},
+  errorMessage: (err: Error) => err.message,
 }))
 
 import { api } from '@/api'
@@ -19,20 +20,16 @@ beforeEach(() => {
 })
 
 describe('useKits', () => {
-  it('populates kits from the API', async () => {
-    mockApi.get.mockResolvedValue([
-      {
-        name: 'k',
-        description: 'd',
-        versions: ['v1'],
-        latest_version: 'v1',
-        source_layer: 'base',
-      },
-    ])
+  it('lists private kits before the shared ones', async () => {
+    mockApi.get.mockImplementation(async (path: string) =>
+      path === '/api/private-kits' ? [{ name: 'mine' }] : [{ name: 'shared' }]
+    )
     const { kits, fetchKits } = useKits()
     await fetchKits()
-    expect(kits.value).toHaveLength(1)
-    expect(mockApi.get).toHaveBeenCalledWith('/api/kits')
+    expect(kits.value).toEqual([
+      { name: 'mine', private: true },
+      { name: 'shared', private: false },
+    ])
   })
 
   it('captures an error message on failure', async () => {
@@ -46,7 +43,7 @@ describe('useKits', () => {
     mockApi.post.mockResolvedValue({})
     mockApi.get.mockResolvedValue([])
     const { createKit } = useKits()
-    await createKit('module-new', 'A summary')
+    await createKit('module-new', 'A summary', false)
     const [path, body] = mockApi.post.mock.calls[0]
     expect(path).toBe('/api/kits')
     expect(body.name).toBe('module-new')
@@ -55,12 +52,16 @@ describe('useKits', () => {
     expect(mockApi.get).toHaveBeenCalled()
   })
 
-  it('deletes a kit then refetches', async () => {
+  it('deletes a shared or a private kit then refetches', async () => {
     mockApi.delete.mockResolvedValue(null)
     mockApi.get.mockResolvedValue([])
     const { deleteKit } = useKits()
-    await deleteKit('module-old')
-    expect(mockApi.delete).toHaveBeenCalledWith('/api/kits/module-old')
+    await deleteKit('old', false)
+    await deleteKit('old', true)
+    expect(mockApi.delete.mock.calls).toEqual([
+      ['/api/kits/old'],
+      ['/api/private-kits/old'],
+    ])
     expect(mockApi.get).toHaveBeenCalled()
   })
 })

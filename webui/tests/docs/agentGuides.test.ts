@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest'
+
+import { agentGuides, MCP_SERVER_NAME } from '@/docs/agentGuides'
+import claudeSettings from '@/docs/claude-code/settings.json?raw'
+
+const url = 'https://qm.example.test/mcp'
+
+/** Return everything the guide of one agent offers to copy. */
+function snippets(id: string, clientId: string | null = null): string {
+  const guides = agentGuides({
+    mcp_url: url,
+    mcp_client_id: clientId,
+    copilot_auth_enabled: false,
+  })
+  const steps = guides.find((guide) => guide.id === id)?.steps ?? []
+  return steps.flatMap((s) => s.snippets.map((x) => x.code)).join('\n')
+}
+
+describe('agentGuides', () => {
+  it('registers the server under the name the hooks wait for', () => {
+    const matchers = JSON.parse(claudeSettings).hooks.PostToolUse.map(
+      (entry: { matcher: string }) => entry.matcher
+    )
+    expect(matchers).toContain(`mcp__${MCP_SERVER_NAME}__resolve_kits`)
+    expect(snippets('claude-code')).toContain(`http ${MCP_SERVER_NAME} ${url}`)
+  })
+
+  it.each(['claude-code', 'vs-code', 'opencode'])(
+    'gives %s the client id when there is one',
+    (id) => {
+      expect(snippets(id, 'qm-cli')).toContain('qm-cli')
+      expect(snippets(id)).not.toMatch(/undefined|null/)
+    }
+  )
+})

@@ -1,89 +1,81 @@
-// Prompt catalog state singleton. Lists and mutates prompts through the
-// central api module; no business logic lives here (that is the server's
-// job). Mirrors useKits.ts, but prompts have no versions/sections/
-// applicability, so there is no create-time skeleton to build.
+// The prompts the user can see: the shared ones and their own private ones.
 
 import { ref } from 'vue'
 
-import { api, ApiError } from '@/api'
+import { api, errorMessage } from '@/api'
 import type { PromptDetail, PromptInfo } from '@/types/prompt'
 import { useLoading } from './useLoading'
 
+/** What the user writes for a prompt. */
+export type PromptContent = Pick<
+  PromptDetail,
+  'name' | 'title' | 'description' | 'body'
+>
+
 const prompts = ref<PromptInfo[]>([])
+const loaded = ref(false)
 const error = ref<string | null>(null)
 
 const { withLoading } = useLoading()
+
+function path(isPrivate: boolean, name = ''): string {
+  const base = isPrivate ? '/api/private-prompts' : '/api/prompts'
+  return name ? `${base}/${encodeURIComponent(name)}` : base
+}
 
 export function usePrompts() {
   async function fetchPrompts(): Promise<void> {
     error.value = null
     try {
-      prompts.value = await withLoading(api.get<PromptInfo[]>('/api/prompts'))
+      const [own, shared] = await withLoading(
+        Promise.all(
+          [true, false].map((isPrivate) =>
+            api.get<PromptInfo[]>(path(isPrivate))
+          )
+        )
+      )
+      prompts.value = [
+        ...own.map((prompt) => ({ ...prompt, private: true })),
+        ...shared.map((prompt) => ({ ...prompt, private: false })),
+      ]
     } catch (err) {
-      error.value = messageOf(err)
+      error.value = errorMessage(err)
+    } finally {
+      loaded.value = true
     }
   }
 
-  // Fetches the full detail (including body) for one prompt. The list
-  // response omits body, so an edit dialog needs this before it can render.
-  async function fetchPrompt(name: string): Promise<PromptDetail> {
-    return withLoading(
-      api.get<PromptDetail>(`/api/prompts/${encodeURIComponent(name)}`)
-    )
+  function fetchPrompt(
+    name: string,
+    isPrivate: boolean
+  ): Promise<PromptDetail> {
+    return withLoading(api.get<PromptDetail>(path(isPrivate, name)))
   }
 
   async function createPrompt(
-    name: string,
-    title: string,
-    description: string,
-    body: string
+    prompt: PromptContent,
+    isPrivate: boolean
   ): Promise<void> {
-    error.value = null
-    try {
-      await withLoading(
-        api.post('/api/prompts', { name, title, description, body })
-      )
-      await fetchPrompts()
-    } catch (err) {
-      error.value = messageOf(err)
-      throw err
-    }
+    await withLoading(api.post(path(isPrivate), prompt))
+    await fetchPrompts()
   }
 
   async function updatePrompt(
-    name: string,
-    title: string,
-    description: string,
-    body: string
+    { name, ...content }: PromptContent,
+    isPrivate: boolean
   ): Promise<void> {
-    error.value = null
-    try {
-      await withLoading(
-        api.put(`/api/prompts/${encodeURIComponent(name)}`, {
-          title,
-          description,
-          body,
-        })
-      )
-      await fetchPrompts()
-    } catch (err) {
-      error.value = messageOf(err)
-      throw err
-    }
+    await withLoading(api.put(path(isPrivate, name), content))
+    await fetchPrompts()
   }
 
-  async function deletePrompt(name: string): Promise<void> {
-    error.value = null
-    try {
-      await withLoading(api.delete(`/api/prompts/${encodeURIComponent(name)}`))
-      await fetchPrompts()
-    } catch (err) {
-      error.value = messageOf(err)
-    }
+  async function deletePrompt(name: string, isPrivate: boolean): Promise<void> {
+    await withLoading(api.delete(path(isPrivate, name)))
+    await fetchPrompts()
   }
 
   return {
     prompts,
+    loaded,
     error,
     fetchPrompts,
     fetchPrompt,
@@ -91,11 +83,4 @@ export function usePrompts() {
     updatePrompt,
     deletePrompt,
   }
-}
-
-function messageOf(err: unknown): string {
-  if (err instanceof ApiError) {
-    return err.message
-  }
-  return err instanceof Error ? err.message : String(err)
 }

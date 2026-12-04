@@ -49,10 +49,10 @@ operator has configured. This means a personal prompt library works with
 configured at all. Every one of these calls requires you to be
 authenticated; an unauthenticated call is rejected.
 
-## Authoring shared/team prompts (REST or WebDAV)
+## Authoring shared/team prompts (web UI, REST or WebDAV)
 
-To publish a prompt the whole team should see, use the REST API or WebDAV
-instead of the MCP tools — there is currently no web UI for prompt CRUD:
+To publish a prompt the whole team should see, use the **Prompts** page of
+the web UI, the REST API or WebDAV instead of the MCP tools:
 
 | Method | Path | Purpose |
 |---|---|---|

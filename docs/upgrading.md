@@ -581,7 +581,7 @@ still exists. The matcher contains the server name from the client
 configuration, so it only fires if the server is registered as
 `quartermaster`.
 
-The Integrate page used to register the server as `instructions` in its
+The web UI used to register the server as `instructions` in its
 Claude Code, VS Code and opencode snippets, so hooks copied from the same page
 never fired. The snippets now use `quartermaster`. If you copied an old
 snippet, rename the server entry: `claude mcp remove instructions` and

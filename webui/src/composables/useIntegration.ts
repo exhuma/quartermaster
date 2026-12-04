@@ -3,7 +3,7 @@
 
 import { ref } from 'vue'
 
-import { api, ApiError } from '@/api'
+import { api, errorMessage } from '@/api'
 import type { IntegrationInfo } from '@/types/kit'
 import { useLoading } from './useLoading'
 
@@ -20,10 +20,7 @@ export function useIntegration() {
         api.get<IntegrationInfo>('/api/integration')
       )
     } catch (err) {
-      error.value =
-        err instanceof ApiError || err instanceof Error
-          ? err.message
-          : String(err)
+      error.value = errorMessage(err)
     }
   }
 

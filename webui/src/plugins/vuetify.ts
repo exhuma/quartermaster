@@ -1,130 +1,93 @@
-// Vuetify instance + theme. All component colours reference these theme
-// tokens — never hex/rgb literals in components (module-vue-vuetify:
-// vuetify-theming).
+// Vuetify instance and theme. All colours and font families in the app come
+// from here; components never hold colour literals or font-family rules.
 //
-// The default theme is the "Tactical Provisioning System" — a dark
-// "Mission Navy + Brass Gold" palette. Beyond Vuetify's standard tokens it
-// registers the Material-style surface-container / outline ramp as custom
-// colours, so components can reference bg-surface-container-high,
-// text-on-surface-variant, and (via the --v-theme-* CSS vars) blueprint
-// borders in `outline-variant`.
+// The values are the tokens of exhuma/michel-albert-design (design/tokens.json):
+// warm neutrals, one teal accent, flat surfaces with hairline borders.
 
 import 'vuetify/styles'
 import '@mdi/font/css/materialdesignicons.css'
 
 import { createVuetify } from 'vuetify'
 
-// Resolve the theme to show on first paint, before any component mounts, so
-// there is no flash of the wrong scheme. Honours a persisted user choice
-// (qm-theme-mode) and otherwise follows the OS `prefers-color-scheme`. The
-// live toggle + system-change listening are handled by useThemeMode; this is
-// only the initial value. Kept in sync with THEME_STORAGE_KEY there.
-export function initialThemeName(): 'instructionsDark' | 'instructionsLight' {
-  try {
-    const stored = window.localStorage?.getItem('qm-theme-mode')
-    if (stored === 'light') return 'instructionsLight'
-    if (stored === 'dark') return 'instructionsDark'
-  } catch {
-    // localStorage can throw (privacy mode); fall through to system default.
-  }
-  const prefersDark =
-    window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true
-  return prefersDark ? 'instructionsDark' : 'instructionsLight'
+import { storedThemeMode } from '@/composables/useThemeMode'
+
+const variables = {
+  'border-opacity': 1,
+  'high-emphasis-opacity': 1,
+  'medium-emphasis-opacity': 0.72,
+  'font-body': "'Source Sans 3', 'Segoe UI', sans-serif",
+  'font-heading': "'Source Sans 3', 'Segoe UI', sans-serif",
+  'font-mono': "'Source Code Pro', ui-monospace, monospace",
 }
 
 export default createVuetify({
   theme: {
-    defaultTheme: initialThemeName(),
+    defaultTheme: storedThemeMode(),
     themes: {
-      // Tactical navy/brass. This is the brand theme and the app default.
-      instructionsDark: {
+      dark: {
         dark: true,
         colors: {
-          // Brass — the single high-value accent (CTAs, active state, brand).
-          primary: '#e9c176',
-          'on-primary': '#412d00',
-          'primary-container': '#c5a059',
-          'on-primary-container': '#412d00',
-          // Technical blue — secondary information and connected/online state.
-          secondary: '#b7c8dd',
-          'on-secondary': '#223242',
-          'secondary-container': '#3b4a5c',
-          'on-secondary-container': '#a9bacf',
-          // Mission Navy canvas + the card base one step above it.
-          background: '#051424',
-          'on-background': '#d4e4fa',
-          surface: '#122131',
-          'on-surface': '#d4e4fa',
-          // Status colours, desaturated to sit calmly on navy.
-          error: '#ffb4ab',
-          'on-error': '#690005',
-          info: '#b5c8df',
-          'on-info': '#203243',
-          success: '#8cc99a',
-          'on-success': '#0c2914',
-          warning: '#e0a458',
-          'on-warning': '#3a2600',
-          // --- Custom ramp (generates bg-*/text-* utilities + CSS vars) ---
-          'surface-bright': '#2c3a4c',
-          'surface-container-lowest': '#010f1f',
-          'surface-container-low': '#0d1c2d',
-          'surface-container': '#122131',
-          'surface-container-high': '#1c2b3c',
-          'surface-container-highest': '#273647',
-          'on-surface-variant': '#d1c5b4',
-          outline: '#9a8f80',
-          'outline-variant': '#4e4639',
+          background: '#1c1916',
+          'on-background': '#ece6dd',
+          surface: '#24201c',
+          'on-surface': '#ece6dd',
+          'surface-variant': '#2e2924',
+          'on-surface-variant': '#ece6dd',
+          primary: '#4fb3a9',
+          'on-primary': '#10201e',
+          secondary: '#a89f93',
+          outline: '#7a7065',
+          info: '#4fb3a9',
+          success: '#8fb573',
+          warning: '#e0a83c',
+          error: '#e8806a',
+          'chart-1': '#12a398',
+          'chart-2': '#c98a1b',
+          'chart-3': '#7d8fe0',
+          'chart-4': '#d9664c',
         },
+        variables: { ...variables, 'border-color': '#3d3731' },
       },
-      // Tactical light variant — the same brand seed (#c5a059) rendered by
-      // Stitch's colour system in LIGHT mode: a paper-white canvas with cool
-      // blue-grey surfaces and a darker brass primary that reads on white.
-      // Mirrors the dark token set so components work unchanged in both.
-      instructionsLight: {
+      light: {
         dark: false,
         colors: {
-          // Brass, darkened for contrast on white; the gold lives in -container.
-          primary: '#775a19',
+          background: '#f6f2ec',
+          'on-background': '#231e19',
+          surface: '#fffdf9',
+          'on-surface': '#231e19',
+          'surface-variant': '#ebe5dc',
+          'on-surface-variant': '#231e19',
+          primary: '#0f6e68',
           'on-primary': '#ffffff',
-          'primary-container': '#c5a059',
-          'on-primary-container': '#4e3700',
-          secondary: '#506072',
-          'on-secondary': '#ffffff',
-          'secondary-container': '#d3e4fa',
-          'on-secondary-container': '#566678',
-          // Paper canvas + a faintly blue elevated card base.
-          background: '#f8f9ff',
-          'on-background': '#0d1c2d',
-          surface: '#e5efff',
-          'on-surface': '#0d1c2d',
-          // Status colours for a light surface.
-          error: '#ba1a1a',
-          'on-error': '#ffffff',
-          info: '#4e6073',
-          'on-info': '#ffffff',
-          success: '#2e6b3e',
-          'on-success': '#ffffff',
-          warning: '#8a5300',
-          'on-warning': '#ffffff',
-          // --- Custom ramp (mirrors the dark theme's token names) ---
-          'surface-bright': '#ffffff',
-          'surface-container-lowest': '#ffffff',
-          'surface-container-low': '#eef4ff',
-          'surface-container': '#e5efff',
-          'surface-container-high': '#dbe9ff',
-          'surface-container-highest': '#d4e4fa',
-          'on-surface-variant': '#4e4639',
-          outline: '#7f7667',
-          'outline-variant': '#d1c5b4',
+          secondary: '#5e554b',
+          outline: '#8a7f72',
+          info: '#0f6e68',
+          success: '#3d6b2a',
+          warning: '#8a5a00',
+          error: '#a63a24',
+          'chart-1': '#008f86',
+          'chart-2': '#a86c08',
+          'chart-3': '#5b6fc0',
+          'chart-4': '#a63a24',
         },
+        variables: { ...variables, 'border-color': '#d9d0c3' },
       },
     },
   },
-  // Machined, blueprint-cased feel: small radii, bordered cards.
   defaults: {
-    VCard: { rounded: 'lg' },
-    VBtn: { rounded: 'sm' },
-    VChip: { rounded: 'sm' },
-    VTextField: { rounded: 'sm' },
+    global: { density: 'compact', ripple: false },
+    VAlert: { variant: 'tonal' },
+    VAppBar: { density: 'default' },
+    VBtn: { variant: 'text', elevation: 0, height: 32 },
+    VCard: { rounded: 'sm', elevation: 0 },
+    VCheckbox: { color: 'primary', hideDetails: 'auto' },
+    VDataTable: { itemsPerPage: -1, hideDefaultFooter: true },
+    VDialog: { maxWidth: 640 },
+    VList: { density: 'compact', bgColor: 'transparent' },
+    VRadioGroup: { color: 'primary', hideDetails: 'auto' },
+    VSelect: { variant: 'outlined', hideDetails: 'auto' },
+    VCombobox: { variant: 'outlined', hideDetails: 'auto' },
+    VTextField: { variant: 'outlined', hideDetails: 'auto' },
+    VTextarea: { variant: 'outlined', hideDetails: 'auto' },
   },
 })
