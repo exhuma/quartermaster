@@ -51,6 +51,7 @@ configure_logging()
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from fastmcp import Context, FastMCP
+from mcp.types import ToolAnnotations
 from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
@@ -291,8 +292,14 @@ mcp = FastMCP("quartermaster", instructions=MCP_INSTRUCTIONS)
 # app/mcp_logging.py). Registered here so it wraps every tool defined below.
 mcp.add_middleware(ToolCallAuditMiddleware())
 
+# For the tools that only read: they change no kit, prompt, file or issue,
+# so a client may run them without asking first (Claude Code's plan mode
+# asks before every MCP tool without this hint). The usage telemetry and
+# session ledger they update are bookkeeping, not changes to approve.
+_READ_ONLY = ToolAnnotations(read_only_hint=True)
 
-@mcp.tool
+
+@mcp.tool(annotations=_READ_ONLY)
 def search_kit_content(query: str, limit: int = 8) -> dict:
     """
     Free-text search across kit metadata and instruction content.
@@ -319,7 +326,7 @@ def search_kit_content(query: str, limit: int = 8) -> dict:
     return result
 
 
-@mcp.tool
+@mcp.tool(annotations=_READ_ONLY)
 def list_prompts() -> list[dict]:
     """
     List canned MCP usage prompts.
@@ -330,7 +337,7 @@ def list_prompts() -> list[dict]:
     return _list_canned_prompts()
 
 
-@mcp.tool
+@mcp.tool(annotations=_READ_ONLY)
 def get_prompt(name: str) -> dict:
     """
     Return a canned prompt definition by name.
@@ -345,7 +352,7 @@ def get_prompt(name: str) -> dict:
         raise ValueError(f"Prompt not found: {name!r}") from exc
 
 
-@mcp.tool
+@mcp.tool(annotations=_READ_ONLY)
 async def evaluate_catalog(cases: str = "all", limit: int = 0) -> dict:
     """
     Evaluate how well THIS instance's kit catalog resolves.
@@ -488,7 +495,7 @@ def request_clarification_or_addition(
 # the server makes no outbound calls (suitable for fully self-hosted /
 # air-gapped installs).
 if _GAP_TOOLS_ENABLED:
-    mcp.tool(check_existing_gap_issue)
+    mcp.tool(check_existing_gap_issue, annotations=_READ_ONLY)
     mcp.tool(request_clarification_or_addition)
 
 
@@ -526,7 +533,7 @@ def _prompt_dict(detail: Any) -> dict[str, Any]:
     }
 
 
-@mcp.tool
+@mcp.tool(annotations=_READ_ONLY)
 def list_catalog_prompts() -> list[dict]:
     """
     List prompts from the shared catalog plus the caller's private overlay.
@@ -544,7 +551,7 @@ def list_catalog_prompts() -> list[dict]:
     ]
 
 
-@mcp.tool
+@mcp.tool(annotations=_READ_ONLY)
 def get_catalog_prompt(name: str) -> dict:
     """
     Return a single catalog prompt's metadata and body.
@@ -762,7 +769,7 @@ def _may_elicit(ctx: Context | None, *, interactive: bool) -> bool:
     return client_supports_elicitation(ctx)
 
 
-@mcp.tool
+@mcp.tool(annotations=_READ_ONLY)
 async def resolve_kits(
     task: str,
     limit: int = 8,
@@ -925,7 +932,7 @@ async def resolve_kits(
     return payload
 
 
-@mcp.tool
+@mcp.tool(annotations=_READ_ONLY)
 def get_kit(
     name: str,
     version: str | None = None,
@@ -995,7 +1002,7 @@ def get_kit(
     return markdown
 
 
-@mcp.tool
+@mcp.tool(annotations=_READ_ONLY)
 def compare_kit_versions(
     name: str,
     from_version: str,
