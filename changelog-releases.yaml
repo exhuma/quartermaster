@@ -9,6 +9,29 @@ meta:
   version: "1.0"
 
 releases:
+  "2026.12.10":
+    date: 2026-12-10
+    notes: >
+      No upgrade steps: the only change since 2026.12.4 is that the tools
+      which change nothing say so, so clients may run them without asking.
+  "2026.12.4":
+    date: 2026-12-04
+    notes: >
+      Kits are now selected by their descriptions instead of the trait
+      vocabulary and served as MCP skills, and `resolve_kits` inlines only
+      the best kit, so a typical response is about seven times smaller. The
+      server runs on FastMCP 4.2 and also speaks the sessionless 2026-07-28
+      MCP protocol. Sign-in works with any OpenID Connect provider, and the
+      web UI is rebuilt around kits and prompts.
+
+
+      Deployments, catalogs and clients that change nothing break: the
+      `QM_KEYCLOAK_*` settings are replaced and an audience is required,
+      removed settings left in a `.env` file stop startup, the trait keys of
+      `applicability.json` have no effect, and the superseded kit-discovery
+      tools are gone. The *Upgrading* page ("Upgrading from 2026.10.29")
+      lists every step for operators, catalog maintainers and downstream
+      agents, each with a check.
   "2026.10.29":
     date: 2026-10-29
     notes: |

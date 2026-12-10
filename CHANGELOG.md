@@ -1,6 +1,203 @@
 # Changelog
 
 
+## Release 2026.12.10 (2026-12-10)
+
+No upgrade steps: the only change since 2026.12.4 is that the tools 
+which change nothing say so, so clients may run them without asking.
+
+
+
+### Added
+- [MCP] Tools that change nothing are marked read-only *@
+  2026.12.10b1*
+
+  `resolve_kits`, `get_kit`, `search_kit_content`, `compare_kit_versions`, `evaluate_catalog`, `list_prompts`, `get_prompt`, `list_catalog_prompts`, `get_catalog_prompt` and `check_existing_gap_issue` carry the MCP `readOnlyHint` annotation, so clients may run them without asking first. Claude Code's plan mode, for example, asked before every Quartermaster call. The tools that create, change or delete something (`create_catalog_prompt`, `update_catalog_prompt`, `delete_catalog_prompt`, `request_clarification_or_addition`) are not marked.
+
+
+## Release 2026.12.4 (2026-12-04)
+
+Kits are now selected by their descriptions instead of the trait 
+vocabulary and served as MCP skills, and `resolve_kits` inlines only 
+the best kit, so a typical response is about seven times smaller. The 
+server runs on FastMCP 4.2 and also speaks the sessionless 2026-07-28 
+MCP protocol. Sign-in works with any OpenID Connect provider, and the 
+web UI is rebuilt around kits and prompts.
+
+Deployments, catalogs and 
+clients that change nothing break: the `QM_KEYCLOAK_*` settings are 
+replaced and an audience is required, removed settings left in a 
+`.env` file stop startup, the trait keys of `applicability.json` have 
+no effect, and the superseded kit-discovery tools are gone. The 
+*Upgrading* page ("Upgrading from 2026.10.29") lists every step for 
+operators, catalog maintainers and downstream agents, each with a 
+check.
+
+
+
+### Added
+- ☆ **[UI] See which kits an agent would get for a task** *@
+  2026.12.4b1*
+
+  The *Kits* page starts with a task field, and shows which kits were opened most and which need a look. Trying a task does not count as usage. Also as `GET /api/kit-suggestions?task=`.
+
+- ☆ **[MCP] Kit pins work without a repository, and operators can set
+  pin profiles** *@ 2026.12.4b1*
+
+  Pins are the `pins`/`pin` tool arguments, whatever they come from: an agent without a workspace passes the pins its author wrote into its system prompt, a coding agent may keep them in `.quartermaster.toml`. Operators can also pin kits on the server with `QM_PIN_PROFILES_FILE`, a TOML file of profiles matched by a claim of the caller's token (for example `azp`), each with per-kit pins and an `unpinned` policy (`earliest` or `latest`). The first matching profile applies. A kit's version is chosen by an explicit `version`, then the caller's pin, then the profile's pin, then the unpinned policy. The `min_version` floor still lifts unpinned picks. The *Upgrading* page of the documentation lists the steps.
+
+- ☆ **[MCP] `resolve_kits` returns open questions as data, and
+  `interactive=false` never asks** *@ 2026.12.4b1*
+
+  Every `resolve_kits` response now carries `needs_clarification` (`null`, or `{reason, question}` with reason `empty_task` or `no_match` and a suggested question for the user) so an agent with nobody to ask can act on them or hand them to a human. The new `interactive` argument (default true) set to false means the server never sends an elicitation request for that call. `QM_ELICITATION_ENABLED=false` does the same for every call and cannot be overridden by a call. An empty task no longer raises an error, in any mode: the response has no kits and `needs_clarification.reason` is `empty_task`. Callers that caught the empty-task error should check that field instead.
+
+- ☆ **[MCP] Kits are served as MCP skills
+  (`skill://v<N>/<kit>/SKILL.md`)** *@ 2026.12.4b1*
+
+  Quartermaster implements the MCP Skills extension (SEP-2640, `io.modelcontextprotocol/skills`): every major of every kit you can see is a skill at `skill://v<N>/<kit>/`, readable with `skills/get` (sessionless 2026-07-28 protocol) and `resources/read` (both protocols). `SKILL.md` is generated from the kit: its frontmatter carries the kit name, the summary as `description` and `metadata.version` (plus `metadata.requires-tools`), its body the `always_load` sections and links to the other sections, each served as `<section-id>.md`. Every file has a `sha256:` digest that changes only with its content. Private kits are skills for their owner only. Catalog edits are served on the next request. On a session-based connection, a skill file read counts as delivered, so a later `resolve_kits` in the session lists those sections under `already_delivered`. The *Upgrading* page of the documentation lists the steps.
+
+- [API] Read a section of a private kit *@ 2026.12.4b1*
+
+  `GET /api/private-kits/{name}/versions/{version}/sections/{section_id}`.
+
+- [MCP] Kits can declare the tools they need, and `resolve_kits`
+  returns them *@ 2026.12.4b1*
+
+  A kit manifest takes an optional `requires_tools` list of opaque tool IDs (a capability tag such as `mail.send`, or `<mcp-server-label>/<tool-name>`). `resolve_kits` returns the sorted union for the selected kits as `requires_tools`, and each kit that needs tools repeats its own, so a platform can map them to its own tool registry. Quartermaster never interprets the IDs. An ID must be 1 to 200 characters of letters, digits and `. _ - / :`, listed once. A manifest that breaks this is rejected. Operators can set `QM_KNOWN_TOOLS_FILE` (one ID per line) to get a catalog warning for IDs it does not list.
+
+- [Ops] `QM_MCP_INSTRUCTIONS_FILE` serves operator-supplied MCP
+  instructions *@ 2026.12.4b1*
+
+  Point the setting at a Markdown file to replace the bundled, coding-oriented MCP `instructions` without rebuilding the image. The file is read at startup and served verbatim as the whole string, so the bundled closing sentences (including the hint about the gap-request tools) are not appended. A missing, unreadable, non-UTF-8 or empty file stops startup with an error naming the setting and path. Unset keeps the bundled text.
+
+- [Ops] `python -m app.skills_import` imports a skill folder as a kit
+  *@ 2026.12.4b1*
+
+  Turns an Agent Skills folder into the kit layout: the `SKILL.md` body becomes an `always_load` section, every other Markdown file an on-demand section, links to renamed files are rewritten. Files that are not Markdown are not imported. It creates the kit (with an `applicability.json` only when the skill names tools) or adds a new major to an existing kit, never overwrites a major, and prints what the author must review.
+
+- [Ops] `QM_SKILLS_LISTING` sets what `skills/list` advertises *@
+  2026.12.4b1*
+
+  `none` (default) lists no skill in `skills/list` and `resources/list`. `all` lists every major of every kit the caller can see. Reading a skill works either way.
+
+- [MCP] `resolve_kits` returns each kit's skill URI *@ 2026.12.4b1*
+
+  Each kit in a `resolve_kits` response carries `skill`, the `SKILL.md` URI of the major it selected (pins and the version policy decide which). File digests are listed by `skills/get`, not in the response.
+
+- [Ops] `python -m app.catalog_check` checks a kit catalog *@
+  2026.12.4b1*
+
+  Loads every kit as the server does and reports, with exit status 1 on errors, majors that fail to load or are not served as skills (with the reason), manifest keys with no effect, `requires_tools` unknown to `QM_KNOWN_TOOLS_FILE`, and descriptions that are too short or cut at 1024 characters. It also warns when a kit is not in the top 3 for the task derived from its own description and about near-duplicate descriptions (errors with `--strict`). It needs only `--kits-root`, so a catalog repository can run it in CI. `--json` prints the report as data. It replaces the `check_catalog.py` script of the *Upgrading* page.
+
+- [UI] Set-up snippets include the client id to sign in with *@
+  2026.12.4b1*
+
+  With `QM_MCP_CLIENT_ID` set, the Claude Code, VS Code and opencode snippets carry a preconfigured client id, for providers where clients cannot register themselves.
+
+- [UI] Editors can list and revoke the app tokens of all users *@
+  2026.12.4b1*
+
+  On the *Users* page, and through `GET /api/admin/app-tokens` and `DELETE /api/admin/app-tokens/{id}`.
+
+
+### Changed
+- ☆ **[UI] New web UI** *@ 2026.12.4b1*
+
+  Kits and prompts show the list beside the open entry, with your private ones under *Only you*. The *Connect* page replaces *Integrate* and *Mount*. *Metrics* shows which kits are used, never used or missed by the search, instead of charts of the selection engine. There is no separate start page any more: Quartermaster opens on the kits. Old links to a kit editor, private kits, *Integrate* or *Mount* open the list of kits.
+
+- ☆ **[Ops] `applicability.json` is optional, and its trait keys have
+  no effect** *@ 2026.12.4b1*
+
+  A kit's `applicability.json` now holds only `always_select` and `requires_tools`, and a kit without one gets the defaults. The trait keys (`kit_type`, `summary`, `domains`, `languages`, `frameworks`, `contexts`, `requires`, `excludes`, `optional_signals`, `related_kits`, `priority`) are ignored: a catalog that has them still loads, and all such kits are named in one catalog warning returned in the `resolve_kits` `warnings`. Kit descriptions are the only selection signal, so each major's `index.toml` summary must say what the kit is for. `PUT /api/kits/{name}/applicability` and kit creation reject the trait keys (422), an empty manifest removes the file, kit creation no longer needs one, and `GET /api/traits` is gone. The *Upgrading* page of the documentation lists the steps.
+
+- ☆ **[Ops] `QM_UNPINNED_POLICY` replaces
+  `QM_CONSERVATIVE_DEFAULT_ENABLED`** *@ 2026.12.4b1*
+
+  `QM_UNPINNED_POLICY=latest` (the default) or `earliest` sets how a multi-version kit is served when no pin covers it. `QM_CONSERVATIVE_DEFAULT_ENABLED` is removed: replace `true` with `QM_UNPINNED_POLICY=earliest` and drop `false`. An unknown key left in a `.env` file fails settings validation. The *Upgrading* page of the documentation lists the steps.
+
+- ☆ **[MCP] Agents get the newest version of a kit unless it is
+  pinned** *@ 2026.12.4b1*
+
+  A kit with several majors used to be served at its oldest one, with a `version_advisory` telling the agent to ask the user for a decision. Now the newest major is served, and the agent adds one short note after its work, once per conversation, naming the kits it used that exist in other versions and how to switch. The choice is saved as a pin in `.quartermaster.toml`. In the `resolve_kits` response, `version_note` and `version_report` replace `version_advisory`. Set `QM_UNPINNED_POLICY=earliest` to keep serving the oldest major. The *Upgrading* page of the documentation lists the steps.
+
+- ☆ **[Ops] Invalid settings stop startup** *@ 2026.12.4b1*
+
+  Any settings validation error (a missing required value, an unknown key in `.env`, a missing or malformed `QM_PIN_PROFILES_FILE`, `QM_KIT_LAYERS_FILE` or `QM_VERSION_POLICY_FILE`) now stops the server at startup with the validation message. Before, the server started anyway and the error surfaced later as failing requests. An empty value such as `QM_PIN_PROFILES_FILE=` counts as unset. The *Upgrading* page of the documentation lists the steps.
+
+- ☆ **[Ops] Metrics measure what selection offers and what agents
+  fetch** *@ 2026.12.4b1*
+
+  Telemetry now answers whether `resolve_kits` offers the kits agents go on to use, without recording the task. Every response records the kits it offered and their rank, the response size in tokens, the retrieval candidates, the engine, whether a clarification is pending and, with an LLM, the rerank latency and whether it changed the order or failed. A fetch (`get_kit`, `resources/read` of a skill file, `skills/get`) is linked to the newest response that offered the kit to the same MCP session, or without a session to the same authenticated caller within 30 minutes, and records the rank it was offered at, or that it was not offered (a selection miss). New OpenTelemetry metrics: `qm.kit.offers`, `qm.kit.fetches`, `qm.resolve.response_tokens`, `qm.resolve.candidates`, `qm.resolve.kits`, `qm.rerank.duration`. `qm.resolve.calls` gains `engine` and `needs_clarification` labels and `qm.section.fetches` replaces `qm.section.deliveries`. Removed: `qm.resolve.engine`, `qm.resolve.confidence`, `qm.resolve.coverage`, `qm.resolve.broadening_recommended`, the delivered, offered and suppressed token histograms, `qm.kit.deliveries` and `qm.kit.delivered_tokens`. The in-app Metrics page shows the production recall proxy (the share of attributable fetches whose kit was offered), misses, the ranks fetched kits were offered at, offered against fetched per kit with never-offered kits listed, response tokens and rerank outcomes. Its resolve and delivery history restarts on the upgrade. Sessions and callers only key the in-memory linking and are never stored or used as metric labels. The *Upgrading* page of the documentation lists the steps.
+
+- ☆ **[MCP] `resolve_kits` says when probably no kit applies** *@
+  2026.12.4b1*
+
+  When even the best kit is hardly similar to the task, the response reports `confidence: "low"` and lists the kits without inlining any, so the agent judges from their descriptions. `QM_SELECTION_MIN_SCORE` (default 0.55, `0` turns it off) sets the similarity to reach, and a successful LLM rerank decides instead of it. The `broaden` argument and the `broadening_recommended` field are removed. The *Upgrading* page of the documentation lists the steps.
+
+- ☆ **[MCP] `resolve_kits` inlines only the best kit, and responses
+  shrink sevenfold** *@ 2026.12.4b1*
+
+  A `resolve_kits` response used to inline the `always_load` sections and list the on-demand sections of every kit, with every skill file's digest: about 12 800 tokens for a typical task. Now only the first kit carries `always_load_markdown` and `fetch_on_demand`. Every other kit is a pointer with `name`, `version`, `description` (formerly `summary`) and `skill` (the `SKILL.md` URI, a string), plus `requires_tools` and `version_note` when they apply. The agent reads a kit's `SKILL.md` (or calls `get_kit(name)`) when the work needs it. `fetch_on_demand` entries are `{id, title}`, `already_delivered` is a list of section ids, and `always_select` kits are appended as pointers marked `always_select: true` instead of being inlined into every response. On the evaluation corpus a typical response drops to about 1 700 tokens with the same selection (an expected kit in the top five for 71 % of tasks). The default `limit` stays 8. With `include_diagnostics=true` the response also reports the retrieval `candidates` and the `rerank` outcome. Code that read the inlined content of every kit must read the skills instead. The *Upgrading* page of the documentation lists the steps.
+
+- ☆ **[Ops] Any OpenID Connect provider works, and an audience is
+  required** *@ 2026.12.4b1*
+
+  Quartermaster signs users in with any standard provider (Keycloak, Microsoft Entra ID and others) and reads its endpoints and keys from the discovery document. `QM_OIDC_ISSUER` replaces `QM_KEYCLOAK_URL` and `QM_KEYCLOAK_REALM`, `QM_OIDC_AUDIENCE` replaces `QM_KEYCLOAK_AUDIENCE` and is required, `QM_WEBUI_OIDC_CLIENT_ID` replaces `QM_WEBUI_KEYCLOAK_CLIENT_ID`. `QM_OIDC_USER_ID_CLAIM` names the claim that identifies a user (default `sub`, as before). Clients that send `X-Client-Id` and `X-Client-Secret` must get tokens for the same audience. The *Upgrading* page lists the steps, including the audience mapper Keycloak needs.
+
+- [UI] Kits show when agents get them *@ 2026.12.4b1*
+
+  The dialog edits `always_select` and `requires_tools` only and lists any ignored keys, which saving removes. OpenTelemetry catalog metrics lose their `domain` attribute, and `qm.trait.matched` is gone.
+
+
+### Security
+- ☆ **[Ops] App tokens stop working when their owner no longer signs
+  in** *@ 2026.12.4b1*
+
+  An app token is rejected (MCP, REST, WebDAV and metrics) once its owner has not signed in through the identity provider for 30 days (`QM_APP_TOKEN_MAX_ABSENCE_DAYS`). Signing in again reactivates it. Using the token does not count. Existing tokens get the full period from the upgrade. An app token can no longer create app tokens.
+
+
+### Removed
+- ☆ **[MCP] Kits are selected by their descriptions, and the trait
+  vocabulary is gone** *@ 2026.12.4b1*
+
+  `resolve_kits` no longer maps a task onto a trait vocabulary. It retrieves kits by their descriptions (kit name, the summary of each major's `index.toml`, section titles and glosses) with keyword search (BM25) and embeddings, fused by reciprocal rank, over the kits the caller may see. On a corpus of realistic tasks an expected kit is in the top five for 71 % of tasks, against 45 % before. With an LLM configured (`QM_LLM_*`), the top `QM_SELECTION_CANDIDATES` (default 25) go to the LLM with their name and description, which reorders them and may drop the ones that do not fit. Any LLM failure keeps the retrieval order. The response loses `inferred_traits` (and trait `provenance` under diagnostics), `needs_clarification` loses `missing`, and `engine` reads `hybrid`, `bm25` (no embeddings) or either with `+rerank`. Each kit's `summary` is now the served major's `index.toml` summary. The gap tools lose their `discovered_traits` argument and the canned prompt `trait_selection_bootstrap` is gone. Settings `QM_EMBEDDINGS_TOP_K_PER_CATEGORY`, `QM_GAP_DETECTION_ENABLED`, `QM_GAP_RECALL_MIN_SCORE` and `QM_GAP_LEXICAL_MIN_OVERLAP` are removed. An unknown key left in a `.env` file fails settings validation. The *Upgrading* page of the documentation lists the steps.
+
+- ☆ **[MCP] MCP sampling removed, and Quartermaster now runs on
+  FastMCP 4.2** *@ 2026.12.4b1*
+
+  `resolve_kits` no longer borrows the connecting client's own LLM through MCP sampling: FastMCP 4 dropped server-initiated sampling and the sessionless MCP protocol (2026-07-28) cannot carry it. The only LLM is the server's own (`QM_LLM_*`), which reranks the selected kits. The `QM_SAMPLING_ENABLED` setting is removed. Drop it from any `.env` file, where an unknown key fails settings validation. The server now also speaks the sessionless 2026-07-28 protocol. On it, `resolve_kits` never asks a clarifying question (elicitation needs a session) and does not deduplicate `always_load` sections, so every call inlines them in full. Clients on the session-based protocol keep both. The *Upgrading* page of the documentation lists the steps.
+
+- [MCP] Per-user memory removed *@ 2026.12.4b1*
+
+  The `get_my_memory` and `reset_my_memory` tools, `GET`/`DELETE /api/me/memory` and the `QM_USER_MEMORY_*` settings are gone. The profile only nudged the order of trait-scored kits, which no longer exist. Drop the settings from any `.env` file, where an unknown key fails settings validation. The profile file can be deleted.
+
+- [MCP] Superseded kit-discovery tools removed *@ 2026.12.4b1*
+
+  With kits served as MCP skills, the MCP kit tools are `resolve_kits`, `get_kit`, `search_kit_content` and `compare_kit_versions`. Removed, with their replacements: `select_kits` → `resolve_kits(task)`. `list_available_traits` → none, kits are selected by their descriptions. `list_kits` → `resolve_kits` or `search_kit_content`. `explain_kit_candidate` → `resolve_kits(..., include_diagnostics=true)` (per-kit score and retrieval reasons). `get_kit_outline` → the `fetch_on_demand` sections of `resolve_kits` and each kit's `skill` files, with `version_note` on the `resolve_kits` kit entry. `list_kit_versions` → the `skill://v<N>/<kit>/` skills (`skills/list` with `QM_SKILLS_LISTING=all`). `search_kit_content` hits now carry `skill` (the kit's `SKILL.md` URI) and each matched section a `uri` (its skill file). Clients that allow-list tools by name must drop the removed names. Hooks matching `mcp__quartermaster__resolve_kits` are unaffected. The *Upgrading* page of the documentation lists the steps.
+
+
+### Fixed
+- [MCP] `resolve_kits` no longer fails without the embeddings extra *@
+  2026.12.4b1*
+
+  On an install without the `embeddings` extra (`fastembed`), a task that matched no trait made `resolve_kits` fail while checking for a catalog gap. Without `fastembed` the server now logs one warning and selects kits by keyword search.
+
+- [API] Saving a section keeps the `binding` flags of a kit *@
+  2026.12.4b1*
+
+  Saving or deleting any section, in the web UI or through the API, removed `binding` from all sections, so other layers could override them. It also failed when a section had no `always_load` key. Check `index.toml` of kits with binding sections that were edited this way.
+
+- [UI] Set-up snippets register the server as `quartermaster` *@
+  2026.12.4b1*
+
+  The Claude Code, VS Code and opencode snippets named the MCP server `instructions`, but the shipped hooks match `mcp__quartermaster__resolve_kits`, so hooks set up from the page never fired. Every snippet now uses `quartermaster`, and a test ties the snippet name to the hook matcher. If you copied an old snippet, rename the server entry. The *Upgrading* page lists the steps.
+
+- [Ops] `QM_OAUTH_SCOPES` accepts space-separated scopes *@
+  2026.12.4b1*
+
+  The documented form `openid profile email` failed settings validation. Only a JSON list worked.
+
+
 ## Release 2026.10.29 (2026-10-29)
 
 `resolve_kits` no longer fails with a `TypeError` when a task's traits
