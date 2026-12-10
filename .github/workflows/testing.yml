@@ -95,3 +95,23 @@ jobs:
       # runs, so broken references or markup fail the branch before a release.
       - name: Build documentation
         run: uv run --project server --group docs sphinx-build -W -b html docs docs/_build/html
+
+  # The one check the branch ruleset requires. A required check matches a
+  # job name, not the workflow name, so this job reports "Tests" and passes
+  # only when every job above succeeded. A new job goes into `needs`.
+  # `always()` makes it fail instead of being skipped (a skipped required
+  # check counts as passed) when a needed job fails.
+  tests:
+    name: Tests
+    if: always()
+    needs: [backend, webui, docs]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
