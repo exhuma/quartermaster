@@ -36,6 +36,14 @@ integration, wire that enforcement — see the **Connect** page in the
 Quartermaster web UI for copy-pasteable Claude Code hooks and equivalents for
 other agents.
 
+**Pass `context` — what the project or team does.** Add `context="…"` to
+`resolve_kits`: one to three sentences on the project's domain, who uses it
+and its main stack. Take it from the `Context:` line of the Quartermaster
+section in the repository's AGENTS.md or from your system prompt; without
+either, infer it from the repository. Kits made for that context move up the
+ranking and kits made for another domain move down relative to them; the
+context never selects a kit on its own and never removes one.
+
 **Load lean and handle session state.** Every kit in a `resolve_kits`
 response carries `name`, `version`, `description` and `skill`: the URI of the
 kit major's `SKILL.md`, served as an MCP skill. Only the first kit also
@@ -63,9 +71,13 @@ clarify an empty or vague task directly, when your client supports MCP
 elicitation on a session. Pass `interactive=false` when no human can answer
 (an unattended agent): the server then never asks. Either way, every response
 carries `needs_clarification` — `null` when nothing is open, else
-`{reason, question}` with `reason` `empty_task` or `no_match` (no kit
-matched) and a suggested `question`. Ask the user that question (or route it to whoever can answer), then call
-`resolve_kits` again with the task plus the answer.
+`{reason, question}` with `reason` `empty_task`, `no_match` (no kit
+matched) or `no_context` and a suggested `question`. Ask the user that
+question (or route it to whoever can answer), then call `resolve_kits`
+again with the task plus the answer. `no_context` is different: the kits are
+still returned, the question is an instruction for you (find the context,
+offer to write it into the project's instructions) and it comes once per
+session, not on every call.
 
 **When nothing matches, say more.** A task that matches no kit comes back
 with `confidence` `low` and no kits; describe it in more detail (the stack,
