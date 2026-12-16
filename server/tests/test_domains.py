@@ -13,7 +13,7 @@ import pytest
 
 from app import retrieval_index
 from app.config import KitLayerConfig
-from app.domains import Domain, load_registry, match_domains
+from app.domains import Domain, MatchRule, load_registry, match_domains
 from app.kits import KitValidationError, read_kit_outline
 from app.private_kits import private_root_for
 from app.retrieval_documents import build_documents
@@ -192,26 +192,43 @@ def test_keywords_match_the_best_domain_without_embeddings(
     it shares no keyword.
     """
     retrieval_index.clear_caches()
-    assert list(match_domains(context, _DOMAINS, min_score=0.9)) == expected
+    matched = match_domains(context, _DOMAINS, rule=MatchRule(0.9, 0.0))
+    assert list(matched) == expected
 
 
 @pytest.mark.parametrize(
-    ("min_score", "expected"),
-    [(0.7, ["network-operations", "software-development"]), (0.8, [])],
-    ids=["reached", "missed"],
+    ("context", "rule", "expected"),
+    [
+        # Two domains at ~0.745 each, the third at ~0.149.
+        (
+            "Routers and a backend.",
+            MatchRule(min_score=0.7, max_gap=0.05),
+            ["network-operations", "software-development"],
+        ),
+        ("Routers and a backend.", MatchRule(min_score=0.8, max_gap=0.5), []),
+        # One domain at 1.0, the others at 0.2: above the floor, too far.
+        (
+            "Routers of an ISP.",
+            MatchRule(min_score=0.1, max_gap=0.5),
+            ["network-operations"],
+        ),
+    ],
+    ids=["even", "below-floor", "beyond-gap"],
 )
-def test_embeddings_match_domains_at_the_threshold(
-    tmp_path: Path, min_score: float, expected: list[str]
+def test_embeddings_match_domains_by_floor_and_gap(
+    tmp_path: Path, context: str, rule: MatchRule, expected: list[str]
 ) -> None:
     """
-    Ensure that with an embedder every domain whose cosine similarity to
-    the context reaches the threshold matches (here two, at ~0.745).
+    Ensure that with an embedder a domain matches when its cosine
+    similarity to the context reaches the floor and lies within the gap
+    below the best domain's: every domain the context fits about equally,
+    none when the best is below the floor, not one far below the best.
     """
     retrieval_index.clear_caches()
     matched = match_domains(
-        "Routers and a backend.",
+        context,
         _DOMAINS,
-        min_score=min_score,
+        rule=rule,
         embedder=_AxisEmbedder(),
         cache_dir=tmp_path,
     )
@@ -224,7 +241,7 @@ def test_failed_embedding_falls_back_to_keywords(tmp_path: Path) -> None:
     matched = match_domains(
         "We run the routers of an ISP.",
         _DOMAINS,
-        min_score=0.99,
+        rule=MatchRule(0.99, 0.0),
         embedder=_FailingEmbedder(),
         cache_dir=tmp_path,
     )

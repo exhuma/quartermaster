@@ -78,6 +78,26 @@ class Domain:
         return text_digest(self.text)
 
 
+@dataclass(frozen=True)
+class MatchRule:
+    """
+    When a context matches a domain by embeddings.
+
+    A domain matches when its cosine similarity to the context reaches
+    *min_score* and lies at most *max_gap* below the best domain's. The
+    floor leaves a context that fits no domain unmatched; the gap holds a
+    context to the domain it fits best, or to several that it fits about
+    equally well.
+
+    :param min_score: The cosine similarity a matched domain reaches.
+    :param max_gap: How far a matched domain's cosine similarity may lie
+        below the best domain's (``0``: the best domain only).
+    """
+
+    min_score: float
+    max_gap: float
+
+
 def read_domains_file(root: Path) -> dict[str, str]:
     """
     Return the domains one layer root declares.
@@ -150,22 +170,22 @@ def match_domains(
     context: str,
     domains: Sequence[Domain],
     *,
-    min_score: float,
+    rule: MatchRule,
     embedder: Any = None,
     cache_dir: Path | None = None,
 ) -> dict[str, float]:
     """
     Return the domains a caller's *context* describes.
 
-    With an embedder, a domain matches when the cosine similarity of the
-    context to the domain's :attr:`Domain.text` reaches *min_score*.
-    Without one, or when embedding fails, keywords decide: the domain with
-    the best BM25 score matches (all of them on a tie), if the context
-    shares a keyword with it.
+    With an embedder, *rule* decides on the cosine similarity of the
+    context to each domain's :attr:`Domain.text`. Without one, or when
+    embedding fails, keywords decide: the domain with the best BM25 score
+    matches (all of them on a tie), if the context shares a keyword with
+    it.
 
     :param context: What the project or team the task is for does.
     :param domains: The domains to match.
-    :param min_score: The cosine similarity a matched domain reaches.
+    :param rule: When a domain matches by embeddings.
     :param embedder: An embedder, or ``None`` for keywords alone.
     :param cache_dir: The embeddings cache directory (needed with an
         embedder).
@@ -181,7 +201,9 @@ def match_domains(
         except Exception as exc:  # noqa: BLE001 - must never break selection
             logger.warning("domain matching failed, keywords only: %s", exc)
     if scores is not None:
-        keep = scores >= min_score
+        keep = (scores >= rule.min_score) & (
+            scores >= scores.max() - rule.max_gap
+        )
     else:
         query = tokenize([context])[0]
         scores = (
@@ -227,6 +249,7 @@ def catalog_warnings(
 __all__ = [
     "DOMAINS_FILENAME",
     "Domain",
+    "MatchRule",
     "catalog_warnings",
     "load_registry",
     "match_domains",

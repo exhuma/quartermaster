@@ -555,11 +555,17 @@ class Settings(BaseSettings):
         listed with ``low`` confidence and none is inlined. The default suits
         the default ``embeddings_model``; ``0`` turns the check off.
     :param domain_min_score: Cosine similarity between a caller's context
-        and a catalog domain's description at which the domain matches
-        (``QM_DOMAIN_MIN_SCORE``; see :mod:`app.domains`). The value
-        belongs to the embedding model and the domain descriptions; the
-        default suits the default ``embeddings_model``. Without embeddings,
-        the domain that shares the most keywords with the context matches.
+        and a catalog domain's description that a matched domain reaches
+        (``QM_DOMAIN_MIN_SCORE``; see :class:`app.domains.MatchRule`): a
+        context below it for every domain matches none. The value belongs
+        to the embedding model and the domain descriptions; the default
+        suits the default ``embeddings_model``. Without embeddings, the
+        domain that shares the most keywords with the context matches.
+    :param domain_max_gap: How far below the best domain's cosine
+        similarity another domain may lie and still match
+        (``QM_DOMAIN_MAX_GAP``): a context matches the domain it fits best,
+        and others only when it fits them about as well. ``0`` matches the
+        best domain only.
     :param domain_boost_weight: Weight of the ranked list of the kits that
         fit a matched context (tagged with a matched domain, or untagged),
         relative to the task's keyword and embedding rankings together
@@ -753,7 +759,8 @@ class Settings(BaseSettings):
     selection_candidates: int = Field(default=25, ge=1, le=100)
     selection_min_score: float = 0.55
     # Caller context: domains matched against it boost their kits.
-    domain_min_score: float = 0.62
+    domain_min_score: float = 0.58
+    domain_max_gap: float = Field(default=0.05, ge=0.0)
     domain_boost_weight: float = Field(default=0.05, ge=0.0)
     # MCP elicitation for the one-shot ``resolve_kits`` tool: the deployment
     # switch for asking the user to clarify empty or unmatched tasks. Off,

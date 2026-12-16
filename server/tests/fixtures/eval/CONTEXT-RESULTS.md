@@ -18,8 +18,8 @@ does), and kits carry domain tags.
 - **Pipeline:** `hybrid`, settings as in [RESULTS.md](RESULTS.md):
   `BAAI/bge-small-en-v1.5` (fastembed 0.8.0), BM25 (`bm25s` 0.3.17), RRF
   `k = 60`, `limit=8`, no LLM; after the change also
-  `QM_DOMAIN_MIN_SCORE=0.62` and `QM_DOMAIN_BOOST_WEIGHT=0.05` (the
-  defaults)
+  `QM_DOMAIN_MIN_SCORE=0.58`, `QM_DOMAIN_MAX_GAP=0.05` and
+  `QM_DOMAIN_BOOST_WEIGHT=0.05` (the defaults)
 - **Metrics** (`app/eval/selection.py`): besides recall and MRR, over the
   cases that name forbidden kits, `forbid@1` (the first kit, the one
   `resolve_kits` inlines, is forbidden) and `ordered` (every expected kit
@@ -81,29 +81,58 @@ kits; its numbers, and why it was replaced, are at the end.
 ### Matching the context to a domain
 
 Cosine similarity of each context to each domain text (id words and
-description), `bge-small`:
+description), `bge-small`: the six fixture contexts, then probes written
+for this measurement:
 
-| context | network-operations | software-development | transit-operations |
-|---|---:|---:|---:|
-| sw-shop | 0.504 | **0.678** | 0.496 |
-| sw-bank | 0.541 | **0.661** | 0.545 |
-| net-isp | **0.771** | 0.606 | 0.556 |
-| net-noc | **0.748** | 0.540 | 0.599 |
-| tr-plan | 0.594 | 0.522 | **0.850** |
-| tr-control | 0.586 | 0.480 | **0.724** |
-| "Python web app." | 0.511 | **0.631** | 0.442 |
-| "ISP network team." | **0.719** | 0.556 | 0.572 |
-| a family bakery | 0.448 | 0.456 | 0.433 |
-| an open-source SNMP library | 0.539 | 0.613 | 0.493 |
-| a telecom operator's billing system | **0.635** | **0.633** | 0.558 |
-| a national railway's engineering team | 0.595 | 0.559 | **0.677** |
+| context | network-operations | software-development | transit-operations | should match |
+|---|---:|---:|---:|---|
+| sw-shop | 0.504 | **0.678** | 0.496 | software |
+| sw-bank | 0.541 | **0.661** | 0.545 | software |
+| net-isp | **0.771** | 0.606 | 0.556 | network |
+| net-noc | **0.748** | 0.540 | 0.599 | network |
+| tr-plan | 0.594 | 0.522 | **0.850** | transit |
+| tr-control | 0.586 | 0.480 | **0.724** | transit |
+| "Python web app." | 0.511 | **0.631** | 0.442 | software |
+| "ISP network team." | **0.719** | 0.556 | 0.572 | network |
+| "Mobile app developers." | 0.510 | **0.700** | 0.535 | software |
+| a city's tram operator | 0.523 | 0.407 | **0.750** | transit (network too) |
+| data-centre network engineers | **0.708** | 0.611 | 0.602 | network |
+| a national railway's engineering team | 0.595 | 0.559 | **0.677** | transit |
+| a telecom operator's billing system | **0.635** | **0.633** | 0.558 | software (network too) |
+| an open-source SNMP library | 0.539 | **0.613** | 0.493 | software, network or none |
+| a family bakery | 0.448 | 0.456 | 0.433 | none |
+| a dental practice | 0.459 | 0.395 | 0.423 | none |
+| an organic farm | 0.458 | 0.474 | 0.403 | none |
+| a law firm | 0.528 | 0.525 | 0.475 | none |
+| a marketing agency | 0.502 | 0.504 | 0.515 | none |
 
-Bold: a match at the threshold `0.62`. Every fixture context matches its
-own domain and no other: the lowest right score is 0.631, the highest
-wrong one 0.606. The margins are thin, so the value belongs to the
-embedding model and the domain descriptions, like `QM_SELECTION_MIN_SCORE`;
-the selection reports the matched domains with their scores. The telco
-billing team matches both domains it straddles, and the SNMP library none.
+Bold: a match. A domain matches when its cosine reaches
+`QM_DOMAIN_MIN_SCORE` (`0.58`) and lies at most `QM_DOMAIN_MAX_GAP`
+(`0.05`) below the best domain's (`app.domains.MatchRule`). Every context
+matches what it should: the telecom billing team both domains it
+straddles (0.002 apart), the contexts outside every domain none. The
+margins:
+
+- **Floor:** 0.051 below the lowest right score (0.631, "Python web
+  app.") and 0.052 above the best score of a context outside every domain
+  (0.528, the law firm).
+- **Gap:** 0.033 below the smallest distance from a single-domain
+  context's own domain to the next one (0.083, the railway). Every wrong
+  domain above the floor is at least that far below the best.
+
+The values belong to the embedding model and the domain descriptions, like
+`QM_SELECTION_MIN_SCORE`; the selection reports the matched domains with
+their scores. Floors from 0.55 to 0.6 with gaps from 0.03 to 0.05 match
+these contexts just as well.
+
+The first rule had one absolute threshold, `0.62`. It matched the same
+domains for the six fixture contexts, so the eval results below are the
+same under either rule, case for case, and it matched every probe right
+(the SNMP library none). But its margins were 0.011 above (the lowest
+right score, 0.631) and 0.009 below (the highest wrong one: the
+data-centre network engineers to `software-development`, 0.611). In
+absolute terms a context often comes close to a domain that is not its
+own; measured against its own domain, it stays clearly further away.
 
 Without embeddings, the domain with the best BM25 score against the context
 matches; it is the right one for all six fixture contexts.

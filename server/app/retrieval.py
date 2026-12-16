@@ -381,7 +381,9 @@ def select_hybrid(
         matched = domains_mod.match_domains(
             context,
             _tagged_domains(docs, subject),
-            min_score=settings.domain_min_score,
+            rule=domains_mod.MatchRule(
+                settings.domain_min_score, settings.domain_max_gap
+            ),
             embedder=embedder,
             cache_dir=cache_dir,
         )

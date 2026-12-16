@@ -3,7 +3,8 @@ Tests for kit selection with a caller context (``app.retrieval``).
 
 A context says what the project or team the task is for does. These tests
 run over small synthetic catalogs with keyword-only retrieval (so domains
-match by keywords) and stub LLM backends: no model download, no network.
+match by keywords) unless they name a stub embedder, and with stub LLM
+backends: no model download, no network.
 """
 
 from __future__ import annotations
@@ -123,7 +124,8 @@ def domain_catalog(catalog: Path) -> Path:
 def _settings(tmp_path: Path, weight: float) -> SimpleNamespace:
     return SimpleNamespace(
         embeddings_cache_dir=tmp_path / "cache",
-        domain_min_score=0.62,
+        domain_min_score=0.58,
+        domain_max_gap=0.05,
         domain_boost_weight=weight,
     )
 
@@ -219,11 +221,17 @@ def test_boost_reorders_without_dropping_or_lowering_kits(
     assert top.doc.name == "web-api"
 
 
-class _StubEmbedder:
-    model_id = "stub"
+class _AxisEmbedder:
+    """A stub embedder: one axis per domain word, so cosines are exact."""
+
+    model_id = "axis-stub"
+    _axes = ("routers", "backend")
 
     def encode(self, texts: list[str]) -> list[list[float]]:
-        return [[float(len(text) % 7), 1.0] for text in texts]
+        return [
+            [float(word in text.lower()) for word in self._axes] + [0.5]
+            for text in texts
+        ]
 
 
 def test_boost_weighs_the_same_with_and_without_embeddings(
@@ -244,8 +252,50 @@ def test_boost_weighs_the_same_with_and_without_embeddings(
         )
         return max(h.score - plain[h.doc.name].score for h in boosted)
 
-    with_embeddings = gain(embedder=_StubEmbedder(), cache_dir=tmp_path)
+    with_embeddings = gain(embedder=_AxisEmbedder(), cache_dir=tmp_path)
     assert with_embeddings == pytest.approx(2 * gain())
+
+
+@pytest.mark.parametrize(
+    ("min_score", "max_gap", "expected"),
+    [
+        (0.5, 0.9, ["network-operations"]),
+        (0.1, 0.9, ["network-operations", "software-development"]),
+    ],
+    ids=["floor", "gap"],
+)
+def test_selection_matches_domains_by_the_settings(
+    domain_catalog: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    min_score: float,
+    max_gap: float,
+    expected: list[str],
+) -> None:
+    """
+    Ensure selection with embeddings matches the context's domains by the
+    configured floor and gap (the context scores 1.0 for one domain, 0.2
+    for the other).
+    """
+    monkeypatch.setattr("app.embeddings.is_ready", lambda: True)
+    monkeypatch.setattr(
+        "app.embeddings.get_embedder", lambda _settings: _AxisEmbedder()
+    )
+    settings = SimpleNamespace(
+        embeddings_cache_dir=tmp_path / "cache",
+        domain_min_score=min_score,
+        domain_max_gap=max_gap,
+        domain_boost_weight=0.05,
+    )
+    engine, selection = select_hybrid(
+        "deploy a new service",
+        subject=None,
+        settings=settings,
+        backend=None,
+        context="Routers of an ISP.",
+    )
+    assert engine == "hybrid"
+    assert [d["id"] for d in selection["domains"]] == expected
 
 
 @pytest.mark.parametrize(
