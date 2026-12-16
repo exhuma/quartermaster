@@ -116,9 +116,52 @@ cases:
     kits_include: [kit-cakes]
 ```
 
-Every field except `task` is optional (`id` defaults to a generated one). Run
+Every field except `task` is optional (`id` defaults to a generated one).
+A case may also set `context`: what the project or team does, passed to the
+selection with the task, as an agent passes `context` to `resolve_kits`. Run
 authored cases alone with `--cases authored`, or together with the per-kit
 probes using `--cases all`.
+
+### Cases with a context
+
+A catalog with [domains](authoring-kits.md#domains-kits-for-different-audiences)
+needs the same task asked from several contexts. Write a **paired case**: one
+task, one case per context, each expecting the kit of its own domain and
+forbidding the kits of the others:
+
+```yaml
+cases:
+  - id: deploy-service-app-team
+    task: Deploy a new user-service to handle incoming requests
+    context: We build and run the web shop of an online bookstore, a FastAPI backend with a PostgreSQL database.
+    kits_include: [web-api-service]
+    kits_forbid: [service-provisioning]
+
+  - id: deploy-service-network-team
+    task: Deploy a new user-service to handle incoming requests
+    context: Network team of an internet provider. We provision customer internet access and VPNs.
+    kits_include: [service-provisioning]
+    kits_forbid: [web-api-service]
+```
+
+Add cases where a context is given but the needed kit is untagged or belongs
+to another domain (the context must not push it down), and cases without a
+context. The selection comparison (`--selection`, see
+[Comparing selection pipelines](#comparing-selection-pipelines)) reports two
+more figures over the cases that forbid kits:
+
+- `forbid@1`: the share of cases whose first kit, the one `resolve_kits`
+  inlines, is a forbidden kit. Lower is better.
+- `ordered`: the share of cases where every expected kit ranks ahead of every
+  forbidden kit. Higher is better. A paired case passes when it is ordered.
+
+Selection returns a fixed number of kits and never filters, so a forbidden kit
+that is delivered behind the expected one is no failure of the selection
+comparison. (The default run of `python -m app.eval` is stricter: it fails
+a case when a forbidden kit is delivered at all. Run paired cases with
+`--selection`.) A fixture catalog
+with three domains and these cases is in the repository under
+`server/tests/fixtures/eval/multi-domain/`.
 
 ## How authors use it
 
