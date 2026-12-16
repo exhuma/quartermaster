@@ -389,11 +389,13 @@ def test_warm_up_embeds_kit_documents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ensure warmup embeds the documents kit selection retrieves."""
-    from app import retrieval, retrieval_index
+    from app import retrieval_documents, retrieval_index
 
     fake = FakeEmbedder()
     monkeypatch.setattr(embeddings, "get_embedder", lambda _s: fake)
-    monkeypatch.setattr(retrieval, "build_documents", lambda _s: (["d"], []))
+    monkeypatch.setattr(
+        retrieval_documents, "build_documents", lambda _s: (["d"], [])
+    )
     warmed: list[object] = []
     monkeypatch.setattr(
         retrieval_index,

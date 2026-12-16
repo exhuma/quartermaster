@@ -244,11 +244,12 @@ def _apply_warmup_niceness(settings: Any) -> None:
 
 
 def _warm_documents(embedder: Embedder, cache_dir: Path) -> None:
-    """Embed the public kit documents of :mod:`app.retrieval`; best-effort.
+    """Embed the public kit documents of :mod:`app.retrieval_documents`;
+    best-effort.
 
     Updates :func:`warmup_progress`: ``(0, n)`` before, ``(n, n)`` after.
     """
-    from app.retrieval import build_documents
+    from app.retrieval_documents import build_documents
     from app.retrieval_index import document_vectors
 
     try:

@@ -20,7 +20,8 @@ from app.clarification import needs_clarification
 from app.llm import LLMError
 from app.private_kits import private_root_for
 from app.rerank import rerank
-from app.retrieval import build_documents, retrieve, select_hybrid
+from app.retrieval import retrieve, select_hybrid
+from app.retrieval_documents import build_documents
 
 _VOCAB = ("python", "vue", "database", "release", "docker", "oidc")
 

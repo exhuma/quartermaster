@@ -48,6 +48,10 @@ FastAPI app at import time and is covered narratively in the
 ```
 
 ```{eval-rst}
+.. automodule:: app.retrieval_documents
+```
+
+```{eval-rst}
 .. automodule:: app.retrieval_index
 ```
 

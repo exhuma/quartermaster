@@ -14,7 +14,7 @@ from app.config import KitLayerConfig
 from app.domains import Domain, load_registry
 from app.kits import KitValidationError, read_kit_outline
 from app.private_kits import private_root_for
-from app.retrieval import build_documents
+from app.retrieval_documents import build_documents
 from app.services import kit_service
 
 

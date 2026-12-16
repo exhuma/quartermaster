@@ -40,7 +40,8 @@ from app import kits as kits_mod
 from app import private_kits
 from app.config import load_known_tools
 from app.eval.corpus import derive_self_probes
-from app.retrieval import build_documents, retrieve
+from app.retrieval import retrieve
+from app.retrieval_documents import build_documents
 from app.retrieval_index import tokenize
 from app.skills.catalog import SKILL_ERRORS, render_kit_skill
 from app.skills.generate import (

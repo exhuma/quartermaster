@@ -1,23 +1,17 @@
 """
 How ``resolve_kits`` selects kits: hybrid retrieval over kit descriptions.
 
-Every kit major the caller may see becomes one retrieval document: the kit
-name, the major's summary (the ``description`` of its generated
-``SKILL.md``) and the title and gloss of each section. A task is matched
-against those documents twice, by keyword (BM25, :mod:`bm25s`) and by
-meaning (cosine over :mod:`app.embeddings` vectors), and the two rankings
-are fused with reciprocal rank fusion. When an LLM backend is configured
-(:mod:`app.llm`), it reorders the top candidates and may drop the ones that
-do not fit; any failure keeps the fused order.
+Every kit major the caller may see is one retrieval document
+(:mod:`app.retrieval_documents`). A task is matched against those documents
+twice, by keyword (BM25, :mod:`bm25s`) and by meaning (cosine over
+:mod:`app.embeddings` vectors), and the two rankings are fused with
+reciprocal rank fusion. When an LLM backend is configured (:mod:`app.llm`),
+it reorders the top candidates and may drop the ones that do not fit; any
+failure keeps the fused order.
 
 The response scales with the number of kits returned, never with the
 catalog: only the fused top candidates reach the reranker, and only the top
 *limit* reach the caller.
-
-Visibility follows the kit read path: documents come from
-:func:`app.kits._catalog_entries` and :func:`app.kits.read_kit_outline` for
-the caller's layers, so a caller only ever retrieves public kits and their
-own private ones.
 
 Document embeddings and BM25 indexes are cached by
 :mod:`app.retrieval_index`: editing one kit re-embeds that kit's documents
@@ -28,24 +22,17 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from app import domains as domains_mod
-from app import kits as kits_mod
-from app.catalog.layering import CTX_SUBJECT, PRIVATE_LAYER_NAME
-from app.catalog.layering import resolve_subject as _resolve_subject
+from app.catalog.layering import CTX_SUBJECT
 from app.rerank import rerank, rerank_outcome
-from app.retrieval_index import (
-    bm25_index,
-    document_vectors,
-    text_digest,
-    tokenize,
-)
+from app.retrieval_documents import KitDocument, build_documents
+from app.retrieval_index import bm25_index, document_vectors, tokenize
 
 logger = logging.getLogger(__name__)
 
@@ -70,42 +57,6 @@ RRF_K = 60
 
 
 @dataclass(frozen=True)
-class KitDocument:
-    """
-    One kit major as a retrieval document.
-
-    :param name: Kit name.
-    :param version: Major version label.
-    :param text: The indexed text: name, summary, section titles and glosses.
-    :param summary: The major's ``index.toml`` summary (the skill
-        description): returned to the caller and shown to the reranker.
-    :param latest_version: The kit's latest major.
-    :param always_select: The manifest ``always_select`` flag.
-    :param requires_tools: The manifest ``requires_tools``.
-    :param private: Whether the kit comes from the caller's private overlay
-        (its embedding is never written to disk).
-    :param domains: The major's domain tags that the caller's domain
-        registry declares (:mod:`app.domains`); empty for a kit that fits
-        every domain.
-    """
-
-    name: str
-    version: str
-    text: str
-    summary: str
-    latest_version: str
-    always_select: bool
-    requires_tools: tuple[str, ...]
-    private: bool
-    domains: tuple[str, ...] = ()
-
-    @property
-    def digest(self) -> str:
-        """SHA-256 of :attr:`text`."""
-        return text_digest(self.text)
-
-
-@dataclass(frozen=True)
 class Hit:
     """
     One retrieved kit.
@@ -123,100 +74,6 @@ class Hit:
     bm25_rank: int | None
     dense_rank: int | None
     cosine: float | None
-
-
-def document_text(
-    name: str,
-    summary: str,
-    sections: Sequence[dict[str, Any]],
-    *,
-    glosses: bool,
-) -> str:
-    """
-    Compose the retrieval text of one kit major.
-
-    :param name: Kit name; hyphens become spaces so its words are tokens.
-    :param summary: The major's summary.
-    :param sections: Outline sections (``title`` and ``gloss`` are used).
-    :param glosses: Add one ``title: gloss`` line per section.
-    :returns: The document text.
-    """
-    lines = [name.replace("-", " "), summary]
-    if glosses:
-        lines += [f"{s['title']}: {s['gloss']}" for s in sections]
-    return "\n".join(line for line in lines if line)
-
-
-def build_documents(
-    subject: Any = CTX_SUBJECT, *, glosses: bool = True
-) -> tuple[list[KitDocument], list[dict[str, str]]]:
-    """
-    Return one document per kit major the caller can see.
-
-    :param subject: ``CTX_SUBJECT`` (the request's caller), a subject, or
-        ``None`` for public kits only.
-    :param glosses: Include section titles and glosses in the text.
-    :returns: ``(documents, warnings)``; the warnings are the catalog
-        warnings of the kit selector (kits skipped for a bad manifest, a
-        malformed ``domains.toml``, domain tags the registry does not
-        declare, which are left out of the documents).
-    """
-    sub = _resolve_subject(subject)
-    entries, warnings = kits_mod._catalog_entries(subject=sub)
-    registry, problems = domains_mod.load_registry(sub)
-    unknown: dict[str, set[str]] = {}
-    docs: list[KitDocument] = []
-    for info, app in entries:
-        for version in info.versions:
-            try:
-                outline = kits_mod.read_kit_outline(
-                    info.name, version, subject=sub
-                )
-            except (
-                kits_mod.KitNotFoundError,
-                kits_mod.KitVersionNotFoundError,
-                ValueError,
-                OSError,
-            ) as exc:
-                logger.warning(
-                    "kit %r %s not indexed: %s", info.name, version, exc
-                )
-                continue
-            docs.append(
-                KitDocument(
-                    name=info.name,
-                    version=version,
-                    text=document_text(
-                        info.name,
-                        str(outline["summary"]),
-                        outline["sections"],
-                        glosses=glosses,
-                    ),
-                    summary=str(outline["summary"]),
-                    latest_version=info.latest_version,
-                    always_select=app.always_select,
-                    requires_tools=tuple(app.requires_tools),
-                    private=info.source_layer == PRIVATE_LAYER_NAME,
-                    domains=_known_tags(
-                        info.name, outline["domains"], registry, unknown
-                    ),
-                )
-            )
-    return docs, warnings + domains_mod.catalog_warnings(problems, unknown)
-
-
-def _known_tags(
-    name: str,
-    tags: Sequence[str],
-    registry: Mapping[str, domains_mod.Domain],
-    unknown: dict[str, set[str]],
-) -> tuple[str, ...]:
-    """Return the *tags* the registry declares; record the others under
-    *name* in *unknown*."""
-    known = tuple(t for t in tags if t in registry)
-    if len(known) < len(tags):
-        unknown.setdefault(name, set()).update(set(tags) - set(known))
-    return known
 
 
 # --- retrieval ---------------------------------------------------------------
@@ -259,7 +116,8 @@ def retrieve(
     Each kit appears once, with its best major.
 
     :param task: The task text.
-    :param docs: The caller's documents (:func:`build_documents`).
+    :param docs: The caller's documents
+        (:func:`app.retrieval_documents.build_documents`).
     :param embedder: An embedder, or ``None`` for BM25 alone.
     :param cache_dir: The embeddings cache directory (needed with an
         embedder).
@@ -389,7 +247,8 @@ def select_hybrid(
 
     :param task: The task text.
     :param limit: Maximum number of retrieved kits.
-    :param subject: As for :func:`build_documents`.
+    :param subject: As for
+        :func:`app.retrieval_documents.build_documents`.
     :param settings: Application settings; ``None`` runs BM25 alone with the
         default candidate count.
     :param backend: The LLM backend for the rerank: the configured one by
@@ -470,9 +329,6 @@ __all__ = [
     "RERANK_SUFFIX",
     "RETRIEVAL_ENGINES",
     "Hit",
-    "KitDocument",
-    "build_documents",
-    "document_text",
     "retrieve",
     "select_hybrid",
 ]

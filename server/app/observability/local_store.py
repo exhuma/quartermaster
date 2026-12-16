@@ -787,7 +787,7 @@ def _kit_word_sets() -> dict[str, set[str]]:
     """Return each public kit's description words: the stopword-free tokens
     of its latest major's retrieval document (name, summary, section titles
     and glosses). Used for structural distinctness."""
-    from app.retrieval import build_documents
+    from app.retrieval_documents import build_documents
     from app.retrieval_index import tokenize
 
     docs = [
