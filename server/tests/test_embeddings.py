@@ -328,9 +328,9 @@ def test_warm_up_loads_model_and_caches_documents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ensure warmup embeds the kit documents and caches them on disk."""
-    from app import retrieval
+    from app import retrieval_index
 
-    retrieval.clear_caches()
+    retrieval_index.clear_caches()
     fake = FakeEmbedder()
     monkeypatch.setattr(embeddings, "get_embedder", lambda _s: fake)
     settings = type(
@@ -389,14 +389,14 @@ def test_warm_up_embeds_kit_documents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ensure warmup embeds the documents kit selection retrieves."""
-    from app import retrieval
+    from app import retrieval, retrieval_index
 
     fake = FakeEmbedder()
     monkeypatch.setattr(embeddings, "get_embedder", lambda _s: fake)
     monkeypatch.setattr(retrieval, "build_documents", lambda _s: (["d"], []))
     warmed: list[object] = []
     monkeypatch.setattr(
-        retrieval,
+        retrieval_index,
         "document_vectors",
         lambda embedder, docs, cache_dir: warmed.append((embedder, docs)),
     )

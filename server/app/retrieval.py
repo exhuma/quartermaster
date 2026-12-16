@@ -19,32 +19,32 @@ Visibility follows the kit read path: documents come from
 the caller's layers, so a caller only ever retrieves public kits and their
 own private ones.
 
-Document embeddings are cached per document, keyed by the SHA-256 of the
-embedding model id and the document text: in memory, and on disk under
-``<embeddings_cache_dir>/documents/`` for public kits (private kits stay in
-memory only). Editing one kit re-embeds that kit's documents and nothing
-else. The BM25 index is rebuilt when the set of document digests changes.
+Document embeddings and BM25 indexes are cached by
+:mod:`app.retrieval_index`: editing one kit re-embeds that kit's documents
+and nothing else.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
-import threading
 import time
-from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import bm25s
 import numpy as np
 
 from app import kits as kits_mod
 from app.catalog.layering import CTX_SUBJECT, PRIVATE_LAYER_NAME
 from app.catalog.layering import resolve_subject as _resolve_subject
+from app.rerank import rerank, rerank_outcome
+from app.retrieval_index import (
+    bm25_index,
+    document_vectors,
+    text_digest,
+    tokenize,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,9 +66,6 @@ RETRIEVAL_ENGINES = frozenset(
 # Reciprocal rank fusion constant. 60 is the value of the original RRF paper
 # and the common default; the eval showed no gain from tuning it.
 RRF_K = 60
-
-_MEMO_MAX = 8192
-_BM25_CACHE_MAX = 8
 
 
 @dataclass(frozen=True)
@@ -100,7 +97,7 @@ class KitDocument:
     @property
     def digest(self) -> str:
         """SHA-256 of :attr:`text`."""
-        return hashlib.sha256(self.text.encode("utf-8")).hexdigest()
+        return text_digest(self.text)
 
 
 @dataclass(frozen=True)
@@ -196,111 +193,6 @@ def build_documents(
     return docs, warnings
 
 
-# --- embeddings, cached per document ---------------------------------------
-
-_memo: dict[str, list[float]] = {}
-_memo_lock = threading.Lock()
-
-
-def _vector_key(model_id: str, text: str) -> str:
-    payload = f"{model_id}\0{text}".encode()
-    return hashlib.sha256(payload).hexdigest()
-
-
-def _read_vector(path: Path) -> list[float] | None:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, list) else None
-
-
-def _write_vector(path: Path, vector: list[float]) -> None:
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(vector), encoding="utf-8")
-        tmp.replace(path)
-    except OSError as exc:  # caching is best-effort
-        logger.warning("could not write document embedding: %s", exc)
-
-
-def document_vectors(
-    embedder: Any, docs: Sequence[KitDocument], cache_dir: Path
-) -> list[list[float]]:
-    """
-    Return one embedding per document, encoding only uncached ones.
-
-    :param embedder: An :class:`app.embeddings.Embedder`.
-    :param docs: The documents.
-    :param cache_dir: The embeddings cache directory; vectors of public
-        documents are stored under ``documents/`` there.
-    :returns: Vectors in document order.
-    """
-    keys = [_vector_key(embedder.model_id, d.text) for d in docs]
-    vectors: dict[str, list[float]] = {}
-    missing: list[int] = []
-    store = cache_dir / "documents"
-    for i, (doc, key) in enumerate(zip(docs, keys, strict=True)):
-        cached = _memo.get(key)
-        if cached is None and not doc.private:
-            cached = _read_vector(store / f"{key}.json")
-        if cached is None:
-            missing.append(i)
-        else:
-            vectors[key] = cached
-    if missing:
-        encoded = embedder.encode([docs[i].text for i in missing])
-        for i, vector in zip(missing, encoded, strict=True):
-            vectors[keys[i]] = vector
-            if not docs[i].private:
-                _write_vector(store / f"{keys[i]}.json", vector)
-    with _memo_lock:
-        if len(_memo) + len(vectors) > _MEMO_MAX:
-            _memo.clear()
-        _memo.update(vectors)
-    return [vectors[k] for k in keys]
-
-
-# --- BM25, rebuilt when the document set changes ---------------------------
-
-_bm25_cache: OrderedDict[tuple[str, ...], bm25s.BM25] = OrderedDict()
-_bm25_lock = threading.Lock()
-
-
-def tokenize(texts: list[str]) -> list[list[str]]:
-    """Return the BM25 tokens of each text (lowercase, English stopwords
-    removed)."""
-    tokens = bm25s.tokenize(
-        texts, stopwords="en", return_ids=False, show_progress=False
-    )
-    return [list(t) for t in tokens]  # type: ignore[union-attr]
-
-
-def _bm25_index(docs: Sequence[KitDocument]) -> bm25s.BM25:
-    key = tuple(d.digest for d in docs)
-    with _bm25_lock:
-        index = _bm25_cache.get(key)
-        if index is not None:
-            _bm25_cache.move_to_end(key)
-            return index
-    index = bm25s.BM25()
-    index.index(tokenize([d.text for d in docs]), show_progress=False)
-    with _bm25_lock:
-        _bm25_cache[key] = index
-        while len(_bm25_cache) > _BM25_CACHE_MAX:
-            _bm25_cache.popitem(last=False)
-    return index
-
-
-def clear_caches() -> None:
-    """Drop the in-memory vector memo and BM25 indexes (test hook)."""
-    with _memo_lock:
-        _memo.clear()
-    with _bm25_lock:
-        _bm25_cache.clear()
-
-
 # --- retrieval ---------------------------------------------------------------
 
 
@@ -353,7 +245,7 @@ def retrieve(
         return []
     query = tokenize([task])[0]
     bm25 = (
-        np.asarray(_bm25_index(docs).get_scores(query))
+        np.asarray(bm25_index(docs).get_scores(query))
         if query
         else np.zeros(len(docs))
     )
@@ -388,65 +280,6 @@ def retrieve(
             seen.add(hit.doc.name)
             best.append(hit)
     return best[:top_n]
-
-
-# --- optional LLM rerank -----------------------------------------------------
-
-_RERANK_SYSTEM = (
-    "You pick the instruction kits a coding agent should load for a task. "
-    "You get the task and a numbered list of candidate kits (name: "
-    "description). Respond with a single JSON object "
-    '{"kits": [...]} listing the names of the kits that help with the task, '
-    "most useful first. Use ONLY names from the list, leave out kits that do "
-    "not fit, and return an empty list if none fits. Output JSON only."
-)
-
-
-def rerank(
-    backend: Any, task: str, hits: Sequence[Hit], *, timeout: float
-) -> list[Hit] | None:
-    """
-    Let an LLM reorder and filter the candidates.
-
-    The model sees only the task and each candidate's name and description.
-    Its answer is constrained to the candidate names: unknown names and
-    repeats are dropped.
-
-    :param backend: An :class:`app.llm.LLMBackend`.
-    :param task: The task text.
-    :param hits: The fused candidates.
-    :param timeout: The LLM request timeout in seconds.
-    :returns: The chosen hits in the model's order (possibly empty), or
-        ``None`` on any failure (the caller keeps the fused order).
-    """
-    from app.llm import LLMError
-
-    if not hits:
-        return []
-    listing = "\n".join(
-        f"{i}. {h.doc.name}: {h.doc.summary}"
-        for i, h in enumerate(hits, start=1)
-    )
-    user = f"Task:\n{task}\n\nCandidate kits:\n{listing}"
-    try:
-        data = backend.complete_json(
-            system=_RERANK_SYSTEM, user=user, timeout=timeout
-        )
-    except LLMError as exc:
-        logger.warning("LLM rerank failed, keeping fused order: %s", exc)
-        return None
-    names = data.get("kits") if isinstance(data, dict) else None
-    if not isinstance(names, list):
-        logger.warning("LLM rerank returned no kit list, keeping fused order")
-        return None
-    by_name = {h.doc.name: h for h in hits}
-    chosen = [
-        by_name[n] for n in dict.fromkeys(map(str, names)) if n in by_name
-    ]
-    if names and not chosen:
-        logger.warning("LLM rerank named no candidate, keeping fused order")
-        return None
-    return chosen
 
 
 # --- the resolve_kits selection ----------------------------------------------
@@ -490,15 +323,6 @@ def _entry(
     if doc.requires_tools:
         entry["requires_tools"] = list(doc.requires_tools)
     return entry
-
-
-def _rerank_outcome(hits: Sequence[Hit], reranked: list[Hit] | None) -> str:
-    """Name what the rerank did: ``failed``, ``changed`` or ``unchanged``."""
-    if reranked is None:
-        return "failed"
-    before = [h.doc.name for h in hits]
-    after = [h.doc.name for h in reranked]
-    return "unchanged" if before == after else "changed"
 
 
 #: Default for :func:`select_hybrid`'s *backend*: the configured LLM.
@@ -578,7 +402,7 @@ def select_hybrid(
         reranked = rerank(backend, task, hits, timeout=timeout)
         rerank_info = {
             "ms": round((time.perf_counter() - started) * 1000, 1),
-            "outcome": _rerank_outcome(hits, reranked),
+            "outcome": rerank_outcome(hits, reranked),
         }
         if reranked is not None:
             engine += RERANK_SUFFIX
@@ -618,11 +442,7 @@ __all__ = [
     "Hit",
     "KitDocument",
     "build_documents",
-    "clear_caches",
     "document_text",
-    "document_vectors",
-    "rerank",
     "retrieve",
     "select_hybrid",
-    "tokenize",
 ]

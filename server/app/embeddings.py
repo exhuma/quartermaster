@@ -248,7 +248,8 @@ def _warm_documents(embedder: Embedder, cache_dir: Path) -> None:
 
     Updates :func:`warmup_progress`: ``(0, n)`` before, ``(n, n)`` after.
     """
-    from app.retrieval import build_documents, document_vectors
+    from app.retrieval import build_documents
+    from app.retrieval_index import document_vectors
 
     try:
         docs, _warnings = build_documents(None)

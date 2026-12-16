@@ -175,9 +175,9 @@ def test_hybrid_pipelines_rank_by_description(
     selection_catalog: Path,
 ) -> None:
     """Ensure the hybrid pipelines run; the stub rerank keeps the order."""
-    from app import retrieval
+    from app import retrieval_index
 
-    retrieval.clear_caches()
+    retrieval_index.clear_caches()
     report = run_selection_eval(
         selection_catalog, pipelines=["hybrid", "hybrid+rerank"]
     )

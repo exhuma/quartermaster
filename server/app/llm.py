@@ -2,7 +2,7 @@
 Optional, pluggable LLM backends for ``resolve_kits``.
 
 When configured, an LLM reranks the kits hybrid retrieval found for a task
-(:func:`app.retrieval.rerank`), returning strict JSON. Two backends sit
+(:func:`app.rerank.rerank`), returning strict JSON. Two backends sit
 behind one protocol: an OpenAI-compatible HTTP endpoint (covering
 Ollama/vLLM/llama.cpp and cloud) and the Anthropic Messages API. The factory
 :func:`get_llm_backend` returns ``None`` when the LLM is unconfigured, and

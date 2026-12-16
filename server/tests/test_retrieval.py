@@ -15,11 +15,12 @@ from typing import Any
 
 import pytest
 
-from app import resolver, retrieval, session_ledger
+from app import resolver, retrieval, retrieval_index, session_ledger
 from app.clarification import needs_clarification
 from app.llm import LLMError
 from app.private_kits import private_root_for
-from app.retrieval import build_documents, rerank, retrieve, select_hybrid
+from app.rerank import rerank
+from app.retrieval import build_documents, retrieve, select_hybrid
 
 _VOCAB = ("python", "vue", "database", "release", "docker", "oidc")
 
@@ -109,7 +110,7 @@ def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     )
     monkeypatch.setattr("app.kits.get_settings", lambda: fake)
     monkeypatch.setattr("app.private_kits.get_settings", lambda: fake)
-    retrieval.clear_caches()
+    retrieval_index.clear_caches()
     session_ledger.reset_for_tests()
     return SimpleNamespace(public=public, cache=tmp_path / "cache")
 
@@ -160,16 +161,16 @@ def test_editing_one_kit_reembeds_only_that_document(catalog) -> None:
     """Ensure the per-document cache re-embeds exactly the edited kit."""
     embedder = _StubEmbedder()
     docs, _ = build_documents(None)
-    retrieval.document_vectors(embedder, docs, catalog.cache)
+    retrieval_index.document_vectors(embedder, docs, catalog.cache)
     assert len(embedder.encoded) == 5
     assert len(list((catalog.cache / "documents").glob("*.json"))) == 5
 
     index = catalog.public / "kit-vue" / "v1" / "instructions" / "index.toml"
     index.write_text(index.read_text().replace("frontend", "browser"))
-    retrieval.clear_caches()  # a new process: only the disk cache is left
+    retrieval_index.clear_caches()  # a new process: only the disk cache is left
     embedder.encoded.clear()
     docs, _ = build_documents(None)
-    retrieval.document_vectors(embedder, docs, catalog.cache)
+    retrieval_index.document_vectors(embedder, docs, catalog.cache)
     assert len(embedder.encoded) == 1
     assert "browser" in embedder.encoded[0]
 
@@ -194,7 +195,7 @@ def test_private_kits_are_visible_to_their_owner_only(catalog) -> None:
     docs, _ = build_documents("alice")
     private = next(d for d in docs if d.name == "alice-docker")
     assert private.private
-    assert retrieval._vector_key("stub-model", private.text) not in stored
+    assert retrieval_index._vector_key("stub-model", private.text) not in stored
 
 
 def test_rerank_reorders_and_filters_to_candidate_names(catalog) -> None:
