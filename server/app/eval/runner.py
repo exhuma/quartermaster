@@ -249,6 +249,7 @@ def run_selection_eval(
                     kits=ranking.kits,
                     engine=ranking.engine,
                     tokens=ranking.tokens,
+                    forbidden=case.kits_forbid,
                 )
             )
             done += 1

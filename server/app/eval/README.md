@@ -44,8 +44,10 @@ cross-kit interference; `diff_reports` compares two reports.
 
 A second mode scores *selection pipelines* ("task -> ranked kits") on
 retrieval quality: recall@1/3/5 and over everything delivered, precision@k,
-MRR, the share of cases with no expected kit in the top 5, and the token
-size of the default `resolve_kits` response for those kits, assembled by
+MRR, the share of cases with no expected kit in the top 5, for cases with
+`kits_forbid` how often a forbidden kit comes first (`forbid@1`) and how
+often every expected kit ranks ahead of every forbidden one (`ordered`),
+and the token size of the default `resolve_kits` response for those kits, assembled by
 the resolver itself (tiktoken, `app/tokens.py`). A pipeline implements `selection.SelectionPipeline`
 (`name` + `rank(task, context) -> Ranking`) and registers in `runner.PIPELINES`;
 `hybrid` is the production selection (`app/retrieval.py`, public kits, no

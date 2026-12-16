@@ -22,6 +22,16 @@ Metrics, per pipeline, over the *positive* cases (at least one expected kit):
   returned).
 * ``miss@5`` — share of cases with no expected kit in the top 5.
 
+Over the positive cases that also name kits they must not select
+(``kits_forbid``): a pipeline delivers at most ``limit`` kits and never
+filters by anything but the task, so a forbidden kit often comes along;
+what matters is where it ranks.
+
+* ``forbid@1`` — share of those cases whose first kit, the one
+  ``resolve_kits`` inlines, is forbidden.
+* ``ordered`` — share of those cases whose expected kits are all delivered
+  and all rank ahead of every forbidden kit.
+
 Over every case: ``mean_kits`` (kits delivered) and ``mean_tokens`` (the
 approximate size of the ``resolve_kits``-style response for those kits).
 Over the *negative* cases (no kit expected): ``empty_rate`` (the pipeline
@@ -77,6 +87,7 @@ class CaseResult:
     kits: list[str]
     engine: str
     tokens: int
+    forbidden: list[str] = field(default_factory=list)
     first_hit_rank: int | None = field(init=False)
 
     def __post_init__(self) -> None:
@@ -84,6 +95,18 @@ class CaseResult:
         self.first_hit_rank = next(
             (i + 1 for i, k in enumerate(self.kits) if k in wanted), None
         )
+
+    @property
+    def ordered(self) -> bool | None:
+        """Whether every expected kit is delivered ahead of every forbidden
+        kit; ``None`` when the case forbids no kit or expects none."""
+        if not self.forbidden or not self.expected:
+            return None
+        rank = {kit: i for i, kit in enumerate(self.kits)}
+        if any(e not in rank for e in self.expected):
+            return False
+        last = max(rank[e] for e in self.expected)
+        return all(rank.get(f, len(self.kits)) > last for f in self.forbidden)
 
 
 def recall_at(expected: Sequence[str], kits: Sequence[str], k: int) -> float:
@@ -113,8 +136,8 @@ def summarize(results: list[CaseResult]) -> dict[str, Any]:
 
     :param results: The pipeline's results, one per case.
     :returns: ``{cases, positives, negatives, recall@k…, recall@all,
-        precision@k…, mrr, miss@5, mean_kits, mean_tokens, negatives_empty_rate,
-        negatives_mean_kits, engines}``.
+        precision@k…, mrr, miss@5, mean_kits, mean_tokens, forbid@1, ordered,
+        negatives_empty_rate, negatives_mean_kits, engines}``.
     """
     pos = [r for r in results if r.expected]
     neg = [r for r in results if not r.expected]
@@ -145,6 +168,14 @@ def summarize(results: list[CaseResult]) -> dict[str, Any]:
     )
     out["mean_kits"] = _avg([float(len(r.kits)) for r in results])
     out["mean_tokens"] = round(_avg([float(r.tokens) for r in results]))
+    guarded = [r for r in pos if r.ordered is not None]
+    out["forbid@1"] = _avg(
+        [
+            1.0 if r.kits[:1] and r.kits[0] in r.forbidden else 0.0
+            for r in guarded
+        ]
+    )
+    out["ordered"] = _avg([1.0 if r.ordered else 0.0 for r in guarded])
     out["negatives_empty_rate"] = _avg([0.0 if r.kits else 1.0 for r in neg])
     out["negatives_mean_kits"] = _avg([float(len(r.kits)) for r in neg])
     engines: dict[str, int] = {}
@@ -189,10 +220,12 @@ def build_selection_report(
             "task": c.task,
             "context": c.context,
             "expected": c.kits_include,
+            "forbidden": c.kits_forbid,
             "pipelines": {
                 name: {
                     "top5": rs[i].kits[:MISS_K],
                     "first_hit_rank": rs[i].first_hit_rank,
+                    "ordered": rs[i].ordered,
                     "kits": len(rs[i].kits),
                     "tokens": rs[i].tokens,
                 }
@@ -215,6 +248,8 @@ _COLUMNS = (
     f"miss@{MISS_K}",
     "mean_kits",
     "mean_tokens",
+    "forbid@1",
+    "ordered",
     "negatives_empty_rate",
 )
 
@@ -263,8 +298,29 @@ def format_selection_text(report: dict[str, Any]) -> str:
     ]
     if misses:
         lines += ["", f"Misses (no expected kit in a top {MISS_K}):"]
-        for c in misses:
-            lines.append(f"  {c['id']}: expected {c['expected']}")
-            for name, v in c["pipelines"].items():
-                lines.append(f"    {name}: {v['top5']}")
+        lines += _case_lines(misses)
+    disordered = [
+        c
+        for c in report["cases"]
+        if any(v["ordered"] is False for v in c["pipelines"].values())
+    ]
+    if disordered:
+        lines += ["", "Forbidden kit ahead of an expected kit:"]
+        lines += _case_lines(disordered, forbidden=True)
     return "\n".join(lines)
+
+
+def _case_lines(
+    cases: list[dict[str, Any]], *, forbidden: bool = False
+) -> list[str]:
+    """List cases with their expected (and forbidden) kits and each
+    pipeline's top 5."""
+    lines = []
+    for c in cases:
+        line = f"  {c['id']}: expected {c['expected']}"
+        if forbidden:
+            line += f", forbidden {c['forbidden']}"
+        lines.append(line)
+        for name, v in c["pipelines"].items():
+            lines.append(f"    {name}: {v['top5']}")
+    return lines

@@ -26,7 +26,12 @@ from app.eval.selection import (
 )
 
 
-def _result(expected: list[str], kits: list[str], src: str = "x") -> CaseResult:
+def _result(
+    expected: list[str],
+    kits: list[str],
+    src: str = "x",
+    forbidden: list[str] | None = None,
+) -> CaseResult:
     return CaseResult(
         case_id="c",
         source=src,
@@ -34,6 +39,7 @@ def _result(expected: list[str], kits: list[str], src: str = "x") -> CaseResult:
         kits=kits,
         engine="lexical",
         tokens=10 * len(kits),
+        forbidden=forbidden or [],
     )
 
 
@@ -68,6 +74,21 @@ def test_summarize_scores_positives_and_negatives_apart() -> None:
     assert m["negatives_empty_rate"] == 0.5
     assert m["mean_tokens"] == round((20 + 60 + 0 + 10) / 4)
     assert m["engines"] == {"lexical": 4}
+
+
+def test_summarize_scores_forbidden_kits_by_their_rank() -> None:
+    """Ensure a forbidden kit fails a case only ahead of an expected kit,
+    and cases that forbid nothing are not counted."""
+    results = [
+        _result(["a"], ["a", "f"], forbidden=["f"]),  # behind: ordered
+        _result(["a"], ["f", "a"], forbidden=["f"]),  # first: inlined
+        _result(["a", "b"], ["a", "f", "b"], forbidden=["f"]),  # ahead of b
+        _result(["a"], ["x"], forbidden=["f"]),  # expected kit missing
+        _result(["a"], ["f", "a"]),  # forbids nothing: not counted
+    ]
+    m = summarize(results)
+    assert m["forbid@1"] == 0.25
+    assert m["ordered"] == 0.25
 
 
 def test_self_probe_text_is_not_the_summary() -> None:
