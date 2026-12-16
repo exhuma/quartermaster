@@ -18,7 +18,7 @@ does), and kits carry domain tags.
 - **Pipeline:** `hybrid`, settings as in [RESULTS.md](RESULTS.md):
   `BAAI/bge-small-en-v1.5` (fastembed 0.8.0), BM25 (`bm25s` 0.3.17), RRF
   `k = 60`, `limit=8`, no LLM; after the change also
-  `QM_DOMAIN_MIN_SCORE=0.62` and `QM_DOMAIN_BOOST_WEIGHT=0.025` (the
+  `QM_DOMAIN_MIN_SCORE=0.62` and `QM_DOMAIN_BOOST_WEIGHT=0.05` (the
   defaults)
 - **Metrics** (`app/eval/selection.py`): besides recall and MRR, over the
   cases that name forbidden kits, `forbid@1` (the first kit, the one
@@ -61,15 +61,22 @@ it to the LLM rerank (none here), so the ranking is the task's alone.
 - Two paired cases miss the expected kit in the top 5 (`roll-back-change-sw`
   and `go-live-date-sw`): the task's words fit other domains better.
 
-## After: the context boosts the kits of its domain
+## After: the context boosts the kits that fit it
 
 The context is matched against the domain descriptions
-(`app.domains.match_domains`). The kits tagged with a matched domain form
-one more ranked list in the reciprocal rank fusion, before the candidate
-cut (`app.retrieval`): the list ranks them in their fused order, and the
-kit at list rank *d* gains `w × L / (60 + d)`, where *w* is
+(`app.domains.match_domains`). When it matches a domain, the kits that fit
+the context form one more ranked list in the reciprocal rank fusion, before
+the candidate cut (`app.retrieval`): the kits tagged with a matched domain,
+and the untagged kits, which fit every domain. The list keeps their fused
+order, and the kit at list rank *d* gains `w × L / (60 + d)`, where *w* is
 `QM_DOMAIN_BOOST_WEIGHT` and *L* the number of task rankings (2 with
-embeddings, 1 without). No kit is removed and no other kit's score changes.
+embeddings, 1 without). So a kit in the list never passes another kit in
+the list: the boost only lets kits that fit the context pass kits made for
+other domains only. No kit is removed. Reasons name the matched domain
+(`domain:<id>`), or `domain:*` for an untagged kit.
+
+This is the second rule measured. The first one boosted only the tagged
+kits; its numbers, and why it was replaced, are at the end.
 
 ### Matching the context to a domain
 
@@ -108,45 +115,50 @@ case. With the default boost:
 
 | subset | cases | recall@1 | recall@3 | MRR | forbid@1 | ordered |
 |---|---:|---:|---:|---:|---:|---:|
-| paired | 30 | 0.500 | 0.850 | 0.704 | 0.367 | 0.533 |
-| cross | 5 | 0.300 | 1.000 | 0.700 | – | – |
+| paired | 30 | 0.717 | 0.883 | 0.847 | 0.100 | 0.833 |
+| cross | 5 | 0.500 | 1.000 | 0.800 | – | – |
 | no-context | 5 | 0.800 | 1.000 | 0.900 | – | – |
 | self-probe | 18 | 1.000 | 1.000 | 1.000 | – | – |
 
-Over all 58 cases recall@1 goes from 0.603 to 0.664 and MRR from 0.768 to
-0.812.
+Over all 58 cases recall@1 goes from 0.603 to 0.793 and MRR from 0.768 to
+0.895. 25 of the 30 paired cases pass (12 before). One `cross` case loses
+its first kit: `rest-endpoint-for-network-team`, where the network team
+asks for a REST endpoint and `net-service-provisioning` (cosine 0.590)
+passes `web-api-service` (0.678), a kit of another domain; it stays
+second. The cases whose needed kit is untagged keep it where it was.
 
 ### Keywords alone (`bm25`), boost off and on
 
 | subset | cases | recall@1 | recall@3 | MRR | forbid@1 | ordered |
 |---|---:|---:|---:|---:|---:|---:|
 | paired, off | 30 | 0.283 | 0.500 | 0.479 | 0.567 | 0.333 |
-| paired, on | 30 | 0.400 | 0.633 | 0.576 | 0.400 | 0.400 |
+| paired, on | 30 | 0.617 | 0.750 | 0.744 | 0.033 | 0.800 |
 | cross, off | 5 | 0.600 | 0.900 | 0.900 | – | – |
-| cross, on | 5 | 0.100 | 1.000 | 0.567 | – | – |
+| cross, on | 5 | 0.600 | 1.000 | 0.900 | – | – |
 
-No-context cases and self-probes are unchanged (MRR 0.900 and 1.000).
+No-context cases and self-probes are unchanged (MRR 0.900 and 1.000). In
+`cross`, `rest-endpoint-for-network-team` loses its first kit as above,
+and `readme-for-network-team` gains it: the untagged `documentation-writing`
+passes `disruption-management`, a transit kit.
 
 ### Choosing the weight
 
 | weight | hybrid: paired ordered | hybrid: cross recall@1 | hybrid: new first kit was | bm25: paired ordered | bm25: cross recall@1 | bm25: new first kit was |
 |---:|---:|---:|---|---:|---:|---|
 | 0 | 0.400 | 0.700 | – | 0.333 | 0.600 | – |
-| 0.015 | 0.433 | 0.700 | #2–#3 | 0.333 | 0.600 | none |
-| **0.025** | 0.533 | 0.300 | #2–#3 | 0.400 | 0.100 | #2 |
-| 0.05 | 0.800 | 0.300 | #2–#4 | 0.733 | 0.100 | #2–#4 |
-| 0.1 | 0.867 | 0.300 | #2–#5 | 0.800 | 0.100 | #2–#6 |
+| 0.015 | 0.467 | 0.700 | #2–#3 | 0.333 | 0.600 | none |
+| 0.025 | 0.567 | 0.500 | #2–#3 | 0.400 | 0.600 | #2 |
+| **0.05** | 0.833 | 0.500 | #2–#3 | 0.800 | 0.600 | #2–#4 |
+| 0.1 | 0.900 | 0.500 | #2–#5 | 0.867 | 0.600 | #2–#6 |
+| 0.2 | 0.900 | 0.500 | #2–#5 | 0.900 | 0.600 | #2–#6 |
 
 "New first kit was": the task-only ranks of the kits the boost made first
-(over the 35 cases with a context). The default `0.025` is the largest
-weight that only swaps the first kit with the task's second or third: kits
-that fit the task about as well (in the hybrid runs, the new first kit's
-cosine is at most 0.09 below the old one's). From `0.05` on, kits that fit
-the task barely get ahead of kits that fit it well: in
-`tidy-history-for-transit-team`, `disruption-management` (cosine 0.565)
-passes `version-control` (0.667); at `0.1`, `database-migrations` (0.501,
-fourth) becomes the first kit of `go-live-date-sw` over
-`timetable-release` (0.649).
+(over the 35 cases with a context). The default `0.05` gets most of the
+gain while the new first kit is still the task's second or third (hybrid),
+at most 0.09 below the passed kit in cosine. Above it, the last paired
+cases pass only by lifting kits from the task's fourth or fifth place: at
+`0.1`, `database-migrations` (cosine 0.501) becomes the first kit of
+`go-live-date-sw`.
 
 ### The public corpus, without context
 
@@ -158,19 +170,48 @@ cases carry no context.
 
 ### What the boost does not do
 
-- **Half the paired cases still fail at the default** (14 of 30 hybrid,
-  18 of 30 keywords alone). Reciprocal rank fusion keeps ranks, not scores:
-  near the top, neighbouring fused scores differ by about 0.0005 (hybrid),
-  so any weight that moves a paired case's expected kit from second to
-  first also moves a tagged runner-up past an untagged or other-domain
-  first kit that fits the task better. The `cross` cases show this cost:
-  of the four whose first kit was an expected one, two (hybrid) and three
-  (keywords alone) lose it to a kit of the context's domain, though every
-  expected kit stays in the top 3.
-- **A kit without a keyword match stays behind.** Its fused score is about
-  half (embedding rank only), which no weight that keeps barely fitting
-  kits in place can make up: `net-change-window` in `monday-release-net`
-  stays fifth.
+- **Five paired cases still fail** (six with keywords alone). In three
+  (`monday-release-net`, `go-live-date-sw`, `incident-runbook-tr`), the
+  expected kit has no keyword match: its fused score is about half
+  (embedding rank only), which no weight that keeps barely fitting kits in
+  place makes up (`net-change-window` in `monday-release-net` stays fifth).
+  In the other two the expected kit fits the task weakly (cosine 0.497 in
+  `roll-back-change-sw`, 0.565 in `new-route-sw`), and the boost lifts it
+  to fifth and second only.
+- **A kit of another domain that the task needs can lose first place** to
+  a kit of the context's domain that fits the task almost as well, as in
+  `rest-endpoint-for-network-team`. It stays in the top 3.
 - **The LLM rerank is not measured.** It gets the context and each
   candidate's domain tags (`name [domain]: description`; unit-tested), but
   no LLM runs here, and the eval's stub rerank keeps the fused order.
+
+## Record: the first rule, tagged kits only
+
+The first rule put only the kits tagged with a matched domain in the
+domain list, so untagged kits got no push. Its default was `0.025`, the
+largest weight that only swapped the first kit with the task's second or
+third:
+
+| subset | cases | recall@1 | recall@3 | MRR | forbid@1 | ordered |
+|---|---:|---:|---:|---:|---:|---:|
+| paired | 30 | 0.500 | 0.850 | 0.704 | 0.367 | 0.533 |
+| cross | 5 | 0.300 | 1.000 | 0.700 | – | – |
+| paired, `bm25` | 30 | 0.400 | 0.633 | 0.576 | 0.400 | 0.400 |
+| cross, `bm25` | 5 | 0.100 | 1.000 | 0.567 | – | – |
+
+| weight | hybrid: paired ordered | hybrid: cross recall@1 | hybrid: new first kit was | bm25: paired ordered | bm25: cross recall@1 |
+|---:|---:|---:|---|---:|---:|
+| 0.015 | 0.433 | 0.700 | #2–#3 | 0.333 | 0.600 |
+| 0.025 | 0.533 | 0.300 | #2–#3 | 0.400 | 0.100 |
+| 0.05 | 0.800 | 0.300 | #2–#4 | 0.733 | 0.100 |
+| 0.1 | 0.867 | 0.300 | #2–#5 | 0.800 | 0.100 |
+
+It could not hold both goals. Reciprocal rank fusion keeps ranks, not
+scores: near the top, neighbouring fused scores differ by about 0.0005
+(hybrid). Any weight that moved a paired case's expected kit from second
+to first also moved a tagged runner-up past an untagged first kit that fit
+the task better: `timetable-release` (cosine 0.618) passed `version-control`
+(0.667) in `tidy-history-for-transit-team` at the default, and from `0.05`
+`disruption-management` (0.565) did too. Untagged kits fit every domain, so
+the second rule boosts them as well; then the boost only reorders kits for
+the context against kits for other domains.

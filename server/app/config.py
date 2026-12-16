@@ -560,11 +560,12 @@ class Settings(BaseSettings):
         belongs to the embedding model and the domain descriptions; the
         default suits the default ``embeddings_model``. Without embeddings,
         the domain that shares the most keywords with the context matches.
-    :param domain_boost_weight: Weight of the ranked list of kits tagged
-        with a matched domain, relative to the task's keyword and embedding
-        rankings together (``QM_DOMAIN_BOOST_WEIGHT``; see
-        :mod:`app.retrieval`). The default only swaps kits that fit the task
-        about equally well (see
+    :param domain_boost_weight: Weight of the ranked list of the kits that
+        fit a matched context (tagged with a matched domain, or untagged),
+        relative to the task's keyword and embedding rankings together
+        (``QM_DOMAIN_BOOST_WEIGHT``; see :mod:`app.retrieval`). The default
+        lets such a kit pass kits made for other domains only when they fit
+        the task about as well (see
         ``tests/fixtures/eval/CONTEXT-RESULTS.md``); ``0`` turns the boost
         off (the rerank still sees the context).
     :param elicitation_enabled: When true (default), ``resolve_kits`` may ask
@@ -753,7 +754,7 @@ class Settings(BaseSettings):
     selection_min_score: float = 0.55
     # Caller context: domains matched against it boost their kits.
     domain_min_score: float = 0.62
-    domain_boost_weight: float = Field(default=0.025, ge=0.0)
+    domain_boost_weight: float = Field(default=0.05, ge=0.0)
     # MCP elicitation for the one-shot ``resolve_kits`` tool: the deployment
     # switch for asking the user to clarify empty or unmatched tasks. Off,
     # or when the client cannot be asked, open questions are returned as

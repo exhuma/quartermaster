@@ -152,22 +152,31 @@ def test_context_puts_its_domain_kit_first(
 ) -> None:
     """
     Ensure the same task selects the kit made for the caller's domain
-    first, says why, and reports the matched domain.
+    first, says why (an untagged kit fits any domain), and reports the
+    matched domain.
     """
     selection = _select(tmp_path, context)
 
-    top = selection["candidates"][0]
-    assert top["name"] == first
-    assert f"domain:{domain}" in top["reasons"]
+    reasons = {c["name"]: c["reasons"] for c in selection["candidates"]}
+    assert selection["candidates"][0]["name"] == first
+    assert f"domain:{domain}" in reasons[first]
+    assert "domain:*" in reasons["service-docs"]
     assert [d["id"] for d in selection["domains"]] == [domain]
 
 
-def test_selection_is_unchanged_without_context(
-    domain_catalog: Path, tmp_path: Path
+@pytest.mark.parametrize(
+    "context", [None, "We bake bread."], ids=["no-context", "no-match"]
+)
+def test_selection_is_unchanged_without_a_matched_domain(
+    domain_catalog: Path, tmp_path: Path, context: str | None
 ) -> None:
-    """Ensure a call without context selects exactly as with no boost."""
-    assert _select(tmp_path, None) == _select(tmp_path, None, weight=0.0)
-    assert _select(tmp_path, None)["domains"] == []
+    """
+    Ensure a call without context, or whose context matches no domain,
+    selects exactly as with no boost.
+    """
+    selection = _select(tmp_path, context)
+    assert selection == _select(tmp_path, None, weight=0.0)
+    assert selection["domains"] == []
 
 
 def test_selection_is_unchanged_without_domains(
@@ -181,9 +190,10 @@ def test_boost_reorders_without_dropping_or_lowering_kits(
     domain_catalog: Path,
 ) -> None:
     """
-    Ensure the boost adds only to the kits tagged with a matched domain,
-    before the candidate cut: every kit stays, every other kit keeps its
-    score, and the boosted runner-up makes a one-kit cut.
+    Ensure the boost adds only to the kits that fit the context (tagged
+    with a matched domain, or untagged), before the candidate cut: every
+    kit stays, a kit made for another domain keeps its score, the boosted
+    kits keep their order, and the boosted runner-up makes a one-kit cut.
     """
     docs, _ = build_documents(None)
     task, domains = "deploy a new service", {"software-development": 1.0}
@@ -196,10 +206,16 @@ def test_boost_reorders_without_dropping_or_lowering_kits(
 
     assert list(plain)[:2] == ["net-provisioning", "web-api"]
     assert boosted.keys() == plain.keys()
-    raised = {n for n in plain if boosted[n].score != plain[n].score}
-    assert raised == {"web-api"}
-    assert boosted["web-api"].score > plain["web-api"].score
+    raised = {n for n in plain if boosted[n].score > plain[n].score}
+    kept = {n for n in plain if boosted[n].score == plain[n].score}
+    assert (raised, kept) == ({"web-api", "service-docs"}, {"net-provisioning"})
+    # The list keeps the fused order: rank d gains weight / (60 + d).
+    gains = {n: boosted[n].score - plain[n].score for n in raised}
+    assert gains == pytest.approx(
+        {"web-api": 0.05 / 61, "service-docs": 0.05 / 62}
+    )
     assert boosted["web-api"].domains == ("software-development",)
+    assert boosted["service-docs"].domains == ("*",)
     assert top.doc.name == "web-api"
 
 
@@ -220,13 +236,13 @@ def test_boost_weighs_the_same_with_and_without_embeddings(
     docs, _ = build_documents(None)
 
     def gain(**runtime: object) -> float:
+        """The push of the domain list's first kit."""
         task, domains = "deploy a new service", {"software-development": 1.0}
         plain = {h.doc.name: h for h in retrieve(task, docs, **runtime)}
         boosted = retrieve(
             task, docs, domains=domains, domain_weight=0.05, **runtime
         )
-        top = next(h for h in boosted if h.doc.name == "web-api")
-        return top.score - plain["web-api"].score
+        return max(h.score - plain[h.doc.name].score for h in boosted)
 
     with_embeddings = gain(embedder=_StubEmbedder(), cache_dir=tmp_path)
     assert with_embeddings == pytest.approx(2 * gain())

@@ -11,10 +11,11 @@ failure keeps the fused order.
 
 A caller may describe its context: what the project or team the task is for
 does. The context never selects kits by itself. When it matches a catalog
-domain (:mod:`app.domains`), the kits tagged with that domain form one more
-ranked list in the fusion, weighted by ``QM_DOMAIN_BOOST_WEIGHT``: a small
-push for the kits made for the context, which never removes a kit. The
-rerank sees the context and each candidate's domain tags.
+domain (:mod:`app.domains`), the kits that fit the context form one more
+ranked list in the fusion, weighted by ``QM_DOMAIN_BOOST_WEIGHT``: the kits
+tagged with a matched domain, and the untagged kits, which fit every
+domain. Only the kits made for other domains get no push, and no kit is
+removed. The rerank sees the context and each candidate's domain tags.
 
 The response scales with the number of kits returned, never with the
 catalog: only the fused top candidates reach the reranker, and only the top
@@ -51,6 +52,10 @@ RERANK_SUFFIX = "+rerank"
 #: The only ``reasons`` entry of an ``always_select`` kit appended after the
 #: ``limit`` cut.
 ALWAYS_SELECT_REASON = "always-select"
+#: Stands for the domain of an untagged kit the caller's context boosted: it
+#: fits any domain. Its reason reads ``domain:*``; domain ids never contain
+#: ``*``.
+ANY_DOMAIN = "*"
 RETRIEVAL_ENGINES = frozenset(
     {
         ENGINE_HYBRID,
@@ -76,8 +81,8 @@ class Hit:
     :param dense_rank: 1-based embedding rank, ``None`` without embeddings.
     :param cosine: Cosine similarity to the task, ``None`` without
         embeddings.
-    :param domains: The matched domains the kit is tagged with: they
-        boosted its score.
+    :param domains: Why the context boosted the kit: the matched domains it
+        is tagged with, or ``(ANY_DOMAIN,)`` for an untagged kit.
     """
 
     doc: KitDocument
@@ -198,19 +203,20 @@ def _boost(
     """
     Fuse the domain list into *hits* (fused, best first).
 
-    The list holds the kits tagged with a matched domain, in their fused
-    order; the majors of one kit share its rank. Each adds
-    ``weight / (rrf_k + rank)`` to its score. A kit outside the list keeps
-    its score: the boost reorders, it never removes.
+    The list holds the kits that fit the context, in their fused order: a
+    major tagged with a matched domain, or with no domain at all (it fits
+    every domain). The majors of one kit share its rank. Each adds
+    ``weight / (rrf_k + rank)`` to its score. A kit made only for other
+    domains keeps its score: the boost reorders, it never removes.
     """
     ranks: dict[str, int] = {}
     boosted = []
     for hit in hits:
         tags = tuple(t for t in hit.doc.domains if t in domains)
-        if tags:
+        if tags or not hit.doc.domains:
             rank = ranks.setdefault(hit.doc.name, len(ranks) + 1)
             score = hit.score + weight / (rrf_k + rank)
-            hit = replace(hit, score=score, domains=tags)
+            hit = replace(hit, score=score, domains=tags or (ANY_DOMAIN,))
         boosted.append(hit)
     return boosted
 
@@ -353,7 +359,8 @@ def select_hybrid(
         coverage, domains, warnings}``: each candidate
         ``{name, latest_version, score, confidence, reasons, summary}``
         (plus ``always_select`` and ``requires_tools`` when set), with a
-        ``domain:<id>`` reason per matched domain that boosted it; an
+        ``domain:<id>`` reason per matched domain that boosted it
+        (``domain:*`` for an untagged kit, see :data:`ANY_DOMAIN`); an
         appended ``always_select`` kit has the reasons
         ``[ALWAYS_SELECT_REASON]``; *retrieved* is the number of fused
         candidates before the rerank and the *limit* cut; *rerank* is
@@ -421,6 +428,7 @@ def select_hybrid(
 
 __all__ = [
     "ALWAYS_SELECT_REASON",
+    "ANY_DOMAIN",
     "ENGINE_BM25",
     "ENGINE_HYBRID",
     "RERANK_SUFFIX",
