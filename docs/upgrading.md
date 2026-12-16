@@ -3,9 +3,10 @@
 This page lists what you must change when you move to a newer Quartermaster
 release. Each section stands on its own: read the one for your role.
 
-- **[Operators](#deployment)** run the container.
-- **[Catalog maintainers](#kit-catalog)** own a kit catalog repository.
-- **[Downstream repositories and agents](#repositories-and-agents)** call
+- **[Operators](#upgrade-operators-context)** run the container.
+- **[Catalog maintainers](#upgrade-catalog-context)** own a kit catalog
+  repository.
+- **[Downstream repositories and agents](#upgrade-agents-context)** call
   Quartermaster from an `AGENTS.md`-guided coding agent, a hook, or their own
   MCP client.
 
