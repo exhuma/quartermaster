@@ -32,6 +32,7 @@ from app.catalog.errors import (
     CatalogLayerReadonlyError,
 )
 from app.catalog.layering import CTX_SUBJECT
+from app.domain_ids import coerce_domain_ids
 from app.kits import (
     KitConflictError,
     KitLayerNotFoundError,
@@ -681,9 +682,7 @@ def _read_index_sections(
     summary = str(raw.get("summary", ""))
     sections = [dict(s) for s in raw.get("sections", [])]
     try:
-        domains = kits_mod._coerce_domain_ids(
-            raw.get("domains", []), kit_name=name
-        )
+        domains = coerce_domain_ids(raw.get("domains", []), kit_name=name)
     except ValueError as exc:
         raise KitValidationError(str(exc)) from exc
     return summary, sections, domains

@@ -37,6 +37,7 @@ import numpy as np
 from app import kits as kits_mod
 from app.catalog.layering import PRIVATE_LAYER_NAME
 from app.catalog.merge import scan_layers_merged
+from app.domain_ids import validate_domain_id
 from app.retrieval_index import bm25_index, cosines, text_digest, tokenize
 
 logger = logging.getLogger(__name__)
@@ -120,7 +121,7 @@ def read_domains_file(root: Path) -> dict[str, str]:
         raise ValueError("'domains' must be a table of domains")
     declared: dict[str, str] = {}
     for domain_id, entry in table.items():
-        kits_mod.validate_domain_id(domain_id, DOMAINS_FILENAME)
+        validate_domain_id(domain_id, DOMAINS_FILENAME)
         description = (
             entry.get("description") if isinstance(entry, dict) else ""
         )

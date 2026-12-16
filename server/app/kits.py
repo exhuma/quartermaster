@@ -35,6 +35,7 @@ from app.config import (
     UnpinnedPolicy,
     get_settings,
 )
+from app.domain_ids import coerce_domain_ids
 from app.identity import current_claims
 from app.private_kits import owned_private_roots
 
@@ -362,50 +363,6 @@ def _coerce_tool_ids(raw: Any, *, kit_name: str) -> list[str]:
     return list(raw)
 
 
-_DOMAIN_ID_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-_MAX_DOMAIN_ID_LENGTH = 64
-
-
-def validate_domain_id(value: Any, where: str) -> str:
-    """
-    Check that *value* is a domain id: lowercase kebab-case.
-
-    :param value: The candidate id.
-    :param where: What holds the id, for the error message.
-    :returns: *value*.
-    :raises ValueError: If *value* is not 1-64 lowercase letters and digits
-        in hyphen-separated words.
-    """
-    if (
-        not isinstance(value, str)
-        or len(value) > _MAX_DOMAIN_ID_LENGTH
-        or not _DOMAIN_ID_PATTERN.fullmatch(value)
-    ):
-        raise ValueError(
-            f"{where} has an invalid domain id {value!r}: use lowercase "
-            f"letters and digits in words joined by single hyphens"
-        )
-    return value
-
-
-def _coerce_domain_ids(raw: Any, *, kit_name: str) -> tuple[str, ...]:
-    """
-    Validate the optional ``domains`` field of an ``index.toml``.
-
-    :param raw: Raw field value.
-    :param kit_name: Kit directory name (for error messages).
-    :returns: The domain ids in index order.
-    :raises ValueError: If the field is not a list of unique domain ids.
-    """
-    where = f"Index for kit {kit_name!r}: field 'domains'"
-    if not isinstance(raw, list):
-        raise ValueError(f"{where} must be a list of domain ids")
-    ids = tuple(validate_domain_id(value, where) for value in raw)
-    if len(set(ids)) != len(ids):
-        raise ValueError(f"{where} lists a domain more than once")
-    return ids
-
-
 def _validate_manifest(raw: Any, kit_name: str) -> KitApplicability:
     """
     Validate and normalize an in-memory applicability manifest.
@@ -525,7 +482,7 @@ def _load_kit_index(index_path: Path, kit_name: str) -> KitIndex:
     return KitIndex(
         summary=summary,
         sections=sections,
-        domains=_coerce_domain_ids(raw.get("domains", []), kit_name=kit_name),
+        domains=coerce_domain_ids(raw.get("domains", []), kit_name=kit_name),
     )
 
 
