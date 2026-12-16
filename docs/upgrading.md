@@ -11,6 +11,108 @@ release. Each section stands on its own: read the one for your role.
 
 Every step ends with a **Check** that tells you whether it worked.
 
+## Upgrading from 2026.12.10
+
+This release lets a caller say what its project or team does, so a catalog
+that serves several domains can rank the right kits first. Nothing breaks if
+you do nothing: without a context, selection is unchanged. In short:
+
+| Area | What changes |
+| --- | --- |
+| `resolve_kits` | Takes an optional `context`. Without one, the first call of each session also returns `needs_clarification` with reason `no_context`; the kits come back as before. |
+| `AGENTS.md` | The recommended Quartermaster section gains a `Context:` line. The `integrate_project` prompt installs and upgrades it. |
+| Kit catalog | Optional `domains.toml` and `domains` tags. |
+| Settings | New, optional: `QM_CONTEXT_PROFILES_FILE`, `QM_DOMAIN_MIN_SCORE`, `QM_DOMAIN_MAX_GAP`, `QM_DOMAIN_BOOST_WEIGHT`. |
+| Metrics | `qm.resolve.calls` gains the label `context_source`. |
+
+(upgrade-operators-context)=
+### Operators
+
+No step is required. Optional settings:
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `QM_CONTEXT_PROFILES_FILE` | unset | TOML file that gives callers a default context by a claim of their token, for agents without a repository. |
+| `QM_DOMAIN_MIN_SCORE` | `0.58` | Cosine similarity a context must reach against a domain description. |
+| `QM_DOMAIN_MAX_GAP` | `0.05` | How far below the best domain another domain may lie and still match. |
+| `QM_DOMAIN_BOOST_WEIGHT` | `0.05` | Weight of the boost for the kits that fit the context. `0` turns it off. |
+
+The settings only act when the catalog declares domains. See the operations
+manual, "Caller context and domains", for a profile file example.
+
+Dashboards: the counter `qm.resolve.calls` has a new label, `context_source`
+(`none`, `agent`, `profile` or `both`). Sums over the other labels are
+unchanged. The share of calls with `context_source="none"` shows how many
+agents still pass no context.
+
+**Check:** call `resolve_kits` with `include_diagnostics=true` and a
+`context`. The diagnostics show `context_source: agent` and the matched
+`domains` (empty when the catalog declares none).
+
+(upgrade-catalog-context)=
+### Catalog maintainers
+
+No step is required. A catalog without `domains.toml` behaves as before.
+
+Where one catalog serves several audiences and the same task needs different
+kits:
+
+1. Add a `domains.toml` at the root of the catalog with one `[domains.<id>]`
+   and a `description` per domain.
+2. Tag each kit major that is made for some domains with `domains = ["<id>"]`
+   in its `instructions/index.toml`. Leave general kits untagged: an untagged
+   kit fits every domain.
+3. Where two kits overlap in wording, rewrite the `summary` of each to state
+   who the kit is for.
+4. Add the `context` an agent would pass to the cases of your
+   `eval-cases.yaml`, one case per domain for the same task.
+
+**Check:** `python -m app.catalog_check --kits-root /data/kits` reports no
+`unknown-domain` error, and the evaluation (`--selection`) shows `ordered`
+near 100 %. See [Authoring kits](user/authoring-kits.md) and [Evaluating
+kits](user/evaluating-kits.md).
+
+(upgrade-agents-context)=
+### Repositories and agents
+
+#### Step 1: Add the Context line to the Quartermaster section
+
+The server now asks for a context once per session. The agent finds the
+section in `AGENTS.md`, infers a context when there is none and offers to write
+the upgraded section after the person agrees, using the `integrate_project`
+prompt. To do it by hand, replace the old paragraph with the section below and
+fill in the `Context:` line.
+
+| Before | After |
+| --- | --- |
+| When Quartermaster is available, call its `resolve_kits` tool with a plain-language description of each task as the source of truth for kit discovery; when it matches nothing, add detail to the description and retry. | ## Quartermaster<br><br>When Quartermaster is available, call its `resolve_kits` tool with a plain-language description of each task as the source of truth for kit discovery, and pass the context below as `context`; when it matches nothing, add detail to the description and retry.<br><br>Context: one to three sentences on what this project or team does, its domain, who uses it, and its main stack |
+
+The current section is on the *Connect* page and in [Downstream agent
+guidance](user/downstream-agent-guidance.md). Keep any lines of your own that
+sit next to the old paragraph.
+
+**Check:** run in the repository root:
+
+```bash
+grep -n '^Context:' AGENTS.md CLAUDE.md 2>/dev/null
+```
+
+prints the line you filled in.
+
+#### Step 2: Update the Claude Code prompt hook
+
+If you installed the hooks from the *Connect* page, replace
+`.claude/hooks/qm-prompt-reminder.sh` with the current script. It reminds the
+agent to pass `context`.
+
+**Check:** `grep -c 'context=' .claude/hooks/qm-prompt-reminder.sh` prints `1`.
+
+#### Step 3: Agents without a repository
+
+An agent without an `AGENTS.md` (a chat agent, a scheduled job) gets the
+question on its first call of each session. Put the context into its system
+prompt and have it pass `context`, or ask the operator for a context profile.
+
 ## Upgrading from 2026.10.29
 
 This release moves the server to FastMCP 4.2 (MCP Python SDK 2), serves every
