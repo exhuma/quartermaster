@@ -29,15 +29,10 @@ NO_CONTEXT_QUESTION = (
     "Pass `context` with every resolve_kits call: one to three sentences on "
     "what this project or team does, its domain, who uses it and its main "
     "stack. Take it from the `Context:` line in the Quartermaster section of "
-    "AGENTS.md (or of your system prompt). If there is no such line, infer "
-    "the context from the repository and your instructions and pass it from "
-    "now on. If a person can answer, offer to record it: show them the "
-    "Quartermaster section from the `integrate_project` prompt with your "
-    "Context line, as a replacement for any older Quartermaster paragraph "
-    "(keep the lines that are specific to this project), and write it only "
-    "after they agree. If no person can answer, pass the inferred context "
-    "and change no files. Without a repository, ask the person to add the "
-    "context to your system or project instructions."
+    "AGENTS.md or of your system prompt; if there is none, infer it and "
+    "pass it from now on. If a person can answer, offer to record it by "
+    "following the `integrate_project` prompt. If no person can answer, "
+    "change no files."
 )
 
 
