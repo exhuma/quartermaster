@@ -22,6 +22,20 @@ NO_MATCH_QUESTION = (
     "framework, or capability does it involve? Add any detail that would "
     "narrow it down."
 )
+NO_CONTEXT_QUESTION = (
+    "Pass `context` with every resolve_kits call: one to three sentences on "
+    "what this project or team does, its domain, who uses it and its main "
+    "stack. Take it from the `Context:` line in the Quartermaster section of "
+    "AGENTS.md (or of your system prompt). If there is no such line, infer "
+    "the context from the repository and your instructions and pass it from "
+    "now on. If a person can answer, offer to record it: show them the "
+    "Quartermaster section from the `integrate_project` prompt with your "
+    "Context line, as a replacement for any older Quartermaster paragraph "
+    "(keep the lines that are specific to this project), and write it only "
+    "after they agree. If no person can answer, pass the inferred context "
+    "and change no files. Without a repository, ask the person to add the "
+    "context to your system or project instructions."
+)
 
 
 def no_kit_matched(result: dict[str, Any]) -> bool:
@@ -38,21 +52,26 @@ def no_kit_matched(result: dict[str, Any]) -> bool:
 
 
 def needs_clarification(
-    result: dict[str, Any], *, task_given: bool
+    result: dict[str, Any], *, task_given: bool, context_due: bool = False
 ) -> dict[str, Any] | None:
     """
     Describe the clarification a resolve result still needs, if any.
 
     :param result: The final resolve result (after any elicitation round).
     :param task_given: Whether the call ended up with a non-empty task.
+    :param context_due: Whether the agent should be told to pass a
+        ``context`` now: it passed none and was not told yet this session.
     :returns: ``None`` when nothing is pending, else ``{reason, question}``:
-        *reason* is ``"empty_task"`` or ``"no_match"``, *question* a
-        suggested question for the user.
+        *reason* is ``"empty_task"``, ``"no_match"`` or ``"no_context"``
+        (in that order of precedence), *question* a suggested question for
+        the user, or for ``no_context`` an instruction for the agent.
     """
     if not task_given:
         reason, question = "empty_task", EMPTY_TASK_QUESTION
     elif no_kit_matched(result):
         reason, question = "no_match", NO_MATCH_QUESTION
+    elif context_due:
+        reason, question = "no_context", NO_CONTEXT_QUESTION
     else:
         return None
     return {"reason": reason, "question": question}

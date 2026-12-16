@@ -250,7 +250,7 @@ def test_confident_result_needs_no_clarification(monkeypatch) -> None:
     tool = _get_tool("resolve_kits")
     monkeypatch.setattr("app.main._resolve_kits", lambda **k: _full_result())
 
-    result = _run(tool.fn(task="add JWT auth"))
+    result = _run(tool.fn(task="add JWT auth", context="A shop."))
     assert result["needs_clarification"] is None
 
 
@@ -278,7 +278,11 @@ def test_no_match_elicits_and_reresolves(monkeypatch) -> None:
 
     monkeypatch.setattr("app.main._resolve_once", _fake_resolve_once)
     monkeypatch.setattr("app.main._elicit_text", _fake_elicit)
-    result = _run(tool.fn(task="do stuff", ctx=_FakeCtx(elicitation=True)))
+    result = _run(
+        tool.fn(
+            task="do stuff", context="A shop.", ctx=_FakeCtx(elicitation=True)
+        )
+    )
     # Re-resolved once with the enriched task.
     assert len(calls) == 2
     assert "do stuff" in calls[1]

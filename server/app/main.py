@@ -57,7 +57,7 @@ from pydantic import ValidationError
 logger = logging.getLogger(__name__)
 
 from app import health as health_probes
-from app import selection_metrics, telemetry
+from app import resolver, selection_metrics, telemetry
 from app.auth import JWTAuthMiddleware, NoAuthMiddleware
 from app.authz import EditorRequiredError, PrivateKitAccessError
 from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
@@ -704,6 +704,8 @@ async def _elicit_text(ctx: Context | None, message: str) -> str | None:
     return text or None
 
 
+_NO_CONTEXT = "no_context"
+
 _REPORT_INSTRUCTION = (
     "Quartermaster diagnostics are active. After completing this task, "
     "present the user with a **Quartermaster Insights report** containing "
@@ -856,10 +858,13 @@ async def resolve_kits(
         selected kits need (the platform maps them to its own tools), and a
         kit that needs tools repeats its own under ``requires_tools``.
         ``needs_clarification`` is ``null`` when nothing is open, else
-        ``{reason, question}``: *reason* is ``"empty_task"`` or
-        ``"no_match"`` (no kit matched), *question* a suggested
-        question for the user; answer it by calling again with the task plus
-        the user's answer.
+        ``{reason, question}``: *reason* is ``"empty_task"``,
+        ``"no_match"`` (no kit matched) or ``"no_context"``, *question* a
+        suggested question for the user; answer it by calling again with the
+        task plus the user's answer. ``"no_context"`` means you passed no
+        *context*: the kits are still returned, it comes once per session
+        (on every call without a session) and its *question* is an
+        instruction for you, not a question for the user.
         ``version_report`` is ``null`` unless a kit has a ``version_note``
         (other majors exist), then how to report it to the user. ``gap`` is
         ``null`` unless no kit matched, then ``{detected, reason,
@@ -930,9 +935,18 @@ async def resolve_kits(
 
     # Whatever is still open is returned as data, so a caller that could not
     # be asked (or declined) can act on it or route it to a human.
-    result["needs_clarification"] = needs_clarification(
-        result, task_given=bool(task)
+    # The no_context hint goes out once per session; sessionless or with the
+    # ledger off it repeats on every call without a context.
+    ledger = resolver.dedup_ledger(session_id) if session_id else None
+    context_due = not (context or "").strip() and not (
+        ledger is not None and ledger.notice_sent(session_id, _NO_CONTEXT)
     )
+    result["needs_clarification"] = needs_clarification(
+        result, task_given=bool(task), context_due=context_due
+    )
+    if (result["needs_clarification"] or {}).get("reason") == _NO_CONTEXT:
+        if ledger is not None:
+            ledger.record_notice(session_id, _NO_CONTEXT)
 
     # Full detail on request; otherwise strip the diagnostics-only fields so
     # the default payload stays lean (all values remain available under

@@ -125,7 +125,7 @@ def _suggest_gap_title(task: str) -> str:
     return collapsed[: _MAX_GAP_TITLE_LEN - 1].rstrip() + "…"
 
 
-def _dedup_ledger(
+def dedup_ledger(
     session_id: str | None,
 ) -> session_ledger.SessionDeliveryLedger | None:
     """Return the session dedup ledger, or ``None`` to inline everything.
@@ -251,7 +251,7 @@ class _Inliner:
         self._request = request
         self._embedder = _section_embedder(settings)
         self._min_score = getattr(settings, "embeddings_min_score", 0.30)
-        self._ledger = _dedup_ledger(request.session_id)
+        self._ledger = dedup_ledger(request.session_id)
 
     def content(self, name: str, version: str, outline: Any) -> dict[str, Any]:
         """Return ``always_load_markdown``, ``fetch_on_demand`` and, when

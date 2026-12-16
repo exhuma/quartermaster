@@ -44,6 +44,7 @@ class _SessionEntry:
 
     last_seen: float
     delivered: set[_SectionKey] = field(default_factory=set)
+    notices: set[str] = field(default_factory=set)
 
 
 class SessionDeliveryLedger:
@@ -130,6 +131,47 @@ class SessionDeliveryLedger:
                 entry.last_seen = ts
                 for sid in section_ids:
                     entry.delivered.add((kit, version, sid))
+                self._enforce_capacity_locked()
+        except Exception:
+            return
+
+    def notice_sent(self, session_id: str | None, notice: str) -> bool:
+        """Return whether *notice* was already recorded for the session.
+
+        Best-effort: ``False`` (not sent) for an unknown session or on any
+        error, so a notice errs towards being repeated.
+        """
+        if not session_id:
+            return False
+        try:
+            with self._lock:
+                entry = self._sessions.get(session_id)
+                return entry is not None and notice in entry.notices
+        except Exception:
+            return False
+
+    def record_notice(
+        self, session_id: str | None, notice: str, now: float | None = None
+    ) -> None:
+        """Record that *notice* was returned to the session just now.
+
+        For a one-time message per conversation (for example the
+        ``no_context`` clarification). Creates the session entry on first
+        use. Best-effort: swallows all errors.
+        """
+        if not session_id:
+            return
+        try:
+            ts = time.time() if now is None else now
+            with self._lock:
+                self._evict_locked(ts)
+                entry = self._sessions.get(session_id)
+                if entry is None:
+                    entry = _SessionEntry(last_seen=ts)
+                    self._sessions[session_id] = entry
+                self._sessions.move_to_end(session_id)
+                entry.last_seen = ts
+                entry.notices.add(notice)
                 self._enforce_capacity_locked()
         except Exception:
             return
