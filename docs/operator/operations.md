@@ -278,6 +278,53 @@ the delay. Expect the container to sit briefly between the
 is normal, not a stuck boot.
 :::
 
+(context-profiles)=
+### Caller context and domains
+
+A catalog may declare [domains](../user/authoring-kits.md#domains-kits-for-different-audiences)
+and tag its kits with them. `resolve_kits` takes an optional `context` (what
+the caller's project or team does) and matches it against the domain
+descriptions. When a domain matches, the kits of that domain and the untagged
+kits rank ahead of kits tagged only with other domains. Nothing is removed.
+Without a context, or without tags, selection is unchanged. Every setting below
+is read per request and optional.
+
+| Variable | Default | Set it if… |
+|---|---|---|
+| `QM_DOMAIN_MIN_SCORE` | `0.58` | contexts match no domain (lower it) or match every domain (raise it). The cosine similarity between a context and a domain description that a domain must reach. Belongs to the embedding model: choose a new value when you change `QM_EMBEDDINGS_MODEL`. |
+| `QM_DOMAIN_MAX_GAP` | `0.05` | one context should match several domains (raise it) or only the best one (`0`). How far below the best domain's similarity another domain may lie and still match. |
+| `QM_DOMAIN_BOOST_WEIGHT` | `0.05` | the context should weigh more or less against the task text. Weight of the ranked list of fitting kits in the rank fusion; `0` turns the boost off while the LLM rerank still sees the context. |
+| `QM_CONTEXT_PROFILES_FILE` | unset | callers should get a default context from their token. TOML file, read at startup; a missing or malformed file stops startup. |
+
+Without embeddings (`QM_EMBEDDINGS_ENABLED=false`) the domain that shares the
+most keywords with the context matches, and `QM_DOMAIN_MIN_SCORE` and
+`QM_DOMAIN_MAX_GAP` are not used.
+
+A context profile gives all callers whose token carries a claim a default
+context, for agents that have no repository to take one from. The first
+profile that matches applies:
+
+```toml
+[[profiles]]
+name = "platform-team"
+match = { claim = "groups", value = "platform" }
+context = "Internal platform team; Python services on Kubernetes."
+
+[[profiles]]
+name = "network-operations"
+match = { claim = "groups", value = "noc" }
+context = "Network operations centre of an internet provider: provisioning customer services, maintenance windows and monitoring."
+```
+
+The profile's context and the context the agent passes are combined, the
+profile's first. The *Diagnostics* of a `resolve_kits` call show where the
+context came from (`context_source`: `none`, `agent`, `profile` or `both`)
+and which domains matched. The context text is never logged or stored.
+
+When no context arrives at all, the response asks the agent once per session
+to find one (`needs_clarification` with reason `no_context`); the kits are
+returned either way. See [Downstream agent guidance](../user/downstream-agent-guidance.md#when-the-context-is-missing).
+
 ---
 
 ## 5. Stage 2 — add an external LLM

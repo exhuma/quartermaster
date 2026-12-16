@@ -41,6 +41,8 @@ into, the front-end bundle and never read by the server's `Settings`.
 | `QM_DEV_AUTH_ENABLED` / `QM_DEV_SHARED_SECRET` | no | **Dev only** — local auth bypass. Never set in production. |
 | `QM_SELECTION_CANDIDATES` / `QM_SELECTION_MIN_SCORE` | no | `resolve_kits` selects kits by their descriptions (BM25 + embeddings, reciprocal rank fusion), only over kits the caller may see; with `QM_LLM_*` set, the LLM reranks the top `QM_SELECTION_CANDIDATES` (default 25). `QM_SELECTION_MIN_SCORE` (default 0.55, for the default embedding model; 0 turns it off) is the cosine similarity the best kit must reach: below it the kits are listed with `confidence` `low` and none is inlined, unless the LLM rerank succeeded. The `engine` diagnostic is `hybrid`, `bm25` (no embeddings) or either with `+rerank`. Read per request. |
 | `QM_ELICITATION_ENABLED` | no | `true` (default) lets `resolve_kits` ask the user to clarify when the call is interactive and the client can be asked; `false` never asks. Open questions are returned as `needs_clarification` either way. |
+| `QM_CONTEXT_PROFILES_FILE` | no | TOML file of `[[profiles]]` (`name`, `match = {claim, value}`, `context`): a default caller context for callers whose token carries the claim; the first match wins and is combined with the `context` the agent passes. A missing or malformed file stops startup. |
+| `QM_DOMAIN_MIN_SCORE` / `QM_DOMAIN_MAX_GAP` / `QM_DOMAIN_BOOST_WEIGHT` | no | Domain matching of a caller's `context` against the catalog's `domains.toml`: the cosine similarity a domain must reach (default 0.58), how far below the best domain another may lie and still match (0.05), and the weight of the boost for kits of the matched domains and untagged kits (0.05; 0 turns it off). Nothing is removed from the selection. |
 | `QM_UNPINNED_POLICY` | no | `earliest` (default) or `latest`: how a multi-version kit no pin covers is served. |
 | `QM_PIN_PROFILES_FILE` | no | TOML file of server-side pin profiles matched by a token claim; invalid file fails startup. |
 | `QM_VERSION_POLICY_FILE` | no | Per-kit `min_version` / `deprecated` majors; `min_version` lifts unpinned picks. |
@@ -75,6 +77,27 @@ Claims reach the MCP tools through `app.identity.current_claims()`: the full
 claim set of a validated JWT, the user id claim and `azp` set to the client id
 for fixed-header clients, the user id claim alone for app tokens, and `sub` in
 auth-less mode.
+
+## Caller context
+
+`resolve_kits` takes an optional `context` (string): one to three sentences on
+what the caller's project or team does, its domain, who uses it and its main
+stack. A kit layer may declare domains in a `domains.toml` at its root
+(`[domains.<id>]` with a `description`) and a kit major may tag itself with
+`domains = [...]` in `instructions/index.toml`. When the context matches
+domains, kits tagged with a matched domain and untagged kits rank ahead of
+kits tagged only with other domains. No kit is removed; without a context or
+without tags selection is unchanged. A `QM_CONTEXT_PROFILES_FILE` profile
+supplies a default context by token claim and is combined with the agent's.
+
+When a call carries no context (neither the agent's nor a profile's), the
+response still carries the kits and, once per MCP session (on every call
+without a session), `needs_clarification` with `reason` `no_context`: an
+instruction for the agent to take the context from the `Context:` line of the
+Quartermaster section of its `AGENTS.md`, else infer it. It is never asked of
+the user through MCP elicitation. `include_diagnostics=true` reports
+`context_source` (`none`, `agent`, `profile`, `both`) and the matched
+`domains`. The context text is never logged or stored.
 
 ## Kits as MCP skills
 
