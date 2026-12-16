@@ -294,7 +294,10 @@ def test_select_hybrid_falls_back_to_fused_order_on_llm_failure(
 def test_select_hybrid_reports_the_rerank_outcome(
     hybrid_runtime, reply: Any, outcome: str
 ) -> None:
-    """Ensure the selection says whether the rerank changed the order."""
+    """
+    Ensure the selection says whether the rerank changed the order, and
+    gives each kit its place in the reranked order.
+    """
     _engine, fused = select_hybrid(
         "tag a release", limit=5, subject=None, settings=hybrid_runtime
     )
@@ -310,6 +313,13 @@ def test_select_hybrid_reports_the_rerank_outcome(
         backend=backend,
     )
     assert selection["rerank"]["outcome"] == outcome
+    ranks = [
+        reason
+        for candidate in selection["candidates"]
+        for reason in candidate["reasons"]
+        if reason.startswith("rerank:")
+    ]
+    assert ranks[:2] == ["rerank:#1", "rerank:#2"]
 
 
 def test_resolve_kits_hybrid_returns_retrieved_kits(

@@ -16,7 +16,7 @@ import pytest
 
 from app import retrieval_index
 from app.rerank import _RERANK_CONTEXT, _RERANK_SYSTEM
-from app.retrieval import retrieve, select_hybrid
+from app.retrieval import DomainBoost, retrieve, select_hybrid
 from app.retrieval_documents import build_documents
 
 
@@ -188,6 +188,9 @@ def test_selection_is_unchanged_without_domains(
     assert _select(tmp_path, _NET_TEAM) == _select(tmp_path, None)
 
 
+_SOFTWARE_BOOST = DomainBoost({"software-development": 1.0}, 0.05)
+
+
 def test_boost_reorders_without_dropping_or_lowering_kits(
     domain_catalog: Path,
 ) -> None:
@@ -198,13 +201,10 @@ def test_boost_reorders_without_dropping_or_lowering_kits(
     kits keep their order, and the boosted runner-up makes a one-kit cut.
     """
     docs, _ = build_documents(None)
-    task, domains = "deploy a new service", {"software-development": 1.0}
+    task, boost = "deploy a new service", _SOFTWARE_BOOST
     plain = {h.doc.name: h for h in retrieve(task, docs)}
-    boosted = {
-        h.doc.name: h
-        for h in retrieve(task, docs, domains=domains, domain_weight=0.05)
-    }
-    (top,) = retrieve(task, docs, top_n=1, domains=domains, domain_weight=0.05)
+    boosted = {h.doc.name: h for h in retrieve(task, docs, boost=boost)}
+    (top,) = retrieve(task, docs, top_n=1, boost=boost)
 
     assert list(plain)[:2] == ["net-provisioning", "web-api"]
     assert boosted.keys() == plain.keys()
@@ -245,11 +245,9 @@ def test_boost_weighs_the_same_with_and_without_embeddings(
 
     def gain(**runtime: object) -> float:
         """The push of the domain list's first kit."""
-        task, domains = "deploy a new service", {"software-development": 1.0}
+        task = "deploy a new service"
         plain = {h.doc.name: h for h in retrieve(task, docs, **runtime)}
-        boosted = retrieve(
-            task, docs, domains=domains, domain_weight=0.05, **runtime
-        )
+        boosted = retrieve(task, docs, boost=_SOFTWARE_BOOST, **runtime)
         return max(h.score - plain[h.doc.name].score for h in boosted)
 
     with_embeddings = gain(embedder=_AxisEmbedder(), cache_dir=tmp_path)
