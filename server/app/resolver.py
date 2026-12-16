@@ -472,6 +472,7 @@ def resolve_kits(
     pins: dict[str, str] | None = None,
     project_id: str | None = None,
     session_id: str | None = None,
+    context: str | None = None,
 ) -> dict[str, Any]:
     """
     Resolve a natural-language task to recommended kits and content.
@@ -493,6 +494,10 @@ def resolve_kits(
         enabled), ``always_load`` sections already inlined in this session are
         omitted and listed under ``already_delivered`` instead. ``None`` (e.g.
         a client without a session) inlines them every time.
+    :param context: What the project or team the task is for does (free
+        text, see :func:`app.retrieval.select_hybrid`); it moves the kits
+        made for that context up and those made for other domains down.
+        ``None`` or blank selects by the task alone.
     :returns: The response described in this module's docstring, with the
         diagnostic fields :func:`slim_response` removes.
     :raises ValueError: If *task* is empty.
@@ -503,7 +508,9 @@ def resolve_kits(
 
     settings = _settings_or_none()
     with telemetry.span("resolve.select") as select_span:
-        engine, selection = select_hybrid(task, limit=limit, settings=settings)
+        engine, selection = select_hybrid(
+            task, limit=limit, settings=settings, context=context
+        )
         telemetry.set_attrs(
             select_span,
             {

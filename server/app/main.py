@@ -69,6 +69,7 @@ from app.clarification import (
     no_kit_matched,
 )
 from app.config import Settings, get_settings
+from app.context import effective_context
 from app.dav.webdav_app import mount_dav
 from app.docs_site import mount_docs
 from app.eval.jobs import EvalJobNotFoundError
@@ -654,6 +655,7 @@ async def _resolve_once(
     pins: dict[str, str] | None = None,
     project_id: str | None = None,
     session_id: str | None = None,
+    context: str | None = None,
 ) -> dict:
     """
     Run one resolution in a worker thread.
@@ -669,6 +671,7 @@ async def _resolve_once(
         pins=pins,
         project_id=project_id,
         session_id=session_id,
+        context=context,
     )
 
 
@@ -772,6 +775,7 @@ def _may_elicit(ctx: Context | None, *, interactive: bool) -> bool:
 @mcp.tool(annotations=_READ_ONLY)
 async def resolve_kits(
     task: str,
+    context: str | None = None,
     limit: int = 8,
     max_sections_per_kit: int = 8,
     include_diagnostics: bool = False,
@@ -796,6 +800,9 @@ async def resolve_kits(
     listed but none is inlined. Judge from the descriptions and load one only
     if it fits the task; otherwise carry on without a kit.
 
+    Pass the *context* of the project or team the task is asked in with
+    every call, so kits made for it come first.
+
     Re-call this whenever the work changes shape — a new change/plan request, a
     new subsystem or aspect, a direction shift, or right after a context
     compaction — not just once per session. This is a standing behavior that
@@ -808,6 +815,15 @@ async def resolve_kits(
     :param task: Natural-language description of the work to be done. An
         empty task is not an error: the response carries no kits and a
         ``needs_clarification`` with reason ``"empty_task"``.
+    :param context: One to three sentences on where the task is asked: what
+        the project or team does, its domain, who uses it and its main
+        stack. Take it from the ``Context:`` line in the Quartermaster
+        section of AGENTS.md or of your system prompt, and pass the same
+        text on every call. It never selects kits by itself: it moves kits
+        made for that context up and kits made for other domains down, and
+        the reranker sees it. Without it you get the kits for the task
+        alone and, once per session, a ``needs_clarification`` with reason
+        ``"no_context"``.
     :param limit: Maximum number of retrieved kits to return. Kits marked
         ``always_select`` in their manifest are appended after this cut, so
         the response may contain more than *limit* kits.
@@ -874,6 +890,10 @@ async def resolve_kits(
     # (the modern protocol) have none, so everything is inlined.
     session_id = mcp_session_id(ctx)
 
+    # The context text selects and reranks only; like the task it is never
+    # logged or stored.
+    selection_context, context_source = effective_context(context)
+
     task = (task or "").strip()
     if not task and can_elicit:
         task = await _elicit_text(ctx, EMPTY_TASK_QUESTION) or ""
@@ -889,6 +909,7 @@ async def resolve_kits(
             pins=pins,
             project_id=project_id,
             session_id=session_id,
+            context=selection_context,
         )
         # One clarification round when nothing matched: ask for detail, then
         # re-resolve with the enriched task. Declining keeps the first
@@ -904,6 +925,7 @@ async def resolve_kits(
                     pins=pins,
                     project_id=project_id,
                     session_id=session_id,
+                    context=selection_context,
                 )
 
     # Whatever is still open is returned as data, so a caller that could not

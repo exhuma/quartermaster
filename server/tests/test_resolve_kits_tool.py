@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.clarification import EMPTY_TASK_QUESTION, NO_MATCH_QUESTION
+from app.identity import reset_identity, set_identity
 from app.main import MCP_INSTRUCTIONS, mcp
 
 
@@ -63,6 +64,38 @@ def test_resolve_kits_without_ctx_delegates_to_resolver(
     assert result["kits"] == []
     assert captured["task"] == "add a FastAPI endpoint"
     assert captured["limit"] == 3
+
+
+def test_context_reaches_the_resolver_with_the_profile_default(
+    monkeypatch,
+) -> None:
+    """Ensure agent and profile contexts arrive as one text."""
+    from app.config import ContextProfile
+
+    tool = _get_tool("resolve_kits")
+    captured: list = []
+    monkeypatch.setattr(
+        "app.main._resolve_kits",
+        lambda **kw: captured.append(kw["context"]) or {"kits": []},
+    )
+    profile = ContextProfile.model_validate(
+        {
+            "name": "p",
+            "match": {"claim": "groups", "value": "g"},
+            "context": "Platform team.",
+        }
+    )
+    monkeypatch.setattr(
+        "app.context.get_settings",
+        lambda: SimpleNamespace(context_profiles=[profile]),
+    )
+    tokens = set_identity("u", "u", {"groups": ["g"]})
+    try:
+        _run(tool.fn(task="add an endpoint", context=" Pays bills. "))
+    finally:
+        reset_identity(tokens)
+    _run(tool.fn(task="add an endpoint", context=" Pays bills. "))
+    assert captured == ["Platform team.\n\nPays bills.", "Pays bills."]
 
 
 def test_resolve_kits_wrapper_maps_value_error(monkeypatch) -> None:

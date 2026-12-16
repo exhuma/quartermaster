@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -233,6 +234,22 @@ def test_preview_tells_how_each_kit_is_delivered(
     assert deliveries() == ["inlined", "listed", "always"]
     selection["confidence"] = "low"
     assert deliveries() == ["listed", "listed", "always"]
+
+
+def test_context_reaches_the_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ensure the context is handed to the selection, not dropped."""
+    seen: list[Any] = []
+    real = resolver.select_hybrid
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs.get("context"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(resolver, "select_hybrid", spy)
+    resolver.resolve_kits(task="add a FastAPI endpoint", context="A bank.")
+    assert seen == ["A bank."]
 
 
 def test_irrelevant_sections_are_not_offered() -> None:
