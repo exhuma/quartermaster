@@ -148,8 +148,9 @@ class _EchoRerankBackend:
 
     def complete_json(self, *, system: str, user: str, timeout: float) -> dict:
         listing = user.split("Candidate kits:\n", 1)[-1]
+        # "<n>. <name>[ [<domains>]]: <summary>"; names have no spaces.
         names = [
-            line.split(". ", 1)[1].split(":", 1)[0]
+            line.split(". ", 1)[1].split(":", 1)[0].split(" ", 1)[0]
             for line in listing.splitlines()
             if ". " in line
         ]

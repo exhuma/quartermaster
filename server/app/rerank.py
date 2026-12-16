@@ -3,8 +3,9 @@ The optional LLM rerank of the kits :mod:`app.retrieval` fused.
 
 When an LLM backend is configured (:mod:`app.llm`), it gets the task and the
 fused candidates (name and description) and answers with the names of the
-ones that fit, best first. Its answer is constrained to the candidate names;
-any failure keeps the fused order.
+ones that fit, best first. With a caller context, it also gets the context
+and each candidate's domain tags (:mod:`app.domains`). Its answer is
+constrained to the candidate names; any failure keeps the fused order.
 """
 
 from __future__ import annotations
@@ -30,7 +31,9 @@ _RERANK_SYSTEM = (
 # rerank without context sees exactly the prompt above.
 _RERANK_CONTEXT = (
     " You also get the context: what the project or team the task is for "
-    "does. Prefer kits made for that context."
+    "does. A kit may name the domains it is made for in brackets after its "
+    "name. Prefer kits made for that context; a kit without domains fits "
+    "any context."
 )
 
 
@@ -45,8 +48,9 @@ def rerank(
     """
     Let an LLM reorder and filter the candidates.
 
-    The model sees only the task, the context when one is given, and each
-    candidate's name and description. Its answer is constrained to the
+    The model sees only the task and each candidate's name and description;
+    with a context, also the context and each candidate's domain tags
+    (``name [a, b]: description``). Its answer is constrained to the
     candidate names: unknown names and repeats are dropped.
 
     :param backend: An :class:`app.llm.LLMBackend`.
@@ -62,7 +66,7 @@ def rerank(
     if not hits:
         return []
     listing = "\n".join(
-        f"{i}. {h.doc.name}: {h.doc.summary}"
+        f"{i}. {_label(h, tagged=bool(context))}: {h.doc.summary}"
         for i, h in enumerate(hits, start=1)
     )
     system, user = _RERANK_SYSTEM, f"Task:\n{task}\n\n"
@@ -87,6 +91,13 @@ def rerank(
         logger.warning("LLM rerank named no candidate, keeping fused order")
         return None
     return chosen
+
+
+def _label(hit: Hit, *, tagged: bool) -> str:
+    """Return the kit name, with its domain tags in brackets if *tagged*."""
+    if tagged and hit.doc.domains:
+        return f"{hit.doc.name} [{', '.join(hit.doc.domains)}]"
+    return hit.doc.name
 
 
 def rerank_outcome(hits: Sequence[Hit], reranked: list[Hit] | None) -> str:

@@ -31,12 +31,14 @@ class _Backend:
         return {"kits": []}
 
 
-def _write_kit(base: Path, name: str, summary: str) -> None:
+def _write_kit(
+    base: Path, name: str, summary: str, domains: str = "[]"
+) -> None:
     instr = base / name / "v1" / "instructions"
     instr.mkdir(parents=True)
     (instr / "invariant.md").write_text("## Invariants\n\nRules.\n")
     (instr / "index.toml").write_text(
-        f'summary = "{summary}"\n\n'
+        f'summary = "{summary}"\ndomains = {domains}\n\n'
         "[[sections]]\n"
         'file = "invariant.md"\ntitle = "Invariants"\n'
         'gloss = "Core rules"\nalways_load = true\n'
@@ -86,3 +88,63 @@ def test_rerank_prompt_carries_the_context(
     ((sent_system, sent_user),) = backend.calls
     assert sent_system == system
     assert sent_user.startswith(head + "Candidate kits:\n1. ")
+
+
+# --- domains ------------------------------------------------------------------
+
+_NET_TEAM = "We run the routers of an internet provider and sell VPNs."
+
+
+@pytest.fixture()
+def domain_catalog(catalog: Path) -> Path:
+    """The two deploy kits, tagged with their domains, plus untagged kits."""
+    for kit, domain in (
+        ("web-api", "software-development"),
+        ("net-provisioning", "network-operations"),
+    ):
+        index = catalog / kit / "v1" / "instructions" / "index.toml"
+        index.write_text(
+            index.read_text().replace("domains = []", f'domains = ["{domain}"]')
+        )
+    _write_kit(catalog, "service-docs", "Document a new service.")
+    _write_kit(catalog, "release-notes", "Write release notes.")
+    (catalog / "domains.toml").write_text(
+        "[domains.network-operations]\n"
+        'description = "Routers, customer VPNs and internet access."\n\n'
+        "[domains.software-development]\n"
+        'description = "Web APIs, backend services and front ends."\n'
+    )
+    retrieval_index.clear_caches()
+    return catalog
+
+
+@pytest.mark.parametrize(
+    ("context", "listed"),
+    [
+        (
+            _NET_TEAM,
+            {
+                "net-provisioning [network-operations]",
+                "web-api [software-development]",
+                "service-docs",
+            },
+        ),
+        (None, {"net-provisioning", "web-api", "service-docs"}),
+    ],
+    ids=["context", "none"],
+)
+def test_rerank_lists_domain_tags_with_a_context(
+    domain_catalog: Path, context: str | None, listed: set[str]
+) -> None:
+    """
+    Ensure the rerank sees each candidate's domain tags when a context
+    is given, and the listing it saw before contexts existed otherwise.
+    """
+    backend = _Backend()
+    select_hybrid(
+        "deploy a new service", subject=None, backend=backend, context=context
+    )
+    ((_, user),) = backend.calls
+    lines = user.split("Candidate kits:\n", 1)[1].splitlines()
+    labels = {line.split(". ", 1)[1].split(": ", 1)[0] for line in lines}
+    assert labels == listed
