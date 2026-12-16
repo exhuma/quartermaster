@@ -28,13 +28,14 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from app import domains as domains_mod
 from app import kits as kits_mod
 from app.catalog.layering import CTX_SUBJECT, PRIVATE_LAYER_NAME
 from app.catalog.layering import resolve_subject as _resolve_subject
@@ -83,6 +84,9 @@ class KitDocument:
     :param requires_tools: The manifest ``requires_tools``.
     :param private: Whether the kit comes from the caller's private overlay
         (its embedding is never written to disk).
+    :param domains: The major's domain tags that the caller's domain
+        registry declares (:mod:`app.domains`); empty for a kit that fits
+        every domain.
     """
 
     name: str
@@ -93,6 +97,7 @@ class KitDocument:
     always_select: bool
     requires_tools: tuple[str, ...]
     private: bool
+    domains: tuple[str, ...] = ()
 
     @property
     def digest(self) -> str:
@@ -152,10 +157,14 @@ def build_documents(
         ``None`` for public kits only.
     :param glosses: Include section titles and glosses in the text.
     :returns: ``(documents, warnings)``; the warnings are the catalog
-        warnings of the kit selector (kits skipped for a bad manifest).
+        warnings of the kit selector (kits skipped for a bad manifest, a
+        malformed ``domains.toml``, domain tags the registry does not
+        declare, which are left out of the documents).
     """
     sub = _resolve_subject(subject)
     entries, warnings = kits_mod._catalog_entries(subject=sub)
+    registry, problems = domains_mod.load_registry(sub)
+    unknown: dict[str, set[str]] = {}
     docs: list[KitDocument] = []
     for info, app in entries:
         for version in info.versions:
@@ -188,9 +197,26 @@ def build_documents(
                     always_select=app.always_select,
                     requires_tools=tuple(app.requires_tools),
                     private=info.source_layer == PRIVATE_LAYER_NAME,
+                    domains=_known_tags(
+                        info.name, outline["domains"], registry, unknown
+                    ),
                 )
             )
-    return docs, warnings
+    return docs, warnings + domains_mod.catalog_warnings(problems, unknown)
+
+
+def _known_tags(
+    name: str,
+    tags: Sequence[str],
+    registry: Mapping[str, domains_mod.Domain],
+    unknown: dict[str, set[str]],
+) -> tuple[str, ...]:
+    """Return the *tags* the registry declares; record the others under
+    *name* in *unknown*."""
+    known = tuple(t for t in tags if t in registry)
+    if len(known) < len(tags):
+        unknown.setdefault(name, set()).update(set(tags) - set(known))
+    return known
 
 
 # --- retrieval ---------------------------------------------------------------

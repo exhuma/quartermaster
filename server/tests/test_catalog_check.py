@@ -24,12 +24,14 @@ def _kit(
     section: str = "invariant",
     always_load: bool = True,
     manifest: dict | None = None,
+    domains: str = "[]",
 ) -> None:
     instr = root / name / version / "instructions"
     instr.mkdir(parents=True)
     (instr / f"{section}.md").write_text("## Rules\n\nDo it.\n")
     (instr / "index.toml").write_text(
-        f"summary = {json.dumps(summary)}\n\n"
+        f"summary = {json.dumps(summary)}\n"
+        f"domains = {domains}\n\n"
         "[[sections]]\n"
         f'file = "{section}.md"\n'
         'title = "Rules"\n'
@@ -89,6 +91,31 @@ def test_broken_index_is_an_error(catalog, capsys) -> None:
     assert code == 1
     assert _codes(report, "errors") == [("broken", "load")]
     assert report["errors"][0]["message"]
+
+
+def test_domain_problems_are_errors(catalog, capsys) -> None:
+    """
+    Ensure a domain tag no domains.toml declares, a malformed domains value
+    and a malformed domains.toml are errors, and a declared tag is not.
+    """
+    (catalog / "domains.toml").write_text(
+        '[domains.networks]\ndescription = "Network operations."\n'
+    )
+    _kit(catalog, "infra", _ALPHA, domains='["networks"]')
+    _kit(catalog, "operators", _BETA, domains='["networks", "baking"]')
+    _kit(catalog, "malformed", "Release notes for desktop apps", domains="1")
+
+    code, report = _run(catalog, capsys)
+    (catalog / "domains.toml").write_text("[domains.Networks]\n")
+    _, bad_registry = _run(catalog, capsys)
+
+    assert code == 1
+    assert _codes(report, "errors") == [
+        ("malformed", "load"),
+        ("operators", "unknown-domain"),
+    ]
+    assert report["errors"][1]["message"].endswith(": baking")
+    assert _codes(bad_registry, "errors")[0] == ("*", "domains")
 
 
 def test_unservable_majors_are_errors(catalog, capsys) -> None:

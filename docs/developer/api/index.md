@@ -17,6 +17,10 @@ FastAPI app at import time and is covered narratively in the
 .. automodule:: app.kits
 ```
 
+```{eval-rst}
+.. automodule:: app.domains
+```
+
 ## Resolver pipeline
 
 ```{eval-rst}

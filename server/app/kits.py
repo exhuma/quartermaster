@@ -231,10 +231,14 @@ class KitIndex:
 
     :param summary: Brief kit description.
     :param sections: Ordered sections; document order is list order.
+    :param domains: Ids of the domains the major is made for (see
+        :mod:`app.domains`), in index order; empty for a kit that fits
+        every domain.
     """
 
     summary: str
     sections: list[KitSection]
+    domains: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -358,6 +362,50 @@ def _coerce_tool_ids(raw: Any, *, kit_name: str) -> list[str]:
     return list(raw)
 
 
+_DOMAIN_ID_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_MAX_DOMAIN_ID_LENGTH = 64
+
+
+def validate_domain_id(value: Any, where: str) -> str:
+    """
+    Check that *value* is a domain id: lowercase kebab-case.
+
+    :param value: The candidate id.
+    :param where: What holds the id, for the error message.
+    :returns: *value*.
+    :raises ValueError: If *value* is not 1-64 lowercase letters and digits
+        in hyphen-separated words.
+    """
+    if (
+        not isinstance(value, str)
+        or len(value) > _MAX_DOMAIN_ID_LENGTH
+        or not _DOMAIN_ID_PATTERN.fullmatch(value)
+    ):
+        raise ValueError(
+            f"{where} has an invalid domain id {value!r}: use lowercase "
+            f"letters and digits in words joined by single hyphens"
+        )
+    return value
+
+
+def _coerce_domain_ids(raw: Any, *, kit_name: str) -> tuple[str, ...]:
+    """
+    Validate the optional ``domains`` field of an ``index.toml``.
+
+    :param raw: Raw field value.
+    :param kit_name: Kit directory name (for error messages).
+    :returns: The domain ids in index order.
+    :raises ValueError: If the field is not a list of unique domain ids.
+    """
+    where = f"Index for kit {kit_name!r}: field 'domains'"
+    if not isinstance(raw, list):
+        raise ValueError(f"{where} must be a list of domain ids")
+    ids = tuple(validate_domain_id(value, where) for value in raw)
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"{where} lists a domain more than once")
+    return ids
+
+
 def _validate_manifest(raw: Any, kit_name: str) -> KitApplicability:
     """
     Validate and normalize an in-memory applicability manifest.
@@ -474,7 +522,11 @@ def _load_kit_index(index_path: Path, kit_name: str) -> KitIndex:
             )
         )
 
-    return KitIndex(summary=summary, sections=sections)
+    return KitIndex(
+        summary=summary,
+        sections=sections,
+        domains=_coerce_domain_ids(raw.get("domains", []), kit_name=kit_name),
+    )
 
 
 def _kit_version_paths(root: Path) -> dict[str, dict[str, Path]]:
@@ -852,15 +904,28 @@ def _ignored_keys_warning(
                 ", ".join(keys),
             )
     names = [name for name, _ in affected]
-    shown = ", ".join(names[:_IGNORED_KITS_NAMED])
-    if len(names) > _IGNORED_KITS_NAMED:
-        shown += f" and {len(names) - _IGNORED_KITS_NAMED} more"
     union = sorted({k for _, ks in affected for k in ks})
     return {
         "kit": "*",
-        "error": f"applicability.json of {len(names)} kit(s) ({shown}) has "
-        f"keys with no effect: {', '.join(union)}; {IGNORED_KEYS_HINT}",
+        "error": f"applicability.json of {len(names)} kit(s) "
+        f"({bounded_names(names)}) has keys with no effect: "
+        f"{', '.join(union)}; {IGNORED_KEYS_HINT}",
     }
+
+
+def bounded_names(names: list[str]) -> str:
+    """
+    Join the first five *names*, then say how many more there are.
+
+    Keeps a catalog warning that names kits small, however many it covers.
+
+    :param names: The names, in the order to show them.
+    :returns: E.g. ``"a, b, c, d, e and 2 more"``.
+    """
+    shown = ", ".join(names[:_IGNORED_KITS_NAMED])
+    if len(names) > _IGNORED_KITS_NAMED:
+        shown += f" and {len(names) - _IGNORED_KITS_NAMED} more"
+    return shown
 
 
 # ---------------------------------------------------------------------------
@@ -1020,8 +1085,10 @@ def read_kit_outline(
     :param version: Major version string; defaults to the latest.
     :param root: When given, return the outline for exactly this root
         (no binding-section merging). Used by layer-specific reads.
-    :returns: ``{name, version, summary, sections}`` where each section
-        is ``{id, title, gloss, always_load, binding, bytes}``.
+    :returns: ``{name, version, summary, domains, sections}`` where
+        *domains* lists the major's domain tags as written (see
+        :mod:`app.domains`) and each section is ``{id, title, gloss,
+        always_load, binding, bytes}``.
     :raises KitNotFoundError: If no kit with *name* exists.
     :raises KitVersionNotFoundError: If *version* does not exist.
     """
@@ -1044,6 +1111,7 @@ def read_kit_outline(
             "name": name,
             "version": resolved,
             "summary": index.summary,
+            "domains": list(index.domains),
             "sections": sections,
         }
 
@@ -1075,6 +1143,7 @@ def read_kit_outline(
         "name": name,
         "version": resolved,
         "summary": primary_index.summary,
+        "domains": list(primary_index.domains),
         "sections": sections,
     }
 

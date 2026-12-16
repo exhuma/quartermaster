@@ -20,16 +20,18 @@ import json
 import shutil
 import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from app import domains as domains_mod
 from app import kits as kits_mod
 from app.catalog.errors import (
     CatalogLayerNotFoundError,
     CatalogLayerReadonlyError,
 )
+from app.catalog.layering import CTX_SUBJECT
 from app.kits import (
     KitConflictError,
     KitLayerNotFoundError,
@@ -147,16 +149,25 @@ def _toml_basic_string(value: str) -> str:
     return f'"{escaped}"'
 
 
-def _render_index_toml(summary: str, sections: list[dict[str, Any]]) -> str:
+def _render_index_toml(
+    summary: str, sections: list[dict[str, Any]], domains: Sequence[str]
+) -> str:
     """
     Render an ``index.toml`` document from a summary and section list.
 
     :param summary: Kit version summary.
     :param sections: Ordered section dicts with keys ``file``, ``title``
         and optionally ``gloss``, ``always_load``, ``binding``.
-    :returns: TOML text with a ``summary`` and ordered ``[[sections]]``.
+    :param domains: The version's domain tags; none renders no
+        ``domains`` key.
+    :returns: TOML text with a ``summary``, the ``domains`` and ordered
+        ``[[sections]]``.
     """
-    lines = [f"summary = {_toml_basic_string(summary)}", ""]
+    lines = [f"summary = {_toml_basic_string(summary)}"]
+    if domains:
+        tags = ", ".join(_toml_basic_string(d) for d in domains)
+        lines.append(f"domains = [{tags}]")
+    lines.append("")
     for section in sections:
         lines.append("[[sections]]")
         lines.append(f"file = {_toml_basic_string(section['file'])}")
@@ -195,6 +206,7 @@ def _populate_instructions(
             }
             for s in sections
         ],
+        (),
     )
     writes.atomic_write_text(instr_dir / "index.toml", index_text)
 
@@ -203,14 +215,27 @@ def _validate_instructions(instr_dir: Path, name: str) -> None:
     """
     Validate a staged ``instructions/`` directory, raising on failure.
 
+    Stricter than a read: a domain tag that the caller's domain registry
+    does not declare is rejected here, where a read ignores it.
+
     :param instr_dir: Staged directory containing ``index.toml``.
     :param name: Kit name (for error messages).
-    :raises KitValidationError: If the index or its sections are invalid.
+    :raises KitValidationError: If the index or its sections are invalid,
+        or the index names an undeclared domain.
     """
     try:
-        kits_mod._load_kit_index(instr_dir / "index.toml", name)
+        index = kits_mod._load_kit_index(instr_dir / "index.toml", name)
     except (ValueError, FileNotFoundError) as exc:
         raise KitValidationError(str(exc)) from exc
+    if not index.domains:
+        return
+    registry, _problems = domains_mod.load_registry(CTX_SUBJECT)
+    unknown = [tag for tag in index.domains if tag not in registry]
+    if unknown:
+        raise KitValidationError(
+            f"Index for kit {name!r} names domains no "
+            f"{domains_mod.DOMAINS_FILENAME} declares: {', '.join(unknown)}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -641,12 +666,27 @@ def _rewrite_instructions(
         writes.replace_dir(staging, instr_dir)
 
 
-def _read_index_sections(instr_dir: Path) -> tuple[str, list[dict[str, Any]]]:
-    """Return ``(summary, sections)`` parsed from a staged index.toml."""
+def _read_index_sections(
+    instr_dir: Path, name: str
+) -> tuple[str, list[dict[str, Any]], tuple[str, ...]]:
+    """
+    Return ``(summary, sections, domains)`` parsed from a staged index.toml.
+
+    :param instr_dir: The staged ``instructions/`` directory.
+    :param name: Kit name (for error messages).
+    :raises KitValidationError: If the index's ``domains`` is malformed, so
+        a rewrite never drops or silently repairs the tags.
+    """
     raw = tomllib.loads((instr_dir / "index.toml").read_text(encoding="utf-8"))
     summary = str(raw.get("summary", ""))
     sections = [dict(s) for s in raw.get("sections", [])]
-    return summary, sections
+    try:
+        domains = kits_mod._coerce_domain_ids(
+            raw.get("domains", []), kit_name=name
+        )
+    except ValueError as exc:
+        raise KitValidationError(str(exc)) from exc
+    return summary, sections, domains
 
 
 def put_section(
@@ -687,7 +727,7 @@ def put_section(
 
     def _transform(staging: Path) -> None:
         writes.atomic_write_text(staging / file, body)
-        summary, sections = _read_index_sections(staging)
+        summary, sections, domains = _read_index_sections(staging, name)
         entry = {
             "file": file,
             "title": title,
@@ -701,7 +741,8 @@ def put_section(
         else:
             sections.append(entry)
         writes.atomic_write_text(
-            staging / "index.toml", _render_index_toml(summary, sections)
+            staging / "index.toml",
+            _render_index_toml(summary, sections, domains),
         )
 
     _rewrite_instructions(name, version, _transform, root=root)
@@ -726,13 +767,14 @@ def delete_section(
     file = f"{section_id}.md"
 
     def _transform(staging: Path) -> None:
-        summary, sections = _read_index_sections(staging)
+        summary, sections, domains = _read_index_sections(staging, name)
         remaining = [s for s in sections if s.get("file") != file]
         if len(remaining) == len(sections):
             return  # absent: no-op
         writes.remove_path(staging / file)
         writes.atomic_write_text(
-            staging / "index.toml", _render_index_toml(summary, remaining)
+            staging / "index.toml",
+            _render_index_toml(summary, remaining, domains),
         )
 
     _rewrite_instructions(name, version, _transform, root=root)
