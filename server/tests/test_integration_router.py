@@ -44,6 +44,7 @@ def test_integration_reports_provider_when_auth_enabled(
     assert body["oidc_issuer"] == "https://auth.example.com/realms/master"
     assert body["mcp_url"] == "https://instructions.example.com/kits/mcp"
     assert body["mcp_client_id"] == "quartermaster-cli"
+    assert body["agents_md_block"].startswith("## Quartermaster")
 
 
 def test_integration_auth_disabled_nulls_provider(
@@ -53,6 +54,7 @@ def test_integration_auth_disabled_nulls_provider(
     body = integration.integration()
     assert body["auth_disabled"] is True
     assert body["oidc_issuer"] is None
+    assert "Context:" in body["agents_md_block"]
     assert body["copilot_auth_enabled"] is False
     # Non-auth fields are still populated.
     assert body["mcp_url"] == "http://localhost:8000/kits/mcp"

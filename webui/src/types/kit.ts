@@ -113,6 +113,7 @@ export interface MintedToken extends AppToken {
 }
 
 export interface IntegrationInfo {
+  agents_md_block: string
   server_origin: string
   mcp_url: string
   oidc_issuer: string

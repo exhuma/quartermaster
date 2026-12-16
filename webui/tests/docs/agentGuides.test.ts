@@ -4,6 +4,7 @@ import { agentGuides, MCP_SERVER_NAME } from '@/docs/agentGuides'
 import claudeSettings from '@/docs/claude-code/settings.json?raw'
 
 const url = 'https://qm.example.test/mcp'
+const block = '## Quartermaster\n\nContext: <what this project does>\n'
 
 /** Return everything the guide of one agent offers to copy. */
 function snippets(id: string, clientId: string | null = null): string {
@@ -11,6 +12,7 @@ function snippets(id: string, clientId: string | null = null): string {
     mcp_url: url,
     mcp_client_id: clientId,
     copilot_auth_enabled: false,
+    agents_md_block: block,
   })
   const steps = guides.find((guide) => guide.id === id)?.steps ?? []
   return steps.flatMap((s) => s.snippets.map((x) => x.code)).join('\n')
@@ -23,6 +25,10 @@ describe('agentGuides', () => {
     )
     expect(matchers).toContain(`mcp__${MCP_SERVER_NAME}__resolve_kits`)
     expect(snippets('claude-code')).toContain(`http ${MCP_SERVER_NAME} ${url}`)
+  })
+
+  it('shows the AGENTS.md block the server sends', () => {
+    expect(snippets('claude-code')).toContain(block.trimEnd())
   })
 
   it.each(['claude-code', 'vs-code', 'opencode'])(
