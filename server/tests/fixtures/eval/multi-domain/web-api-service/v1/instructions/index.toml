@@ -1,0 +1,20 @@
+summary = "Build and deploy HTTP API services: endpoints, request handling, configuration and health checks for a new backend service."
+domains = ["software-development"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Rules every API service follows"
+always_load = true
+
+[[sections]]
+file = "endpoints.md"
+title = "Endpoints and routes"
+gloss = "Route naming, request validation and error responses"
+always_load = false
+
+[[sections]]
+file = "deploying.md"
+title = "Deploying a new service"
+gloss = "Container image, settings, health check and first deploy"
+always_load = false

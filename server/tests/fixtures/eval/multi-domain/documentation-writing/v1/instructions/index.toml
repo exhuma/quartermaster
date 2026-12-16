@@ -1,0 +1,19 @@
+summary = "Write clear documentation and runbooks: structure, plain language, step-by-step procedures with checks and examples."
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Rules for every document"
+always_load = true
+
+[[sections]]
+file = "runbooks.md"
+title = "Runbooks"
+gloss = "Step-by-step runbooks with checks, warnings and rollback"
+always_load = false
+
+[[sections]]
+file = "readmes.md"
+title = "READMEs"
+gloss = "What a README says and in which order"
+always_load = false

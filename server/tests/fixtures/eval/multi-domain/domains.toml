@@ -1,0 +1,12 @@
+# The domains this catalog's kits are made for. A kit lists its domains in
+# its major's instructions/index.toml (`domains = [...]`); a kit with none
+# fits every domain.
+
+[domains.software-development]
+description = "Building and running application software: web APIs and backend services, libraries, front ends, application databases, CI pipelines and releases."
+
+[domains.network-operations]
+description = "Operating a service provider's network: routers and switches, provisioning network services such as internet access and VPNs for customers, maintenance windows and NOC monitoring."
+
+[domains.transit-operations]
+description = "Running a public bus and tram network: routes, stops and timetables, service changes, vehicle and driver scheduling, disruption management and passenger information."

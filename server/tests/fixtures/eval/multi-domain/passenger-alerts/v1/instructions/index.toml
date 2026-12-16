@@ -1,0 +1,20 @@
+summary = "Inform passengers about service alerts: disruption messages on stop displays, in the app and on the website."
+domains = ["transit-operations"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Rules for passenger information"
+always_load = true
+
+[[sections]]
+file = "message-templates.md"
+title = "Message templates"
+gloss = "Templates for delays, diversions and cancellations"
+always_load = false
+
+[[sections]]
+file = "planned-works.md"
+title = "Planned works"
+gloss = "Announcing planned works and diversions in advance"
+always_load = false

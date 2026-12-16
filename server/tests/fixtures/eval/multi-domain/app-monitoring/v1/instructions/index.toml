@@ -1,0 +1,20 @@
+summary = "Monitor applications in production: metrics, structured logs, alert rules and paging the on-call developer."
+domains = ["software-development"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "What every production service must expose"
+always_load = true
+
+[[sections]]
+file = "alerts.md"
+title = "Alert rules"
+gloss = "Symptom-based alert rules with runbook links"
+always_load = false
+
+[[sections]]
+file = "on-call.md"
+title = "On-call paging"
+gloss = "Rotation, escalation and acknowledging pages"
+always_load = false
