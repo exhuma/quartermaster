@@ -19,7 +19,19 @@ Corpus sources (`corpus.py`):
 - **catalog-derived** — one self-probe per kit major, a task written from the
   major's summary (`corpus.self_probe_text`), expecting that kit.
 - **authored** — an optional `eval-cases.yaml` at the catalog root, written by
-  the domain owner: tasks with `kits_include` / `kits_forbid`.
+  the domain owner: tasks with `kits_include` / `kits_forbid`, and an
+  optional `context`. The context says what the project or team does,
+  in one to three sentences; the runner passes it to the selection with
+  the task. Self-probes have no context.
+
+```yaml
+cases:
+  - id: deploy-network
+    task: Deploy a new user-service to handle incoming requests.
+    context: Network team of a regional internet service provider.
+    kits_include: [net-service-provisioning]
+    kits_forbid: [web-api-service]
+```
 
 The runner (`runner.py`) runs each task through `app.retrieval.select_hybrid`
 with `resolve_kits`' default `limit` and the configured rerank, over the
@@ -35,7 +47,7 @@ retrieval quality: recall@1/3/5 and over everything delivered, precision@k,
 MRR, the share of cases with no expected kit in the top 5, and the token
 size of the default `resolve_kits` response for those kits, assembled by
 the resolver itself (tiktoken, `app/tokens.py`). A pipeline implements `selection.SelectionPipeline`
-(`name` + `rank(task) -> Ranking`) and registers in `runner.PIPELINES`;
+(`name` + `rank(task, context) -> Ranking`) and registers in `runner.PIPELINES`;
 `hybrid` is the production selection (`app/retrieval.py`, public kits, no
 rerank) and `hybrid+rerank` runs the same through the rerank step with a
 stub LLM that keeps the order (it checks the wiring; its numbers equal

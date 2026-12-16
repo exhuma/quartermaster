@@ -61,8 +61,9 @@ class SelectionPipeline(Protocol):
 
     name: str
 
-    def rank(self, task: str) -> Ranking:
-        """Return the ranked kits the pipeline would deliver for *task*."""
+    def rank(self, task: str, context: str | None = None) -> Ranking:
+        """Return the ranked kits the pipeline would deliver for *task* in
+        *context* (what the project or team does; ``None`` for none)."""
         ...
 
 
@@ -186,6 +187,7 @@ def build_selection_report(
         {
             "id": c.id,
             "task": c.task,
+            "context": c.context,
             "expected": c.kits_include,
             "pipelines": {
                 name: {

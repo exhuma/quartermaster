@@ -51,7 +51,11 @@ def _settings_or_none() -> Any:
 def _resolve_case(case: Case, settings: Any) -> dict[str, Any]:
     """Run one case through kit selection; return a record."""
     engine, selection = select_hybrid(
-        case.task, limit=RESOLVE_LIMIT, subject=None, settings=settings
+        case.task,
+        limit=RESOLVE_LIMIT,
+        subject=None,
+        settings=settings,
+        context=case.context,
     )
     return {
         "id": case.id,
@@ -117,15 +121,17 @@ class HybridPipeline:
     def __init__(self) -> None:
         self._settings = _settings_or_none()
 
-    def rank(self, task: str) -> Ranking:
-        """Return the kits hybrid selection would deliver for *task*, and
-        the tokens of the ``resolve_kits`` response that delivers them."""
+    def rank(self, task: str, context: str | None = None) -> Ranking:
+        """Return the kits hybrid selection would deliver for *task* in
+        *context*, and the tokens of the ``resolve_kits`` response that
+        delivers them."""
         engine, selection = select_hybrid(
             task,
             limit=RESOLVE_LIMIT,
             subject=None,
             settings=self._settings,
             backend=self._backend,
+            context=context,
         )
         names = [str(c["name"]) for c in selection["candidates"]]
         return Ranking(
@@ -234,7 +240,7 @@ def run_selection_eval(
         pipeline = PIPELINES[name]()
         rows: list[CaseResult] = []
         for case in cases:
-            ranking = pipeline.rank(case.task)
+            ranking = pipeline.rank(case.task, case.context)
             rows.append(
                 CaseResult(
                     case_id=case.id,

@@ -35,18 +35,31 @@ CASE_SETS = ("catalog", "authored", "all")
 
 @dataclass(frozen=True)
 class Case:
-    """One probe: a task plus the kits it should and must not select."""
+    """
+    One probe: a task plus the kits it should and must not select.
+
+    :param id: Unique case id, prefixed with its source.
+    :param task: The task text.
+    :param source: ``self-probe``, ``authored`` or a file's own subset tag.
+    :param kits_include: Kits the task should select.
+    :param kits_forbid: Kits the task must not select.
+    :param context: What the project or team does, passed to the selection
+        with the task; ``None`` for a task without context.
+    """
 
     id: str
     task: str
-    source: str  # "self-probe" | "authored" | a file's own subset tag
+    source: str
     kits_include: list[str] = field(default_factory=list)
     kits_forbid: list[str] = field(default_factory=list)
+    context: str | None = None
 
     def to_meta(self) -> dict[str, Any]:
+        """Return the case as plain data for a report."""
         return {
             "id": self.id,
             "task": self.task,
+            "context": self.context,
             "source": self.source,
             "expect": {
                 "kits_include": self.kits_include,
@@ -73,6 +86,7 @@ def _normalize_authored(
         kits_forbid=list(
             raw.get("kits_forbid") or expect.get("kits_forbid") or []
         ),
+        context=str(raw.get("context") or "").strip() or None,
     )
 
 
@@ -95,6 +109,8 @@ def load_cases_file(path: Path | str, source: str = "authored") -> list[Case]:
 
     A case may set ``source`` to tag its subset (e.g. ``negative``); it
     defaults to *source*. A case with ``kits_include: []`` expects no kit.
+    A case may set ``context``: what the project or team does, passed to
+    the selection with the task.
     """
     doc = yaml.safe_load(Path(path).read_text()) or {}
     raw_cases = doc.get("cases") or []

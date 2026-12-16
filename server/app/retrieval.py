@@ -351,6 +351,7 @@ def select_hybrid(
     subject: Any = CTX_SUBJECT,
     settings: Any = None,
     backend: Any = CONFIGURED,
+    context: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """
     Select kits for *task* by hybrid retrieval (and an optional rerank).
@@ -367,6 +368,8 @@ def select_hybrid(
         default candidate count.
     :param backend: The LLM backend for the rerank: the configured one by
         default, ``None`` for no rerank.
+    :param context: What the project or team the task is for does (free
+        text). The rerank sees it; ``None`` or blank for no context.
     :returns: ``(engine, selection)``; *engine* is ``hybrid`` or ``bm25``
         (no embedder), with ``+rerank`` when an LLM reordered the result.
         *selection* is ``{candidates, retrieved, rerank, confidence,
@@ -383,6 +386,7 @@ def select_hybrid(
         retrieved, else ``0.0``.
     """
     embedder, cache_dir, backend = _runtime(settings, backend)
+    context = (context or "").strip() or None
     docs, warnings = build_documents(subject)
     hits = retrieve(
         task,
@@ -399,7 +403,7 @@ def select_hybrid(
     if backend is not None and hits:
         timeout = getattr(settings, "llm_timeout_seconds", 8.0)
         started = time.perf_counter()
-        reranked = rerank(backend, task, hits, timeout=timeout)
+        reranked = rerank(backend, task, hits, timeout=timeout, context=context)
         rerank_info = {
             "ms": round((time.perf_counter() - started) * 1000, 1),
             "outcome": rerank_outcome(hits, reranked),

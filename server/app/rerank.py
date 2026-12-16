@@ -26,22 +26,34 @@ _RERANK_SYSTEM = (
     "most useful first. Use ONLY names from the list, leave out kits that do "
     "not fit, and return an empty list if none fits. Output JSON only."
 )
+# Appended to the system prompt when the caller described its context, so a
+# rerank without context sees exactly the prompt above.
+_RERANK_CONTEXT = (
+    " You also get the context: what the project or team the task is for "
+    "does. Prefer kits made for that context."
+)
 
 
 def rerank(
-    backend: Any, task: str, hits: Sequence[Hit], *, timeout: float
+    backend: Any,
+    task: str,
+    hits: Sequence[Hit],
+    *,
+    timeout: float,
+    context: str | None = None,
 ) -> list[Hit] | None:
     """
     Let an LLM reorder and filter the candidates.
 
-    The model sees only the task and each candidate's name and description.
-    Its answer is constrained to the candidate names: unknown names and
-    repeats are dropped.
+    The model sees only the task, the context when one is given, and each
+    candidate's name and description. Its answer is constrained to the
+    candidate names: unknown names and repeats are dropped.
 
     :param backend: An :class:`app.llm.LLMBackend`.
     :param task: The task text.
     :param hits: The fused candidates.
     :param timeout: The LLM request timeout in seconds.
+    :param context: What the project or team does, or ``None``.
     :returns: The chosen hits in the model's order (possibly empty), or
         ``None`` on any failure (the caller keeps the fused order).
     """
@@ -53,11 +65,13 @@ def rerank(
         f"{i}. {h.doc.name}: {h.doc.summary}"
         for i, h in enumerate(hits, start=1)
     )
-    user = f"Task:\n{task}\n\nCandidate kits:\n{listing}"
+    system, user = _RERANK_SYSTEM, f"Task:\n{task}\n\n"
+    if context:
+        system += _RERANK_CONTEXT
+        user += f"Context:\n{context}\n\n"
+    user += f"Candidate kits:\n{listing}"
     try:
-        data = backend.complete_json(
-            system=_RERANK_SYSTEM, user=user, timeout=timeout
-        )
+        data = backend.complete_json(system=system, user=user, timeout=timeout)
     except LLMError as exc:
         logger.warning("LLM rerank failed, keeping fused order: %s", exc)
         return None

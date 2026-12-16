@@ -111,6 +111,21 @@ def test_load_cases_file_tags_sources(tmp_path: Path) -> None:
     ]
 
 
+def test_load_cases_file_reads_context(tmp_path: Path) -> None:
+    """Ensure a case carries its context into the report, and a missing or
+    blank context is none."""
+    path = tmp_path / "cases.yaml"
+    path.write_text(
+        "cases:\n"
+        "  - {id: a, task: deploy it, context: ' The ISP network team. '}\n"
+        "  - {id: b, task: deploy it, context: '  '}\n"
+        "  - {id: c, task: deploy it}\n"
+    )
+    cases = load_cases_file(path)
+    assert [c.context for c in cases] == ["The ISP network team.", None, None]
+    assert cases[0].to_meta()["context"] == "The ISP network team."
+
+
 def _write_kit(base: Path, name: str, summary: str) -> None:
     instr = base / name / "v1" / "instructions"
     instr.mkdir(parents=True)
