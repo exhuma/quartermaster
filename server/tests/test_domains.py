@@ -1,8 +1,9 @@
 """
 Tests for catalog domains (``app.domains``): the layered registry, kit
-domain tags at serve time, and the kit write path that checks them.
+domain tags at serve time, the kit write path that checks them, and
+matching a caller's context against the domains.
 
-All run over small synthetic layered catalogs.
+All run over small synthetic layered catalogs and stub embedders.
 """
 
 from pathlib import Path
@@ -10,8 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from app import retrieval_index
 from app.config import KitLayerConfig
-from app.domains import Domain, load_registry
+from app.domains import Domain, load_registry, match_domains
 from app.kits import KitValidationError, read_kit_outline
 from app.private_kits import private_root_for
 from app.retrieval_documents import build_documents
@@ -138,3 +140,92 @@ def test_section_write_rejects_bad_domain_tags(
 
     assert (instr / "index.toml").read_text() == before
     assert not (instr / "extra.md").exists()
+
+
+_DOMAINS = [
+    Domain("network-operations", "Routers, customer VPNs and internet access."),
+    Domain("software-development", "Web APIs, backend services and apps."),
+    Domain(
+        "transit-operations", "Bus routes, timetables and the tram network."
+    ),
+]
+
+
+class _AxisEmbedder:
+    """A stub embedder: one axis per domain word, so cosines are exact."""
+
+    model_id = "axis-stub"
+    _axes = ("routers", "backend", "bus")
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        return [
+            [float(word in text.lower()) for word in self._axes] + [0.5]
+            for text in texts
+        ]
+
+
+class _FailingEmbedder:
+    model_id = "failing-stub"
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        raise RuntimeError("model gone")
+
+
+@pytest.mark.parametrize(
+    ("context", "expected"),
+    [
+        ("We run the routers of an ISP.", ["network-operations"]),
+        # "network" names one domain's text and another's name: the best
+        # BM25 score wins alone.
+        ("Our network team runs routers.", ["network-operations"]),
+        ("We bake bread.", []),
+        ("Bus routers.", ["network-operations", "transit-operations"]),
+    ],
+    ids=["one", "best-only", "none", "tie"],
+)
+def test_keywords_match_the_best_domain_without_embeddings(
+    context: str, expected: list[str]
+) -> None:
+    """
+    Ensure that without an embedder a context matches the domain sharing
+    the most keyword weight with it (all of them on a tie), and none when
+    it shares no keyword.
+    """
+    retrieval_index.clear_caches()
+    assert list(match_domains(context, _DOMAINS, min_score=0.9)) == expected
+
+
+@pytest.mark.parametrize(
+    ("min_score", "expected"),
+    [(0.7, ["network-operations", "software-development"]), (0.8, [])],
+    ids=["reached", "missed"],
+)
+def test_embeddings_match_domains_at_the_threshold(
+    tmp_path: Path, min_score: float, expected: list[str]
+) -> None:
+    """
+    Ensure that with an embedder every domain whose cosine similarity to
+    the context reaches the threshold matches (here two, at ~0.745).
+    """
+    retrieval_index.clear_caches()
+    matched = match_domains(
+        "Routers and a backend.",
+        _DOMAINS,
+        min_score=min_score,
+        embedder=_AxisEmbedder(),
+        cache_dir=tmp_path,
+    )
+    assert list(matched) == expected
+
+
+def test_failed_embedding_falls_back_to_keywords(tmp_path: Path) -> None:
+    """Ensure an embedder failure never breaks matching: keywords decide."""
+    retrieval_index.clear_caches()
+    matched = match_domains(
+        "We run the routers of an ISP.",
+        _DOMAINS,
+        min_score=0.99,
+        embedder=_FailingEmbedder(),
+        cache_dir=tmp_path,
+    )
+    assert list(matched) == ["network-operations"]

@@ -17,7 +17,8 @@ an id an earlier layer declared. A kit major tags itself with
 fits every domain. Ids are lowercase kebab-case.
 
 Selection (:mod:`app.retrieval`) matches the caller's context against the
-domain descriptions and boosts kits tagged with a matched domain. A tag no
+domain descriptions (:func:`match_domains`) and boosts kits tagged with a
+matched domain. A tag no
 ``domains.toml`` declares is ignored there, with one catalog warning; a
 malformed ``domains.toml`` declares nothing, with a warning of its own.
 ``python -m app.catalog_check`` reports both as errors, and the kit write
@@ -26,15 +27,17 @@ path rejects them.
 
 import logging
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from app import kits as kits_mod
 from app.catalog.layering import PRIVATE_LAYER_NAME
 from app.catalog.merge import scan_layers_merged
-from app.retrieval_index import text_digest
+from app.retrieval_index import bm25_index, cosines, text_digest, tokenize
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +146,56 @@ def load_registry(subject: Any) -> tuple[dict[str, Domain], list[str]]:
     return registry, problems
 
 
+def match_domains(
+    context: str,
+    domains: Sequence[Domain],
+    *,
+    min_score: float,
+    embedder: Any = None,
+    cache_dir: Path | None = None,
+) -> dict[str, float]:
+    """
+    Return the domains a caller's *context* describes.
+
+    With an embedder, a domain matches when the cosine similarity of the
+    context to the domain's :attr:`Domain.text` reaches *min_score*.
+    Without one, or when embedding fails, keywords decide: the domain with
+    the best BM25 score matches (all of them on a tie), if the context
+    shares a keyword with it.
+
+    :param context: What the project or team the task is for does.
+    :param domains: The domains to match.
+    :param min_score: The cosine similarity a matched domain reaches.
+    :param embedder: An embedder, or ``None`` for keywords alone.
+    :param cache_dir: The embeddings cache directory (needed with an
+        embedder).
+    :returns: ``{id: score}``, best first: the cosine similarity, or the
+        BM25 score without embeddings; empty when nothing matches.
+    """
+    if not domains or not context.strip():
+        return {}
+    scores = None
+    if embedder is not None and cache_dir is not None:
+        try:
+            scores = cosines(embedder, context, domains, cache_dir)
+        except Exception as exc:  # noqa: BLE001 - must never break selection
+            logger.warning("domain matching failed, keywords only: %s", exc)
+    if scores is not None:
+        keep = scores >= min_score
+    else:
+        query = tokenize([context])[0]
+        scores = (
+            np.asarray(bm25_index(domains).get_scores(query))
+            if query
+            else np.zeros(len(domains))
+        )
+        keep = (scores > 0) & (scores == scores.max())
+    matched = sorted(
+        (-float(scores[i]), d.id) for i, d in enumerate(domains) if keep[i]
+    )
+    return {domain_id: round(-score, 4) for score, domain_id in matched}
+
+
 def catalog_warnings(
     problems: list[str], unknown: Mapping[str, set[str]]
 ) -> list[dict[str, str]]:
@@ -176,5 +229,6 @@ __all__ = [
     "Domain",
     "catalog_warnings",
     "load_registry",
+    "match_domains",
     "read_domains_file",
 ]

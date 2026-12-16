@@ -32,7 +32,7 @@ import numpy as np
 from app.catalog.layering import CTX_SUBJECT
 from app.rerank import rerank, rerank_outcome
 from app.retrieval_documents import KitDocument, build_documents
-from app.retrieval_index import bm25_index, document_vectors, tokenize
+from app.retrieval_index import bm25_index, cosines, tokenize
 
 logger = logging.getLogger(__name__)
 
@@ -89,14 +89,10 @@ def _cosines(
     task: str, docs: Sequence[KitDocument], embedder: Any, cache_dir: Path
 ) -> np.ndarray | None:
     try:
-        matrix = np.asarray(document_vectors(embedder, docs, cache_dir))
-        query = np.asarray(embedder.encode([task])[0])
+        return cosines(embedder, task, docs, cache_dir)
     except Exception as exc:  # noqa: BLE001 - embeddings must never break it
         logger.warning("embedding retrieval failed, BM25 only: %s", exc)
         return None
-    norms = np.linalg.norm(matrix, axis=1) * np.linalg.norm(query)
-    norms[norms == 0] = 1.0
-    return np.asarray(matrix @ query / norms)
 
 
 def retrieve(

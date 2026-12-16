@@ -4,7 +4,8 @@ Cached search representations of texts: embeddings and BM25 indexes.
 Kit retrieval (:mod:`app.retrieval`) and domain matching
 (:mod:`app.domains`) both match a free text against a small set of
 described items. This module holds what they share: the BM25 tokenizer, a
-BM25 index per set of texts, and the embedding of each text.
+BM25 index per set of texts, and the embedding of each text with the cosine
+similarity of a query to a set of texts.
 
 Embeddings are cached per text, keyed by the SHA-256 of the embedding model
 id and the text: in memory, and on disk under ``<cache_dir>/documents/``
@@ -25,6 +26,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import bm25s
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +124,26 @@ def document_vectors(
     return [vectors[k] for k in keys]
 
 
+def cosines(
+    embedder: Any, text: str, docs: Sequence[IndexedText], cache_dir: Path
+) -> np.ndarray:
+    """
+    Return the cosine similarity of *text* to each of *docs*.
+
+    :param embedder: An :class:`app.embeddings.Embedder`.
+    :param text: The query text (embedded uncached).
+    :param docs: The texts to compare with (:func:`document_vectors`).
+    :param cache_dir: As for :func:`document_vectors`.
+    :returns: One similarity per text, in input order.
+    :raises Exception: Whatever the embedder raises.
+    """
+    matrix = np.asarray(document_vectors(embedder, docs, cache_dir))
+    query = np.asarray(embedder.encode([text])[0])
+    norms = np.linalg.norm(matrix, axis=1) * np.linalg.norm(query)
+    norms[norms == 0] = 1.0
+    return np.asarray(matrix @ query / norms)
+
+
 # --- BM25, rebuilt when the text set changes ---------------------------------
 
 _bm25_cache: OrderedDict[tuple[str, ...], bm25s.BM25] = OrderedDict()
@@ -171,6 +193,7 @@ __all__ = [
     "IndexedText",
     "bm25_index",
     "clear_caches",
+    "cosines",
     "document_vectors",
     "text_digest",
     "tokenize",
