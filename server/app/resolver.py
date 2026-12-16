@@ -73,7 +73,13 @@ VERSION_REPORT = (
 )
 
 # Fields returned only under ``include_diagnostics``; see slim_response.
-_DIAGNOSTIC_TOP_KEYS = ("engine", "candidates", "rerank", "coverage")
+_DIAGNOSTIC_TOP_KEYS = (
+    "engine",
+    "candidates",
+    "rerank",
+    "coverage",
+    "domains",
+)
 _DIAGNOSTIC_KIT_KEYS = ("score", "confidence", "reasons")
 
 
@@ -225,6 +231,7 @@ def empty_task_result() -> dict[str, Any]:
         "rerank": None,
         "confidence": "low",
         "coverage": 0.0,
+        "domains": [],
         "kits": [],
         "requires_tools": [],
         "version_report": None,
@@ -434,6 +441,7 @@ def assemble(
         "rerank": selection["rerank"],
         "confidence": selection["confidence"],
         "coverage": selection["coverage"],
+        "domains": selection.get("domains", []),
         "kits": kits_out,
         "requires_tools": sorted(
             {t for kit in kits_out for t in kit.get("requires_tools", [])}
@@ -449,7 +457,8 @@ def slim_response(result: dict[str, Any]) -> dict[str, Any]:
     Return *result* without its diagnostics-only fields.
 
     The default ``resolve_kits`` payload keeps what changes a coding agent's
-    decisions; ``engine``, ``candidates``, ``rerank``, ``coverage`` and each
+    decisions; ``engine``, ``candidates``, ``rerank``, ``coverage``,
+    the matched ``domains`` and each
     kit's ``score``, ``confidence`` and ``reasons`` are returned only under
     ``include_diagnostics``.
 

@@ -727,7 +727,9 @@ _REPORT_INSTRUCTION = (
 )
 
 
-def _build_diagnostics(result: dict, *, clarification_used: bool) -> dict:
+def _build_diagnostics(
+    result: dict, *, clarification_used: bool, context_source: str
+) -> dict:
     """
     Assemble the ``_diagnostics`` metadata block from a resolve *result*.
 
@@ -736,11 +738,15 @@ def _build_diagnostics(result: dict, *, clarification_used: bool) -> dict:
 
     :param result: The finalised resolve result (post-elicitation).
     :param clarification_used: Whether an elicitation round refined the task.
+    :param context_source: Where the context came from (``none``,
+        ``agent``, ``profile`` or ``both``).
     :returns: The diagnostics block to attach under ``result["_diagnostics"]``.
     """
     return {
         "engine": result.get("engine"),
         "clarification_used": clarification_used,
+        "context_source": context_source,
+        "domains": result.get("domains", []),
         "kit_scores": [
             {
                 "name": kit["name"],
@@ -955,7 +961,9 @@ async def resolve_kits(
         payload = {
             **result,
             "_diagnostics": _build_diagnostics(
-                result, clarification_used=clarification_used
+                result,
+                clarification_used=clarification_used,
+                context_source=context_source,
             ),
         }
     else:
@@ -964,6 +972,7 @@ async def resolve_kits(
         result,
         response_tokens=count_tokens(json.dumps(payload)),
         session_id=session_id,
+        context_source=context_source,
     )
     return payload
 

@@ -104,7 +104,7 @@ def _resolve_and_record(task: str) -> dict[str, Any]:
     result = resolver.resolve_kits(task=task)
     result["needs_clarification"] = None
     selection_metrics.record_resolve(
-        result, response_tokens=321, session_id="s-1"
+        result, response_tokens=321, session_id="s-1", context_source="agent"
     )
     return result
 
@@ -121,6 +121,7 @@ def test_resolve_emits_core_metrics(harness: Any) -> None:
         "engine": "bm25",
         "confidence": result["confidence"],
         "needs_clarification": False,
+        "context_source": "agent",
     }
     [tokens] = points["qm.resolve.response_tokens"]
     assert (tokens.count, tokens.sum) == (1, 321)

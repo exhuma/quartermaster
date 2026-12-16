@@ -375,6 +375,26 @@ def test_include_diagnostics_attaches_diagnostics_block(monkeypatch) -> None:
     assert "Quartermaster Insights" in diag["report_instruction"]
 
 
+def test_diagnostics_report_context_source_and_domains_only_there(
+    monkeypatch,
+) -> None:
+    """Ensure the matched domains and source stay out of the lean reply."""
+    tool = _get_tool("resolve_kits")
+    domains = [{"id": "finance", "score": 0.7}]
+    monkeypatch.setattr(
+        "app.main._resolve_kits",
+        lambda **k: {**_full_result(), "domains": domains},
+    )
+
+    full = _run(tool.fn(task="x", context="A bank.", include_diagnostics=True))
+    assert full["_diagnostics"]["context_source"] == "agent"
+    assert full["_diagnostics"]["domains"] == domains
+
+    lean = _run(tool.fn(task="x", context="A bank."))
+    assert "domains" not in lean
+    assert "context_source" not in lean
+
+
 # ---------------------------------------------------------------------------
 # Payload slimming
 # ---------------------------------------------------------------------------

@@ -124,6 +124,7 @@ def record_resolve(
     *,
     response_tokens: int,
     session_id: str | None,
+    context_source: str = "none",
 ) -> None:
     """
     Record a ``resolve_kits`` response and remember what it offered.
@@ -133,6 +134,8 @@ def record_resolve(
         each kit with ``name`` and ``reasons``.
     :param response_tokens: Tokens of the payload returned to the client.
     :param session_id: The MCP session id, or ``None`` when sessionless.
+    :param context_source: Where the context came from (``none``,
+        ``agent``, ``profile`` or ``both``); never the context text.
     """
     try:
         resolve_id = uuid.uuid4().hex
@@ -153,6 +156,7 @@ def record_resolve(
             engine=engine,
             confidence=result.get("confidence") or "none",
             needs_clarification=needs_clarification,
+            context_source=context_source,
             candidates=candidates,
             offers=[
                 (kit, ALWAYS if kit in forced else str(rank))

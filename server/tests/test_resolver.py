@@ -132,6 +132,7 @@ def test_response_has_full_schema() -> None:
         "rerank",
         "confidence",
         "coverage",
+        "domains",
         "kits",
         "requires_tools",
         "version_report",
@@ -250,6 +251,22 @@ def test_context_reaches_the_selection(
     monkeypatch.setattr(resolver, "select_hybrid", spy)
     resolver.resolve_kits(task="add a FastAPI endpoint", context="A bank.")
     assert seen == ["A bank."]
+
+
+def test_matched_domains_are_diagnostics_only() -> None:
+    """Ensure assemble carries the matched domains and slim drops them."""
+    selection = {
+        "confidence": "medium",
+        "retrieved": 0,
+        "rerank": None,
+        "coverage": 1.0,
+        "warnings": [],
+        "candidates": [],
+        "domains": [{"id": "finance", "score": 0.7}],
+    }
+    full = resolver.assemble("t", "bm25", selection)
+    assert full["domains"] == [{"id": "finance", "score": 0.7}]
+    assert "domains" not in resolver.slim_response(full)
 
 
 def test_irrelevant_sections_are_not_offered() -> None:
