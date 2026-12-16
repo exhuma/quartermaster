@@ -240,6 +240,18 @@ class PinProfileMatch(BaseModel):
     claim: str = Field(min_length=1)
     value: str = Field(min_length=1)
 
+    def matches(self, claims: Mapping[str, Any]) -> bool:
+        """
+        Return whether *claims* carry the configured claim value.
+
+        :param claims: The caller's validated token claims.
+        :returns: True when the claim has the value (or contains it).
+        """
+        actual = claims.get(self.claim)
+        if isinstance(actual, list):
+            return self.value in actual
+        return bool(actual == self.value)
+
 
 class PinProfile(BaseModel):
     """
@@ -266,10 +278,41 @@ class PinProfile(BaseModel):
         :param claims: The caller's validated token claims.
         :returns: True when the configured claim has the configured value.
         """
-        actual = claims.get(self.match.claim)
-        if isinstance(actual, list):
-            return self.match.value in actual
-        return bool(actual == self.match.value)
+        return self.match.matches(claims)
+
+
+class ContextProfile(BaseModel):
+    """
+    A default caller context for one class of callers.
+
+    :param name: Unique profile name, used in error messages.
+    :param match: The claim a caller must carry for the profile to apply.
+    :param context: What the callers' project or team does, as an agent
+        would pass it as ``context`` to ``resolve_kits``.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(min_length=1)
+    match: PinProfileMatch
+    context: str = Field(min_length=1)
+
+    @field_validator("context")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        """Reject a context that is only whitespace."""
+        if not value.strip():
+            raise ValueError("context must not be blank")
+        return value.strip()
+
+    def matches(self, claims: Mapping[str, Any]) -> bool:
+        """
+        Return whether a caller with *claims* falls under this profile.
+
+        :param claims: The caller's validated token claims.
+        :returns: True when the configured claim has the configured value.
+        """
+        return self.match.matches(claims)
 
 
 def load_known_tools(file_path: Path) -> frozenset[str]:
@@ -352,6 +395,65 @@ def load_pin_profiles_from_toml(file_path: Path) -> list[PinProfile]:
             raise ValueError(
                 f"Pin profiles file {file_path}: duplicate profile name "
                 f"{profile.name!r}"
+            )
+        profiles.append(profile)
+    return profiles
+
+
+def load_context_profiles_from_toml(file_path: Path) -> list[ContextProfile]:
+    """
+    Parse the server-side context profiles file.
+
+    Profiles are listed in priority order; the first one matching a
+    caller applies::
+
+        [[profiles]]
+        name = "platform-team"
+        match = { claim = "groups", value = "platform" }
+        context = "Internal platform team; Python services on Kubernetes."
+
+    :param file_path: Path to the profiles TOML file.
+    :returns: The profiles in file order (empty when the file lists none).
+    :raises ValueError: If the file is missing, is not valid TOML, has
+        unknown keys, or a profile is malformed or duplicates a name.
+    """
+    if not file_path.exists():
+        raise ValueError(
+            f"QM_CONTEXT_PROFILES_FILE points at a missing file: {file_path}"
+        )
+    try:
+        raw = tomllib.loads(file_path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(
+            f"Context profiles file {file_path} is not valid TOML: {exc}"
+        ) from exc
+
+    unknown = set(raw) - {"profiles"}
+    if unknown:
+        raise ValueError(
+            f"Context profiles file {file_path}: unknown top-level keys "
+            f"{sorted(unknown)}; only [[profiles]] is allowed"
+        )
+    entries = raw.get("profiles", [])
+    if not isinstance(entries, list):
+        raise ValueError(
+            f"Context profiles file {file_path}: 'profiles' must be an "
+            f"array of tables ([[profiles]])"
+        )
+
+    profiles: list[ContextProfile] = []
+    for pos, entry in enumerate(entries):
+        try:
+            profile = ContextProfile.model_validate(entry)
+        except ValidationError as exc:
+            raise ValueError(
+                f"Context profiles file {file_path}: [[profiles]] #{pos} is "
+                f"invalid: {exc}"
+            ) from exc
+        if any(p.name == profile.name for p in profiles):
+            raise ValueError(
+                f"Context profiles file {file_path}: duplicate profile "
+                f"name {profile.name!r}"
             )
         profiles.append(profile)
     return profiles
@@ -644,6 +746,10 @@ class Settings(BaseSettings):
         (``QM_PIN_PROFILES_FILE``), matched by a claim of the caller's
         token (:func:`load_pin_profiles_from_toml`). Parsed at startup; a
         missing or malformed file stops startup.
+    :param context_profiles_file: Optional TOML file of default caller
+        contexts (``QM_CONTEXT_PROFILES_FILE``), matched by a claim of the
+        caller's token (:func:`load_context_profiles_from_toml`). Parsed at
+        startup; a missing or malformed file stops startup.
     :param known_tools_file: Optional plain text file listing the tool IDs
         the deployment knows (``QM_KNOWN_TOOLS_FILE``), one per line, ``#``
         comments allowed. When set, a kit whose ``requires_tools`` names
@@ -792,6 +898,8 @@ class Settings(BaseSettings):
     unpinned_policy: UnpinnedPolicy = "latest"
     pin_profiles_file: Path | None = None
     _pin_profiles: list[PinProfile] = PrivateAttr(default_factory=list)
+    context_profiles_file: Path | None = None
+    _context_profiles: list[ContextProfile] = PrivateAttr(default_factory=list)
     # Optional per-kit min_version/deprecated policy.
     version_policy_file: Path | None = None
     _version_policy: dict[str, dict[str, Any]] | None = PrivateAttr(
@@ -822,6 +930,7 @@ class Settings(BaseSettings):
         "prompts_root",
         "prompt_layers_file",
         "pin_profiles_file",
+        "context_profiles_file",
         "version_policy_file",
         "known_tools_file",
         "mcp_instructions_file",
@@ -951,6 +1060,15 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _load_context_profiles(self) -> Settings:
+        """Parse ``context_profiles_file`` once; a broken file stops startup."""
+        if self.context_profiles_file is not None:
+            self._context_profiles = load_context_profiles_from_toml(
+                Path(self.context_profiles_file)
+            )
+        return self
+
+    @model_validator(mode="after")
     def _load_known_tools(self) -> Settings:
         """Parse ``known_tools_file`` once, so a broken file stops startup."""
         if self.known_tools_file is not None:
@@ -975,6 +1093,15 @@ class Settings(BaseSettings):
         :returns: The parsed profiles, or ``[]`` when none are configured.
         """
         return self._pin_profiles
+
+    @property
+    def context_profiles(self) -> list[ContextProfile]:
+        """
+        Return the default-context profiles, in priority order.
+
+        :returns: The parsed profiles, or ``[]`` when none are configured.
+        """
+        return self._context_profiles
 
     @property
     def effective_layers(self) -> list[KitLayerConfig]:
