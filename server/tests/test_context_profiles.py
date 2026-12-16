@@ -51,36 +51,19 @@ def test_load_parses_profiles_in_order(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "message"),
-    [
-        ("[[profiles]\n", "not valid TOML"),
-        ('[kits]\nx = "v1"\n', "unknown top-level keys"),
-        ('[[profiles]]\nname = "p"\ncontext = "c"\n', "#0 is invalid"),
-        (
-            '[[profiles]]\nname = "p"\n'
-            'match = { claim = "azp", value = "x" }\ncontext = "  "\n',
-            "#0 is invalid",
-        ),
-        (
-            '[[profiles]]\nname = "p"\n'
-            'match = { claim = "azp", value = "x" }\ncontext = "c"\n'
-            "extra = 1\n",
-            "#0 is invalid",
-        ),
-        (
-            '[[profiles]]\nname = "p"\n'
-            'match = { claim = "azp", value = "x" }\ncontext = "c"\n'
-            '[[profiles]]\nname = "p"\n'
-            'match = { claim = "azp", value = "y" }\ncontext = "d"\n',
-            "duplicate profile name 'p'",
-        ),
-    ],
+    "line",
+    ["", 'context = ""\n', 'context = "  "\n'],
+    ids=["none", "empty", "blank"],
 )
-def test_load_rejects_malformed_files(
-    tmp_path: Path, text: str, message: str
+def test_load_rejects_a_missing_or_blank_context(
+    tmp_path: Path, line: str
 ) -> None:
-    """Ensure a broken file fails loudly instead of being skipped."""
-    with pytest.raises(ValueError, match=message):
+    """Ensure a profile must carry a non-blank context."""
+    text = (
+        '[[profiles]]\nname = "p"\n'
+        'match = { claim = "azp", value = "x" }\n' + line
+    )
+    with pytest.raises(ValueError, match="#0 is invalid"):
         load_context_profiles_from_toml(_write(tmp_path, text))
 
 

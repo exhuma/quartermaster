@@ -14,7 +14,12 @@ from typing import Any
 
 import pytest
 
-from app.config import PinProfile, Settings, load_pin_profiles_from_toml
+from app.config import (
+    PinProfile,
+    Settings,
+    load_context_profiles_from_toml,
+    load_pin_profiles_from_toml,
+)
 from app.identity import reset_identity, set_identity
 from app.kits import resolve_effective_version
 
@@ -118,9 +123,6 @@ def test_load_pin_profiles_empty_file_has_no_profiles(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("text", "message"),
     [
-        ("[[profiles]\n", "not valid TOML"),
-        ('[kits]\nx = "v1"\n', "unknown top-level keys"),
-        ('profiles = "x"\n', "array of tables"),
         (
             '[[profiles]]\nname = "p"\nunpinned = "latest"\n',
             "#0 is invalid",
@@ -136,26 +138,60 @@ def test_load_pin_profiles_empty_file_has_no_profiles(tmp_path: Path) -> None:
             '[profiles.pins]\nkit = "2"\n',
             "#0 is invalid",
         ),
+    ],
+)
+def test_load_pin_profiles_rejects_malformed_profiles(
+    tmp_path: Path, text: str, message: str
+) -> None:
+    """Ensure a malformed pin profile fails with a message naming it."""
+    with pytest.raises(ValueError, match=message):
+        load_pin_profiles_from_toml(_write(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    ("loader", "label", "extra"),
+    [
+        (load_pin_profiles_from_toml, "Pin", ""),
+        (load_context_profiles_from_toml, "Context", 'context = "c"\n'),
+    ],
+    ids=["pin", "context"],
+)
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("[[profiles]\n", "{label} profiles file .* is not valid TOML"),
+        ('[kits]\nx = "v1"\n', "unknown top-level keys"),
+        ('profiles = "x"\n', "array of tables"),
         (
-            '[[profiles]]\nname = "p"\n'
-            'match = { claim = "azp", value = "x" }\nextra = 1\n',
+            '[[profiles]]\nname = "p"\n{extra}',
             "#0 is invalid",
         ),
         (
             '[[profiles]]\nname = "p"\n'
-            'match = { claim = "azp", value = "x" }\n'
+            'match = {{ claim = "azp", value = "x" }}\n{extra}extra = 1\n',
+            "#0 is invalid",
+        ),
+        (
             '[[profiles]]\nname = "p"\n'
-            'match = { claim = "azp", value = "y" }\n',
+            'match = {{ claim = "azp", value = "x" }}\n{extra}'
+            '[[profiles]]\nname = "p"\n'
+            'match = {{ claim = "azp", value = "y" }}\n{extra}',
             "duplicate profile name 'p'",
         ),
     ],
 )
-def test_load_pin_profiles_rejects_malformed_files(
-    tmp_path: Path, text: str, message: str
+def test_profile_loaders_reject_malformed_files(
+    tmp_path: Path,
+    loader: Any,
+    label: str,
+    extra: str,
+    text: str,
+    message: str,
 ) -> None:
-    """Ensure a malformed profiles file fails with a message naming it."""
-    with pytest.raises(ValueError, match=message):
-        load_pin_profiles_from_toml(_write(tmp_path, text))
+    """Ensure both profile files fail loudly, naming the file kind."""
+    body = text.format(extra=extra)
+    with pytest.raises(ValueError, match=message.format(label=label)):
+        loader(_write(tmp_path, body))
 
 
 def test_load_pin_profiles_missing_file_fails(tmp_path: Path) -> None:
