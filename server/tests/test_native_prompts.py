@@ -81,6 +81,7 @@ def test_integrate_project_prompt_targets_instruction_files() -> None:
     assert "AGENTS.md" in text
     assert "plain-language description of each task" in text
     assert "Context:" in text
+    assert "system or project instructions" in text
     assert "{{" not in text
 
 

@@ -1,4 +1,4 @@
-Install or upgrade the Quartermaster section in this project's agent instructions. Follow these steps:
+Install or upgrade the Quartermaster section in this project's agent instructions. Follow these steps. Without a repository (a chat agent, a scheduled job), show the person the section with the `Context:` line filled in and ask them to add it to your system or project instructions; change no files.
 
 1. Find the agent-instruction files in the project root: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, `.github/copilot-instructions.md`. Skip a file whose only content is an include of another file (for example `@AGENTS.md`); the included file is the one to change.
 2. In each file, look for an existing Quartermaster section in any form: a `## Quartermaster` or "instruction kits" heading, or a paragraph that names Quartermaster, `resolve_kits`, `select_kits`, `list_available_traits`, "trait vocabulary" or `instructions-exhuma`.

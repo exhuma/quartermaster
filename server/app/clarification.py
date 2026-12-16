@@ -31,8 +31,8 @@ NO_CONTEXT_QUESTION = (
     "stack. Take it from the `Context:` line in the Quartermaster section of "
     "AGENTS.md or of your system prompt; if there is none, infer it and "
     "pass it from now on. If a person can answer, offer to record it by "
-    "following the `integrate_project` prompt. If no person can answer, "
-    "change no files."
+    "following the prompt from `get_prompt('integrate_project')`. If no "
+    "person can answer, change no files."
 )
 
 

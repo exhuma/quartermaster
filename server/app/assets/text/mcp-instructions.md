@@ -76,8 +76,8 @@ matched) or `no_context` and a suggested `question`. Ask the user that
 question (or route it to whoever can answer), then call `resolve_kits`
 again with the task plus the answer. `no_context` is different: the kits are
 still returned, the question is an instruction for you (find the context,
-offer to write it into the project's instructions) and it comes once per
-session, not on every call.
+offer to record it in the project's instructions or in your own) and it
+comes once per session, not on every call.
 
 **When nothing matches, say more.** A task that matches no kit comes back
 with `confidence` `low` and no kits; describe it in more detail (the stack,
