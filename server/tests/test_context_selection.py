@@ -2,8 +2,8 @@
 Tests for kit selection with a caller context (``app.retrieval``).
 
 A context says what the project or team the task is for does. These tests
-run over small synthetic catalogs with keyword-only retrieval and stub LLM
-backends: no model download, no network.
+run over small synthetic catalogs with keyword-only retrieval (so domains
+match by keywords) and stub LLM backends: no model download, no network.
 """
 
 from __future__ import annotations
@@ -15,7 +15,8 @@ import pytest
 
 from app import retrieval_index
 from app.rerank import _RERANK_CONTEXT, _RERANK_SYSTEM
-from app.retrieval import select_hybrid
+from app.retrieval import retrieve, select_hybrid
+from app.retrieval_documents import build_documents
 
 
 class _Backend:
@@ -93,6 +94,7 @@ def test_rerank_prompt_carries_the_context(
 # --- domains ------------------------------------------------------------------
 
 _NET_TEAM = "We run the routers of an internet provider and sell VPNs."
+_APP_TEAM = "We build web APIs and the backend of an online shop."
 
 
 @pytest.fixture()
@@ -116,6 +118,118 @@ def domain_catalog(catalog: Path) -> Path:
     )
     retrieval_index.clear_caches()
     return catalog
+
+
+def _settings(tmp_path: Path, weight: float) -> SimpleNamespace:
+    return SimpleNamespace(
+        embeddings_cache_dir=tmp_path / "cache",
+        domain_min_score=0.62,
+        domain_boost_weight=weight,
+    )
+
+
+def _select(tmp_path: Path, context: str | None, weight: float = 0.05):
+    _, selection = select_hybrid(
+        "deploy a new service",
+        subject=None,
+        settings=_settings(tmp_path, weight),
+        backend=None,
+        context=context,
+    )
+    return selection
+
+
+@pytest.mark.parametrize(
+    ("context", "first", "domain"),
+    [
+        (_NET_TEAM, "net-provisioning", "network-operations"),
+        (_APP_TEAM, "web-api", "software-development"),
+    ],
+    ids=["network-team", "app-team"],
+)
+def test_context_puts_its_domain_kit_first(
+    domain_catalog: Path, tmp_path: Path, context: str, first: str, domain: str
+) -> None:
+    """
+    Ensure the same task selects the kit made for the caller's domain
+    first, says why, and reports the matched domain.
+    """
+    selection = _select(tmp_path, context)
+
+    top = selection["candidates"][0]
+    assert top["name"] == first
+    assert f"domain:{domain}" in top["reasons"]
+    assert [d["id"] for d in selection["domains"]] == [domain]
+
+
+def test_selection_is_unchanged_without_context(
+    domain_catalog: Path, tmp_path: Path
+) -> None:
+    """Ensure a call without context selects exactly as with no boost."""
+    assert _select(tmp_path, None) == _select(tmp_path, None, weight=0.0)
+    assert _select(tmp_path, None)["domains"] == []
+
+
+def test_selection_is_unchanged_without_domains(
+    catalog: Path, tmp_path: Path
+) -> None:
+    """Ensure a context changes nothing in a catalog without domains."""
+    assert _select(tmp_path, _NET_TEAM) == _select(tmp_path, None)
+
+
+def test_boost_reorders_without_dropping_or_lowering_kits(
+    domain_catalog: Path,
+) -> None:
+    """
+    Ensure the boost adds only to the kits tagged with a matched domain,
+    before the candidate cut: every kit stays, every other kit keeps its
+    score, and the boosted runner-up makes a one-kit cut.
+    """
+    docs, _ = build_documents(None)
+    task, domains = "deploy a new service", {"software-development": 1.0}
+    plain = {h.doc.name: h for h in retrieve(task, docs)}
+    boosted = {
+        h.doc.name: h
+        for h in retrieve(task, docs, domains=domains, domain_weight=0.05)
+    }
+    (top,) = retrieve(task, docs, top_n=1, domains=domains, domain_weight=0.05)
+
+    assert list(plain)[:2] == ["net-provisioning", "web-api"]
+    assert boosted.keys() == plain.keys()
+    raised = {n for n in plain if boosted[n].score != plain[n].score}
+    assert raised == {"web-api"}
+    assert boosted["web-api"].score > plain["web-api"].score
+    assert boosted["web-api"].domains == ("software-development",)
+    assert top.doc.name == "web-api"
+
+
+class _StubEmbedder:
+    model_id = "stub"
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        return [[float(len(text) % 7), 1.0] for text in texts]
+
+
+def test_boost_weighs_the_same_with_and_without_embeddings(
+    domain_catalog: Path, tmp_path: Path
+) -> None:
+    """
+    Ensure the domain list weighs against the task's rankings together:
+    two with embeddings, one without, so its push doubles with them.
+    """
+    docs, _ = build_documents(None)
+
+    def gain(**runtime: object) -> float:
+        task, domains = "deploy a new service", {"software-development": 1.0}
+        plain = {h.doc.name: h for h in retrieve(task, docs, **runtime)}
+        boosted = retrieve(
+            task, docs, domains=domains, domain_weight=0.05, **runtime
+        )
+        top = next(h for h in boosted if h.doc.name == "web-api")
+        return top.score - plain["web-api"].score
+
+    with_embeddings = gain(embedder=_StubEmbedder(), cache_dir=tmp_path)
+    assert with_embeddings == pytest.approx(2 * gain())
 
 
 @pytest.mark.parametrize(

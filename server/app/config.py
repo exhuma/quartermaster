@@ -554,6 +554,19 @@ class Settings(BaseSettings):
         kit must reach (``QM_SELECTION_MIN_SCORE``). Below it the kits are
         listed with ``low`` confidence and none is inlined. The default suits
         the default ``embeddings_model``; ``0`` turns the check off.
+    :param domain_min_score: Cosine similarity between a caller's context
+        and a catalog domain's description at which the domain matches
+        (``QM_DOMAIN_MIN_SCORE``; see :mod:`app.domains`). The value
+        belongs to the embedding model and the domain descriptions; the
+        default suits the default ``embeddings_model``. Without embeddings,
+        the domain that shares the most keywords with the context matches.
+    :param domain_boost_weight: Weight of the ranked list of kits tagged
+        with a matched domain, relative to the task's keyword and embedding
+        rankings together (``QM_DOMAIN_BOOST_WEIGHT``; see
+        :mod:`app.retrieval`). The default only swaps kits that fit the task
+        about equally well (see
+        ``tests/fixtures/eval/CONTEXT-RESULTS.md``); ``0`` turns the boost
+        off (the rerank still sees the context).
     :param elicitation_enabled: When true (default), ``resolve_kits`` may ask
         the user (via MCP elicitation) to clarify an empty task or one no kit
         matched, if the call is interactive (its ``interactive`` argument, true
@@ -738,6 +751,9 @@ class Settings(BaseSettings):
     # descriptions (app/retrieval.py). Read per request.
     selection_candidates: int = Field(default=25, ge=1, le=100)
     selection_min_score: float = 0.55
+    # Caller context: domains matched against it boost their kits.
+    domain_min_score: float = 0.62
+    domain_boost_weight: float = Field(default=0.025, ge=0.0)
     # MCP elicitation for the one-shot ``resolve_kits`` tool: the deployment
     # switch for asking the user to clarify empty or unmatched tasks. Off,
     # or when the client cannot be asked, open questions are returned as

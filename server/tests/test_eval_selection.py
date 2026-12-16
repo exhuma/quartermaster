@@ -233,6 +233,57 @@ def test_hybrid_pipelines_rank_by_description(
     assert hybrid["recall@1"] == rerank["recall@1"] == 1.0
 
 
+@pytest.fixture()
+def context_cases(selection_catalog: Path) -> Path:
+    """Two kits for one task, tagged with different domains, and the task
+    asked by a team of each domain."""
+    kits = selection_catalog.parent / "kits"
+    for kit, domain in (("mod-py", "software"), ("mod-vue", "networks")):
+        index = kits / kit / "v1" / "instructions" / "index.toml"
+        index.write_text(
+            index.read_text().replace(
+                "\n\n[[sections]]",
+                f'\ndomains = ["{domain}"]\n\n[[sections]]',
+                1,
+            )
+        )
+    (kits / "domains.toml").write_text(
+        '[domains.software]\ndescription = "Python backend services."\n\n'
+        '[domains.networks]\ndescription = "Routers and customer VPNs."\n'
+    )
+    cases = selection_catalog.parent / "context-cases.yaml"
+    cases.write_text(
+        "cases:\n"
+        "  - {id: app, task: write the guidance, context: our python backend,"
+        " kits_include: [mod-py], kits_forbid: [mod-vue]}\n"
+        "  - {id: net, task: write the guidance, context: our routers,"
+        " kits_include: [mod-vue], kits_forbid: [mod-py]}\n"
+    )
+    return cases
+
+
+def test_pipelines_select_by_the_case_context(context_cases: Path) -> None:
+    """
+    Ensure the eval selects each case in its context: the same task puts
+    each team's kit first (one ranking for both could not), through the
+    stub rerank too.
+    """
+    from app import retrieval_index
+
+    retrieval_index.clear_caches()
+    report = run_selection_eval(
+        context_cases,
+        pipelines=["hybrid", "hybrid+rerank"],
+        self_probes=False,
+    )
+    for name in ("hybrid", "hybrid+rerank"):
+        overall = report["pipelines"][name]["overall"]
+        assert (overall["recall@1"], overall["ordered"]) == (1.0, 1.0)
+    assert report["pipelines"]["hybrid+rerank"]["overall"]["engines"] == {
+        "bm25+rerank": 2
+    }
+
+
 def test_pipeline_registry_holds_the_production_selection() -> None:
     """Ensure the registry offers hybrid selection with and without rerank."""
     assert set(PIPELINES) == {"hybrid", "hybrid+rerank"}

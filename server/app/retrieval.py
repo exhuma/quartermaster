@@ -9,6 +9,13 @@ reciprocal rank fusion. When an LLM backend is configured (:mod:`app.llm`),
 it reorders the top candidates and may drop the ones that do not fit; any
 failure keeps the fused order.
 
+A caller may describe its context: what the project or team the task is for
+does. The context never selects kits by itself. When it matches a catalog
+domain (:mod:`app.domains`), the kits tagged with that domain form one more
+ranked list in the fusion, weighted by ``QM_DOMAIN_BOOST_WEIGHT``: a small
+push for the kits made for the context, which never removes a kit. The
+rerank sees the context and each candidate's domain tags.
+
 The response scales with the number of kits returned, never with the
 catalog: only the fused top candidates reach the reranker, and only the top
 *limit* reach the caller.
@@ -22,14 +29,16 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from app import domains as domains_mod
 from app.catalog.layering import CTX_SUBJECT
+from app.catalog.layering import resolve_subject as _resolve_subject
 from app.rerank import rerank, rerank_outcome
 from app.retrieval_documents import KitDocument, build_documents
 from app.retrieval_index import bm25_index, cosines, tokenize
@@ -67,6 +76,8 @@ class Hit:
     :param dense_rank: 1-based embedding rank, ``None`` without embeddings.
     :param cosine: Cosine similarity to the task, ``None`` without
         embeddings.
+    :param domains: The matched domains the kit is tagged with: they
+        boosted its score.
     """
 
     doc: KitDocument
@@ -74,6 +85,7 @@ class Hit:
     bm25_rank: int | None
     dense_rank: int | None
     cosine: float | None
+    domains: tuple[str, ...] = ()
 
 
 # --- retrieval ---------------------------------------------------------------
@@ -103,13 +115,16 @@ def retrieve(
     cache_dir: Path | None = None,
     top_n: int = 25,
     rrf_k: int = RRF_K,
+    domains: Mapping[str, float] | None = None,
+    domain_weight: float = 0.0,
 ) -> list[Hit]:
     """
     Rank kits for *task* by fused BM25 and embedding ranks.
 
     A document enters the BM25 ranking only when it shares a keyword with
     the task; with an embedder every document is in the embedding ranking.
-    Each kit appears once, with its best major.
+    Each kit appears once, with its best major. With matched *domains*, the
+    domain list is fused in before the *top_n* cut (:func:`_boost`).
 
     :param task: The task text.
     :param docs: The caller's documents
@@ -119,6 +134,11 @@ def retrieve(
         embedder).
     :param top_n: Number of kits to return.
     :param rrf_k: The reciprocal rank fusion constant.
+    :param domains: The domains the caller's context matched
+        (:func:`app.domains.match_domains`).
+    :param domain_weight: The weight of the domain list relative to the
+        task's rankings together (one or two), so that it means the same
+        with and without embeddings; ``0`` for none.
     :returns: Up to *top_n* hits, best first.
     """
     if not docs or not task.strip():
@@ -152,7 +172,10 @@ def retrieve(
                 cosine=None if cos is None else float(cos[i]),
             )
         )
-    hits.sort(key=lambda h: (-h.score, h.doc.name, h.doc.version))
+    hits.sort(key=_by_score)
+    if domains and domain_weight > 0:
+        weight = domain_weight * (1 if cos is None else 2)
+        hits = sorted(_boost(hits, domains, weight, rrf_k), key=_by_score)
     seen: set[str] = set()
     best: list[Hit] = []
     for hit in hits:
@@ -160,6 +183,36 @@ def retrieve(
             seen.add(hit.doc.name)
             best.append(hit)
     return best[:top_n]
+
+
+def _by_score(hit: Hit) -> tuple[float, str, str]:
+    return -hit.score, hit.doc.name, hit.doc.version
+
+
+def _boost(
+    hits: Sequence[Hit],
+    domains: Mapping[str, float],
+    weight: float,
+    rrf_k: int,
+) -> list[Hit]:
+    """
+    Fuse the domain list into *hits* (fused, best first).
+
+    The list holds the kits tagged with a matched domain, in their fused
+    order; the majors of one kit share its rank. Each adds
+    ``weight / (rrf_k + rank)`` to its score. A kit outside the list keeps
+    its score: the boost reorders, it never removes.
+    """
+    ranks: dict[str, int] = {}
+    boosted = []
+    for hit in hits:
+        tags = tuple(t for t in hit.doc.domains if t in domains)
+        if tags:
+            rank = ranks.setdefault(hit.doc.name, len(ranks) + 1)
+            score = hit.score + weight / (rrf_k + rank)
+            hit = replace(hit, score=score, domains=tags)
+        boosted.append(hit)
+    return boosted
 
 
 # --- the resolve_kits selection ----------------------------------------------
@@ -182,6 +235,7 @@ def _candidate(
         reasons.append(f"bm25:#{hit.bm25_rank}")
     if hit.dense_rank is not None:
         reasons.append(f"embedding:#{hit.dense_rank}")
+    reasons += [f"domain:{d}" for d in hit.domains]
     if rank_reason:
         reasons.append(rank_reason)
     return _entry(hit.doc, round(hit.score, 4), confidence, reasons)
@@ -224,6 +278,47 @@ def _runtime(settings: Any, backend: Any) -> tuple[Any, Path | None, Any]:
     return embedder, Path(settings.embeddings_cache_dir), backend
 
 
+def _tagged_domains(
+    docs: Sequence[KitDocument], subject: Any
+) -> list[domains_mod.Domain]:
+    """Return the declared domains that *docs* are tagged with."""
+    tags = {tag for doc in docs for tag in doc.domains}
+    if not tags:
+        return []
+    registry, _problems = domains_mod.load_registry(_resolve_subject(subject))
+    return [registry[tag] for tag in sorted(tags) if tag in registry]
+
+
+def _run_rerank(
+    backend: Any,
+    task: str,
+    hits: list[Hit],
+    settings: Any,
+    context: str | None,
+) -> tuple[list[Hit] | None, dict[str, Any]]:
+    """Return the reranked hits (``None`` on failure) and ``{ms, outcome}``."""
+    timeout = getattr(settings, "llm_timeout_seconds", 8.0)
+    started = time.perf_counter()
+    reranked = rerank(backend, task, hits, timeout=timeout, context=context)
+    return reranked, {
+        "ms": round((time.perf_counter() - started) * 1000, 1),
+        "outcome": rerank_outcome(hits, reranked),
+    }
+
+
+def _always_selected(
+    docs: Sequence[KitDocument], chosen: set[str]
+) -> list[dict[str, Any]]:
+    """Return the entries of the ``always_select`` kits not *chosen*."""
+    forced: dict[str, dict[str, Any]] = {}
+    for doc in docs:
+        if doc.always_select and doc.name not in chosen:
+            forced.setdefault(
+                doc.name, _entry(doc, 0.0, "low", [ALWAYS_SELECT_REASON])
+            )
+    return list(forced.values())
+
+
 def select_hybrid(
     task: str,
     *,
@@ -246,17 +341,19 @@ def select_hybrid(
     :param subject: As for
         :func:`app.retrieval_documents.build_documents`.
     :param settings: Application settings; ``None`` runs BM25 alone with the
-        default candidate count.
+        default candidate count and no domain boost.
     :param backend: The LLM backend for the rerank: the configured one by
         default, ``None`` for no rerank.
     :param context: What the project or team the task is for does (free
-        text). The rerank sees it; ``None`` or blank for no context.
+        text): it boosts the kits of the domains it matches, and the rerank
+        sees it. ``None`` or blank for no context.
     :returns: ``(engine, selection)``; *engine* is ``hybrid`` or ``bm25``
         (no embedder), with ``+rerank`` when an LLM reordered the result.
         *selection* is ``{candidates, retrieved, rerank, confidence,
-        coverage, warnings}``: each candidate
+        coverage, domains, warnings}``: each candidate
         ``{name, latest_version, score, confidence, reasons, summary}``
-        (plus ``always_select`` and ``requires_tools`` when set); an
+        (plus ``always_select`` and ``requires_tools`` when set), with a
+        ``domain:<id>`` reason per matched domain that boosted it; an
         appended ``always_select`` kit has the reasons
         ``[ALWAYS_SELECT_REASON]``; *retrieved* is the number of fused
         candidates before the rerank and the *limit* cut; *rerank* is
@@ -264,17 +361,31 @@ def select_hybrid(
         ``changed``, ``unchanged`` or ``failed`` (the fused order was
         kept); *confidence* is ``low`` when no kit was retrieved or the match
         is weak, else ``medium``; *coverage* is ``1.0`` when any kit was
-        retrieved, else ``0.0``.
+        retrieved, else ``0.0``; *domains* lists the domains the context
+        matched, ``{id, score}`` each, best first (empty without a context,
+        matched domain or boost).
     """
     embedder, cache_dir, backend = _runtime(settings, backend)
     context = (context or "").strip() or None
     docs, warnings = build_documents(subject)
+    weight = getattr(settings, "domain_boost_weight", 0.0)
+    matched: dict[str, float] = {}
+    if context and weight > 0:
+        matched = domains_mod.match_domains(
+            context,
+            _tagged_domains(docs, subject),
+            min_score=settings.domain_min_score,
+            embedder=embedder,
+            cache_dir=cache_dir,
+        )
     hits = retrieve(
         task,
         docs,
         embedder=embedder,
         cache_dir=cache_dir,
         top_n=max(limit, getattr(settings, "selection_candidates", 25)),
+        domains=matched,
+        domain_weight=weight,
     )
     engine = ENGINE_HYBRID if embedder is not None else ENGINE_BM25
     retrieved = len(hits)
@@ -282,17 +393,12 @@ def select_hybrid(
     rerank_info: dict[str, Any] | None = None
     weak = _is_weak(hits, getattr(settings, "selection_min_score", 0.0))
     if backend is not None and hits:
-        timeout = getattr(settings, "llm_timeout_seconds", 8.0)
-        started = time.perf_counter()
-        reranked = rerank(backend, task, hits, timeout=timeout, context=context)
-        rerank_info = {
-            "ms": round((time.perf_counter() - started) * 1000, 1),
-            "outcome": rerank_outcome(hits, reranked),
-        }
+        reranked, rerank_info = _run_rerank(
+            backend, task, hits, settings, context
+        )
         if reranked is not None:
             engine += RERANK_SUFFIX
-            hits = reranked
-            weak = False
+            hits, weak = reranked, False
             rank_reason = {
                 h.doc.name: f"rerank:#{i}" for i, h in enumerate(hits, 1)
             }
@@ -301,19 +407,14 @@ def select_hybrid(
         _candidate(h, rank_reason.get(h.doc.name), confidence)
         for h in hits[: max(1, min(limit, 30))]
     ]
-    chosen = {c["name"] for c in selected}
-    forced: dict[str, dict[str, Any]] = {}
-    for doc in docs:
-        if doc.always_select and doc.name not in chosen:
-            forced.setdefault(
-                doc.name, _entry(doc, 0.0, "low", [ALWAYS_SELECT_REASON])
-            )
     return engine, {
-        "candidates": selected + list(forced.values()),
+        "candidates": selected
+        + _always_selected(docs, {c["name"] for c in selected}),
         "retrieved": retrieved,
         "rerank": rerank_info,
         "confidence": confidence,
         "coverage": 1.0 if selected else 0.0,
+        "domains": [{"id": i, "score": s} for i, s in matched.items()],
         "warnings": warnings,
     }
 
