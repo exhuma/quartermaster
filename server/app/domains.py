@@ -17,10 +17,10 @@ an id an earlier layer declared. A kit major tags itself with
 fits every domain. Ids are lowercase kebab-case.
 
 Selection (:mod:`app.retrieval`) matches the caller's context against the
-domain descriptions (:func:`match_domains`) and boosts kits tagged with a
-matched domain. A tag no
-``domains.toml`` declares is ignored there, with one catalog warning; a
-malformed ``domains.toml`` declares nothing, with a warning of its own.
+domain descriptions (:func:`match_domains`) and boosts the kits tagged with
+a matched domain and the untagged ones. A tag no ``domains.toml`` declares
+is ignored there, with one catalog warning; a malformed ``domains.toml``
+declares nothing, with a warning of its own.
 ``python -m app.catalog_check`` reports both as errors, and the kit write
 path rejects them.
 """
