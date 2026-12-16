@@ -37,6 +37,7 @@ from collections import OrderedDict
 from typing import Any
 
 from app import telemetry
+from app.context import ContextSource
 from app.identity import current_sub
 from app.observability import local_store
 from app.retrieval import ALWAYS_SELECT_REASON
@@ -124,7 +125,7 @@ def record_resolve(
     *,
     response_tokens: int,
     session_id: str | None,
-    context_source: str = "none",
+    context_source: ContextSource = "none",
 ) -> None:
     """
     Record a ``resolve_kits`` response and remember what it offered.

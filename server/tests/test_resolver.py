@@ -489,7 +489,7 @@ def test_dedup_never_suppresses_undelivered_section(
     assert "already_delivered" not in fresh
 
 
-def testdedup_ledger_error_degrades_to_full_inline(
+def test_dedup_ledger_error_degrades_to_full_inline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(resolver, "get_settings", lambda: _dedup_settings())
@@ -501,7 +501,7 @@ def testdedup_ledger_error_degrades_to_full_inline(
         def record_delivered(self, *a, **k):
             raise RuntimeError("ledger down")
 
-    monkeypatch.setattr(resolver, "dedup_ledger", lambda _sid: _Boom())
+    monkeypatch.setattr(resolver, "_dedup_ledger", lambda _sid: _Boom())
     # filter_already_delivered raising must not break the resolve; the ledger
     # contract returns "all fresh" on error, but even a hard raise is caught
     # by the resolver falling back to full inline.

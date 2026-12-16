@@ -75,7 +75,7 @@ def session_ids(monkeypatch: pytest.MonkeyPatch) -> list[str | None]:
         seen.append(sid)
         return fresh if sid else None
 
-    monkeypatch.setattr(resolver, "dedup_ledger", _ledger)
+    monkeypatch.setattr(resolver, "_dedup_ledger", _ledger)
     return seen
 
 

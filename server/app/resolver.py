@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app import embeddings, session_ledger, telemetry
+from app.clarification import NO_CONTEXT, needs_clarification
 from app.config import get_settings
 from app.identity import current_sub
 from app.kits import read_kit, read_kit_outline, resolve_effective_version
@@ -131,7 +132,7 @@ def _suggest_gap_title(task: str) -> str:
     return collapsed[: _MAX_GAP_TITLE_LEN - 1].rstrip() + "…"
 
 
-def dedup_ledger(
+def _dedup_ledger(
     session_id: str | None,
 ) -> session_ledger.SessionDeliveryLedger | None:
     """Return the session dedup ledger, or ``None`` to inline everything.
@@ -145,6 +146,40 @@ def dedup_ledger(
         return session_ledger.get_ledger(get_settings())
     except Exception:
         return None
+
+
+def pending_clarification(
+    result: dict[str, Any],
+    *,
+    task_given: bool,
+    session_id: str | None,
+    agent_context: str | None,
+) -> dict[str, Any] | None:
+    """
+    Return what a response still needs from the caller, if anything.
+
+    Wraps :func:`app.clarification.needs_clarification` with the
+    once-per-session gate of the ``no_context`` hint: it is due when the
+    agent passed no context and the session was not told yet, and is
+    recorded in the session ledger only when it is returned. Without a
+    session or with the ledger off it repeats on every such call.
+
+    :param result: The final resolve result.
+    :param task_given: Whether the call ended up with a non-empty task.
+    :param session_id: The caller's MCP session id, or ``None``.
+    :param agent_context: The ``context`` the agent passed.
+    :returns: ``None`` or ``{reason, question}``.
+    """
+    ledger = _dedup_ledger(session_id) if session_id else None
+    due = not (agent_context or "").strip() and not (
+        ledger is not None and ledger.notice_sent(session_id, NO_CONTEXT)
+    )
+    pending = needs_clarification(
+        result, task_given=task_given, context_due=due
+    )
+    if ledger is not None and pending and pending["reason"] == NO_CONTEXT:
+        ledger.record_notice(session_id, NO_CONTEXT)
+    return pending
 
 
 def _split_always(
@@ -258,7 +293,7 @@ class _Inliner:
         self._request = request
         self._embedder = _section_embedder(settings)
         self._min_score = getattr(settings, "embeddings_min_score", 0.30)
-        self._ledger = dedup_ledger(request.session_id)
+        self._ledger = _dedup_ledger(request.session_id)
 
     def content(self, name: str, version: str, outline: Any) -> dict[str, Any]:
         """Return ``always_load_markdown``, ``fetch_on_demand`` and, when

@@ -57,7 +57,7 @@ from pydantic import ValidationError
 logger = logging.getLogger(__name__)
 
 from app import health as health_probes
-from app import resolver, selection_metrics, telemetry
+from app import selection_metrics, telemetry
 from app.auth import JWTAuthMiddleware, NoAuthMiddleware
 from app.authz import EditorRequiredError, PrivateKitAccessError
 from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
@@ -65,11 +65,10 @@ from app.changelog import load_changelog_json
 from app.clarification import (
     EMPTY_TASK_QUESTION,
     NO_MATCH_QUESTION,
-    needs_clarification,
     no_kit_matched,
 )
 from app.config import Settings, get_settings
-from app.context import effective_context
+from app.context import ContextSource, effective_context
 from app.dav.webdav_app import mount_dav
 from app.docs_site import mount_docs
 from app.eval.jobs import EvalJobNotFoundError
@@ -116,7 +115,11 @@ from app.prompt_catalog import list_all_prompts as list_all_catalog_prompts
 from app.prompt_catalog import read_prompt as read_catalog_prompt
 from app.prompts import get_canned_prompt as _get_canned_prompt
 from app.prompts import list_canned_prompts as _list_canned_prompts
-from app.resolver import empty_task_result, slim_response
+from app.resolver import (
+    empty_task_result,
+    pending_clarification,
+    slim_response,
+)
 from app.resolver import resolve_kits as _resolve_kits
 from app.routers import (
     app_tokens,
@@ -704,8 +707,6 @@ async def _elicit_text(ctx: Context | None, message: str) -> str | None:
     return text or None
 
 
-_NO_CONTEXT = "no_context"
-
 _REPORT_INSTRUCTION = (
     "Quartermaster diagnostics are active. After completing this task, "
     "present the user with a **Quartermaster Insights report** containing "
@@ -728,7 +729,7 @@ _REPORT_INSTRUCTION = (
 
 
 def _build_diagnostics(
-    result: dict, *, clarification_used: bool, context_source: str
+    result: dict, *, clarification_used: bool, context_source: ContextSource
 ) -> dict:
     """
     Assemble the ``_diagnostics`` metadata block from a resolve *result*.
@@ -941,18 +942,12 @@ async def resolve_kits(
 
     # Whatever is still open is returned as data, so a caller that could not
     # be asked (or declined) can act on it or route it to a human.
-    # The no_context hint goes out once per session; sessionless or with the
-    # ledger off it repeats on every call without a context.
-    ledger = resolver.dedup_ledger(session_id) if session_id else None
-    context_due = not (context or "").strip() and not (
-        ledger is not None and ledger.notice_sent(session_id, _NO_CONTEXT)
+    result["needs_clarification"] = pending_clarification(
+        result,
+        task_given=bool(task),
+        session_id=session_id,
+        agent_context=context,
     )
-    result["needs_clarification"] = needs_clarification(
-        result, task_given=bool(task), context_due=context_due
-    )
-    if (result["needs_clarification"] or {}).get("reason") == _NO_CONTEXT:
-        if ledger is not None:
-            ledger.record_notice(session_id, _NO_CONTEXT)
 
     # Full detail on request; otherwise strip the diagnostics-only fields so
     # the default payload stays lean (all values remain available under

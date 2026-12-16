@@ -12,6 +12,9 @@ thing.
 
 from typing import Any
 
+#: The ``needs_clarification`` reason that asks the agent to pass a context.
+NO_CONTEXT = "no_context"
+
 EMPTY_TASK_QUESTION = (
     "What do you want to build or change? Describe the task in a sentence or "
     "two so I can recommend the right instruction kits (mention the language, "
@@ -71,7 +74,7 @@ def needs_clarification(
     elif no_kit_matched(result):
         reason, question = "no_match", NO_MATCH_QUESTION
     elif context_due:
-        reason, question = "no_context", NO_CONTEXT_QUESTION
+        reason, question = NO_CONTEXT, NO_CONTEXT_QUESTION
     else:
         return None
     return {"reason": reason, "question": question}

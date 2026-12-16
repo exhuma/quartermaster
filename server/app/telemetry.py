@@ -50,6 +50,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, cast
 
+from app.context import ContextSource
 from app.tokens import count_tokens, estimate_tokens_from_bytes
 from app.version import app_version
 
@@ -799,7 +800,7 @@ def record_resolve(
     offers: list[tuple[str, str]],
     response_tokens: int,
     rerank: dict[str, Any] | None,
-    context_source: str = "none",
+    context_source: ContextSource = "none",
 ) -> None:
     """
     Record one ``resolve_kits`` response (no task or context text).
