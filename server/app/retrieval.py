@@ -14,8 +14,9 @@ does. The context never selects kits by itself. When it matches a catalog
 domain (:mod:`app.domains`), the kits that fit the context form one more
 ranked list in the fusion, weighted by ``QM_DOMAIN_BOOST_WEIGHT``: the kits
 tagged with a matched domain, and the untagged kits, which fit every
-domain. Only the kits made for other domains get no push, and no kit is
-removed. The rerank sees the context and each candidate's domain tags.
+domain, each by the tags of the major the caller is served. Only the kits
+made for other domains get no push, and no kit is removed. The rerank sees
+the context and each candidate's domain tags.
 
 The response scales with the number of kits returned, never with the
 catalog: only the fused top candidates reach the reranker, and only the top
@@ -31,7 +32,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +42,11 @@ from app import domains as domains_mod
 from app.catalog.layering import CTX_SUBJECT
 from app.catalog.layering import resolve_subject as _resolve_subject
 from app.rerank import rerank, rerank_outcome
-from app.retrieval_documents import KitDocument, build_documents
+from app.retrieval_documents import (
+    KitDocument,
+    build_documents,
+    served_domains,
+)
 from app.retrieval_index import bm25_index, cosines, tokenize
 
 logger = logging.getLogger(__name__)
@@ -94,6 +99,23 @@ class Hit:
 
 
 @dataclass(frozen=True)
+class CallerScope:
+    """
+    What selection knows about the caller's project besides the task.
+
+    :param context: What the project or team the task is for does (free
+        text): it boosts the kits of the domains it matches, and the rerank
+        sees it. ``None`` or blank for no context.
+    :param pins: The caller's per-kit major-version pins: a kit fits the
+        domains of the major it is served at (see
+        :func:`app.retrieval_documents.served_domains`).
+    """
+
+    context: str | None = None
+    pins: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class DomainBoost:
     """
     The push a caller's context gives the kits that fit it.
@@ -103,10 +125,14 @@ class DomainBoost:
     :param weight: The weight of the domain list relative to the task's
         rankings together (one or two), so that it means the same with and
         without embeddings; ``0`` for no push.
+    :param fit: The domain tags of the major each kit is served at
+        (:func:`app.retrieval_documents.served_domains`); a kit missing
+        from it fits by the tags of its own document.
     """
 
     matched: Mapping[str, float]
     weight: float
+    fit: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 # --- retrieval ---------------------------------------------------------------
@@ -191,7 +217,7 @@ def retrieve(
     hits.sort(key=_by_score)
     if boost is not None and boost.matched and boost.weight > 0:
         weight = boost.weight * (1 if cos is None else 2)
-        hits = sorted(_boost(hits, boost.matched, weight, rrf_k), key=_by_score)
+        hits = sorted(_boost(hits, boost, weight, rrf_k), key=_by_score)
     seen: set[str] = set()
     best: list[Hit] = []
     for hit in hits:
@@ -207,7 +233,7 @@ def _by_score(hit: Hit) -> tuple[float, str, str]:
 
 def _boost(
     hits: Sequence[Hit],
-    domains: Mapping[str, float],
+    boost: DomainBoost,
     weight: float,
     rrf_k: int,
 ) -> list[Hit]:
@@ -215,16 +241,18 @@ def _boost(
     Fuse the domain list into *hits* (fused, best first).
 
     The list holds the kits that fit the context, in their fused order: a
-    major tagged with a matched domain, or with no domain at all (it fits
-    every domain). The majors of one kit share its rank. Each adds
-    ``weight / (rrf_k + rank)`` to its score. A kit made only for other
-    domains keeps its score: the boost reorders, it never removes.
+    kit served at a major tagged with a matched domain, or with no domain
+    at all (it fits every domain). The majors of one kit share its rank and
+    its fit. Each adds ``weight / (rrf_k + rank)`` to its score. A kit made
+    only for other domains keeps its score: the boost reorders, it never
+    removes.
     """
     ranks: dict[str, int] = {}
     boosted = []
     for hit in hits:
-        tags = tuple(t for t in hit.doc.domains if t in domains)
-        if tags or not hit.doc.domains:
+        kit_tags = boost.fit.get(hit.doc.name, hit.doc.domains)
+        tags = tuple(t for t in kit_tags if t in boost.matched)
+        if tags or not kit_tags:
             rank = ranks.setdefault(hit.doc.name, len(ranks) + 1)
             score = hit.score + weight / (rrf_k + rank)
             hit = replace(hit, score=score, domains=tags or (ANY_DOMAIN,))
@@ -296,26 +324,30 @@ def _runtime(settings: Any, backend: Any) -> tuple[Any, Path | None, Any]:
 
 
 def _match_context(
-    context: str | None,
+    scope: CallerScope,
     docs: Sequence[KitDocument],
     subject: Any,
     settings: Any,
     embedder: Any,
 ) -> DomainBoost:
     """
-    Return the push *context* gives the kits that fit it.
+    Return the push the context of *scope* gives the kits that fit it.
 
-    The context is matched against the declared domains that *docs* are
-    tagged with. Nothing matches without a context, a boost weight in
-    *settings* or a tagged kit.
+    The context is matched against the declared domains of the majors the
+    caller is served at. Nothing matches without a context, a boost weight
+    in *settings* or a served major with a tag.
     """
     weight = getattr(settings, "domain_boost_weight", 0.0)
-    tags = {tag for doc in docs for tag in doc.domains}
-    if not context or weight <= 0 or not tags:
+    if not scope.context or weight <= 0 or not any(d.domains for d in docs):
         return DomainBoost({}, weight)
-    registry, _problems = domains_mod.load_registry(_resolve_subject(subject))
+    caller = _resolve_subject(subject)
+    fit = served_domains(docs, scope.pins, caller)
+    tags = {tag for kit_tags in fit.values() for tag in kit_tags}
+    if not tags:
+        return DomainBoost({}, weight)
+    registry, _problems = domains_mod.load_registry(caller)
     matched = domains_mod.match_domains(
-        context,
+        scope.context,
         [registry[tag] for tag in sorted(tags) if tag in registry],
         rule=domains_mod.MatchRule(
             settings.domain_min_score, settings.domain_max_gap
@@ -323,7 +355,7 @@ def _match_context(
         embedder=embedder,
         cache_dir=Path(settings.embeddings_cache_dir),
     )
-    return DomainBoost(matched, weight)
+    return DomainBoost(matched, weight, fit)
 
 
 def _run_rerank(
@@ -363,7 +395,7 @@ def select_hybrid(
     subject: Any = CTX_SUBJECT,
     settings: Any = None,
     backend: Any = CONFIGURED,
-    context: str | None = None,
+    scope: CallerScope | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """
     Select kits for *task* by hybrid retrieval (and an optional rerank).
@@ -381,9 +413,8 @@ def select_hybrid(
         default candidate count and no domain boost.
     :param backend: The LLM backend for the rerank: the configured one by
         default, ``None`` for no rerank.
-    :param context: What the project or team the task is for does (free
-        text): it boosts the kits of the domains it matches, and the rerank
-        sees it. ``None`` or blank for no context.
+    :param scope: The caller's context and pins (:class:`CallerScope`);
+        ``None`` for neither.
     :returns: ``(engine, selection)``; *engine* is ``hybrid`` or ``bm25``
         (no embedder), with ``+rerank`` when an LLM reordered the result.
         *selection* is ``{candidates, retrieved, rerank, confidence,
@@ -404,9 +435,12 @@ def select_hybrid(
         matched domain or boost).
     """
     embedder, cache_dir, backend = _runtime(settings, backend)
-    context = (context or "").strip() or None
+    scope = scope or CallerScope()
+    context = (scope.context or "").strip() or None
     docs, warnings = build_documents(subject)
-    boost = _match_context(context, docs, subject, settings, embedder)
+    boost = _match_context(
+        replace(scope, context=context), docs, subject, settings, embedder
+    )
     hits = retrieve(
         task,
         docs,
@@ -450,6 +484,7 @@ __all__ = [
     "ENGINE_HYBRID",
     "RERANK_SUFFIX",
     "RETRIEVAL_ENGINES",
+    "CallerScope",
     "DomainBoost",
     "Hit",
     "retrieve",

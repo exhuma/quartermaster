@@ -21,7 +21,7 @@ from typing import Any
 from app import kits as kits_mod
 from app.kits import iter_catalog, read_kit_outline
 from app.resolver import assemble, slim_response
-from app.retrieval import select_hybrid
+from app.retrieval import CallerScope, select_hybrid
 from app.tokens import count_tokens
 
 from .corpus import Case, build_cases, derive_self_probes, load_cases_file
@@ -55,7 +55,7 @@ def _resolve_case(case: Case, settings: Any) -> dict[str, Any]:
         limit=RESOLVE_LIMIT,
         subject=None,
         settings=settings,
-        context=case.context,
+        scope=CallerScope(case.context),
     )
     return {
         "id": case.id,
@@ -131,7 +131,7 @@ class HybridPipeline:
             subject=None,
             settings=self._settings,
             backend=self._backend,
-            context=context,
+            scope=CallerScope(context),
         )
         names = [str(c["name"]) for c in selection["candidates"]]
         return Ranking(

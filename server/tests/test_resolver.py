@@ -19,6 +19,7 @@ import pytest
 from app import resolver, session_ledger
 from app.config import PinProfile
 from app.identity import reset_identity, set_identity
+from app.retrieval import CallerScope
 
 
 def _write_kit_version(
@@ -240,17 +241,20 @@ def test_preview_tells_how_each_kit_is_delivered(
 def test_context_reaches_the_selection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Ensure the context is handed to the selection, not dropped."""
+    """Ensure the context and the pins are handed to the selection, not
+    dropped."""
     seen: list[Any] = []
     real = resolver.select_hybrid
 
     def spy(*args: Any, **kwargs: Any) -> Any:
-        seen.append(kwargs.get("context"))
+        seen.append(kwargs.get("scope"))
         return real(*args, **kwargs)
 
     monkeypatch.setattr(resolver, "select_hybrid", spy)
-    resolver.resolve_kits(task="add a FastAPI endpoint", context="A bank.")
-    assert seen == ["A bank."]
+    resolver.resolve_kits(
+        task="add a FastAPI endpoint", context="A bank.", pins={"kit": "v1"}
+    )
+    assert seen == [CallerScope("A bank.", {"kit": "v1"})]
 
 
 def test_matched_domains_are_diagnostics_only() -> None:

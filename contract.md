@@ -86,7 +86,9 @@ stack. A kit layer may declare domains in a `domains.toml` at its root
 (`[domains.<id>]` with a `description`) and a kit major may tag itself with
 `domains = [...]` in `instructions/index.toml`. When the context matches
 domains, kits tagged with a matched domain and untagged kits rank ahead of
-kits tagged only with other domains. No kit is removed; without a context or
+kits tagged only with other domains. A kit counts with the tags of the major
+the caller is served (its pin, a profile's, else the unpinned policy). No kit
+is removed; without a context or
 without tags selection is unchanged. A `QM_CONTEXT_PROFILES_FILE` profile
 supplies a default context by token claim and is combined with the agent's.
 

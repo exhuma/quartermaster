@@ -9,6 +9,7 @@ backends: no model download, no network.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,7 +17,7 @@ import pytest
 
 from app import retrieval_index
 from app.rerank import _RERANK_CONTEXT, _RERANK_SYSTEM
-from app.retrieval import DomainBoost, retrieve, select_hybrid
+from app.retrieval import CallerScope, DomainBoost, retrieve, select_hybrid
 from app.retrieval_documents import build_documents
 
 
@@ -85,7 +86,10 @@ def test_rerank_prompt_carries_the_context(
     prompt it got before contexts existed."""
     backend = _Backend()
     select_hybrid(
-        "deploy a new service", subject=None, backend=backend, context=context
+        "deploy a new service",
+        subject=None,
+        backend=backend,
+        scope=CallerScope(context),
     )
     ((sent_system, sent_user),) = backend.calls
     assert sent_system == system
@@ -130,13 +134,18 @@ def _settings(tmp_path: Path, weight: float) -> SimpleNamespace:
     )
 
 
-def _select(tmp_path: Path, context: str | None, weight: float = 0.05):
+def _select(
+    tmp_path: Path,
+    context: str | None,
+    weight: float = 0.05,
+    pins: dict[str, str] | None = None,
+):
     _, selection = select_hybrid(
         "deploy a new service",
         subject=None,
         settings=_settings(tmp_path, weight),
         backend=None,
-        context=context,
+        scope=CallerScope(context, pins or {}),
     )
     return selection
 
@@ -164,6 +173,46 @@ def test_context_puts_its_domain_kit_first(
     assert f"domain:{domain}" in reasons[first]
     assert "domain:*" in reasons["service-docs"]
     assert [d["id"] for d in selection["domains"]] == [domain]
+
+
+@pytest.mark.parametrize(
+    ("pins", "boosted_by"),
+    [(None, []), ({"gateway": "v1"}, ["domain:network-operations"])],
+    ids=["unpinned-v2", "pinned-v1"],
+)
+def test_kit_fits_the_domains_of_the_major_it_is_served_at(
+    domain_catalog: Path,
+    tmp_path: Path,
+    pins: dict[str, str] | None,
+    boosted_by: list[str],
+) -> None:
+    """
+    Ensure a kit whose majors are made for different domains is boosted by
+    the domains of the major the caller is served at, even when another
+    major matches the task better.
+    """
+    _write_kit(
+        domain_catalog,
+        "gateway",
+        "Deploy a new gateway service.",
+        '["network-operations"]',
+    )
+    v2 = domain_catalog / "gateway" / "v2" / "instructions"
+    shutil.copytree(v2.parent.parent / "v1" / "instructions", v2)
+    (v2 / "index.toml").write_text(
+        'summary = "Operate the gateway."\n'
+        'domains = ["software-development"]\n\n'
+        "[[sections]]\n"
+        'file = "invariant.md"\ntitle = "Invariants"\n'
+        'gloss = "Core rules"\nalways_load = true\n'
+    )
+    retrieval_index.clear_caches()
+
+    selection = _select(tmp_path, _NET_TEAM, pins=pins)
+
+    reasons = {c["name"]: c["reasons"] for c in selection["candidates"]}
+    domain_reasons = [r for r in reasons["gateway"] if r.startswith("domain:")]
+    assert domain_reasons == boosted_by
 
 
 @pytest.mark.parametrize(
@@ -290,7 +339,7 @@ def test_selection_matches_domains_by_the_settings(
         subject=None,
         settings=settings,
         backend=None,
-        context="Routers of an ISP.",
+        scope=CallerScope("Routers of an ISP."),
     )
     assert engine == "hybrid"
     assert [d["id"] for d in selection["domains"]] == expected
@@ -320,7 +369,10 @@ def test_rerank_lists_domain_tags_with_a_context(
     """
     backend = _Backend()
     select_hybrid(
-        "deploy a new service", subject=None, backend=backend, context=context
+        "deploy a new service",
+        subject=None,
+        backend=backend,
+        scope=CallerScope(context),
     )
     ((_, user),) = backend.calls
     lines = user.split("Candidate kits:\n", 1)[1].splitlines()

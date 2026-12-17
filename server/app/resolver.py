@@ -48,7 +48,7 @@ from app.identity import current_sub
 from app.kits import read_kit, read_kit_outline, resolve_effective_version
 from app.notifications import gap_tools_enabled
 from app.observability import local_store
-from app.retrieval import ALWAYS_SELECT_REASON, select_hybrid
+from app.retrieval import ALWAYS_SELECT_REASON, CallerScope, select_hybrid
 from app.sections import SectionRef, rank_sections, refs_from_outline
 from app.skills.catalog import kit_skill_uri
 
@@ -555,7 +555,10 @@ def resolve_kits(
     settings = _settings_or_none()
     with telemetry.span("resolve.select") as select_span:
         engine, selection = select_hybrid(
-            task, limit=limit, settings=settings, context=context
+            task,
+            limit=limit,
+            settings=settings,
+            scope=CallerScope(context, pins or {}),
         )
         telemetry.set_attrs(
             select_span,

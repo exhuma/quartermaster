@@ -129,6 +129,10 @@ How the tags work:
   kits tagged with it and the untagged kits rank ahead of kits tagged only
   with other domains. A context that fits no domain, or no context at all,
   changes nothing.
+- **The served major's tags count.** Tags belong to a major. A caller is
+  matched with the tags of the major it gets (its pin, else the deployment's
+  policy, by default the newest), so a v2 made for another domain moves the
+  kit only for callers served v2.
 - **Nothing is removed.** A kit of another domain is still delivered when the
   task names it clearly. The boost reorders; it does not filter.
 - **A task decides first.** The context never selects a kit by itself.
