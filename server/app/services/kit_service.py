@@ -31,7 +31,6 @@ from app.catalog.errors import (
     CatalogLayerNotFoundError,
     CatalogLayerReadonlyError,
 )
-from app.catalog.layering import CTX_SUBJECT
 from app.domain_ids import coerce_domain_ids
 from app.kits import (
     KitConflictError,
@@ -212,15 +211,20 @@ def _populate_instructions(
     writes.atomic_write_text(instr_dir / "index.toml", index_text)
 
 
-def _validate_instructions(instr_dir: Path, name: str) -> None:
+def _validate_instructions(
+    instr_dir: Path, name: str, root: Path | None
+) -> None:
     """
     Validate a staged ``instructions/`` directory, raising on failure.
 
-    Stricter than a read: a domain tag that the caller's domain registry
-    does not declare is rejected here, where a read ignores it.
+    Stricter than a read: a domain tag that the catalog the kit is written
+    into does not declare (:func:`app.domains.load_write_registry`) is
+    rejected here, where a read ignores it.
 
     :param instr_dir: Staged directory containing ``index.toml``.
     :param name: Kit name (for error messages).
+    :param root: The root the kit is written into, ``None`` for its owning
+        public layer.
     :raises KitValidationError: If the index or its sections are invalid,
         or the index names an undeclared domain.
     """
@@ -230,7 +234,7 @@ def _validate_instructions(instr_dir: Path, name: str) -> None:
         raise KitValidationError(str(exc)) from exc
     if not index.domains:
         return
-    registry, _problems = domains_mod.load_registry(CTX_SUBJECT)
+    registry, _problems = domains_mod.load_write_registry(root)
     unknown = [tag for tag in index.domains if tag not in registry]
     if unknown:
         raise KitValidationError(
@@ -510,7 +514,7 @@ def create_kit(
         writes.atomic_write_text(
             staging / "CHANGELOG.md", changelog or default_changelog
         )
-        _validate_instructions(staging / version / "instructions", name)
+        _validate_instructions(staging / version / "instructions", name, root)
         writes.replace_dir(staging, kit_dir)
     return get_kit_detail(name, root=effective_root)
 
@@ -593,7 +597,7 @@ def create_version(
     with tempfile.TemporaryDirectory(dir=kit_dir) as tmp:
         staging = Path(tmp) / "instructions"
         _populate_instructions(staging, summary, sections)
-        _validate_instructions(staging, name)
+        _validate_instructions(staging, name, root)
         version_dir.mkdir(parents=True, exist_ok=True)
         writes.replace_dir(staging, version_dir / "instructions")
     return list_versions(name, root=effective_root)
@@ -663,7 +667,7 @@ def _rewrite_instructions(
         staging = Path(tmp) / "instructions"
         shutil.copytree(instr_dir, staging)
         transform(staging)
-        _validate_instructions(staging, name)
+        _validate_instructions(staging, name, root)
         writes.replace_dir(staging, instr_dir)
 
 

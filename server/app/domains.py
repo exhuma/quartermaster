@@ -37,6 +37,7 @@ import numpy as np
 from app import kits as kits_mod
 from app.catalog.layering import PRIVATE_LAYER_NAME
 from app.catalog.merge import scan_layers_merged
+from app.config import KitLayerConfig
 from app.domain_ids import validate_domain_id
 from app.retrieval_index import bm25_index, cosines, text_digest, tokenize
 
@@ -146,7 +147,38 @@ def load_registry(subject: Any) -> tuple[dict[str, Domain], list[str]]:
     :returns: ``(registry, problems)``: the domains by id, sorted, and one
         message per malformed ``domains.toml`` naming its layer.
     """
-    layers = kits_mod._caller_layers(subject)
+    return _registry_of(kits_mod._caller_layers(subject))
+
+
+def load_write_registry(
+    root: Path | None,
+) -> tuple[dict[str, Domain], list[str]]:
+    """
+    Return the domains a kit written into *root* may be tagged with.
+
+    A write is checked against the catalog it lands in: the public layers,
+    plus *root* itself when it is none of them (a user's private overlay,
+    whose ``domains.toml`` declares domains for that user's kits). The
+    request identity plays no part, so a REST write, which carries none,
+    sees the owner's domains too.
+
+    :param root: The root the kit is written into; ``None`` for its owning
+        public layer.
+    :returns: As for :func:`load_registry`.
+    """
+    layers = kits_mod._caller_layers(None)
+    public = {layer.path.resolve() for layer in layers}
+    if root is not None and root.resolve() not in public:
+        layers.append(
+            KitLayerConfig(name=PRIVATE_LAYER_NAME, path=root, readonly=False)
+        )
+    return _registry_of(layers)
+
+
+def _registry_of(
+    layers: list[KitLayerConfig],
+) -> tuple[dict[str, Domain], list[str]]:
+    """Merge the ``domains.toml`` of *layers* (see :func:`load_registry`)."""
     names = {layer.path: layer.name for layer in layers}
     problems: list[str] = []
 
@@ -253,6 +285,7 @@ __all__ = [
     "MatchRule",
     "catalog_warnings",
     "load_registry",
+    "load_write_registry",
     "match_domains",
     "read_domains_file",
 ]
