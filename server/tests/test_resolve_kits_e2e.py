@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastmcp import Client
@@ -22,6 +23,8 @@ from fastmcp.client.elicitation import ElicitResult
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from app import resolver
+from app.config import ContextProfile
+from app.identity import reset_identity, set_identity
 from app.main import mcp
 from app.session_ledger import SessionDeliveryLedger
 
@@ -376,6 +379,29 @@ def test_no_context_is_not_used_up_by_a_higher_precedence_reason(
             {"task": "add a fastapi endpoint"},
         )
     ) == ["empty_task", "no_context"]
+
+
+def test_no_context_is_not_sent_when_a_profile_supplies_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ensure a caller whose profile supplies a context is not asked for one."""
+    profile = ContextProfile.model_validate(
+        {
+            "name": "p",
+            "match": {"claim": "groups", "value": "g"},
+            "context": "Platform team.",
+        }
+    )
+    monkeypatch.setattr(
+        "app.context.get_settings",
+        lambda: SimpleNamespace(context_profiles=[profile]),
+    )
+    task = {"task": "add a fastapi endpoint"}
+    tokens = set_identity("u", "u", {"groups": ["g"]})
+    try:
+        assert _run(_reasons(Client(mcp), task)) == [None]
+    finally:
+        reset_identity(tokens)
 
 
 def test_no_context_repeats_without_a_session() -> None:

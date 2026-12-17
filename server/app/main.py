@@ -946,7 +946,7 @@ async def resolve_kits(
         result,
         task_given=bool(task),
         session_id=session_id,
-        agent_context=context,
+        context=selection_context,
     )
 
     # Full detail on request; otherwise strip the diagnostics-only fields so

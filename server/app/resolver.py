@@ -153,25 +153,27 @@ def pending_clarification(
     *,
     task_given: bool,
     session_id: str | None,
-    agent_context: str | None,
+    context: str | None,
 ) -> dict[str, Any] | None:
     """
     Return what a response still needs from the caller, if anything.
 
     Wraps :func:`app.clarification.needs_clarification` with the
     once-per-session gate of the ``no_context`` hint: it is due when the
-    agent passed no context and the session was not told yet, and is
-    recorded in the session ledger only when it is returned. Without a
-    session or with the ledger off it repeats on every such call.
+    call has no context (neither the agent's nor a profile's) and the
+    session was not told yet, and is recorded in the session ledger only
+    when it is returned. Without a session or with the ledger off it
+    repeats on every such call.
 
     :param result: The final resolve result.
     :param task_given: Whether the call ended up with a non-empty task.
     :param session_id: The caller's MCP session id, or ``None``.
-    :param agent_context: The ``context`` the agent passed.
+    :param context: The context the call selected with: the agent's, a
+        profile's or both (:func:`app.context.effective_context`).
     :returns: ``None`` or ``{reason, question}``.
     """
     ledger = _dedup_ledger(session_id) if session_id else None
-    due = not (agent_context or "").strip() and not (
+    due = not (context or "").strip() and not (
         ledger is not None and ledger.notice_sent(session_id, NO_CONTEXT)
     )
     pending = needs_clarification(
