@@ -26,7 +26,12 @@ from app.eval.selection import (
 )
 
 
-def _result(expected: list[str], kits: list[str], src: str = "x") -> CaseResult:
+def _result(
+    expected: list[str],
+    kits: list[str],
+    src: str = "x",
+    forbidden: list[str] | None = None,
+) -> CaseResult:
     return CaseResult(
         case_id="c",
         source=src,
@@ -34,6 +39,7 @@ def _result(expected: list[str], kits: list[str], src: str = "x") -> CaseResult:
         kits=kits,
         engine="lexical",
         tokens=10 * len(kits),
+        forbidden=forbidden or [],
     )
 
 
@@ -68,6 +74,21 @@ def test_summarize_scores_positives_and_negatives_apart() -> None:
     assert m["negatives_empty_rate"] == 0.5
     assert m["mean_tokens"] == round((20 + 60 + 0 + 10) / 4)
     assert m["engines"] == {"lexical": 4}
+
+
+def test_summarize_scores_forbidden_kits_by_their_rank() -> None:
+    """Ensure a forbidden kit fails a case only ahead of an expected kit,
+    and cases that forbid nothing are not counted."""
+    results = [
+        _result(["a"], ["a", "f"], forbidden=["f"]),  # behind: ordered
+        _result(["a"], ["f", "a"], forbidden=["f"]),  # first: inlined
+        _result(["a", "b"], ["a", "f", "b"], forbidden=["f"]),  # ahead of b
+        _result(["a"], ["x"], forbidden=["f"]),  # expected kit missing
+        _result(["a"], ["f", "a"]),  # forbids nothing: not counted
+    ]
+    m = summarize(results)
+    assert m["forbid@1"] == 0.25
+    assert m["ordered"] == 0.25
 
 
 def test_self_probe_text_is_not_the_summary() -> None:
@@ -109,6 +130,21 @@ def test_load_cases_file_tags_sources(tmp_path: Path) -> None:
         ("realistic::p", "realistic"),
         ("negative::n", "negative"),
     ]
+
+
+def test_load_cases_file_reads_context(tmp_path: Path) -> None:
+    """Ensure a case carries its context into the report, and a missing or
+    blank context is none."""
+    path = tmp_path / "cases.yaml"
+    path.write_text(
+        "cases:\n"
+        "  - {id: a, task: deploy it, context: ' The ISP network team. '}\n"
+        "  - {id: b, task: deploy it, context: '  '}\n"
+        "  - {id: c, task: deploy it}\n"
+    )
+    cases = load_cases_file(path)
+    assert [c.context for c in cases] == ["The ISP network team.", None, None]
+    assert cases[0].to_meta()["context"] == "The ISP network team."
 
 
 def _write_kit(base: Path, name: str, summary: str) -> None:
@@ -175,9 +211,9 @@ def test_hybrid_pipelines_rank_by_description(
     selection_catalog: Path,
 ) -> None:
     """Ensure the hybrid pipelines run; the stub rerank keeps the order."""
-    from app import retrieval
+    from app import retrieval_index
 
-    retrieval.clear_caches()
+    retrieval_index.clear_caches()
     report = run_selection_eval(
         selection_catalog, pipelines=["hybrid", "hybrid+rerank"]
     )
@@ -195,6 +231,57 @@ def test_hybrid_pipelines_rank_by_description(
     # The negative case retrieves nothing, so there is nothing to rerank.
     assert rerank["engines"] == {"bm25": 1, "bm25+rerank": 4}
     assert hybrid["recall@1"] == rerank["recall@1"] == 1.0
+
+
+@pytest.fixture()
+def context_cases(selection_catalog: Path) -> Path:
+    """Two kits for one task, tagged with different domains, and the task
+    asked by a team of each domain."""
+    kits = selection_catalog.parent / "kits"
+    for kit, domain in (("mod-py", "software"), ("mod-vue", "networks")):
+        index = kits / kit / "v1" / "instructions" / "index.toml"
+        index.write_text(
+            index.read_text().replace(
+                "\n\n[[sections]]",
+                f'\ndomains = ["{domain}"]\n\n[[sections]]',
+                1,
+            )
+        )
+    (kits / "domains.toml").write_text(
+        '[domains.software]\ndescription = "Python backend services."\n\n'
+        '[domains.networks]\ndescription = "Routers and customer VPNs."\n'
+    )
+    cases = selection_catalog.parent / "context-cases.yaml"
+    cases.write_text(
+        "cases:\n"
+        "  - {id: app, task: write the guidance, context: our python backend,"
+        " kits_include: [mod-py], kits_forbid: [mod-vue]}\n"
+        "  - {id: net, task: write the guidance, context: our routers,"
+        " kits_include: [mod-vue], kits_forbid: [mod-py]}\n"
+    )
+    return cases
+
+
+def test_pipelines_select_by_the_case_context(context_cases: Path) -> None:
+    """
+    Ensure the eval selects each case in its context: the same task puts
+    each team's kit first (one ranking for both could not), through the
+    stub rerank too.
+    """
+    from app import retrieval_index
+
+    retrieval_index.clear_caches()
+    report = run_selection_eval(
+        context_cases,
+        pipelines=["hybrid", "hybrid+rerank"],
+        self_probes=False,
+    )
+    for name in ("hybrid", "hybrid+rerank"):
+        overall = report["pipelines"][name]["overall"]
+        assert (overall["recall@1"], overall["ordered"]) == (1.0, 1.0)
+    assert report["pipelines"]["hybrid+rerank"]["overall"]["engines"] == {
+        "bm25+rerank": 2
+    }
 
 
 def test_pipeline_registry_holds_the_production_selection() -> None:

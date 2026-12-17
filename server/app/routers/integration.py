@@ -19,6 +19,7 @@ from app.media_types import (
     VendorJSONResponse,
     require_vendor_accept,
 )
+from app.templating import load_asset
 
 router = APIRouter(
     prefix="/api",
@@ -35,13 +36,16 @@ def integration() -> dict[str, Any]:
     Return the data the web UI's Connect page needs.
 
     :returns: Server origin, MCP URL, OAuth discovery details,
-        the SPA public client id, and which auth modes are enabled. In
+        the SPA public client id, which auth modes are enabled and the canonical
+        ``AGENTS.md`` block (``agents_md_block``). In
         auth-less mode the provider fields are null and ``auth_disabled`` is
         true — the client presents no token.
     """
     settings = get_settings()
+    block = load_asset("text", "agents-md-block.md")
     if settings.auth_disabled:
         return {
+            "agents_md_block": block,
             "server_origin": settings.server_origin,
             "mcp_url": f"{settings.server_origin}/kits/mcp",
             "auth_disabled": True,
@@ -57,6 +61,7 @@ def integration() -> dict[str, Any]:
             ),
         }
     return {
+        "agents_md_block": block,
         "server_origin": settings.server_origin,
         "mcp_url": f"{settings.server_origin}/kits/mcp",
         "auth_disabled": False,

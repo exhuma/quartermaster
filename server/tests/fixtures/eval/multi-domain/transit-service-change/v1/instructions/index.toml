@@ -1,0 +1,20 @@
+summary = "Introduce or change a bus or tram service: new route, stops and timetable, from planning to the first day of operation."
+domains = ["transit-operations"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Rules for every service change"
+always_load = true
+
+[[sections]]
+file = "route-planning.md"
+title = "Route planning"
+gloss = "Route, stops, running times and vehicle needs"
+always_load = false
+
+[[sections]]
+file = "first-day.md"
+title = "First day of operation"
+gloss = "Staff briefing, supervision and checks on the first days"
+always_load = false

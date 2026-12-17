@@ -35,6 +35,7 @@ from app.config import (
     UnpinnedPolicy,
     get_settings,
 )
+from app.domain_ids import coerce_domain_ids
 from app.identity import current_claims
 from app.private_kits import owned_private_roots
 
@@ -231,10 +232,14 @@ class KitIndex:
 
     :param summary: Brief kit description.
     :param sections: Ordered sections; document order is list order.
+    :param domains: Ids of the domains the major is made for (see
+        :mod:`app.domains`), in index order; empty for a kit that fits
+        every domain.
     """
 
     summary: str
     sections: list[KitSection]
+    domains: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -474,7 +479,11 @@ def _load_kit_index(index_path: Path, kit_name: str) -> KitIndex:
             )
         )
 
-    return KitIndex(summary=summary, sections=sections)
+    return KitIndex(
+        summary=summary,
+        sections=sections,
+        domains=coerce_domain_ids(raw.get("domains", []), kit_name=kit_name),
+    )
 
 
 def _kit_version_paths(root: Path) -> dict[str, dict[str, Path]]:
@@ -852,15 +861,28 @@ def _ignored_keys_warning(
                 ", ".join(keys),
             )
     names = [name for name, _ in affected]
-    shown = ", ".join(names[:_IGNORED_KITS_NAMED])
-    if len(names) > _IGNORED_KITS_NAMED:
-        shown += f" and {len(names) - _IGNORED_KITS_NAMED} more"
     union = sorted({k for _, ks in affected for k in ks})
     return {
         "kit": "*",
-        "error": f"applicability.json of {len(names)} kit(s) ({shown}) has "
-        f"keys with no effect: {', '.join(union)}; {IGNORED_KEYS_HINT}",
+        "error": f"applicability.json of {len(names)} kit(s) "
+        f"({bounded_names(names)}) has keys with no effect: "
+        f"{', '.join(union)}; {IGNORED_KEYS_HINT}",
     }
+
+
+def bounded_names(names: list[str]) -> str:
+    """
+    Join the first five *names*, then say how many more there are.
+
+    Keeps a catalog warning that names kits small, however many it covers.
+
+    :param names: The names, in the order to show them.
+    :returns: E.g. ``"a, b, c, d, e and 2 more"``.
+    """
+    shown = ", ".join(names[:_IGNORED_KITS_NAMED])
+    if len(names) > _IGNORED_KITS_NAMED:
+        shown += f" and {len(names) - _IGNORED_KITS_NAMED} more"
+    return shown
 
 
 # ---------------------------------------------------------------------------
@@ -1020,8 +1042,10 @@ def read_kit_outline(
     :param version: Major version string; defaults to the latest.
     :param root: When given, return the outline for exactly this root
         (no binding-section merging). Used by layer-specific reads.
-    :returns: ``{name, version, summary, sections}`` where each section
-        is ``{id, title, gloss, always_load, binding, bytes}``.
+    :returns: ``{name, version, summary, domains, sections}`` where
+        *domains* lists the major's domain tags as written (see
+        :mod:`app.domains`) and each section is ``{id, title, gloss,
+        always_load, binding, bytes}``.
     :raises KitNotFoundError: If no kit with *name* exists.
     :raises KitVersionNotFoundError: If *version* does not exist.
     """
@@ -1044,6 +1068,7 @@ def read_kit_outline(
             "name": name,
             "version": resolved,
             "summary": index.summary,
+            "domains": list(index.domains),
             "sections": sections,
         }
 
@@ -1075,6 +1100,7 @@ def read_kit_outline(
         "name": name,
         "version": resolved,
         "summary": primary_index.summary,
+        "domains": list(primary_index.domains),
         "sections": sections,
     }
 

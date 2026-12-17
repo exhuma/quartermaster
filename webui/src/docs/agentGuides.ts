@@ -23,19 +23,16 @@ export interface AgentGuide {
   steps: GuideStep[]
 }
 
-// Also in docs/user/downstream-agent-guidance.md, which explains the wording.
-const AGENTS_MD_STEP: GuideStep = {
-  title: 'Tell the agent to use it',
-  text: 'Add this to the AGENTS.md or CLAUDE.md of your repository.',
-  snippets: [
-    {
-      code:
-        'When Quartermaster is available, call its `resolve_kits` tool with ' +
-        'a plain-language description of each task as the source of truth ' +
-        'for kit discovery; when it matches nothing, add detail to the ' +
-        'description and retry.',
-    },
-  ],
+// The block comes from the server (the canonical asset, also embedded in the
+// integrate_project prompt and docs/user/downstream-agent-guidance.md).
+function agentsMdStep(block: string): GuideStep {
+  return {
+    title: 'Tell the agent to use it',
+    text:
+      'Add this to the AGENTS.md or CLAUDE.md of your repository and fill in ' +
+      'the Context line. Or ask the agent to run the integrate_project prompt.',
+    snippets: [{ code: block.trimEnd() }],
+  }
 }
 
 const HOOKS_STEP: GuideStep = {
@@ -125,10 +122,11 @@ function opencode(url: string, clientId: string | null): GuideStep[] {
 export function agentGuides(
   info: Pick<
     IntegrationInfo,
-    'mcp_url' | 'mcp_client_id' | 'copilot_auth_enabled'
+    'mcp_url' | 'mcp_client_id' | 'copilot_auth_enabled' | 'agents_md_block'
   >
 ): AgentGuide[] {
   const { mcp_url: url, mcp_client_id: clientId } = info
+  const AGENTS_MD_STEP = agentsMdStep(info.agents_md_block)
   const guides: AgentGuide[] = [
     {
       id: 'claude-code',

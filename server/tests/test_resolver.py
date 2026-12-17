@@ -12,12 +12,14 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from app import resolver, session_ledger
 from app.config import PinProfile
 from app.identity import reset_identity, set_identity
+from app.retrieval import CallerScope
 
 
 def _write_kit_version(
@@ -131,6 +133,7 @@ def test_response_has_full_schema() -> None:
         "rerank",
         "confidence",
         "coverage",
+        "domains",
         "kits",
         "requires_tools",
         "version_report",
@@ -233,6 +236,41 @@ def test_preview_tells_how_each_kit_is_delivered(
     assert deliveries() == ["inlined", "listed", "always"]
     selection["confidence"] = "low"
     assert deliveries() == ["listed", "listed", "always"]
+
+
+def test_context_reaches_the_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ensure the context and the pins are handed to the selection, not
+    dropped."""
+    seen: list[Any] = []
+    real = resolver.select_hybrid
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs.get("scope"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(resolver, "select_hybrid", spy)
+    resolver.resolve_kits(
+        task="add a FastAPI endpoint", context="A bank.", pins={"kit": "v1"}
+    )
+    assert seen == [CallerScope("A bank.", {"kit": "v1"})]
+
+
+def test_matched_domains_are_diagnostics_only() -> None:
+    """Ensure assemble carries the matched domains and slim drops them."""
+    selection = {
+        "confidence": "medium",
+        "retrieved": 0,
+        "rerank": None,
+        "coverage": 1.0,
+        "warnings": [],
+        "candidates": [],
+        "domains": [{"id": "finance", "score": 0.7}],
+    }
+    full = resolver.assemble("t", "bm25", selection)
+    assert full["domains"] == [{"id": "finance", "score": 0.7}]
+    assert "domains" not in resolver.slim_response(full)
 
 
 def test_irrelevant_sections_are_not_offered() -> None:

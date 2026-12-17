@@ -50,6 +50,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, cast
 
+from app.context import ContextSource
 from app.tokens import count_tokens, estimate_tokens_from_bytes
 from app.version import app_version
 
@@ -518,8 +519,8 @@ def _create_instruments(meter: Any) -> None:
         "qm.resolve.calls",
         unit="1",
         description=(
-            "resolve_kits calls by engine, confidence and pending "
-            "clarification."
+            "resolve_kits calls by engine, confidence, pending "
+            "clarification and where the context came from."
         ),
     )
     _resolve_candidates = meter.create_histogram(
@@ -799,9 +800,10 @@ def record_resolve(
     offers: list[tuple[str, str]],
     response_tokens: int,
     rerank: dict[str, Any] | None,
+    context_source: ContextSource = "none",
 ) -> None:
     """
-    Record one ``resolve_kits`` response (no task text).
+    Record one ``resolve_kits`` response (no task or context text).
 
     :param engine: The selection engine that ran.
     :param confidence: How well the best kit matches (``low`` is a weak
@@ -812,6 +814,8 @@ def record_resolve(
         position, or ``always`` for an appended ``always_select`` kit.
     :param response_tokens: Tokens of the response.
     :param rerank: ``{ms, outcome}`` when an LLM reranked, else ``None``.
+    :param context_source: Where the context came from: ``none``,
+        ``agent``, ``profile`` or ``both``.
     """
     if not _initialized:
         return
@@ -822,6 +826,7 @@ def record_resolve(
                 "engine": engine,
                 "confidence": confidence,
                 "needs_clarification": needs_clarification,
+                "context_source": context_source,
             },
         )
         _resolve_candidates.record(candidates)

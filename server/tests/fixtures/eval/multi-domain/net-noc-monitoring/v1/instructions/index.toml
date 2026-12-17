@@ -1,0 +1,20 @@
+summary = "Monitor routers, links and customer circuits from the NOC: SNMP polling, alarm thresholds and escalation to on-call engineers."
+domains = ["network-operations"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "What the NOC watches and when it escalates"
+always_load = true
+
+[[sections]]
+file = "alarm-thresholds.md"
+title = "Alarm thresholds"
+gloss = "Link utilisation, errors and BGP session thresholds"
+always_load = false
+
+[[sections]]
+file = "escalation.md"
+title = "Escalation"
+gloss = "On-call rota and escalation path for alarms"
+always_load = false

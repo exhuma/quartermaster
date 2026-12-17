@@ -21,7 +21,7 @@ from typing import Any
 from app import kits as kits_mod
 from app.kits import iter_catalog, read_kit_outline
 from app.resolver import assemble, slim_response
-from app.retrieval import select_hybrid
+from app.retrieval import CallerScope, select_hybrid
 from app.tokens import count_tokens
 
 from .corpus import Case, build_cases, derive_self_probes, load_cases_file
@@ -51,7 +51,11 @@ def _settings_or_none() -> Any:
 def _resolve_case(case: Case, settings: Any) -> dict[str, Any]:
     """Run one case through kit selection; return a record."""
     engine, selection = select_hybrid(
-        case.task, limit=RESOLVE_LIMIT, subject=None, settings=settings
+        case.task,
+        limit=RESOLVE_LIMIT,
+        subject=None,
+        settings=settings,
+        scope=CallerScope(case.context),
     )
     return {
         "id": case.id,
@@ -117,15 +121,17 @@ class HybridPipeline:
     def __init__(self) -> None:
         self._settings = _settings_or_none()
 
-    def rank(self, task: str) -> Ranking:
-        """Return the kits hybrid selection would deliver for *task*, and
-        the tokens of the ``resolve_kits`` response that delivers them."""
+    def rank(self, task: str, context: str | None = None) -> Ranking:
+        """Return the kits hybrid selection would deliver for *task* in
+        *context*, and the tokens of the ``resolve_kits`` response that
+        delivers them."""
         engine, selection = select_hybrid(
             task,
             limit=RESOLVE_LIMIT,
             subject=None,
             settings=self._settings,
             backend=self._backend,
+            scope=CallerScope(context),
         )
         names = [str(c["name"]) for c in selection["candidates"]]
         return Ranking(
@@ -142,8 +148,9 @@ class _EchoRerankBackend:
 
     def complete_json(self, *, system: str, user: str, timeout: float) -> dict:
         listing = user.split("Candidate kits:\n", 1)[-1]
+        # "<n>. <name>[ [<domains>]]: <summary>"; names have no spaces.
         names = [
-            line.split(". ", 1)[1].split(":", 1)[0]
+            line.split(". ", 1)[1].split(":", 1)[0].split(" ", 1)[0]
             for line in listing.splitlines()
             if ". " in line
         ]
@@ -234,7 +241,7 @@ def run_selection_eval(
         pipeline = PIPELINES[name]()
         rows: list[CaseResult] = []
         for case in cases:
-            ranking = pipeline.rank(case.task)
+            ranking = pipeline.rank(case.task, case.context)
             rows.append(
                 CaseResult(
                     case_id=case.id,
@@ -243,6 +250,7 @@ def run_selection_eval(
                     kits=ranking.kits,
                     engine=ranking.engine,
                     tokens=ranking.tokens,
+                    forbidden=case.kits_forbid,
                 )
             )
             done += 1

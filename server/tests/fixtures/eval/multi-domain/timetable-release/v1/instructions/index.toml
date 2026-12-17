@@ -1,0 +1,20 @@
+summary = "Publish a timetable release: GTFS export to journey planners, printed schedules, staff briefing and the go-live date."
+domains = ["transit-operations"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Rules for every timetable release"
+always_load = true
+
+[[sections]]
+file = "gtfs-export.md"
+title = "GTFS export"
+gloss = "Export, validate and deliver the GTFS feed"
+always_load = false
+
+[[sections]]
+file = "go-live.md"
+title = "Go-live"
+gloss = "Printed schedules, stop posters and staff briefing"
+always_load = false

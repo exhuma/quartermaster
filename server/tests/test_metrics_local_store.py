@@ -253,7 +253,7 @@ def test_rolling_window_prunes_old_events(
 
 def test_structural_overlap_jaccard(monkeypatch: pytest.MonkeyPatch) -> None:
     """Ensure overlap is the Jaccard of the kits' description words."""
-    from app.retrieval import KitDocument
+    from app.retrieval_documents import KitDocument
 
     def _doc(name: str, text: str) -> KitDocument:
         return KitDocument(
@@ -271,7 +271,9 @@ def test_structural_overlap_jaccard(monkeypatch: pytest.MonkeyPatch) -> None:
         _doc("kit-a", "python fastapi backend"),
         _doc("kit-b", "python django backend"),
     ]
-    monkeypatch.setattr("app.retrieval.build_documents", lambda _s: (docs, []))
+    monkeypatch.setattr(
+        "app.retrieval_documents.build_documents", lambda _s: (docs, [])
+    )
     result = ls.structural_overlap()
     assert result["kits"] == ["kit-a", "kit-b"]
     # Shared: python, backend; union adds fastapi, django → 2/4.

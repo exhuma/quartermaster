@@ -8,9 +8,11 @@ Meant for catalog authors and their CI, with no Quartermaster environment
     uv run python -m app.catalog_check --kits-root ./kits --json --strict
 
 Errors (exit status 1) are kit majors the server cannot load or cannot serve
-as a skill. Warnings are things worth fixing: manifest keys with no effect,
-``requires_tools`` unknown to ``QM_KNOWN_TOOLS_FILE`` (the only setting
-read), descriptions that are very short or cut at 1024 characters. The
+as a skill, a malformed ``domains.toml``, and domain tags no ``domains.toml``
+declares (the server ignores them). Warnings are things worth fixing:
+manifest keys with no effect, ``requires_tools`` unknown to
+``QM_KNOWN_TOOLS_FILE`` (the only setting read), descriptions that are very
+short or cut at 1024 characters. The
 quality gate adds two warnings, errors with ``--strict``:
 
 * **self-probe**: the task derived from a major's description
@@ -33,11 +35,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from app import domains as domains_mod
 from app import kits as kits_mod
 from app import private_kits
 from app.config import load_known_tools
 from app.eval.corpus import derive_self_probes
-from app.retrieval import build_documents, retrieve, tokenize
+from app.retrieval import retrieve
+from app.retrieval_documents import build_documents
+from app.retrieval_index import tokenize
 from app.skills.catalog import SKILL_ERRORS, render_kit_skill
 from app.skills.generate import (
     DESCRIPTION_LIMIT,
@@ -161,6 +166,25 @@ def _manifest_findings(
     return out
 
 
+def _domain_findings(
+    name: str, version: str, tags: list[str], declared: set[str]
+) -> list[Finding]:
+    """Return the error for a major's tags no ``domains.toml`` declares."""
+    unknown = [tag for tag in tags if tag not in declared]
+    if not unknown:
+        return []
+    return [
+        Finding(
+            ERROR,
+            name,
+            version,
+            "unknown-domain",
+            f"names domains no {domains_mod.DOMAINS_FILENAME} declares, "
+            f"ignored by the server: {', '.join(unknown)}",
+        )
+    ]
+
+
 def _quality_findings(severity: str) -> list[Finding]:
     """Return the self-probe and near-duplicate findings."""
     docs, _warnings = build_documents(subject=None)
@@ -214,25 +238,32 @@ def check_catalog(
         :class:`Finding` as dicts.
     """
     infos = kits_mod.list_all_kits(subject=None)
-    findings: list[Finding] = []
+    registry, registry_problems = domains_mod.load_registry(None)
+    findings = [
+        Finding(ERROR, "*", None, "domains", problem)
+        for problem in registry_problems
+    ]
     majors = 0
     for info in infos:
         findings += _manifest_findings(info.name, known_tools)
         for version in info.versions:
             majors += 1
             try:
-                summary = str(
-                    kits_mod.read_kit_outline(info.name, version, subject=None)[
-                        "summary"
-                    ]
+                outline = kits_mod.read_kit_outline(
+                    info.name, version, subject=None
                 )
                 error = None
             except (*SKILL_ERRORS, kits_mod.CatalogValidationError) as exc:
-                summary, error = "", str(exc)
+                outline, error = {"summary": "", "domains": []}, str(exc)
             problems = _load_problems(info.name, version, error)
             findings += problems
             if not problems:
-                findings += _description_warnings(info.name, version, summary)
+                findings += _description_warnings(
+                    info.name, version, str(outline["summary"])
+                )
+                findings += _domain_findings(
+                    info.name, version, outline["domains"], set(registry)
+                )
     if not infos:
         findings.append(Finding(ERROR, "*", None, "empty", "no kits found"))
     findings += _quality_findings(ERROR if strict else WARNING)

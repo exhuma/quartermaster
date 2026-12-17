@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastmcp import Client
@@ -22,6 +23,8 @@ from fastmcp.client.elicitation import ElicitResult
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from app import resolver
+from app.config import ContextProfile
+from app.identity import reset_identity, set_identity
 from app.main import mcp
 from app.session_ledger import SessionDeliveryLedger
 
@@ -134,7 +137,9 @@ def test_resolve_kits_elicits_on_no_match_on_legacy() -> None:
     async def _go():
         client = Client(mcp, mode="legacy", elicitation_handler=_elicit)
         async with client:
-            return await client.call_tool("resolve_kits", {"task": _VAGUE_TASK})
+            return await client.call_tool(
+                "resolve_kits", {"task": _VAGUE_TASK, "context": "A shop."}
+            )
 
     data = _run(_go()).data
     assert [k["name"] for k in data["kits"]] == ["kit-alpha"]
@@ -332,3 +337,76 @@ def test_modern_protocol_inlines_everything_on_every_call(
     _first, second = _run(_resolve_twice(Client(mcp), "add a fastapi endpoint"))
 
     assert "Keep it layered." in _alpha(second)["always_load_markdown"]
+
+
+# ---------------------------------------------------------------------------
+# The no_context hint
+# ---------------------------------------------------------------------------
+
+
+async def _reasons(client: Client, *calls: dict) -> list[str | None]:
+    """Return the ``needs_clarification`` reason of each call."""
+    reasons: list[str | None] = []
+    async with client:
+        for args in calls:
+            data = (await client.call_tool("resolve_kits", args)).data
+            hint = data["needs_clarification"]
+            reasons.append(hint["reason"] if hint else None)
+    return reasons
+
+
+def test_no_context_is_sent_once_per_legacy_session(
+    session_ids: list[str | None],
+) -> None:
+    """Ensure the hint comes once, and a context call never gets it."""
+    task = {"task": "add a fastapi endpoint"}
+    with_context = {**task, "context": "A shop."}
+    assert _run(
+        _reasons(Client(mcp, mode="legacy"), task, task, with_context)
+    ) == ["no_context", None, None]
+    # A new session is told again.
+    assert _run(_reasons(Client(mcp, mode="legacy"), task)) == ["no_context"]
+
+
+def test_no_context_is_not_used_up_by_a_higher_precedence_reason(
+    session_ids: list[str | None],
+) -> None:
+    """Ensure empty_task wins and leaves the hint for the next call."""
+    assert _run(
+        _reasons(
+            Client(mcp, mode="legacy"),
+            {"task": ""},
+            {"task": "add a fastapi endpoint"},
+        )
+    ) == ["empty_task", "no_context"]
+
+
+def test_no_context_is_not_sent_when_a_profile_supplies_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ensure a caller whose profile supplies a context is not asked for one."""
+    profile = ContextProfile.model_validate(
+        {
+            "name": "p",
+            "match": {"claim": "groups", "value": "g"},
+            "context": "Platform team.",
+        }
+    )
+    monkeypatch.setattr(
+        "app.context.get_settings",
+        lambda: SimpleNamespace(context_profiles=[profile]),
+    )
+    task = {"task": "add a fastapi endpoint"}
+    tokens = set_identity("u", "u", {"groups": ["g"]})
+    try:
+        assert _run(_reasons(Client(mcp), task)) == [None]
+    finally:
+        reset_identity(tokens)
+
+
+def test_no_context_repeats_without_a_session() -> None:
+    """Ensure a sessionless caller is told on every call without context."""
+    task = {"task": "add a fastapi endpoint"}
+    assert _run(
+        _reasons(Client(mcp), task, task, {**task, "context": "A shop."})
+    ) == ["no_context", "no_context", None]

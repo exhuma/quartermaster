@@ -1,0 +1,20 @@
+summary = "Handle a network outage: isolate the fault, restore service, inform affected customers and write the incident report."
+domains = ["network-operations"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Rules during a network outage"
+always_load = true
+
+[[sections]]
+file = "fault-isolation.md"
+title = "Fault isolation"
+gloss = "Narrow the fault down to a link, node or configuration change"
+always_load = false
+
+[[sections]]
+file = "incident-report.md"
+title = "Incident report"
+gloss = "Timeline, customer impact and actions after an outage"
+always_load = false

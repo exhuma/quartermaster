@@ -52,14 +52,15 @@ claude mcp add --transport http quartermaster \
 ## Verify
 
 Ask the agent to call `resolve_kits` with a short description of the task you
-are about to do. A successful response
+are about to do and, as `context`, what your project does. A successful response
 means the connection and credential are good.
 
 ## What happens next
 
 Once connected, kit discovery is meant to be transparent: the agent calls
 `resolve_kits` per task and loads the matching guidance without you managing it.
-To make that reliable inside a repository, add the short briefing in
+To make that reliable inside a repository, add the short Quartermaster section
+(with a `Context:` line) from
 [Downstream agent guidance](downstream-agent-guidance.md). To confirm what the
 agent actually loaded for a given task, see
 [See what Quartermaster did](diagnostics.md).

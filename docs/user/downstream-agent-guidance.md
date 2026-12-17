@@ -66,30 +66,72 @@ Each required section needs delivering only once per session.
 
 ## Recommended `AGENTS.md` block
 
-You have two options. **Prefer the minimal block** — it is light-touch and
+You have two options. **Prefer the minimal block**: it is light-touch and
 survives Quartermaster's evolution. Reach for the explicit version only when a
 team wants the steps spelled out in-repo.
 
 ### Minimal (recommended)
 
-Add this single paragraph to a Quartermaster-backed repository's `AGENTS.md` /
-`CLAUDE.md`:
+Add this section to a Quartermaster-backed repository's `AGENTS.md` /
+`CLAUDE.md` and replace the `Context:` placeholder with one to three
+sentences about the project:
 
-```md
-When Quartermaster is available, call its `resolve_kits` tool with a plain-language description of each task as the source of truth for kit discovery; when it matches nothing, add detail to the description and retry.
+```{literalinclude} ../../server/app/assets/text/agents-md-block.md
+:language: md
 ```
 
-Why each phrase is there:
+The server's `integrate_project` prompt writes this section for an agent: it
+infers the context from the repository, shows the change and writes it after
+approval. The same text is on the *Connect* page of the web UI.
 
-- **"When Quartermaster is available"** — conditional, so the repo stays usable
+Why each part is there:
+
+- **"When Quartermaster is available"**: conditional, so the repo stays usable
   when the server is not connected; nothing here hard-depends on it.
-- **"`resolve_kits` … a plain-language description of each task"** — one call
+- **"`resolve_kits` ... a plain-language description of each task"**: one call
   per task, described in words, instead of a fixed kit list.
-- **"source of truth for kit discovery"** — the repo defers to the server
+- **"source of truth for kit discovery"**: the repo defers to the server
   rather than restating its workflow, so that can change server-side without
   editing the repo.
-- **"when it matches nothing, add detail … and retry"** — one weak query is not
-  a dead end; give it more to match on before declaring a gap.
+- **"pass the context below as `context`"**: the agent hands the `Context:`
+  line to every call (see [The context](#the-context)).
+- **"when it matches nothing, add detail ... and retry"**: one weak query is
+  not a dead end; give it more to match on before declaring a gap.
+
+(the-context)=
+### The context
+
+The `Context:` line says what the project or team does, its domain, who uses
+it and its main stack. A catalog that serves several domains uses it to move
+the kits made for that context up the ranking: "deploy a new service" needs a
+web-API kit for an application team and a provisioning kit for a network
+team. The context never selects a kit on its own and never removes one; a
+catalog without domains ignores it. See [Authoring kits](authoring-kits.md)
+for how a catalog declares domains.
+
+Write the line for the project, not the task: it stays the same across tasks.
+Name the domain in the words people in that domain use.
+
+An agent without a repository (a chat agent, a scheduled job) has no
+`AGENTS.md`. Put the context into its system prompt and have it pass the text
+as `context`. An operator can also set a default per class of callers (see
+{ref}`Caller context and domains <context-profiles>`).
+
+### When the context is missing
+
+A `resolve_kits` call without a context still returns its kits. Once per MCP
+session (on every call when the connection has no session) the response also
+carries `needs_clarification` with reason `no_context`. Its text is an
+instruction for the agent, not a question for the user:
+
+- take the context from the `Context:` line of the Quartermaster section in
+  `AGENTS.md`, or from the system prompt;
+- otherwise infer it from the repository and call again with it;
+- offer the person the upgraded Quartermaster section from the
+  `integrate_project` prompt and write it only after their approval;
+- when no person can answer, edit no file.
+
+A call made with `interactive=false` gets the same data and is never asked.
 
 ### Explicit (optional, spelled out)
 
@@ -106,7 +148,8 @@ capability:
 1. **Default to `resolve_kits`** — Call it on the initial user-prompt, on any
    subsequent user-prompts requesting planning or edits, and whenever you
    transition to plan or make edits during your agentic loop. Pass a
-   plain-language task description; it ranks kits by their descriptions and
+   plain-language task description and, as `context`, the `Context:` line
+   of the Quartermaster section of this file; it ranks kits by their descriptions and
    returns them best first, the first with its `always_load` sections
    inlined.
 2. If nothing matches, add detail to the description (stack, concern, kind of

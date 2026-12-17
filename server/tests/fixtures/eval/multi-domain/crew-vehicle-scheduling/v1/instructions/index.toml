@@ -1,0 +1,20 @@
+summary = "Schedule vehicles and drivers: vehicle blocks, driver duties, rosters, depot allocation and cover for absences."
+domains = ["transit-operations"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Scheduling rules that are never broken"
+always_load = true
+
+[[sections]]
+file = "duties.md"
+title = "Driver duties"
+gloss = "Build duties from vehicle blocks with breaks and relief points"
+always_load = false
+
+[[sections]]
+file = "absence-cover.md"
+title = "Absence cover"
+gloss = "Standby drivers and swapping duties"
+always_load = false

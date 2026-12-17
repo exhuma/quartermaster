@@ -185,7 +185,7 @@ token counts only when the catalog changes.
 
 | Metric | Type | Unit | Labels | Meaning |
 |---|---|---|---|---|
-| `qm.resolve.calls` | counter | 1 | `engine`, `confidence`, `needs_clarification` | `resolve_kits` calls. `confidence` is `low` when no kit matches the task well. `engine` is `hybrid` or `bm25`, each optionally `+rerank`, or `none` for an empty task. |
+| `qm.resolve.calls` | counter | 1 | `engine`, `confidence`, `needs_clarification`, `context_source` | `resolve_kits` calls. `confidence` is `low` when no kit matches the task well. `engine` is `hybrid` or `bm25`, each optionally `+rerank`, or `none` for an empty task. `context_source` is `none` (no context), `agent` (the call passed one), `profile` (a context profile supplied it) or `both`. |
 | `qm.resolve.response_tokens` | histogram | token | — | Tokens of the response the client received. |
 | `qm.resolve.kits` | histogram | 1 | — | Kits offered per response (including appended `always_select` kits). |
 | `qm.resolve.candidates` | histogram | 1 | — | Retrieval candidates before the rerank and the `limit` cut. |

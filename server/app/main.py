@@ -65,10 +65,10 @@ from app.changelog import load_changelog_json
 from app.clarification import (
     EMPTY_TASK_QUESTION,
     NO_MATCH_QUESTION,
-    needs_clarification,
     no_kit_matched,
 )
 from app.config import Settings, get_settings
+from app.context import ContextSource, effective_context
 from app.dav.webdav_app import mount_dav
 from app.docs_site import mount_docs
 from app.eval.jobs import EvalJobNotFoundError
@@ -115,7 +115,11 @@ from app.prompt_catalog import list_all_prompts as list_all_catalog_prompts
 from app.prompt_catalog import read_prompt as read_catalog_prompt
 from app.prompts import get_canned_prompt as _get_canned_prompt
 from app.prompts import list_canned_prompts as _list_canned_prompts
-from app.resolver import empty_task_result, slim_response
+from app.resolver import (
+    empty_task_result,
+    pending_clarification,
+    slim_response,
+)
 from app.resolver import resolve_kits as _resolve_kits
 from app.routers import (
     app_tokens,
@@ -654,6 +658,7 @@ async def _resolve_once(
     pins: dict[str, str] | None = None,
     project_id: str | None = None,
     session_id: str | None = None,
+    context: str | None = None,
 ) -> dict:
     """
     Run one resolution in a worker thread.
@@ -669,6 +674,7 @@ async def _resolve_once(
         pins=pins,
         project_id=project_id,
         session_id=session_id,
+        context=context,
     )
 
 
@@ -722,7 +728,9 @@ _REPORT_INSTRUCTION = (
 )
 
 
-def _build_diagnostics(result: dict, *, clarification_used: bool) -> dict:
+def _build_diagnostics(
+    result: dict, *, clarification_used: bool, context_source: ContextSource
+) -> dict:
     """
     Assemble the ``_diagnostics`` metadata block from a resolve *result*.
 
@@ -731,11 +739,15 @@ def _build_diagnostics(result: dict, *, clarification_used: bool) -> dict:
 
     :param result: The finalised resolve result (post-elicitation).
     :param clarification_used: Whether an elicitation round refined the task.
+    :param context_source: Where the context came from (``none``,
+        ``agent``, ``profile`` or ``both``).
     :returns: The diagnostics block to attach under ``result["_diagnostics"]``.
     """
     return {
         "engine": result.get("engine"),
         "clarification_used": clarification_used,
+        "context_source": context_source,
+        "domains": result.get("domains", []),
         "kit_scores": [
             {
                 "name": kit["name"],
@@ -772,6 +784,7 @@ def _may_elicit(ctx: Context | None, *, interactive: bool) -> bool:
 @mcp.tool(annotations=_READ_ONLY)
 async def resolve_kits(
     task: str,
+    context: str | None = None,
     limit: int = 8,
     max_sections_per_kit: int = 8,
     include_diagnostics: bool = False,
@@ -796,6 +809,9 @@ async def resolve_kits(
     listed but none is inlined. Judge from the descriptions and load one only
     if it fits the task; otherwise carry on without a kit.
 
+    Pass the *context* of the project or team the task is asked in with
+    every call, so kits made for it come first.
+
     Re-call this whenever the work changes shape — a new change/plan request, a
     new subsystem or aspect, a direction shift, or right after a context
     compaction — not just once per session. This is a standing behavior that
@@ -808,6 +824,15 @@ async def resolve_kits(
     :param task: Natural-language description of the work to be done. An
         empty task is not an error: the response carries no kits and a
         ``needs_clarification`` with reason ``"empty_task"``.
+    :param context: One to three sentences on where the task is asked: what
+        the project or team does, its domain, who uses it and its main
+        stack. Take it from the ``Context:`` line in the Quartermaster
+        section of AGENTS.md or of your system prompt, and pass the same
+        text on every call. It never selects kits by itself: it moves kits
+        made for that context up and kits made for other domains down, and
+        the reranker sees it. Without it you get the kits for the task
+        alone and, once per session, a ``needs_clarification`` with reason
+        ``"no_context"``.
     :param limit: Maximum number of retrieved kits to return. Kits marked
         ``always_select`` in their manifest are appended after this cut, so
         the response may contain more than *limit* kits.
@@ -840,10 +865,13 @@ async def resolve_kits(
         selected kits need (the platform maps them to its own tools), and a
         kit that needs tools repeats its own under ``requires_tools``.
         ``needs_clarification`` is ``null`` when nothing is open, else
-        ``{reason, question}``: *reason* is ``"empty_task"`` or
-        ``"no_match"`` (no kit matched), *question* a suggested
-        question for the user; answer it by calling again with the task plus
-        the user's answer.
+        ``{reason, question}``: *reason* is ``"empty_task"``,
+        ``"no_match"`` (no kit matched) or ``"no_context"``, *question* a
+        suggested question for the user; answer it by calling again with the
+        task plus the user's answer. ``"no_context"`` means you passed no
+        *context*: the kits are still returned, it comes once per session
+        (on every call without a session) and its *question* is an
+        instruction for you, not a question for the user.
         ``version_report`` is ``null`` unless a kit has a ``version_note``
         (other majors exist), then how to report it to the user. ``gap`` is
         ``null`` unless no kit matched, then ``{detected, reason,
@@ -874,6 +902,10 @@ async def resolve_kits(
     # (the modern protocol) have none, so everything is inlined.
     session_id = mcp_session_id(ctx)
 
+    # The context text selects and reranks only; like the task it is never
+    # logged or stored.
+    selection_context, context_source = effective_context(context)
+
     task = (task or "").strip()
     if not task and can_elicit:
         task = await _elicit_text(ctx, EMPTY_TASK_QUESTION) or ""
@@ -889,6 +921,7 @@ async def resolve_kits(
             pins=pins,
             project_id=project_id,
             session_id=session_id,
+            context=selection_context,
         )
         # One clarification round when nothing matched: ask for detail, then
         # re-resolve with the enriched task. Declining keeps the first
@@ -904,12 +937,16 @@ async def resolve_kits(
                     pins=pins,
                     project_id=project_id,
                     session_id=session_id,
+                    context=selection_context,
                 )
 
     # Whatever is still open is returned as data, so a caller that could not
     # be asked (or declined) can act on it or route it to a human.
-    result["needs_clarification"] = needs_clarification(
-        result, task_given=bool(task)
+    result["needs_clarification"] = pending_clarification(
+        result,
+        task_given=bool(task),
+        session_id=session_id,
+        context=selection_context,
     )
 
     # Full detail on request; otherwise strip the diagnostics-only fields so
@@ -919,7 +956,9 @@ async def resolve_kits(
         payload = {
             **result,
             "_diagnostics": _build_diagnostics(
-                result, clarification_used=clarification_used
+                result,
+                clarification_used=clarification_used,
+                context_source=context_source,
             ),
         }
     else:
@@ -928,6 +967,7 @@ async def resolve_kits(
         result,
         response_tokens=count_tokens(json.dumps(payload)),
         session_id=session_id,
+        context_source=context_source,
     )
     return payload
 

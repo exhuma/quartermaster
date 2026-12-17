@@ -87,6 +87,65 @@ and one `title: gloss` line per section. Nothing else steers selection, so:
 - Check the result with the self-probes of [Evaluating kits](evaluating-kits.md),
   which write a task from each summary and expect that kit back.
 
+## Domains: kits for different audiences
+
+One catalog may serve kits for several domains where the same task needs
+different guidance: "deploy a new service" means a web API for an application
+team and a provisioning order for a network team. A caller passes a `context`
+(what its project or team does, see [Downstream agent
+guidance](downstream-agent-guidance.md#the-context)) and the catalog says
+which kits are made for which domain. A catalog with a single audience needs
+none of this.
+
+Declare the domains in a `domains.toml` at the root of a kit layer, next to
+the kit directories. The description says what the domain covers, in the
+words people in that domain use; contexts are matched against it:
+
+```toml
+[domains.software-development]
+description = "Building and running application software: web APIs and backend services, libraries, front ends, application databases, CI pipelines and releases."
+
+[domains.network-operations]
+description = "Operating a service provider's network: routers and switches, provisioning network services such as internet access and VPNs for customers, maintenance windows and NOC monitoring."
+```
+
+Domain ids are lowercase kebab-case. Layers merge in order: a later layer, and
+a user's private overlay last, replaces the description of an id an earlier
+layer declared.
+
+Tag a kit major with `domains` next to its `summary` in
+`instructions/index.toml`:
+
+```toml
+summary = "Provision a customer's internet access or VPN on the provider network."
+domains = ["network-operations"]
+```
+
+How the tags work:
+
+- **A kit without tags fits every domain.** Leave general kits (version
+  control, documentation) untagged.
+- **A matching context moves kits up.** When the context fits a domain, the
+  kits tagged with it and the untagged kits rank ahead of kits tagged only
+  with other domains. A context that fits no domain, or no context at all,
+  changes nothing.
+- **The served major's tags count.** Tags belong to a major. A caller is
+  matched with the tags of the major it gets (its pin, else the deployment's
+  policy, by default the newest), so a v2 made for another domain moves the
+  kit only for callers served v2.
+- **Nothing is removed.** A kit of another domain is still delivered when the
+  task names it clearly. The boost reorders; it does not filter.
+- **A task decides first.** The context never selects a kit by itself.
+
+Where the wording of two kits overlaps across domains, write each `summary`
+so it says who the kit is for ("for a service provider's network team
+provisioning a customer service"). The same words in both summaries leave
+nothing for the context to tell apart.
+
+The catalog check (below) reports a tag no `domains.toml` declares as an
+error, and the server ignores such a tag. A malformed `domains.toml` is
+reported too.
+
 ## `applicability.json` — optional
 
 The file is optional; a kit without it gets the defaults. It has two keys,
@@ -162,7 +221,9 @@ makes the quality findings fail the run.
 
 - **Errors** (exit status 1): a major whose `index.toml` or
   `applicability.json` does not load, and a major that is not served as a
-  skill (invalid kit name, a section named `SKILL`, over 512 files or 16 MiB).
+  skill (invalid kit name, a section named `SKILL`, over 512 files or 16 MiB),
+  a `domains` tag that no `domains.toml` declares (`unknown-domain`), and a
+  `domains.toml` that does not parse.
 - **Warnings**: manifest keys with no effect, `requires_tools` missing from
   the file named by `QM_KNOWN_TOOLS_FILE` (only checked when set), a
   description under 20 characters or over 1024.

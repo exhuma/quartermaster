@@ -111,11 +111,14 @@ RUN uv pip install --python /app/.venv/bin/python --no-deps .
 FROM builder AS docs
 
 # The docs tree lives at the repo root; its MyST includes reach the root-level
-# CHANGELOG.md and contract.md, and conf.py reads server/pyproject.toml for the
-# fallback version + imports ``app`` from the copied source. Bring them in.
+# CHANGELOG.md and contract.md and the AGENTS.md block asset under
+# server/app/assets, and conf.py reads server/pyproject.toml for the fallback
+# version + imports ``app`` from the copied source. Bring them in.
 COPY docs/ ./docs/
 COPY CHANGELOG.md contract.md ./
 COPY server/pyproject.toml ./server/pyproject.toml
+COPY server/app/assets/text/agents-md-block.md \
+    ./server/app/assets/text/agents-md-block.md
 
 # Add the Sphinx toolchain to the shared venv. Re-specify the extras so the
 # sync does not prune them; --no-dev drops pytest/ruff/mypy/clproc.

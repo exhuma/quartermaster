@@ -1,50 +1,53 @@
 """
 How ``resolve_kits`` selects kits: hybrid retrieval over kit descriptions.
 
-Every kit major the caller may see becomes one retrieval document: the kit
-name, the major's summary (the ``description`` of its generated
-``SKILL.md``) and the title and gloss of each section. A task is matched
-against those documents twice, by keyword (BM25, :mod:`bm25s`) and by
-meaning (cosine over :mod:`app.embeddings` vectors), and the two rankings
-are fused with reciprocal rank fusion. When an LLM backend is configured
-(:mod:`app.llm`), it reorders the top candidates and may drop the ones that
-do not fit; any failure keeps the fused order.
+Every kit major the caller may see is one retrieval document
+(:mod:`app.retrieval_documents`). A task is matched against those documents
+twice, by keyword (BM25, :mod:`bm25s`) and by meaning (cosine over
+:mod:`app.embeddings` vectors), and the two rankings are fused with
+reciprocal rank fusion. When an LLM backend is configured (:mod:`app.llm`),
+it reorders the top candidates and may drop the ones that do not fit; any
+failure keeps the fused order.
+
+A caller may describe its context: what the project or team the task is for
+does. The context never selects kits by itself. When it matches a catalog
+domain (:mod:`app.domains`), the kits that fit the context form one more
+ranked list in the fusion, weighted by ``QM_DOMAIN_BOOST_WEIGHT``: the kits
+tagged with a matched domain, and the untagged kits, which fit every
+domain, each by the tags of the major the caller is served. Only the kits
+made for other domains get no push, and no kit is removed. The rerank sees
+the context and each candidate's domain tags.
 
 The response scales with the number of kits returned, never with the
 catalog: only the fused top candidates reach the reranker, and only the top
 *limit* reach the caller.
 
-Visibility follows the kit read path: documents come from
-:func:`app.kits._catalog_entries` and :func:`app.kits.read_kit_outline` for
-the caller's layers, so a caller only ever retrieves public kits and their
-own private ones.
-
-Document embeddings are cached per document, keyed by the SHA-256 of the
-embedding model id and the document text: in memory, and on disk under
-``<embeddings_cache_dir>/documents/`` for public kits (private kits stay in
-memory only). Editing one kit re-embeds that kit's documents and nothing
-else. The BM25 index is rebuilt when the set of document digests changes.
+Document embeddings and BM25 indexes are cached by
+:mod:`app.retrieval_index`: editing one kit re-embeds that kit's documents
+and nothing else.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
-import threading
 import time
-from collections import OrderedDict
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-import bm25s
 import numpy as np
 
-from app import kits as kits_mod
-from app.catalog.layering import CTX_SUBJECT, PRIVATE_LAYER_NAME
+from app import domains as domains_mod
+from app.catalog.layering import CTX_SUBJECT
 from app.catalog.layering import resolve_subject as _resolve_subject
+from app.rerank import rerank, rerank_outcome
+from app.retrieval_documents import (
+    KitDocument,
+    build_documents,
+    served_domains,
+)
+from app.retrieval_index import bm25_index, cosines, tokenize
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +57,10 @@ RERANK_SUFFIX = "+rerank"
 #: The only ``reasons`` entry of an ``always_select`` kit appended after the
 #: ``limit`` cut.
 ALWAYS_SELECT_REASON = "always-select"
+#: Stands for the domain of an untagged kit the caller's context boosted: it
+#: fits any domain. Its reason reads ``domain:*``; domain ids never contain
+#: ``*``.
+ANY_DOMAIN = "*"
 RETRIEVAL_ENGINES = frozenset(
     {
         ENGINE_HYBRID,
@@ -67,41 +74,6 @@ RETRIEVAL_ENGINES = frozenset(
 # and the common default; the eval showed no gain from tuning it.
 RRF_K = 60
 
-_MEMO_MAX = 8192
-_BM25_CACHE_MAX = 8
-
-
-@dataclass(frozen=True)
-class KitDocument:
-    """
-    One kit major as a retrieval document.
-
-    :param name: Kit name.
-    :param version: Major version label.
-    :param text: The indexed text: name, summary, section titles and glosses.
-    :param summary: The major's ``index.toml`` summary (the skill
-        description): returned to the caller and shown to the reranker.
-    :param latest_version: The kit's latest major.
-    :param always_select: The manifest ``always_select`` flag.
-    :param requires_tools: The manifest ``requires_tools``.
-    :param private: Whether the kit comes from the caller's private overlay
-        (its embedding is never written to disk).
-    """
-
-    name: str
-    version: str
-    text: str
-    summary: str
-    latest_version: str
-    always_select: bool
-    requires_tools: tuple[str, ...]
-    private: bool
-
-    @property
-    def digest(self) -> str:
-        """SHA-256 of :attr:`text`."""
-        return hashlib.sha256(self.text.encode("utf-8")).hexdigest()
-
 
 @dataclass(frozen=True)
 class Hit:
@@ -114,6 +86,8 @@ class Hit:
     :param dense_rank: 1-based embedding rank, ``None`` without embeddings.
     :param cosine: Cosine similarity to the task, ``None`` without
         embeddings.
+    :param domains: Why the context boosted the kit: the matched domains it
+        is tagged with, or ``(ANY_DOMAIN,)`` for an untagged kit.
     """
 
     doc: KitDocument
@@ -121,184 +95,44 @@ class Hit:
     bm25_rank: int | None
     dense_rank: int | None
     cosine: float | None
+    domains: tuple[str, ...] = ()
 
 
-def document_text(
-    name: str,
-    summary: str,
-    sections: Sequence[dict[str, Any]],
-    *,
-    glosses: bool,
-) -> str:
+@dataclass(frozen=True)
+class CallerScope:
     """
-    Compose the retrieval text of one kit major.
+    What selection knows about the caller's project besides the task.
 
-    :param name: Kit name; hyphens become spaces so its words are tokens.
-    :param summary: The major's summary.
-    :param sections: Outline sections (``title`` and ``gloss`` are used).
-    :param glosses: Add one ``title: gloss`` line per section.
-    :returns: The document text.
+    :param context: What the project or team the task is for does (free
+        text): it boosts the kits of the domains it matches, and the rerank
+        sees it. ``None`` or blank for no context.
+    :param pins: The caller's per-kit major-version pins: a kit fits the
+        domains of the major it is served at (see
+        :func:`app.retrieval_documents.served_domains`).
     """
-    lines = [name.replace("-", " "), summary]
-    if glosses:
-        lines += [f"{s['title']}: {s['gloss']}" for s in sections]
-    return "\n".join(line for line in lines if line)
+
+    context: str | None = None
+    pins: Mapping[str, str] = field(default_factory=dict)
 
 
-def build_documents(
-    subject: Any = CTX_SUBJECT, *, glosses: bool = True
-) -> tuple[list[KitDocument], list[dict[str, str]]]:
+@dataclass(frozen=True)
+class DomainBoost:
     """
-    Return one document per kit major the caller can see.
+    The push a caller's context gives the kits that fit it.
 
-    :param subject: ``CTX_SUBJECT`` (the request's caller), a subject, or
-        ``None`` for public kits only.
-    :param glosses: Include section titles and glosses in the text.
-    :returns: ``(documents, warnings)``; the warnings are the catalog
-        warnings of the kit selector (kits skipped for a bad manifest).
+    :param matched: The domains the context matched, ``{id: score}``, best
+        first (:func:`app.domains.match_domains`); empty for no push.
+    :param weight: The weight of the domain list relative to the task's
+        rankings together (one or two), so that it means the same with and
+        without embeddings; ``0`` for no push.
+    :param fit: The domain tags of the major each kit is served at
+        (:func:`app.retrieval_documents.served_domains`); a kit missing
+        from it fits by the tags of its own document.
     """
-    sub = _resolve_subject(subject)
-    entries, warnings = kits_mod._catalog_entries(subject=sub)
-    docs: list[KitDocument] = []
-    for info, app in entries:
-        for version in info.versions:
-            try:
-                outline = kits_mod.read_kit_outline(
-                    info.name, version, subject=sub
-                )
-            except (
-                kits_mod.KitNotFoundError,
-                kits_mod.KitVersionNotFoundError,
-                ValueError,
-                OSError,
-            ) as exc:
-                logger.warning(
-                    "kit %r %s not indexed: %s", info.name, version, exc
-                )
-                continue
-            docs.append(
-                KitDocument(
-                    name=info.name,
-                    version=version,
-                    text=document_text(
-                        info.name,
-                        str(outline["summary"]),
-                        outline["sections"],
-                        glosses=glosses,
-                    ),
-                    summary=str(outline["summary"]),
-                    latest_version=info.latest_version,
-                    always_select=app.always_select,
-                    requires_tools=tuple(app.requires_tools),
-                    private=info.source_layer == PRIVATE_LAYER_NAME,
-                )
-            )
-    return docs, warnings
 
-
-# --- embeddings, cached per document ---------------------------------------
-
-_memo: dict[str, list[float]] = {}
-_memo_lock = threading.Lock()
-
-
-def _vector_key(model_id: str, text: str) -> str:
-    payload = f"{model_id}\0{text}".encode()
-    return hashlib.sha256(payload).hexdigest()
-
-
-def _read_vector(path: Path) -> list[float] | None:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, list) else None
-
-
-def _write_vector(path: Path, vector: list[float]) -> None:
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(vector), encoding="utf-8")
-        tmp.replace(path)
-    except OSError as exc:  # caching is best-effort
-        logger.warning("could not write document embedding: %s", exc)
-
-
-def document_vectors(
-    embedder: Any, docs: Sequence[KitDocument], cache_dir: Path
-) -> list[list[float]]:
-    """
-    Return one embedding per document, encoding only uncached ones.
-
-    :param embedder: An :class:`app.embeddings.Embedder`.
-    :param docs: The documents.
-    :param cache_dir: The embeddings cache directory; vectors of public
-        documents are stored under ``documents/`` there.
-    :returns: Vectors in document order.
-    """
-    keys = [_vector_key(embedder.model_id, d.text) for d in docs]
-    vectors: dict[str, list[float]] = {}
-    missing: list[int] = []
-    store = cache_dir / "documents"
-    for i, (doc, key) in enumerate(zip(docs, keys, strict=True)):
-        cached = _memo.get(key)
-        if cached is None and not doc.private:
-            cached = _read_vector(store / f"{key}.json")
-        if cached is None:
-            missing.append(i)
-        else:
-            vectors[key] = cached
-    if missing:
-        encoded = embedder.encode([docs[i].text for i in missing])
-        for i, vector in zip(missing, encoded, strict=True):
-            vectors[keys[i]] = vector
-            if not docs[i].private:
-                _write_vector(store / f"{keys[i]}.json", vector)
-    with _memo_lock:
-        if len(_memo) + len(vectors) > _MEMO_MAX:
-            _memo.clear()
-        _memo.update(vectors)
-    return [vectors[k] for k in keys]
-
-
-# --- BM25, rebuilt when the document set changes ---------------------------
-
-_bm25_cache: OrderedDict[tuple[str, ...], bm25s.BM25] = OrderedDict()
-_bm25_lock = threading.Lock()
-
-
-def tokenize(texts: list[str]) -> list[list[str]]:
-    """Return the BM25 tokens of each text (lowercase, English stopwords
-    removed)."""
-    tokens = bm25s.tokenize(
-        texts, stopwords="en", return_ids=False, show_progress=False
-    )
-    return [list(t) for t in tokens]  # type: ignore[union-attr]
-
-
-def _bm25_index(docs: Sequence[KitDocument]) -> bm25s.BM25:
-    key = tuple(d.digest for d in docs)
-    with _bm25_lock:
-        index = _bm25_cache.get(key)
-        if index is not None:
-            _bm25_cache.move_to_end(key)
-            return index
-    index = bm25s.BM25()
-    index.index(tokenize([d.text for d in docs]), show_progress=False)
-    with _bm25_lock:
-        _bm25_cache[key] = index
-        while len(_bm25_cache) > _BM25_CACHE_MAX:
-            _bm25_cache.popitem(last=False)
-    return index
-
-
-def clear_caches() -> None:
-    """Drop the in-memory vector memo and BM25 indexes (test hook)."""
-    with _memo_lock:
-        _memo.clear()
-    with _bm25_lock:
-        _bm25_cache.clear()
+    matched: Mapping[str, float]
+    weight: float
+    fit: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 # --- retrieval ---------------------------------------------------------------
@@ -314,14 +148,10 @@ def _cosines(
     task: str, docs: Sequence[KitDocument], embedder: Any, cache_dir: Path
 ) -> np.ndarray | None:
     try:
-        matrix = np.asarray(document_vectors(embedder, docs, cache_dir))
-        query = np.asarray(embedder.encode([task])[0])
+        return cosines(embedder, task, docs, cache_dir)
     except Exception as exc:  # noqa: BLE001 - embeddings must never break it
         logger.warning("embedding retrieval failed, BM25 only: %s", exc)
         return None
-    norms = np.linalg.norm(matrix, axis=1) * np.linalg.norm(query)
-    norms[norms == 0] = 1.0
-    return np.asarray(matrix @ query / norms)
 
 
 def retrieve(
@@ -332,28 +162,32 @@ def retrieve(
     cache_dir: Path | None = None,
     top_n: int = 25,
     rrf_k: int = RRF_K,
+    boost: DomainBoost | None = None,
 ) -> list[Hit]:
     """
     Rank kits for *task* by fused BM25 and embedding ranks.
 
     A document enters the BM25 ranking only when it shares a keyword with
     the task; with an embedder every document is in the embedding ranking.
-    Each kit appears once, with its best major.
+    Each kit appears once, with its best major. With a *boost*, the domain
+    list is fused in before the *top_n* cut (:func:`_boost`).
 
     :param task: The task text.
-    :param docs: The caller's documents (:func:`build_documents`).
+    :param docs: The caller's documents
+        (:func:`app.retrieval_documents.build_documents`).
     :param embedder: An embedder, or ``None`` for BM25 alone.
     :param cache_dir: The embeddings cache directory (needed with an
         embedder).
     :param top_n: Number of kits to return.
     :param rrf_k: The reciprocal rank fusion constant.
+    :param boost: The push of the caller's context, ``None`` for none.
     :returns: Up to *top_n* hits, best first.
     """
     if not docs or not task.strip():
         return []
     query = tokenize([task])[0]
     bm25 = (
-        np.asarray(_bm25_index(docs).get_scores(query))
+        np.asarray(bm25_index(docs).get_scores(query))
         if query
         else np.zeros(len(docs))
     )
@@ -380,7 +214,10 @@ def retrieve(
                 cosine=None if cos is None else float(cos[i]),
             )
         )
-    hits.sort(key=lambda h: (-h.score, h.doc.name, h.doc.version))
+    hits.sort(key=_by_score)
+    if boost is not None and boost.matched and boost.weight > 0:
+        weight = boost.weight * (1 if cos is None else 2)
+        hits = sorted(_boost(hits, boost, weight, rrf_k), key=_by_score)
     seen: set[str] = set()
     best: list[Hit] = []
     for hit in hits:
@@ -390,63 +227,37 @@ def retrieve(
     return best[:top_n]
 
 
-# --- optional LLM rerank -----------------------------------------------------
-
-_RERANK_SYSTEM = (
-    "You pick the instruction kits a coding agent should load for a task. "
-    "You get the task and a numbered list of candidate kits (name: "
-    "description). Respond with a single JSON object "
-    '{"kits": [...]} listing the names of the kits that help with the task, '
-    "most useful first. Use ONLY names from the list, leave out kits that do "
-    "not fit, and return an empty list if none fits. Output JSON only."
-)
+def _by_score(hit: Hit) -> tuple[float, str, str]:
+    return -hit.score, hit.doc.name, hit.doc.version
 
 
-def rerank(
-    backend: Any, task: str, hits: Sequence[Hit], *, timeout: float
-) -> list[Hit] | None:
+def _boost(
+    hits: Sequence[Hit],
+    boost: DomainBoost,
+    weight: float,
+    rrf_k: int,
+) -> list[Hit]:
     """
-    Let an LLM reorder and filter the candidates.
+    Fuse the domain list into *hits* (fused, best first).
 
-    The model sees only the task and each candidate's name and description.
-    Its answer is constrained to the candidate names: unknown names and
-    repeats are dropped.
-
-    :param backend: An :class:`app.llm.LLMBackend`.
-    :param task: The task text.
-    :param hits: The fused candidates.
-    :param timeout: The LLM request timeout in seconds.
-    :returns: The chosen hits in the model's order (possibly empty), or
-        ``None`` on any failure (the caller keeps the fused order).
+    The list holds the kits that fit the context, in their fused order: a
+    kit served at a major tagged with a matched domain, or with no domain
+    at all (it fits every domain). The majors of one kit share its rank and
+    its fit. Each adds ``weight / (rrf_k + rank)`` to its score. A kit made
+    only for other domains keeps its score: the boost reorders, it never
+    removes.
     """
-    from app.llm import LLMError
-
-    if not hits:
-        return []
-    listing = "\n".join(
-        f"{i}. {h.doc.name}: {h.doc.summary}"
-        for i, h in enumerate(hits, start=1)
-    )
-    user = f"Task:\n{task}\n\nCandidate kits:\n{listing}"
-    try:
-        data = backend.complete_json(
-            system=_RERANK_SYSTEM, user=user, timeout=timeout
-        )
-    except LLMError as exc:
-        logger.warning("LLM rerank failed, keeping fused order: %s", exc)
-        return None
-    names = data.get("kits") if isinstance(data, dict) else None
-    if not isinstance(names, list):
-        logger.warning("LLM rerank returned no kit list, keeping fused order")
-        return None
-    by_name = {h.doc.name: h for h in hits}
-    chosen = [
-        by_name[n] for n in dict.fromkeys(map(str, names)) if n in by_name
-    ]
-    if names and not chosen:
-        logger.warning("LLM rerank named no candidate, keeping fused order")
-        return None
-    return chosen
+    ranks: dict[str, int] = {}
+    boosted = []
+    for hit in hits:
+        kit_tags = boost.fit.get(hit.doc.name, hit.doc.domains)
+        tags = tuple(t for t in kit_tags if t in boost.matched)
+        if tags or not kit_tags:
+            rank = ranks.setdefault(hit.doc.name, len(ranks) + 1)
+            score = hit.score + weight / (rrf_k + rank)
+            hit = replace(hit, score=score, domains=tags or (ANY_DOMAIN,))
+        boosted.append(hit)
+    return boosted
 
 
 # --- the resolve_kits selection ----------------------------------------------
@@ -462,15 +273,16 @@ def _is_weak(hits: Sequence[Hit], min_score: float) -> bool:
 
 
 def _candidate(
-    hit: Hit, rank_reason: str | None, confidence: str
+    hit: Hit, rerank_rank: int | None, confidence: str
 ) -> dict[str, Any]:
     reasons = []
     if hit.bm25_rank is not None:
         reasons.append(f"bm25:#{hit.bm25_rank}")
     if hit.dense_rank is not None:
         reasons.append(f"embedding:#{hit.dense_rank}")
-    if rank_reason:
-        reasons.append(rank_reason)
+    reasons += [f"domain:{d}" for d in hit.domains]
+    if rerank_rank is not None:
+        reasons.append(f"rerank:#{rerank_rank}")
     return _entry(hit.doc, round(hit.score, 4), confidence, reasons)
 
 
@@ -492,15 +304,6 @@ def _entry(
     return entry
 
 
-def _rerank_outcome(hits: Sequence[Hit], reranked: list[Hit] | None) -> str:
-    """Name what the rerank did: ``failed``, ``changed`` or ``unchanged``."""
-    if reranked is None:
-        return "failed"
-    before = [h.doc.name for h in hits]
-    after = [h.doc.name for h in reranked]
-    return "unchanged" if before == after else "changed"
-
-
 #: Default for :func:`select_hybrid`'s *backend*: the configured LLM.
 CONFIGURED = object()
 
@@ -520,6 +323,71 @@ def _runtime(settings: Any, backend: Any) -> tuple[Any, Path | None, Any]:
     return embedder, Path(settings.embeddings_cache_dir), backend
 
 
+def _match_context(
+    scope: CallerScope,
+    docs: Sequence[KitDocument],
+    subject: Any,
+    settings: Any,
+    embedder: Any,
+) -> DomainBoost:
+    """
+    Return the push the context of *scope* gives the kits that fit it.
+
+    The context is matched against the declared domains of the majors the
+    caller is served at. Nothing matches without a context, a boost weight
+    in *settings* or a served major with a tag.
+    """
+    weight = getattr(settings, "domain_boost_weight", 0.0)
+    if not scope.context or weight <= 0 or not any(d.domains for d in docs):
+        return DomainBoost({}, weight)
+    caller = _resolve_subject(subject)
+    fit = served_domains(docs, scope.pins, caller)
+    tags = {tag for kit_tags in fit.values() for tag in kit_tags}
+    if not tags:
+        return DomainBoost({}, weight)
+    registry, _problems = domains_mod.load_registry(caller)
+    matched = domains_mod.match_domains(
+        scope.context,
+        [registry[tag] for tag in sorted(tags) if tag in registry],
+        rule=domains_mod.MatchRule(
+            settings.domain_min_score, settings.domain_max_gap
+        ),
+        embedder=embedder,
+        cache_dir=Path(settings.embeddings_cache_dir),
+    )
+    return DomainBoost(matched, weight, fit)
+
+
+def _run_rerank(
+    backend: Any,
+    task: str,
+    hits: list[Hit],
+    settings: Any,
+    context: str | None,
+) -> tuple[list[Hit] | None, dict[str, Any]]:
+    """Return the reranked hits (``None`` on failure) and ``{ms, outcome}``."""
+    timeout = getattr(settings, "llm_timeout_seconds", 8.0)
+    started = time.perf_counter()
+    reranked = rerank(backend, task, hits, timeout=timeout, context=context)
+    return reranked, {
+        "ms": round((time.perf_counter() - started) * 1000, 1),
+        "outcome": rerank_outcome(hits, reranked),
+    }
+
+
+def _always_selected(
+    docs: Sequence[KitDocument], chosen: set[str]
+) -> list[dict[str, Any]]:
+    """Return the entries of the ``always_select`` kits not *chosen*."""
+    forced: dict[str, dict[str, Any]] = {}
+    for doc in docs:
+        if doc.always_select and doc.name not in chosen:
+            forced.setdefault(
+                doc.name, _entry(doc, 0.0, "low", [ALWAYS_SELECT_REASON])
+            )
+    return list(forced.values())
+
+
 def select_hybrid(
     task: str,
     *,
@@ -527,6 +395,7 @@ def select_hybrid(
     subject: Any = CTX_SUBJECT,
     settings: Any = None,
     backend: Any = CONFIGURED,
+    scope: CallerScope | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """
     Select kits for *task* by hybrid retrieval (and an optional rerank).
@@ -538,17 +407,22 @@ def select_hybrid(
 
     :param task: The task text.
     :param limit: Maximum number of retrieved kits.
-    :param subject: As for :func:`build_documents`.
+    :param subject: As for
+        :func:`app.retrieval_documents.build_documents`.
     :param settings: Application settings; ``None`` runs BM25 alone with the
-        default candidate count.
+        default candidate count and no domain boost.
     :param backend: The LLM backend for the rerank: the configured one by
         default, ``None`` for no rerank.
+    :param scope: The caller's context and pins (:class:`CallerScope`);
+        ``None`` for neither.
     :returns: ``(engine, selection)``; *engine* is ``hybrid`` or ``bm25``
         (no embedder), with ``+rerank`` when an LLM reordered the result.
         *selection* is ``{candidates, retrieved, rerank, confidence,
-        coverage, warnings}``: each candidate
+        coverage, domains, warnings}``: each candidate
         ``{name, latest_version, score, confidence, reasons, summary}``
-        (plus ``always_select`` and ``requires_tools`` when set); an
+        (plus ``always_select`` and ``requires_tools`` when set), with a
+        ``domain:<id>`` reason per matched domain that boosted it
+        (``domain:*`` for an untagged kit, see :data:`ANY_DOMAIN`); an
         appended ``always_select`` kit has the reasons
         ``[ALWAYS_SELECT_REASON]``; *retrieved* is the number of fused
         candidates before the rerank and the *limit* cut; *rerank* is
@@ -556,73 +430,63 @@ def select_hybrid(
         ``changed``, ``unchanged`` or ``failed`` (the fused order was
         kept); *confidence* is ``low`` when no kit was retrieved or the match
         is weak, else ``medium``; *coverage* is ``1.0`` when any kit was
-        retrieved, else ``0.0``.
+        retrieved, else ``0.0``; *domains* lists the domains the context
+        matched, ``{id, score}`` each, best first (empty without a context,
+        matched domain or boost).
     """
     embedder, cache_dir, backend = _runtime(settings, backend)
+    scope = scope or CallerScope()
+    context = (scope.context or "").strip() or None
     docs, warnings = build_documents(subject)
+    boost = _match_context(
+        replace(scope, context=context), docs, subject, settings, embedder
+    )
     hits = retrieve(
         task,
         docs,
         embedder=embedder,
         cache_dir=cache_dir,
         top_n=max(limit, getattr(settings, "selection_candidates", 25)),
+        boost=boost,
     )
     engine = ENGINE_HYBRID if embedder is not None else ENGINE_BM25
     retrieved = len(hits)
-    rank_reason: dict[str, str] = {}
     rerank_info: dict[str, Any] | None = None
     weak = _is_weak(hits, getattr(settings, "selection_min_score", 0.0))
     if backend is not None and hits:
-        timeout = getattr(settings, "llm_timeout_seconds", 8.0)
-        started = time.perf_counter()
-        reranked = rerank(backend, task, hits, timeout=timeout)
-        rerank_info = {
-            "ms": round((time.perf_counter() - started) * 1000, 1),
-            "outcome": _rerank_outcome(hits, reranked),
-        }
+        reranked, rerank_info = _run_rerank(
+            backend, task, hits, settings, context
+        )
         if reranked is not None:
             engine += RERANK_SUFFIX
-            hits = reranked
-            weak = False
-            rank_reason = {
-                h.doc.name: f"rerank:#{i}" for i, h in enumerate(hits, 1)
-            }
+            hits, weak = reranked, False
     confidence = "low" if weak or not hits else "medium"
     selected = [
-        _candidate(h, rank_reason.get(h.doc.name), confidence)
-        for h in hits[: max(1, min(limit, 30))]
+        _candidate(h, i if engine.endswith(RERANK_SUFFIX) else None, confidence)
+        for i, h in enumerate(hits[: max(1, min(limit, 30))], 1)
     ]
-    chosen = {c["name"] for c in selected}
-    forced: dict[str, dict[str, Any]] = {}
-    for doc in docs:
-        if doc.always_select and doc.name not in chosen:
-            forced.setdefault(
-                doc.name, _entry(doc, 0.0, "low", [ALWAYS_SELECT_REASON])
-            )
     return engine, {
-        "candidates": selected + list(forced.values()),
+        "candidates": selected
+        + _always_selected(docs, {c["name"] for c in selected}),
         "retrieved": retrieved,
         "rerank": rerank_info,
         "confidence": confidence,
         "coverage": 1.0 if selected else 0.0,
+        "domains": [{"id": i, "score": s} for i, s in boost.matched.items()],
         "warnings": warnings,
     }
 
 
 __all__ = [
     "ALWAYS_SELECT_REASON",
+    "ANY_DOMAIN",
     "ENGINE_BM25",
     "ENGINE_HYBRID",
     "RERANK_SUFFIX",
     "RETRIEVAL_ENGINES",
+    "CallerScope",
+    "DomainBoost",
     "Hit",
-    "KitDocument",
-    "build_documents",
-    "clear_caches",
-    "document_text",
-    "document_vectors",
-    "rerank",
     "retrieve",
     "select_hybrid",
-    "tokenize",
 ]

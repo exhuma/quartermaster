@@ -124,9 +124,11 @@ OIDC kits into scope that were irrelevant when the task began.
 
 So for each new task an agent should:
 
-1. **Resolve** — call `resolve_kits(task="…")` with a plain description of the
-   work; the server matches it against the kit descriptions and returns the
-   matching kits, best first, with the first kit's core sections inlined.
+1. **Resolve** — call `resolve_kits(task="…", context="…")` with a plain
+   description of the work and what the project does (the `Context:` line of
+   `AGENTS.md`); the server matches the task against the kit descriptions and
+   returns the matching kits, best first, with the first kit's core sections
+   inlined. A catalog with domains moves the kits made for that context up.
 2. **Load lean** — read another kit's skill (`SKILL.md`, or `get_kit(name)`)
    and pull the sections listed under `fetch_on_demand` only when the work
    reaches them, from the kit's skill files or with
@@ -147,11 +149,20 @@ matched by a token claim. An unpinned multi-version kit is served per
 `QM_UNPINNED_POLICY` (by default its newest major).
 See [Kit version pins](docs/user/version-pins.md).
 
-To nudge agents toward this in **your own** repositories, add one short,
-light-touch line to that repo's `AGENTS.md` (or `CLAUDE.md`):
+To nudge agents toward this in **your own** repositories, add this short
+section to that repo's `AGENTS.md` (or `CLAUDE.md`) and fill in the context.
+The `integrate_project` prompt does it for an agent:
 
 ```md
-When Quartermaster is available, call its `resolve_kits` tool with a plain-language description of each task as the source of truth for kit discovery; when it matches nothing, add detail to the description and retry.
+## Quartermaster
+
+When Quartermaster is available, call its `resolve_kits` tool with a
+plain-language description of each task as the source of truth for kit
+discovery, and pass the context below as `context`; when it matches
+nothing, add detail to the description and retry.
+
+Context: <one to three sentences: what this project or team does, its
+domain, who uses it, and its main stack>
 ```
 
 For the rationale behind each phrase, plus a more explicit step-by-step
@@ -517,6 +528,10 @@ to `.env`, but the table below is the authoritative reference.
 | `QM_SELECTION_CANDIDATES` | No | Number of retrieved kits passed to the LLM rerank (at least the call's `limit`). | `25` |
 | `QM_SELECTION_MIN_SCORE` | No | Cosine similarity to the task that the best kit must reach. Below it, `resolve_kits` lists the kits with `confidence: "low"` and inlines none. The value belongs to the embedding model: choose a new one when you change `QM_EMBEDDINGS_MODEL`. People writing in another language than the kit descriptions are flagged more often; an LLM rerank or a multilingual model helps. `0` turns it off. | `0.55` |
 | `QM_ELICITATION_ENABLED` | No | Let `resolve_kits` ask the user (MCP elicitation) to clarify an empty or vague task, when the call is interactive and the client can be asked. Set `false` for a non-interactive deployment (unattended agents): no call is asked, whatever its `interactive` argument. Open questions are always returned as `needs_clarification`. | `true` |
+| `QM_CONTEXT_PROFILES_FILE` | No | TOML file of default caller contexts matched by a token claim (`[[profiles]]` with `name`, `match = { claim, value }`, `context`). The first match wins and is combined with the `context` the agent passes. A missing or malformed file aborts startup. See [Operations](docs/operator/operations.md#context-profiles). | unset |
+| `QM_DOMAIN_MIN_SCORE` | No | Cosine similarity a caller's context must reach against a catalog domain's description for the domain to match. Belongs to the embedding model. | `0.58` |
+| `QM_DOMAIN_MAX_GAP` | No | How far below the best domain's similarity another domain may lie and still match. | `0.05` |
+| `QM_DOMAIN_BOOST_WEIGHT` | No | Weight of the boost for kits of the matched domains and untagged kits. `0` turns it off. | `0.05` |
 | `QM_DEV_AUTH_ENABLED` | No | **Dev only — never set in production.** Local auth bypass / token-minting routes. | `false` |
 | `QM_DEV_SHARED_SECRET` | No | **Dev only — never set in production.** HS256 signing secret for dev tokens. | unset (HS256 rejected) |
 | `QM_UNPINNED_POLICY` | No | How a multi-version kit is served when no pin covers it: `latest` or `earliest`. A matching pin profile can override it. | `latest` |

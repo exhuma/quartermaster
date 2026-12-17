@@ -132,3 +132,15 @@ def test_get_ledger_respects_enabled_flag() -> None:
     # Singleton: a second call returns the same instance.
     assert session_ledger.get_ledger(enabled) is ledger
     session_ledger.reset_for_tests()
+
+
+def test_notice_is_remembered_per_session_and_notice() -> None:
+    ledger = SessionDeliveryLedger()
+    assert not ledger.notice_sent("s", "no_context")
+    ledger.record_notice("s", "no_context", now=1.0)
+    assert ledger.notice_sent("s", "no_context")
+    assert not ledger.notice_sent("s", "other")
+    assert not ledger.notice_sent("other-session", "no_context")
+    # No session: nothing to remember, so it is never "sent".
+    ledger.record_notice(None, "no_context", now=2.0)
+    assert not ledger.notice_sent(None, "no_context")
