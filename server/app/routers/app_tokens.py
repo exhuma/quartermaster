@@ -78,6 +78,7 @@ def mint_app_token(
         payload.label,
         getattr(request.state, "auth_label", ""),
         current_roles(),
+        getattr(request.state, "auth_issued", None),
     )
     response.headers["Location"] = f"/api/app-tokens/{record['id']}"
     return {**record, "token": token}

@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
+import math
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Any
 
@@ -118,6 +119,15 @@ def _requires_auth(path: str) -> bool:
         path == prefix or path.startswith(prefix + "/")
         for prefix in _PROTECTED_PREFIXES
     )
+
+
+def _issued_at(claims: Mapping[str, Any]) -> float | None:
+    """Return a token's ``iat``, ``None`` when it has no usable one."""
+    try:
+        issued = float(claims["iat"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    return issued if math.isfinite(issued) else None
 
 
 _COPILOT_CLIENT_ID_HEADER = "X-Client-Id"
@@ -391,7 +401,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 decoded.get("preferred_username") or decoded.get("email") or sub
             )
             await self._set_login_identity(
-                request, sub, label, decoded, self._roles(decoded)
+                request, sub, label, decoded, decoded
             )
             return await call_next(request)
 
@@ -418,7 +428,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                                 self._settings.oidc_user_id_claim: client_id,
                                 "azp": client_id,
                             },
-                            self._roles(issued),
+                            issued,
                         )
                         return await call_next(request)
                 except IDPUnavailableError:
@@ -504,7 +514,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         sub: str,
         label: str,
         claims: Mapping[str, Any],
-        roles: frozenset[str],
+        token: Mapping[str, Any],
     ) -> None:
         """
         Record a caller the identity provider vouched for.
@@ -515,10 +525,14 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         :param request: The incoming request.
         :param sub: Stable user id.
         :param label: Human-readable label for the caller.
-        :param claims: Validated token claims.
-        :param roles: The roles the caller signed in with.
+        :param claims: The claims to attribute to the caller.
+        :param token: Claims of the validated login token, which say what
+            roles the caller has and since when.
         """
+        roles = self._roles(token)
+        issued = _issued_at(token)
         _set_identity(request, sub, label, claims, roles)
+        request.state.auth_issued = issued
         try:
             await run_in_threadpool(
                 app_tokens.record_login,
@@ -526,6 +540,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 sub,
                 label,
                 roles,
+                issued,
             )
         except (OSError, ValueError):
             logger.exception("Could not record the login of sub=%s", sub)

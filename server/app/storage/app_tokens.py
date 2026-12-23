@@ -12,14 +12,16 @@ This is a server-issued credential bound to the OIDC identity at mint time
 — deliberately self-contained rather than an offline-token /
 introspection round-trip per WebDAV request. Records:
 ``{"id", "user", "user_label", "label", "token_hash", "created",
-"last_login", "roles"}``.
+"last_login", "roles", "issued"}``.
 
 A token works only while its owner keeps signing in at the identity provider:
 ``last_login`` is the owner's latest login, and :func:`verify` rejects the
 token once that is too long ago. Using the token never counts as a login.
 
 A token carries no roles of its own: ``roles`` are the ones its owner had at
-their latest login. A record without them grants none.
+their latest login. A record without them grants none. ``issued`` is when the
+provider issued the login token those roles come from: a token issued earlier
+(a second session, say) may still be in use and must not bring old roles back.
 """
 
 from __future__ import annotations
@@ -78,6 +80,13 @@ def _save(path: Path, records: list[dict[str, Any]]) -> None:
     atomic_write_text(path, json.dumps(records, indent=2) + "\n")
 
 
+def _superseded(record: dict[str, Any], issued: float | None) -> bool:
+    """Return whether *record* has its roles from a later login token than
+    one *issued* at this time. An unknown time never beats a known one."""
+    known = record.get("issued")
+    return known is not None and (issued is None or issued < known)
+
+
 def _public(record: dict[str, Any]) -> dict[str, Any]:
     """Return a record without the secret hash, safe to return to clients."""
     return {
@@ -96,49 +105,65 @@ def mint(
     label: str = "",
     user_label: str = "",
     roles: Collection[str] = (),
+    issued: float | None = None,
 ) -> tuple[dict[str, Any], str]:
     """
     Create a new app token for *user*, who must have just signed in.
+
+    When a later login of the user is already on record, the new token gets
+    the roles of that one.
 
     :param path: Registry file path.
     :param user: Owning user identifier (from the OIDC token).
     :param label: Optional human-readable label.
     :param user_label: Display name of the owner.
     :param roles: The roles the owner is signed in with.
+    :param issued: When the owner's login token was issued (``iat``).
     :returns: ``(public_record, plaintext_token)``. The plaintext is shown
         once and never stored.
     """
     token = secrets.token_urlsafe(32)
     now = _now()
-    record = {
-        "id": secrets.token_hex(6),
-        "user": user,
-        "user_label": user_label,
-        "label": label,
-        "token_hash": _hash(token),
-        "created": now,
-        "last_login": now,
-        "roles": sorted(roles),
-    }
+    granted = sorted(roles)
     with _write_lock:
-        _save(path, [*_load(path), record])
+        records = _load(path)
+        for other in records:
+            if other.get("user") == user and _superseded(other, issued):
+                granted, issued = other.get("roles") or [], other["issued"]
+        record = {
+            "id": secrets.token_hex(6),
+            "user": user,
+            "user_label": user_label,
+            "label": label,
+            "token_hash": _hash(token),
+            "created": now,
+            "last_login": now,
+            "roles": granted,
+            "issued": issued,
+        }
+        _save(path, [*records, record])
     return _public(record), token
 
 
 def record_login(
-    path: Path, user: str, user_label: str, roles: Collection[str]
+    path: Path,
+    user: str,
+    user_label: str,
+    roles: Collection[str],
+    issued: float | None = None,
 ) -> None:
     """
     Note that *user* signed in at the identity provider.
 
     Writes only when the user owns tokens and their recorded login is more
     than an hour old or has other roles: a role taken away must not live on
-    in the tokens.
+    in the tokens. The roles stay when they come from a later login token.
 
     :param path: Registry file path.
     :param user: User identifier from the provider's token.
     :param user_label: Display name of the user.
     :param roles: The roles in the provider's token.
+    :param issued: When that token was issued (``iat``).
     """
     current = sorted(roles)
 
@@ -148,7 +173,7 @@ def record_login(
             for r in records
             if r.get("user") == user
             and (
-                r.get("roles") != current
+                (r.get("roles") != current and not _superseded(r, issued))
                 or _older_than(r.get("last_login"), _LOGIN_RESOLUTION)
             )
         ]
@@ -158,9 +183,9 @@ def record_login(
     with _write_lock:
         records = _load(path)
         for record in outdated(records):
-            record.update(
-                last_login=_now(), user_label=user_label, roles=current
-            )
+            record.update(last_login=_now(), user_label=user_label)
+            if not _superseded(record, issued):
+                record.update(roles=current, issued=issued)
         _save(path, records)
 
 

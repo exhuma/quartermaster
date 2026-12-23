@@ -6,6 +6,7 @@ They run the whole application against a local identity provider.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -163,6 +164,35 @@ def test_app_token_has_the_roles_of_the_latest_login(
     assert status_with_token() == 403
     sign_in(**ADMIN_ROLE)
     assert status_with_token() == 200
+
+
+def test_older_login_token_does_not_bring_old_roles_back(
+    client: TestClient, tokens: Path, provider: Any
+) -> None:
+    """Ensure a login token from before the last recorded login, still in use
+    in another session, neither changes the roles of an app token nor hands
+    them to a new one."""
+    now = int(time.time())
+    old = _bearer(provider.keycloak_token(iat=now - 60, **ADMIN_ROLE))
+    latest = _bearer(provider.keycloak_token(iat=now))
+
+    def new_app_token(login: dict[str, str]) -> dict[str, str]:
+        response = client.post("/api/app-tokens", json={}, headers=login)
+        return _bearer(response.json()["token"])
+
+    app_token = new_app_token(old)
+    assert client.get("/api/me", headers=app_token).json()["admin"] is True
+    client.get("/api/me", headers=latest)
+    client.get("/api/me", headers=old)
+    # A login is written again after an hour, but without its old roles.
+    earlier = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+    _set_last_login(tokens, earlier)
+    client.get("/api/me", headers=old)
+    assert app_tokens.list_all(tokens)[0]["last_login"] > earlier
+    # As for a login token without a time of issue.
+    app_tokens.record_login(tokens, ALICE, "ada", ["ai-skill-admin"])
+    for token in (app_token, new_app_token(old)):
+        assert client.get("/api/me", headers=token).json()["admin"] is False
 
 
 def test_token_without_stored_roles_has_none_until_the_next_login(
