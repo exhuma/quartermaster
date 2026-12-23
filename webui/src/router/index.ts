@@ -55,6 +55,31 @@ const router = createRouter({
       meta: requiresAuth,
     },
     {
+      path: '/teams',
+      name: 'teams',
+      component: () => import('@/views/TeamsView.vue'),
+      meta: requiresAuth,
+    },
+    {
+      path: '/teams/:id',
+      name: 'team',
+      component: () => import('@/views/TeamsView.vue'),
+      meta: requiresAuth,
+    },
+    {
+      // Not below `/teams`, where every name may be a team.
+      path: '/company-catalog',
+      name: 'company-catalog',
+      component: () => import('@/views/TeamsView.vue'),
+      meta: requiresAuth,
+    },
+    {
+      path: '/offers',
+      name: 'offers',
+      component: () => import('@/views/OffersView.vue'),
+      meta: requiresAuth,
+    },
+    {
       path: '/prompts',
       name: 'prompts',
       component: () => import('@/views/PromptsView.vue'),

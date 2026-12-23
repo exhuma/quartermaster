@@ -1,10 +1,14 @@
 <script setup lang="ts">
 // The name and version of a kit, and what the user can do with it.
+import { computed } from 'vue'
+
 import FieldHelp from '@/components/FieldHelp.vue'
 import KitMenu from '@/components/kits/KitMenu.vue'
 import type { KitDetail } from '@/types/kit'
 
-defineProps<{
+const props = defineProps<{
+  /** The address of the kit: its name, or `team/name`. */
+  name: string
   detail: KitDetail
   /** The major version on show. */
   version: string
@@ -18,11 +22,18 @@ defineSlots<{
   /** Actions on the open section. */
   default(): unknown
 }>()
+
+/** What holds for the version agents get by default. */
+const servedNote = computed(() =>
+  props.detail.latest_version === props.detail.versions.at(-1)
+    ? 'latest'
+    : 'your agents get this'
+)
 </script>
 
 <template>
   <header class="d-flex align-center flex-wrap ga-3">
-    <h1>{{ detail.name }}</h1>
+    <h1>{{ name }}</h1>
     <v-menu v-if="detail.versions.length > 1">
       <template #activator="{ props: menu }">
         <v-btn v-bind="menu" append-icon="mdi-chevron-down">
@@ -34,7 +45,7 @@ defineSlots<{
           v-for="v in detail.versions"
           :key="v"
           :title="v"
-          :subtitle="v === detail.latest_version ? 'latest' : undefined"
+          :subtitle="v === detail.latest_version ? servedNote : undefined"
           :to="{ params: { version: v } }"
         />
       </v-list>
@@ -47,6 +58,7 @@ defineSlots<{
     <template v-if="!editing">
       <slot />
       <KitMenu
+        :name="name"
         :detail="detail"
         :is-private="isPrivate"
         :can-edit="!readOnlyReason"

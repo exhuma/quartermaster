@@ -3,7 +3,12 @@
 import { ref } from 'vue'
 
 import { api, errorMessage } from '@/api'
-import type { KitInfo } from '@/types/kit'
+import type {
+  KitInfo,
+  KitSearchResponse,
+  KitSearchResult,
+  KitSource,
+} from '@/types/kit'
 import { useLoading } from './useLoading'
 
 const kits = ref<KitInfo[]>([])
@@ -11,6 +16,16 @@ const loaded = ref(false)
 const error = ref<string | null>(null)
 
 const { withLoading } = useLoading()
+
+/** Search the shared kits and their content; the best match comes first. */
+export async function findKits(query: string): Promise<KitSearchResult[]> {
+  const response = await withLoading(
+    api.get<KitSearchResponse>(
+      `/api/search?q=${encodeURIComponent(query)}&limit=20`
+    )
+  )
+  return response.results
+}
 
 /** Return the API path of the shared or the private kits. */
 export function kitsPath(isPrivate: boolean): string {
@@ -41,6 +56,43 @@ export function kitRoute(
   }
 }
 
+/**
+ * Return the address under which the user sees a team's kit. The name a team
+ * uses may mean another kit to a user who is in several teams, so the kit is
+ * looked up by where it comes from.
+ */
+export function addressOf(name: string, team: string | null): string {
+  const nameOf = (text: string) => text.slice(text.indexOf('/') + 1)
+  const bare = nameOf(name)
+  const listed = kits.value.find(
+    (kit) =>
+      !kit.private && nameOf(kit.name) === bare && kit.source.team === team
+  )
+  return listed?.name ?? (team ? `${team}/${bare}` : bare)
+}
+
+/** Return the page of a kit a team's list names. */
+export function teamKitRoute(
+  address: string,
+  source: Pick<KitSource, 'team'>
+): ReturnType<typeof kitRoute> {
+  return kitRoute({ name: addressOf(address, source.team), private: false })
+}
+
+/** Where a new kit goes. */
+export interface KitPlace {
+  scope: 'private' | 'team' | 'company-wide'
+  /** The team, for a team's catalog. */
+  team?: string
+}
+
+function createPath({ scope, team }: KitPlace): string {
+  if (scope === 'private') return kitsPath(true)
+  return scope === 'team'
+    ? `/api/kits/layers/${encodeURIComponent(team ?? '')}`
+    : kitsPath(false)
+}
+
 export function useKits() {
   async function fetchKits(): Promise<void> {
     error.value = null
@@ -67,10 +119,10 @@ export function useKits() {
   async function createKit(
     name: string,
     summary: string,
-    isPrivate: boolean
+    place: KitPlace
   ): Promise<void> {
     await withLoading(
-      api.post(kitsPath(isPrivate), {
+      api.post(createPath(place), {
         name,
         summary,
         sections: [

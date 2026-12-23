@@ -19,21 +19,21 @@ describe('useMe', () => {
   it.each([
     [true, false],
     [false, true],
-  ])('reports admin %s and editor %s apart', async (admin, editor) => {
+  ])('reports admin %s whatever editor %s is', async (admin, editor) => {
     mockApi.get.mockResolvedValue({ sub: 's', label: 'A', admin, editor })
-    const { isAdmin, isEditor, fetchMe } = useMe()
+    const { isAdmin, fetchMe } = useMe()
     await fetchMe()
     expect(mockApi.get).toHaveBeenCalledWith('/api/me')
-    expect([isAdmin.value, isEditor.value]).toEqual([admin, editor])
+    expect(isAdmin.value).toBe(admin)
   })
 
   it('drops all rights when they cannot be fetched again', async () => {
-    const { isAdmin, isEditor, error, fetchMe } = useMe()
+    const { isAdmin, error, fetchMe } = useMe()
     mockApi.get.mockResolvedValue({ sub: 's', admin: true, editor: true })
     await fetchMe()
     mockApi.get.mockRejectedValue(new Error('boom'))
     await fetchMe()
     expect(error.value).toBe('boom')
-    expect([isAdmin.value, isEditor.value]).toEqual([false, false])
+    expect(isAdmin.value).toBe(false)
   })
 })

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createRouter, createMemoryHistory } from 'vue-router'
 
 // Auth-less mode: the config module reports authDisabled=true. Preserve the
@@ -12,6 +12,7 @@ vi.mock('@/config', async () => {
 
 vi.mock('@/composables/useAuth')
 vi.mock('@/composables/useMe')
+vi.mock('@/composables/useTeams', () => ({ useTeams: vi.fn() }))
 vi.mock('@/composables/useLoading')
 vi.mock('@/auth/reauthGuard', () => ({
   authError: ref(null),
@@ -24,6 +25,7 @@ vi.mock('@/components/BuildMeta.vue', () => ({
 import App from '@/App.vue'
 import { useAuth } from '@/composables/useAuth'
 import { useMe } from '@/composables/useMe'
+import { useTeams } from '@/composables/useTeams'
 import { useLoading } from '@/composables/useLoading'
 
 const stub = { template: '<div />' }
@@ -31,6 +33,7 @@ const router = createRouter({
   history: createMemoryHistory(),
   routes: [
     'kits',
+    'company-catalog',
     'prompts',
     'metrics',
     'connect',
@@ -52,6 +55,10 @@ beforeEach(() => {
     isAdmin: ref(true),
     fetchMe: vi.fn(),
   } as unknown as ReturnType<typeof useMe>)
+  vi.mocked(useTeams).mockReturnValue({
+    teams: ref([]),
+    fetchTeams: vi.fn(),
+  } as unknown as ReturnType<typeof useTeams>)
   vi.mocked(useLoading).mockReturnValue({
     isLoading: ref(false),
   } as unknown as ReturnType<typeof useLoading>)
@@ -60,10 +67,12 @@ beforeEach(() => {
 async function mountApp() {
   router.push('/kits')
   await router.isReady()
-  return mount(App, {
+  const wrapper = mount(App, {
     global: { plugins: [router] },
     attachTo: document.body,
   })
+  await flushPromises()
+  return wrapper
 }
 
 describe('App shell in auth-less mode', () => {

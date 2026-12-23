@@ -1,7 +1,7 @@
 // Current-user rights singleton. Which token claims hold roles, and which
 // roles matter, is server configuration, so the SPA fetches /api/me and gates
-// editing controls on the result. Both rights fold to false until the first
-// successful fetch, so controls stay hidden rather than flashing.
+// editing controls on the result. Without a successful fetch nobody is an
+// admin, so controls stay hidden rather than flashing.
 
 import { computed, ref } from 'vue'
 
@@ -21,7 +21,6 @@ const error = ref<string | null>(null)
 
 export function useMe() {
   const isAdmin = computed(() => me.value?.admin === true)
-  const isEditor = computed(() => me.value?.editor === true)
 
   async function fetchMe(): Promise<void> {
     error.value = null
@@ -35,5 +34,5 @@ export function useMe() {
     }
   }
 
-  return { me, error, isAdmin, isEditor, fetchMe }
+  return { me, error, isAdmin, fetchMe }
 }

@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createRouter, createMemoryHistory } from 'vue-router'
 
 vi.mock('@/composables/useAuth')
 vi.mock('@/composables/useMe')
+vi.mock('@/composables/useTeams', () => ({ useTeams: vi.fn() }))
 vi.mock('@/composables/useLoading')
 // The reauth dialog reads a module-level ref; a null error keeps it closed.
 vi.mock('@/auth/reauthGuard', () => ({
@@ -19,6 +20,7 @@ vi.mock('@/components/BuildMeta.vue', () => ({
 import App from '@/App.vue'
 import { useAuth } from '@/composables/useAuth'
 import { useMe } from '@/composables/useMe'
+import { useTeams } from '@/composables/useTeams'
 import { useLoading } from '@/composables/useLoading'
 
 const stub = { template: '<div />' }
@@ -26,12 +28,19 @@ const router = createRouter({
   history: createMemoryHistory(),
   routes: [
     'kits',
+    'teams',
+    'company-catalog',
     'prompts',
     'metrics',
     'connect',
     'admin-app-tokens',
     'changelog',
-  ].map((name) => ({ path: `/${name}`, name, component: stub })),
+    'team/:id',
+  ].map((path) => ({
+    path: `/${path}`,
+    name: path.split('/')[0],
+    component: stub,
+  })),
 })
 
 function mockAuth(isAuthenticated: boolean) {
@@ -51,7 +60,15 @@ function mockMe(isAdmin: boolean) {
   } as unknown as ReturnType<typeof useMe>)
 }
 
+function mockTeams(...ids: string[]) {
+  vi.mocked(useTeams).mockReturnValue({
+    teams: ref(ids.map((id) => ({ id }))),
+    fetchTeams: vi.fn(),
+  } as unknown as ReturnType<typeof useTeams>)
+}
+
 beforeEach(() => {
+  mockTeams()
   vi.mocked(useLoading).mockReturnValue({
     isLoading: ref(false),
   } as unknown as ReturnType<typeof useLoading>)
@@ -60,10 +77,12 @@ beforeEach(() => {
 async function mountApp() {
   router.push('/kits')
   await router.isReady()
-  return mount(App, {
+  const wrapper = mount(App, {
     global: { plugins: [router] },
     attachTo: document.body,
   })
+  await flushPromises()
+  return wrapper
 }
 
 describe('App shell', () => {
@@ -100,4 +119,25 @@ describe('App shell', () => {
     mockMe(true)
     expect(await pages()).toContain('App tokens')
   })
+
+  it.each([
+    [[], false, null],
+    [['design'], false, '/team/design'],
+    [['design', 'events'], false, '/teams'],
+    [[], true, '/company-catalog'],
+    [['design'], true, '/teams'],
+  ])(
+    'leads members of %j (admin: %s) to their catalogs',
+    async (ids, admin, href) => {
+      mockAuth(true)
+      mockMe(admin)
+      mockTeams(...ids)
+      const wrapper = await mountApp()
+      const entry = wrapper
+        .findAll('.app-nav a')
+        .find((a) => a.text() === 'Teams')
+      expect(entry?.attributes('href') ?? null).toBe(href)
+      wrapper.unmount()
+    }
+  )
 })

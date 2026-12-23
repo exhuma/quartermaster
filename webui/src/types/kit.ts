@@ -1,31 +1,64 @@
 // Canonical TypeScript types for business objects crossing the API
 // boundary (module-vue-vuetify: business-object-typing).
 
-export interface KitInfo {
+import type { Offer } from './offer'
+
+/** Where a kit comes from, seen by one caller. */
+export interface KitSource {
+  /** `subscribed`: another team's, which a team of the user subscribes to;
+   * `offered`: another team's, which none does. `team` names the owner. */
+  kind: 'company-wide' | 'team' | 'subscribed' | 'offered' | 'private'
+  team: string | null
+  title: string | null
+}
+
+/** A list of mandatory kits: the company-wide one or a team's. */
+export interface MandatoryList {
+  scope: 'company-wide' | 'team'
+  team: string | null
+  title: string | null
+}
+
+export interface TeamRef {
+  id: string
+  title: string
+}
+
+/** What the server says about a kit for the caller besides its name. */
+export interface KitFacts {
+  source: KitSource
+  mandatory: boolean
+  // The lists that make it mandatory for the caller.
+  mandatory_by: MandatoryList[]
+  // Whether this caller may change the kit now.
+  editable: boolean
+  // False when the kit cannot be changed over REST at all: its layer is
+  // read-only (e.g. synced from git) or it is another team's.
+  editable_here: boolean
+}
+
+export interface KitInfo extends KitFacts {
+  // The kit's address: `name`, or `team/name` when the name is taken.
   name: string
   // Visible only to its owner, who may always edit it.
   private: boolean
   description: string
   versions: string[]
   latest_version: string
-  source_layer: string | null
-  // False when the kit's owning layer is read-only for the REST surface
-  // (e.g. an externally-synced layer): the web UI hides its edit affordances.
-  editable: boolean
   // Set when the kit's index is malformed: the kit is listed but flagged so it
   // can be surfaced and fixed (see app/kits.py list_all_kits).
   broken?: boolean
   error?: string | null
 }
 
-export interface KitDetail {
+export interface KitDetail extends KitFacts {
   name: string
   versions: string[]
+  // The newest one the caller's agents get; all, when they get none.
   latest_version: string
-  source_layer: string | null
-  // See KitInfo.editable — mirrors the owning layer's REST read-only state.
-  editable: boolean
   applicability: Record<string, unknown>
+  /** Set when its team offers it to the others. */
+  offer: Offer | null
 }
 
 export interface SectionMeta {
@@ -78,19 +111,40 @@ export interface KitSearchResponse {
   results: KitSearchResult[]
 }
 
-/** The kits an agent would get for a task (GET /api/kit-suggestions). */
+/** The kits an agent would get for a task (POST /api/kit-suggestions). */
 export interface KitSuggestions {
   /** `low` when probably no kit fits the task. */
   confidence: 'low' | 'medium'
   /** Best match first. */
   kits: KitSuggestion[]
+  /** Offered kits that fit and that the user's agents do not get. */
+  offers: Offer[]
+  /** What the context of the work did to the answer. */
+  context: {
+    /** `skipped`: it could not be judged yet, so nothing was left out. */
+    state: 'none' | 'applied' | 'skipped'
+    matched: { id: string; score: number }[]
+    /** Per field, the kits left out and how many of them are mandatory. */
+    left_out: { id: string; kits: number; mandatory: number }[]
+  }
 }
 
 export interface KitSuggestion {
+  /** The kit's address: its name, or `team/name`. */
   name: string
   description: string
+  /** The fields it is made for, when it is unclear whether the context is
+   * about one of them; else empty. */
+  only_for: string[]
   /** Sent with its content, offered to open, or mandatory. */
   delivery: 'inlined' | 'listed' | 'mandatory'
+  mandatory: boolean
+  reason: {
+    /** False when the kit is only here because it is mandatory. */
+    task_match: boolean
+    mandatory_by: MandatoryList[]
+  }
+  source: KitSource
 }
 
 export interface VersionCompare {

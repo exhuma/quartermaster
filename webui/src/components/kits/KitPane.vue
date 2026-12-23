@@ -5,11 +5,14 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { errorMessage } from '@/api'
 import KitHeader from '@/components/kits/KitHeader.vue'
+import KitOffer from '@/components/kits/KitOffer.vue'
+import KitProvenance from '@/components/kits/KitProvenance.vue'
 import SectionForm from '@/components/kits/SectionForm.vue'
 import MarkdownView from '@/components/MarkdownView.vue'
 import { useDiscardGuard } from '@/composables/useDiscardGuard'
+import { useKitAccess } from '@/composables/useKitAccess'
 import { useKitEditor } from '@/composables/useKitEditor'
-import { useMe } from '@/composables/useMe'
+import { teamKitRoute, useKits } from '@/composables/useKits'
 import type { KitDetail, KitOutline, SectionContent } from '@/types/kit'
 
 const props = defineProps<{
@@ -21,13 +24,15 @@ const props = defineProps<{
 
 const route = useRoute()
 const router = useRouter()
-const { isAdmin } = useMe()
+const { fetchKits } = useKits()
 const api = useKitEditor(props.name, props.isPrivate)
 
 const detail = ref<KitDetail | null>(null)
 const outline = ref<KitOutline | null>(null)
 const section = ref<SectionContent | null>(null)
 const error = ref('')
+/** What the last change did, for screen readers. */
+const message = ref('')
 /** The section in the form; null while reading. */
 const draft = ref<SectionContent | null>(null)
 useDiscardGuard(computed(() => draft.value !== null))
@@ -40,13 +45,10 @@ const sectionId = computed(() =>
     ? String(route.query.section ?? '') || outline.value.sections[0]?.id
     : undefined
 )
-const readOnlyReason = computed(() => {
-  if (props.isPrivate || !detail.value) return ''
-  if (!detail.value.editable) {
-    return `This kit comes from "${detail.value.source_layer}", which cannot be changed here.`
-  }
-  return isAdmin.value ? '' : 'Only admins can change shared kits.'
-})
+const { text, link, git, readOnlyReason } = useKitAccess(
+  detail,
+  props.isPrivate
+)
 
 async function attempt(work: () => Promise<void>): Promise<void> {
   error.value = ''
@@ -68,12 +70,26 @@ onMounted(() =>
   })
 )
 
-watch(sectionId, (id) =>
+watch([() => outline.value?.version, sectionId], ([, id]) =>
   attempt(async () => {
     const loaded = id ? await api.getSection(shownVersion.value, id) : null
     if (id === sectionId.value) section.value = loaded
   })
 )
+
+/** Another address may lead to the kit now that a team of the user has it. */
+async function subscribed(text: string): Promise<void> {
+  message.value = text
+  await attempt(async () => {
+    await fetchKits()
+    detail.value = await api.getDetail()
+    await loadOutline()
+    const { offer } = detail.value
+    if (!offer) return
+    const { params } = teamKitRoute(offer.address, { team: offer.team.id })
+    if (params.name !== props.name) await router.replace({ params })
+  })
+}
 
 function addSection(): void {
   draft.value = { id: '', title: '', gloss: '', always_load: false, body: '' }
@@ -98,6 +114,7 @@ async function deleted(): Promise<void> {
 
   <template v-if="detail && outline">
     <KitHeader
+      :name="name"
       :detail="detail"
       :version="shownVersion"
       :is-private="isPrivate"
@@ -115,6 +132,13 @@ async function deleted(): Promise<void> {
     <p class="summary text-medium-emphasis">
       <MarkdownView :source="outline.summary" inline />
     </p>
+    <KitProvenance :text="text" :link="link" :git="git" />
+    <KitOffer
+      v-if="detail.offer"
+      :offer="detail.offer"
+      @subscribed="subscribed"
+    />
+    <p class="d-sr-only" role="status">{{ message }}</p>
 
     <div class="columns">
       <nav aria-label="Sections">
@@ -160,7 +184,11 @@ async function deleted(): Promise<void> {
 <style scoped>
 .summary {
   max-width: 80ch;
-  margin: 4px 0 16px;
+  margin: 4px 0 4px;
+}
+
+.columns {
+  margin-top: 16px;
 }
 
 .columns {
