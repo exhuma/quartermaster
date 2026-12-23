@@ -25,6 +25,8 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from app.roles import parse_claim_path
+
 
 class KitLayerConfig(BaseModel):
     """
@@ -49,6 +51,9 @@ class KitLayerConfig(BaseModel):
     :param readonly_webdav: Override for the WebDAV authoring surface. When
         ``None`` it falls back to :attr:`readonly`. Lets an externally-synced
         (e.g. rsync'd) layer lock one surface while leaving the other writable.
+    :param role: Token role that makes a caller a member of the team this
+        layer belongs to. ``None``: the layer is company-wide. The layers
+        file cannot set it yet.
     """
 
     name: str
@@ -56,6 +61,7 @@ class KitLayerConfig(BaseModel):
     readonly: bool = False
     readonly_rest: bool | None = None
     readonly_webdav: bool | None = None
+    role: str | None = None
 
     @property
     def rest_readonly(self) -> bool:
@@ -479,9 +485,20 @@ class Settings(BaseSettings):
         contain (``QM_OIDC_AUDIENCE``), so that tokens issued for other
         applications are rejected.  Required unless ``auth_disabled`` is true.
     :param oidc_user_id_claim: Token claim that identifies a user for good
-        (``QM_OIDC_USER_ID_CLAIM``, default ``sub``). Roles, private kits, app
+        (``QM_OIDC_USER_ID_CLAIM``, default ``sub``). Private kits, app
         tokens and metrics are keyed on its value, so changing it on a running
         deployment detaches users from what they own.
+    :param role_claims: Where an access token lists the caller's roles
+        (``QM_ROLE_CLAIMS``), as claim paths whose values are merged; the
+        syntax is described in :mod:`app.roles`. A claim holds a list of role
+        names or a single one. The default covers Keycloak (realm roles, and
+        roles of this server's own client) and Entra ID (``roles``). Give a
+        comma-separated list or a JSON array.
+    :param editor_role: Role that lets a member of a team change that team's
+        catalog (``QM_EDITOR_ROLE``, default ``ai-skill-editor``).
+    :param admin_role: Role that lets a caller change the company-wide
+        catalogs and manage everybody's app tokens (``QM_ADMIN_ROLE``, default
+        ``ai-skill-admin``).
     :param tls_ca_bundle: Optional path to a PEM CA bundle used to verify
         the identity provider's TLS certificate on outbound calls.  Set this
         when the provider is served by a private/internal CA that is not in
@@ -561,6 +578,9 @@ class Settings(BaseSettings):
         same ``iss``/``aud`` as real tokens); when unset, HS256 tokens are
         rejected outright — which is the safe default. **Never commit a
         value and never set it in production.**
+    :param dev_roles: Dev-only. Roles that dev tokens carry
+        (``QM_DEV_ROLES``, comma-separated or a JSON array). Unset: every
+        configured role; empty: none.
     :param copilot_auth_enabled: When true, allow fixed-header
         authentication for clients that cannot present a bearer token.
         Header credentials are validated against the IDP token
@@ -766,6 +786,16 @@ class Settings(BaseSettings):
     client_registry_path: Path = _CLIENT_REGISTRY_DEFAULT
     app_tokens_path: Path = _APP_TOKENS_DEFAULT
     app_token_max_absence_days: int = Field(default=30, ge=1)
+    role_claims: Annotated[list[str], NoDecode] = Field(
+        default=[
+            "realm_access.roles",
+            "resource_access.{audience}.roles",
+            "roles",
+        ],
+        min_length=1,
+    )
+    editor_role: str = Field(default="ai-skill-editor", min_length=1)
+    admin_role: str = Field(default="ai-skill-admin", min_length=1)
     # Authorization (module-authz). Roles map a user id (``oidc_user_id_claim``)
     # to ``editor``/``consumer``; the store defaults to consumer for unknown
     # users. ``initial_editors`` seeds bootstrap editors that can never be
@@ -799,6 +829,7 @@ class Settings(BaseSettings):
     # is what makes HS256 rejection the safe default.
     dev_auth_enabled: bool = False
     dev_shared_secret: str | None = None
+    dev_roles: Annotated[list[str] | None, NoDecode] = None
     oauth_scopes: Annotated[list[str], NoDecode] = [
         "openid",
         "profile",
@@ -919,26 +950,28 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("initial_editors", mode="before")
+    @field_validator(
+        "initial_editors", "role_claims", "dev_roles", mode="before"
+    )
     @classmethod
-    def _split_initial_editors(cls, value: object) -> object:
-        """Accept a comma-separated ``QM_INITIAL_EDITORS`` in addition to JSON.
-
-        User ids are comma-free, so a plain ``sub-a,sub-b`` string is
-        the friendliest ops input; a JSON array still works too.
-        """
+    def _split_comma_separated(cls, value: object) -> object:
+        """Accept a comma-separated list in addition to a JSON array."""
         if isinstance(value, str):
             stripped = value.strip()
             if not stripped:
                 return []
             if stripped.startswith("["):
-                # JSON array. NoDecode skips pydantic's own JSON pass, so parse
-                # it here; fall back to comma-splitting on malformed JSON.
-                try:
-                    return json.loads(stripped)
-                except json.JSONDecodeError:
-                    pass
+                # NoDecode skips pydantic's own JSON pass, so parse it here.
+                return json.loads(stripped)
             return [s.strip() for s in stripped.split(",") if s.strip()]
+        return value
+
+    @field_validator("role_claims")
+    @classmethod
+    def _check_claim_paths(cls, value: list[str]) -> list[str]:
+        """Refuse a malformed claim path at startup."""
+        for path in value:
+            parse_claim_path(path, audience="audience")
         return value
 
     @field_validator("oauth_scopes", mode="before")
@@ -1091,6 +1124,19 @@ class Settings(BaseSettings):
             return self._file_layers
         # kits_root is guaranteed non-None here by the model validator
         return [KitLayerConfig(name="default", path=self.kits_root)]  # type: ignore[arg-type]
+
+    @property
+    def all_roles(self) -> frozenset[str]:
+        """
+        Return every role this deployment gives a meaning to.
+
+        The local operator of an auth-less server holds them all, as do dev
+        tokens by default.
+
+        :returns: The editor and admin role and the roles of all teams.
+        """
+        teams = {layer.role for layer in self.effective_layers if layer.role}
+        return frozenset({self.editor_role, self.admin_role, *teams})
 
     @property
     def effective_prompt_layers(self) -> list[KitLayerConfig]:

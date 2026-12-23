@@ -12,8 +12,6 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
-from types import SimpleNamespace
-from typing import cast
 
 import jwt
 import pytest
@@ -28,20 +26,15 @@ from app.dev_auth import decode_dev_token, mint_dev_token
 SECRET = "dev-shared-secret-0123456789-abcdefghij"
 
 
-def _settings(dev_secret: str | None = None, audience: str = "quartermaster"):
-    return SimpleNamespace(
-        oauth_metadata_url=(
-            "https://x.example.com/.well-known/oauth-protected-resource"
-        ),
+def _settings(
+    dev_secret: str | None = None, audience: str = "quartermaster"
+) -> Settings:
+    return Settings(
+        _env_file=None,
+        resource_base_url="https://x.example.com",
+        kits_root=Path("/tmp"),
         oidc_issuer="https://auth.example.com/realms/master",
         oidc_audience=audience,
-        oidc_user_id_claim="sub",
-        oauth_scopes=["openid"],
-        app_token_max_absence_days=30,
-        tls_ca_bundle=None,
-        tls_insecure_skip_verify=False,
-        copilot_auth_enabled=False,
-        copilot_auth_timeout_seconds=3.0,
         dev_shared_secret=dev_secret,
         app_tokens_path=Path("/nonexistent/tokens.json"),
     )
@@ -66,7 +59,7 @@ def _token_with_alg(alg: str) -> str:
 
 
 def test_hs256_routes_to_dev_only_when_secret_set() -> None:
-    tok = mint_dev_token(cast(Settings, _settings(SECRET)))
+    tok = mint_dev_token(_settings(SECRET))
     assert (
         _select_token_validation_mode(tok, _settings(SECRET))
         == "dev-shared-secret"
@@ -74,7 +67,7 @@ def test_hs256_routes_to_dev_only_when_secret_set() -> None:
 
 
 def test_hs256_rejected_when_secret_unset() -> None:
-    tok = mint_dev_token(cast(Settings, _settings(SECRET)))
+    tok = mint_dev_token(_settings(SECRET))
     with pytest.raises(jwt.InvalidTokenError):
         _select_token_validation_mode(tok, _settings(None))
 
@@ -100,25 +93,23 @@ def test_unknown_alg_rejected() -> None:
 
 def test_dev_token_round_trip() -> None:
     s = _settings(SECRET)
-    claims = decode_dev_token(
-        mint_dev_token(cast(Settings, s), username="alice"), cast(Settings, s)
-    )
+    claims = decode_dev_token(mint_dev_token(s, username="alice"), s)
     assert claims["preferred_username"] == "alice"
     assert claims["iss"] == s.oidc_issuer
 
 
 def test_dev_token_wrong_issuer_rejected() -> None:
-    minted = mint_dev_token(cast(Settings, _settings(SECRET)))
+    minted = mint_dev_token(_settings(SECRET))
     other = _settings(SECRET)
     other.oidc_issuer = "https://evil.example.com/realms/other"
     with pytest.raises(jwt.InvalidIssuerError):
-        decode_dev_token(minted, cast(Settings, other))
+        decode_dev_token(minted, other)
 
 
 def test_dev_token_wrong_audience_rejected() -> None:
-    minted = mint_dev_token(cast(Settings, _settings(SECRET)))
+    minted = mint_dev_token(_settings(SECRET))
     with pytest.raises(jwt.PyJWTError):
-        decode_dev_token(minted, cast(Settings, _settings(SECRET, "myaud")))
+        decode_dev_token(minted, _settings(SECRET, "myaud"))
 
 
 # ---------------------------------------------------------------------------
@@ -133,13 +124,13 @@ def _auth_client(settings) -> TestClient:
     async def protected() -> dict:
         return {"ok": True}
 
-    app.add_middleware(JWTAuthMiddleware, settings=cast(Settings, settings))
+    app.add_middleware(JWTAuthMiddleware, settings=settings)
     return TestClient(app)
 
 
 def test_middleware_accepts_dev_token_when_secret_set() -> None:
     s = _settings(SECRET)
-    token = mint_dev_token(cast(Settings, s))
+    token = mint_dev_token(s)
     client = _auth_client(s)
     resp = client.get(
         "/api/protected", headers={"Authorization": f"Bearer {token}"}
@@ -148,7 +139,7 @@ def test_middleware_accepts_dev_token_when_secret_set() -> None:
 
 
 def test_middleware_rejects_hs256_when_secret_unset() -> None:
-    token = mint_dev_token(cast(Settings, _settings(SECRET)))
+    token = mint_dev_token(_settings(SECRET))
     client = _auth_client(_settings(None))  # middleware has no dev secret
     resp = client.get(
         "/api/protected", headers={"Authorization": f"Bearer {token}"}

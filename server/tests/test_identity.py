@@ -25,6 +25,7 @@ from app.config import get_settings
 from app.identity import (
     current_claims,
     current_label,
+    current_roles,
     current_sub,
     reset_identity,
     set_identity,
@@ -175,18 +176,18 @@ def test_sync_rest_route_sees_its_own_caller(
 ) -> None:
     """Ensure concurrent REST requests each see only their own caller."""
     both_running = Barrier(2, timeout=10)
-    seen: dict[str, str | None] = {}
+    seen: dict[str, tuple[str | None, frozenset[str]]] = {}
 
     def probe(expected: str) -> None:
         if expected != "nobody":
             both_running.wait()
-        seen[expected] = current_sub()
+        seen[expected] = current_sub(), current_roles()
 
     full_app.add_api_route("/api/probe/{expected}", probe)
     full_app.add_api_route("/public/{expected}", probe)
 
     def as_user(name: str) -> dict[str, Any]:
-        token = provider.keycloak_token(sub=name)
+        token = provider.keycloak_token(sub=name, roles=[f"role-of-{name}"])
         url = f"/api/probe/{name}"
         return {"method": "GET", "url": url, "headers": _headers(token)}
 
@@ -196,9 +197,9 @@ def test_sync_rest_route_sees_its_own_caller(
         client.get("/public/nobody")
 
     assert seen == {
-        "alice": "alice",
-        "bob": "bob",
-        "nobody": None,
+        "alice": ("alice", {"role-of-alice"}),
+        "bob": ("bob", {"role-of-bob"}),
+        "nobody": (None, set()),
     }
 
 
@@ -207,27 +208,29 @@ def test_webdav_app_sees_its_own_caller(
 ) -> None:
     """Ensure concurrent WebDAV requests each see only their own caller."""
     both_running = Barrier(2, timeout=10)
-    seen: dict[str, str | None] = {}
+    seen: dict[str, tuple[str | None, frozenset[str]]] = {}
     lookup = FilesystemProvider.get_resource_inst
 
     def spy(self: Any, path: str, environ: dict[str, Any]) -> Any:
         if path.strip("/") not in seen:
             both_running.wait()
-            seen[path.strip("/")] = current_sub()
+            seen[path.strip("/")] = current_sub(), current_roles()
         return lookup(self, path, environ)
 
     monkeypatch.setattr(FilesystemProvider, "get_resource_inst", spy)
 
     def as_user(name: str) -> dict[str, Any]:
-        _, token = app_tokens.mint(get_settings().app_tokens_path, name)
+        _, token = app_tokens.mint(
+            get_settings().app_tokens_path, name, roles=[f"role-of-{name}"]
+        )
         return {"method": "GET", "url": f"/dav/{name}", "auth": (name, token)}
 
     with TestClient(full_app) as client:
         _send_together(client, [as_user("alice"), as_user("bob")])
 
     assert seen == {
-        "alice": "alice",
-        "bob": "bob",
+        "alice": ("alice", {"role-of-alice"}),
+        "bob": ("bob", {"role-of-bob"}),
     }
 
 

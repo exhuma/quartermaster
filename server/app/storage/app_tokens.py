@@ -12,11 +12,14 @@ This is a server-issued credential bound to the OIDC identity at mint time
 — deliberately self-contained rather than an offline-token /
 introspection round-trip per WebDAV request. Records:
 ``{"id", "user", "user_label", "label", "token_hash", "created",
-"last_login"}``.
+"last_login", "roles"}``.
 
 A token works only while its owner keeps signing in at the identity provider:
 ``last_login`` is the owner's latest login, and :func:`verify` rejects the
 token once that is too long ago. Using the token never counts as a login.
+
+A token carries no roles of its own: ``roles`` are the ones its owner had at
+their latest login. A record without them grants none.
 """
 
 from __future__ import annotations
@@ -25,10 +28,12 @@ import hashlib
 import json
 import secrets
 import threading
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from app.roles import role_names
 from app.storage.kit_writes import atomic_write_text
 
 # Serialises read-modify-write cycles, so that recording a login cannot bring
@@ -86,7 +91,11 @@ def _public(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def mint(
-    path: Path, user: str, label: str = "", user_label: str = ""
+    path: Path,
+    user: str,
+    label: str = "",
+    user_label: str = "",
+    roles: Collection[str] = (),
 ) -> tuple[dict[str, Any], str]:
     """
     Create a new app token for *user*, who must have just signed in.
@@ -95,6 +104,7 @@ def mint(
     :param user: Owning user identifier (from the OIDC token).
     :param label: Optional human-readable label.
     :param user_label: Display name of the owner.
+    :param roles: The roles the owner is signed in with.
     :returns: ``(public_record, plaintext_token)``. The plaintext is shown
         once and never stored.
     """
@@ -108,30 +118,39 @@ def mint(
         "token_hash": _hash(token),
         "created": now,
         "last_login": now,
+        "roles": sorted(roles),
     }
     with _write_lock:
         _save(path, [*_load(path), record])
     return _public(record), token
 
 
-def record_login(path: Path, user: str, user_label: str) -> None:
+def record_login(
+    path: Path, user: str, user_label: str, roles: Collection[str]
+) -> None:
     """
     Note that *user* signed in at the identity provider.
 
     Writes only when the user owns tokens and their recorded login is more
-    than an hour old.
+    than an hour old or has other roles: a role taken away must not live on
+    in the tokens.
 
     :param path: Registry file path.
     :param user: User identifier from the provider's token.
     :param user_label: Display name of the user.
+    :param roles: The roles in the provider's token.
     """
+    current = sorted(roles)
 
     def outdated(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [
             r
             for r in records
             if r.get("user") == user
-            and _older_than(r.get("last_login"), _LOGIN_RESOLUTION)
+            and (
+                r.get("roles") != current
+                or _older_than(r.get("last_login"), _LOGIN_RESOLUTION)
+            )
         ]
 
     if not outdated(_load(path)):
@@ -139,7 +158,9 @@ def record_login(path: Path, user: str, user_label: str) -> None:
     with _write_lock:
         records = _load(path)
         for record in outdated(records):
-            record.update(last_login=_now(), user_label=user_label)
+            record.update(
+                last_login=_now(), user_label=user_label, roles=current
+            )
         _save(path, records)
 
 
@@ -193,7 +214,8 @@ def verify(
     :param path: Registry file path.
     :param token: Candidate plaintext token (the Basic password).
     :param max_absence_days: Days the owner may go without signing in.
-    :returns: The matching public record, or ``None``.
+    :returns: The matching public record plus the owner's ``roles``, or
+        ``None``.
     :raises OwnerAbsentError: If the owner has been absent for longer.
     """
     if not token:
@@ -205,7 +227,10 @@ def verify(
                 record.get("last_login"), timedelta(days=max_absence_days)
             ):
                 raise OwnerAbsentError(record["user"])
-            return _public(record)
+            return {
+                **_public(record),
+                "roles": role_names(record.get("roles")),
+            }
     return None
 
 
@@ -216,7 +241,7 @@ def revoke(path: Path, token_id: str, user: str | None) -> bool:
     :param path: Registry file path.
     :param token_id: Token id to revoke.
     :param user: Remove the token only if this user owns it; ``None`` removes
-        it whoever the owner is (editors).
+        it whoever the owner is (admins).
     :returns: ``True`` if a token was removed.
     """
     with _write_lock:

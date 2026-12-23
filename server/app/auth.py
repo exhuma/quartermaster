@@ -11,7 +11,7 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Any
 
 import httpx
@@ -32,6 +32,7 @@ from app.oidc import (
     build_ssl_context,
     provider_metadata,
 )
+from app.roles import parse_claim_path, roles_from_claims
 from app.storage import app_tokens
 
 logger = logging.getLogger(__name__)
@@ -128,37 +129,41 @@ def _set_identity(
     sub: str,
     label: str,
     claims: Mapping[str, Any] | None = None,
+    roles: Collection[str] = (),
 ) -> None:
     """
     Record the authenticated caller on the request for downstream consumers.
 
-    Writes four attributes onto ``request.state`` (backed by
+    Writes five attributes onto ``request.state`` (backed by
     ``scope["state"]``, which survives the dispatch into the mounted MCP app):
 
     - ``auth_subject`` — kept for back-compat; now the stable ``sub`` so app
       tokens minted going forward bind to the subject, not the username.
-    - ``auth_sub`` — the stable IdP subject; the key for ownership and roles.
+    - ``auth_sub`` — the stable IdP subject; the key for ownership.
     - ``auth_label`` — a human-readable label for UIs and logs.
     - ``auth_claims`` — the caller's validated claims, which server-side pin
       profiles match on. Callers without a token get ``{"sub": sub}``.
+    - ``auth_roles`` — the caller's roles, on which :mod:`app.authz` decides.
 
     :param request: The incoming request.
     :param sub: Stable subject identifier for the caller.
     :param label: Human-readable label for the caller.
     :param claims: Validated token claims; ``None`` when the caller
         authenticated without a JWT.
+    :param roles: The caller's roles.
     """
     request.state.auth_subject = sub
     request.state.auth_sub = sub
     request.state.auth_label = label
     request.state.auth_claims = dict(claims) if claims else {"sub": sub}
+    request.state.auth_roles = frozenset(roles)
 
 
 # Synthetic caller used when authentication is disabled (``QM_AUTH_DISABLED``).
 # The whole deployment is a single trusted local operator; this stable subject
 # is what metrics attribution, per-user memory, and the ``/api/me`` label key
-# on, and it resolves to ``editor`` via ``app.authz.is_editor`` (which special-
-# cases auth-less mode), so every surface behaves as a full-access user.
+# on. It holds every configured role, so every surface behaves as for a
+# full-access user.
 ANONYMOUS_SUBJECT = "local"
 ANONYMOUS_LABEL = "local"
 
@@ -169,10 +174,20 @@ class NoAuthMiddleware(BaseHTTPMiddleware):
     Installed **instead of** :class:`JWTAuthMiddleware` when
     ``settings.auth_disabled`` is true (see ``app.main.create_app``). It never
     validates a token or constructs a JWKS client — it simply records the fixed
-    :data:`ANONYMOUS_SUBJECT` on every request so downstream consumers (the MCP
-    identity bridge, REST routers, role checks) see a consistent caller. For
-    trusted environments only; the app warns loudly at startup when enabled.
+    :data:`ANONYMOUS_SUBJECT` and all roles on every request so downstream
+    consumers (the identity middleware, REST routers, role checks) see a
+    consistent caller. For trusted environments only; the app warns loudly
+    at startup when enabled.
     """
+
+    def __init__(self, app: ASGIApp, settings: Settings | None = None) -> None:
+        """
+        :param app: Inner ASGI application.
+        :param settings: Optional Settings override; uses
+            :func:`~app.config.get_settings` if not provided.
+        """
+        super().__init__(app)
+        self._roles = (settings or get_settings()).all_roles
 
     async def dispatch(
         self,
@@ -185,7 +200,9 @@ class NoAuthMiddleware(BaseHTTPMiddleware):
         :param call_next: Next middleware or route handler.
         :returns: The downstream response.
         """
-        _set_identity(request, ANONYMOUS_SUBJECT, ANONYMOUS_LABEL)
+        _set_identity(
+            request, ANONYMOUS_SUBJECT, ANONYMOUS_LABEL, roles=self._roles
+        )
         return await call_next(request)
 
 
@@ -202,7 +219,8 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
     Bearer tokens are validated against the provider's signing keys, which
     are cached for one hour (renewed automatically on key rotation), and must
     be issued by the configured issuer for the configured audience. The
-    middleware does not inspect roles or scopes.
+    middleware reads the caller's roles from the token but leaves it to
+    :mod:`app.authz` what they allow.
     """
 
     def __init__(
@@ -227,6 +245,10 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         self._ssl_context = build_ssl_context(self._settings)
         self._jwks_client: PyJWKClient | None = None
         self._copilot_auth_enabled = self._settings.copilot_auth_enabled
+        self._role_paths = [
+            parse_claim_path(path, self._settings.oidc_audience)
+            for path in self._settings.role_claims
+        ]
 
     async def dispatch(
         self,
@@ -333,14 +355,14 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 # not JWTs, so they always land here. This reuses the same
                 # store and constant-time check as the DAV/metrics Basic path;
                 # the token binds to its minting subject exactly like an OIDC
-                # session, so ownership and roles are unchanged.
+                # session, so ownership is unchanged.
                 record = self._verify_app_token(token)
                 if record:
-                    subject = record["user"]
                     logger.debug(
-                        "User authenticated via app token: sub=%s", subject
+                        "User authenticated via app token: sub=%s",
+                        record["user"],
                     )
-                    self._set_app_token_identity(request, subject)
+                    self._set_app_token_identity(request, record)
                     return await call_next(request)
                 # Log the detail, but never echo the raw exception text to the
                 # client (module-auth-oidc-python).
@@ -361,21 +383,24 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 )
 
             # Expose the caller identity to routes (e.g. app-token minting)
-            # and, via scope["state"], to the mounted MCP app. Ownership and
-            # roles key on the stable user id; the label is for UIs/logs only.
+            # and, via scope["state"], to IdentityMiddleware. Ownership keys
+            # on the stable user id; the label is for UIs/logs only.
             sub = decoded[self._settings.oidc_user_id_claim]
             logger.debug("User authenticated via bearer token: sub=%s", sub)
             label = (
                 decoded.get("preferred_username") or decoded.get("email") or sub
             )
-            await self._set_login_identity(request, sub, label, decoded)
+            await self._set_login_identity(
+                request, sub, label, decoded, self._roles(decoded)
+            )
             return await call_next(request)
 
         if self._copilot_auth_enabled:
             has_headers = self._has_copilot_auth_headers(request)
             if has_headers:
                 try:
-                    if await self._validate_copilot_headers(request):
+                    issued = await self._validate_copilot_headers(request)
+                    if issued is not None:
                         logger.debug(
                             "User authenticated via IDP-backed Copilot headers"
                         )
@@ -393,6 +418,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                                 self._settings.oidc_user_id_claim: client_id,
                                 "azp": client_id,
                             },
+                            self._roles(issued),
                         )
                         return await call_next(request)
                 except IDPUnavailableError:
@@ -432,7 +458,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         record = self._verify_basic_app_token(request)
         if record:
             subject = record["user"]
-            self._set_app_token_identity(request, subject)
+            self._set_app_token_identity(request, record)
             if request.method.upper() in _DAV_WRITE_METHODS and not is_editor(
                 subject
             ):
@@ -467,12 +493,26 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         """
         record = self._verify_basic_app_token(request)
         if record:
-            self._set_app_token_identity(request, record["user"])
+            self._set_app_token_identity(request, record)
             return await call_next(request)
         return self._basic_unauthorized()
 
+    def _roles(self, claims: Mapping[str, Any]) -> frozenset[str]:
+        """
+        Return the roles a token grants its bearer.
+
+        :param claims: Validated token claims.
+        :returns: The merged roles of all configured claims.
+        """
+        return roles_from_claims(claims, self._role_paths)
+
     async def _set_login_identity(
-        self, request: Request, sub: str, label: str, claims: Mapping[str, Any]
+        self,
+        request: Request,
+        sub: str,
+        label: str,
+        claims: Mapping[str, Any],
+        roles: frozenset[str],
     ) -> None:
         """
         Record a caller the identity provider vouched for.
@@ -484,14 +524,16 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         :param sub: Stable user id.
         :param label: Human-readable label for the caller.
         :param claims: Validated token claims.
+        :param roles: The roles the caller signed in with.
         """
-        _set_identity(request, sub, label, claims)
+        _set_identity(request, sub, label, claims, roles)
         try:
             await run_in_threadpool(
                 app_tokens.record_login,
                 self._settings.app_tokens_path,
                 sub,
                 label,
+                roles,
             )
         except (OSError, ValueError):
             logger.exception("Could not record the login of sub=%s", sub)
@@ -510,15 +552,22 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             self._settings.app_token_max_absence_days,
         )
 
-    def _set_app_token_identity(self, request: Request, user: str) -> None:
+    def _set_app_token_identity(
+        self, request: Request, record: dict[str, Any]
+    ) -> None:
         """
         Record the owner of a valid app token as the caller.
 
         :param request: The incoming request.
-        :param user: User id the token is bound to.
+        :param record: The token's record: its owner and the owner's roles.
         """
+        user = record["user"]
         _set_identity(
-            request, user, user, {self._settings.oidc_user_id_claim: user}
+            request,
+            user,
+            user,
+            {self._settings.oidc_user_id_claim: user},
+            record["roles"],
         )
         request.state.auth_app_token = True
 
@@ -634,7 +683,9 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             and _COPILOT_CLIENT_SECRET_HEADER in request.headers
         )
 
-    async def _validate_copilot_headers(self, request: Request) -> bool:
+    async def _validate_copilot_headers(
+        self, request: Request
+    ) -> dict[str, Any] | None:
         """
         Validate Copilot credentials against the IDP token endpoint.
 
@@ -642,14 +693,15 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         a client registered for another application is not accepted.
 
         :param request: Incoming HTTP request.
-        :returns: ``True`` when credentials are accepted by the IDP.
+        :returns: The claims of the issued token, or ``None`` when the
+            credentials are not accepted.
         :raises IDPUnavailableError: If the IDP is unavailable.
         """
         client_id = request.headers.get(_COPILOT_CLIENT_ID_HEADER, "")
         client_secret = request.headers.get(_COPILOT_CLIENT_SECRET_HEADER, "")
         if not client_id or not client_secret:
             logger.debug("Missing fixed-header client credentials")
-            return False
+            return None
 
         token_request = {
             "grant_type": "client_credentials",
@@ -673,20 +725,19 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
 
         if response.status_code == 200:
             try:
-                await run_in_threadpool(
+                return await run_in_threadpool(
                     self._validate_bearer_token,
                     response.json()["access_token"],
                 )
             except (jwt.PyJWTError, ValueError, KeyError) as exc:
                 logger.warning("Fixed-header client token rejected: %s", exc)
-                return False
-            return True
+                return None
         if response.status_code in {400, 401, 403}:
             logger.info(
                 "IDP rejected fixed-header credentials: status=%s",
                 response.status_code,
             )
-            return False
+            return None
         logger.warning("IDP returned error status=%s", response.status_code)
         raise IDPUnavailableError("IDP returned server error")
 

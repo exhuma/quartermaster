@@ -1,7 +1,7 @@
 """ASGI middleware that carries the caller's identity into every surface.
 
 :class:`~app.auth.JWTAuthMiddleware` resolves the caller and writes
-``auth_sub``/``auth_label``/``auth_claims`` onto
+``auth_sub``/``auth_label``/``auth_claims``/``auth_roles`` onto
 ``request.state``, which Starlette backs with ``scope["state"]``. This
 middleware reads that dict and binds the context variables of
 :mod:`app.identity`, so the REST routes, the WebDAV app and the MCP tools all
@@ -48,6 +48,7 @@ class IdentityMiddleware:
             state.get("auth_sub"),
             state.get("auth_label"),
             state.get("auth_claims"),
+            state.get("auth_roles", ()),
         )
         try:
             await self.app(scope, receive, send)

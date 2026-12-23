@@ -33,6 +33,7 @@ def _settings(
         oidc_issuer="https://auth.example.com/realms/master",
         oidc_audience="quartermaster",
         oidc_user_id_claim="sub",
+        role_claims=["realm_access.roles"],
         oauth_scopes=["openid"],
         app_token_max_absence_days=30,
         tls_ca_bundle=None,
@@ -153,9 +154,9 @@ def test_fixed_headers_allow_access_when_enabled(
 ) -> None:
     """Ensure fixed headers are accepted when feature flag is enabled."""
 
-    async def _valid(self: JWTAuthMiddleware, request: object) -> bool:
+    async def _valid(self: JWTAuthMiddleware, request: object) -> dict:
         del self, request
-        return True
+        return {"sub": "service-account"}
 
     monkeypatch.setattr(JWTAuthMiddleware, "_validate_copilot_headers", _valid)
 
@@ -179,9 +180,8 @@ def test_fixed_headers_rejected_when_secret_is_invalid(
 ) -> None:
     """Ensure invalid fixed header secret is rejected."""
 
-    async def _invalid(self: JWTAuthMiddleware, request: object) -> bool:
+    async def _invalid(self: JWTAuthMiddleware, request: object) -> None:
         del self, request
-        return False
 
     monkeypatch.setattr(
         JWTAuthMiddleware,
@@ -498,9 +498,9 @@ def test_fixed_header_client_id_is_recorded_as_azp(
 ) -> None:
     """Ensure a fixed-header caller's client id is exposed as ``azp``."""
 
-    async def _valid(self: JWTAuthMiddleware, request: object) -> bool:
+    async def _valid(self: JWTAuthMiddleware, request: object) -> dict:
         del self, request
-        return True
+        return {"sub": "service-account"}
 
     monkeypatch.setattr(JWTAuthMiddleware, "_validate_copilot_headers", _valid)
     client = _client(_settings(copilot_auth_enabled=True))

@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from app.authz import require_editor
 from app.config import get_settings
+from app.identity import current_roles
 from app.media_types import VendorJSONResponse, require_vendor_accept
 from app.rate_limit import enforce_limit_or_429
 from app.storage import app_tokens
@@ -76,6 +77,7 @@ def mint_app_token(
         subject,
         payload.label,
         getattr(request.state, "auth_label", ""),
+        current_roles(),
     )
     response.headers["Location"] = f"/api/app-tokens/{record['id']}"
     return {**record, "token": token}
