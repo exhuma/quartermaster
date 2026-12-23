@@ -1,169 +1,137 @@
-"""Integration tests for role-based write authorization over HTTP.
+"""Tests for what a caller may do with the roles of their token.
 
-Routers are mounted on a bare app (no JWT middleware) with a small middleware
-that stamps ``request.state.auth_sub`` from a test header, so each request can
-act as a chosen subject. Settings (role store path + bootstrap editors) come
-from the environment, exactly as in production.
+They run the whole application against a local identity provider.
 """
 
-from __future__ import annotations
-
+import re
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from app.config import get_settings
+from app.authz import may_edit_layer
+from app.config import KitLayerConfig, get_settings
 from app.media_types import VENDOR_MEDIA_TYPE
-from app.routers import kits_admin
-from app.routers import me as me_router
-from app.routers import roles as roles_router
-from app.storage import role_store
+
+ADMIN = "ai-skill-admin"
+EDITOR = "ai-skill-editor"
+
+# Every caller may change these: what they own, or what only tells the server
+# about their client. Any other route that changes something is for admins.
+OPEN_TO_ALL = (
+    "/api/private-kits",
+    "/api/private-prompts",
+    "/api/app-tokens",
+    "/api/clients",
+    "/api/eval/",
+)
 
 
 @pytest.fixture()
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    for key, value in {
-        "OIDC_ISSUER": "https://auth.example.com/realms/master",
-        "OIDC_AUDIENCE": "quartermaster",
-        "RESOURCE_BASE_URL": "https://x.example.com",
-        "ROLE_STORE_PATH": str(tmp_path / "roles.toml"),
-        "INITIAL_EDITORS": "boss-sub",
-    }.items():
-        monkeypatch.setenv(f"QM_{key}", value)
-    get_settings.cache_clear()
-
-    app = FastAPI()
-
-    @app.middleware("http")
-    async def _stamp_identity(request: Request, call_next):  # noqa: ANN001
-        sub = request.headers.get("X-Test-Sub", "")
-        request.state.auth_sub = sub
-        request.state.auth_label = sub
-        return await call_next(request)
-
-    app.include_router(kits_admin.router)
-    app.include_router(me_router.router)
-    app.include_router(roles_router.router)
-    # Reuse the production exception→status mapping so authz/validation
-    # exceptions surface as 403/422 rather than 500.
-    from app.main import _register_exception_handlers
-
-    _register_exception_handlers(app)
-    yield TestClient(app, headers={"Accept": VENDOR_MEDIA_TYPE})
-    get_settings.cache_clear()
+def client(full_app: FastAPI) -> TestClient:
+    return TestClient(
+        full_app,
+        headers={"User-Agent": "Mozilla/5.0", "Accept": VENDOR_MEDIA_TYPE},
+    )
 
 
-def _as(sub: str) -> dict[str, str]:
-    return {"X-Test-Sub": sub}
+def _as(provider: Any, *roles: str) -> dict[str, str]:
+    token = provider.keycloak_token(realm_access={"roles": list(roles)})
+    return {"Authorization": f"Bearer {token}"}
 
 
-def test_me_reports_consumer_by_default(client: TestClient) -> None:
-    resp = client.get("/api/me", headers=_as("nobody"))
-    assert resp.status_code == 200
-    assert resp.json() == {
-        "sub": "nobody",
-        "label": "nobody",
-        "role": "consumer",
+@pytest.mark.parametrize(
+    ("roles", "admin", "editor"),
+    [
+        pytest.param([], False, False, id="no roles"),
+        pytest.param(["ai-skill", "admin"], False, False, id="other roles"),
+        pytest.param([ADMIN], True, False, id="admin"),
+        pytest.param([EDITOR], False, True, id="editor"),
+    ],
+)
+def test_me_reports_the_rights_of_the_token(
+    client: TestClient,
+    provider: Any,
+    roles: list[str],
+    admin: bool,
+    editor: bool,
+) -> None:
+    """Ensure the web UI learns the caller and which rights they hold."""
+    body = client.get("/api/me", headers=_as(provider, *roles)).json()
+    assert body == {
+        "sub": "5f0d2f0e-9c3f-4f5e-8f43-0c6b0f2f9a11",
+        "label": "ada",
+        "admin": admin,
+        "editor": editor,
     }
 
 
-def test_me_reports_bootstrap_editor(client: TestClient) -> None:
-    resp = client.get("/api/me", headers=_as("boss-sub"))
-    assert resp.json()["role"] == "editor"
-
-
-def test_consumer_cannot_create_kit(client: TestClient) -> None:
-    resp = client.post(
-        "/api/kits",
-        headers=_as("consumer-1"),
-        json={
-            "name": "should-not-exist",
-            "applicability": {},
-            "summary": "x",
-            "sections": [],
-        },
-    )
-    assert resp.status_code == 403
-    assert "editor" in resp.json()["detail"].lower()
-
-
-def test_consumer_cannot_list_roles(client: TestClient) -> None:
-    resp = client.get("/api/roles", headers=_as("consumer-1"))
-    assert resp.status_code == 403
-
-
-def test_editor_can_grant_and_revoke_editor(client: TestClient) -> None:
-    # Bootstrap editor promotes a new user.
-    put = client.put(
-        "/api/roles/new-editor",
-        headers=_as("boss-sub"),
-        json={"role": "editor", "label": "New Editor"},
-    )
-    assert put.status_code == 200
-    assert put.json()["role"] == "editor"
-
-    # The promoted user is now an editor and can list roles.
-    listing = client.get("/api/roles", headers=_as("new-editor"))
-    assert listing.status_code == 200
-    subs = {r["sub"] for r in listing.json()}
-    assert {"boss-sub", "new-editor"} <= subs
-
-    # Revoke reverts them to consumer.
-    delete = client.delete("/api/roles/new-editor", headers=_as("boss-sub"))
-    assert delete.status_code == 204
-    after = client.get("/api/me", headers=_as("new-editor"))
-    assert after.json()["role"] == "consumer"
-
-
-def test_bootstrap_editor_cannot_be_revoked_over_http(
-    client: TestClient,
+def test_only_admins_reach_routes_that_change_shared_things(
+    full_app: FastAPI, client: TestClient, provider: Any
 ) -> None:
-    resp = client.delete("/api/roles/boss-sub", headers=_as("boss-sub"))
-    assert resp.status_code == 422
+    """Ensure editors get 403 where admins do, on each such route."""
+    editor, admin = _as(provider, EDITOR), _as(provider, ADMIN)
+    routes = [
+        (method, re.sub(r"\{\w+\}", "x", route.path))
+        for route in full_app.routes
+        if isinstance(route, APIRoute)
+        and route.path.startswith("/api/")
+        and not route.path.startswith(OPEN_TO_ALL)
+        for method in route.methods - {"GET", "HEAD"}
+    ]
+    assert len(routes) > 15
+    routes.append(("GET", "/api/admin/app-tokens"))
+    for method, path in routes:
+        denied = client.request(method, path, headers=editor)
+        assert denied.status_code == 403, (method, path)
+        assert ADMIN in denied.json()["detail"]
+        allowed = client.request(method, path, headers=admin)
+        assert allowed.status_code != 403, (method, path)
 
 
-def test_unknown_role_is_rejected(client: TestClient) -> None:
-    resp = client.put(
-        "/api/roles/someone",
-        headers=_as("boss-sub"),
-        json={"role": "superuser"},
-    )
-    assert resp.status_code == 422
-
-
-def test_role_store_persists_to_toml(client: TestClient) -> None:
-    client.put(
-        "/api/roles/persisted",
-        headers=_as("boss-sub"),
-        json={"role": "editor"},
-    )
-    path = get_settings().role_store_path
-    assert role_store.get_role(path, "persisted") == "editor"
-
-
-def test_is_editor_true_for_everyone_when_auth_disabled(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("role", "roles", "allowed"),
+    [
+        pytest.param(None, {ADMIN}, True, id="company-wide, admin"),
+        pytest.param(None, {EDITOR}, False, id="company-wide, editor"),
+        pytest.param("design", {EDITOR, "design"}, True, id="team editor"),
+        pytest.param("design", {"design"}, False, id="team member"),
+        pytest.param("design", {EDITOR, "events"}, False, id="other team"),
+        pytest.param("design", {ADMIN}, False, id="admin outside the team"),
+    ],
+)
+def test_who_may_edit_a_layer(
+    role: str | None, roles: set[str], allowed: bool
 ) -> None:
-    """Auth-less mode: any caller resolves to editor (single trusted operator).
+    """Ensure admins edit company-wide layers and team editors their team's."""
+    layer = KitLayerConfig(name="x", path=Path("/x"), role=role)
+    assert may_edit_layer(roles, layer) is allowed
 
-    No role-store entry is needed — the synthetic local caller has full access
-    so REST mutations and the WebDAV write gate all pass.
-    """
-    from app.authz import is_editor
 
+@pytest.fixture()
+def authless(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[TestClient]:
     monkeypatch.setenv("QM_AUTH_DISABLED", "true")
-    monkeypatch.setenv("QM_OIDC_ISSUER", "")
-    monkeypatch.setenv("QM_OIDC_AUDIENCE", "")
-    monkeypatch.setenv("QM_RESOURCE_BASE_URL", "http://localhost:8000")
-    monkeypatch.setenv("QM_ROLE_STORE_PATH", str(tmp_path / "roles.toml"))
+    monkeypatch.setenv("QM_KITS_ROOT", str(tmp_path))
+    monkeypatch.setenv("QM_WEBUI_DIST", "/nonexistent")
     get_settings.cache_clear()
-    try:
-        assert is_editor("local") is True
-        assert is_editor("some-random-unknown-sub") is True
-        # An empty subject is still not an editor (fail-closed on no identity).
-        assert is_editor("") is False
-        assert is_editor(None) is False
-    finally:
-        get_settings.cache_clear()
+    from app.main import create_app
+
+    yield TestClient(create_app(), headers={"Accept": VENDOR_MEDIA_TYPE})
+    get_settings.cache_clear()
+
+
+def test_local_operator_of_an_authless_server_may_edit(
+    authless: TestClient, tmp_path: Path
+) -> None:
+    """Ensure the shared catalog is writable over REST and WebDAV."""
+    me = authless.get("/api/me").json()
+    assert (me["admin"], me["editor"]) == (True, True)
+    assert authless.delete("/api/kits/x").status_code == 204
+    assert authless.put("/dav/note.md", content="hi").status_code == 201
+    assert (tmp_path / "note.md").read_text() == "hi"

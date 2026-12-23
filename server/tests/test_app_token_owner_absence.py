@@ -19,6 +19,7 @@ from app.media_types import VENDOR_MEDIA_TYPE
 from app.storage import app_tokens
 
 ALICE = "5f0d2f0e-9c3f-4f5e-8f43-0c6b0f2f9a11"
+ADMIN_ROLE = {"realm_access": {"roles": ["ai-skill-admin"]}}
 LONG_AGO = (datetime.now(UTC) - timedelta(days=31)).isoformat()
 
 
@@ -41,9 +42,7 @@ def environment(
         "RESOURCE_BASE_URL": "https://x.example.com",
         "KITS_ROOT": str(tmp_path / "kits"),
         "APP_TOKENS_PATH": str(tokens),
-        "ROLE_STORE_PATH": str(tmp_path / "roles.toml"),
         "METRICS_LOCAL_DB_PATH": str(tmp_path / "metrics.db"),
-        "INITIAL_EDITORS": "the-editor",
         "METRICS_PROMETHEUS_ENABLED": "true",
         "EMBEDDINGS_ENABLED": "false",
         "DAV_REQUIRE_TLS": "false",
@@ -141,6 +140,47 @@ def test_using_the_token_is_no_login(client: TestClient, tokens: Path) -> None:
     assert app_tokens.list_all(tokens)[0]["last_login"] == last_week
 
 
+def test_app_token_has_the_roles_of_the_latest_login(
+    client: TestClient, tokens: Path, provider: Any
+) -> None:
+    """Ensure a role granted or taken away reaches the token at once."""
+
+    def sign_in(**claims: Any) -> dict[str, str]:
+        login = _bearer(provider.keycloak_token(**claims))
+        assert client.get("/api/me", headers=login).status_code == 200
+        return login
+
+    def status_with_token() -> int:
+        url = "/api/admin/app-tokens"
+        return client.get(url, headers=_bearer(token)).status_code
+
+    admin = sign_in(**ADMIN_ROLE)
+    token = client.post("/api/app-tokens", json={}, headers=admin).json()[
+        "token"
+    ]
+    assert status_with_token() == 200
+    sign_in()
+    assert status_with_token() == 403
+    sign_in(**ADMIN_ROLE)
+    assert status_with_token() == 200
+
+
+def test_token_without_stored_roles_has_none_until_the_next_login(
+    client: TestClient, tokens: Path, provider: Any
+) -> None:
+    """Ensure a record of an older release starts without rights."""
+    _, token = app_tokens.mint(tokens, ALICE)
+    records = json.loads(tokens.read_text())
+    del records[0]["roles"]
+    tokens.write_text(json.dumps(records))
+    headers = _bearer(token)
+    assert client.get("/api/me", headers=headers).json()["admin"] is False
+    client.get(
+        "/api/me", headers=_bearer(provider.keycloak_token(**ADMIN_ROLE))
+    )
+    assert client.get("/api/me", headers=headers).json()["admin"] is True
+
+
 def test_app_token_cannot_mint_another(
     client: TestClient, tokens: Path, provider: Any
 ) -> None:
@@ -185,25 +225,25 @@ def test_upgrade_grants_the_full_period_only_once(
         assert client.get("/api/me", headers=_bearer(token)).status_code == 401
 
 
-def test_editor_lists_and_revokes_any_token(
+def test_admin_lists_and_revokes_any_token(
     client: TestClient, tokens: Path, provider: Any
 ) -> None:
-    """Ensure editors can end another user's token and never see secrets."""
+    """Ensure admins can end another user's token and never see secrets."""
     _, token = app_tokens.mint(tokens, ALICE, "laptop", "alice")
-    editor = _bearer(provider.keycloak_token(sub="the-editor"))
-    (listed,) = client.get("/api/admin/app-tokens", headers=editor).json()
+    admin = _bearer(provider.keycloak_token(sub="the-admin", **ADMIN_ROLE))
+    (listed,) = client.get("/api/admin/app-tokens", headers=admin).json()
     assert (listed["user_label"], listed["label"]) == ("alice", "laptop")
     assert "token" not in listed and "token_hash" not in listed
 
     url = f"/api/admin/app-tokens/{listed['id']}"
-    assert client.delete(url, headers=editor).status_code == 204
+    assert client.delete(url, headers=admin).status_code == 204
     assert client.get("/api/me", headers=_bearer(token)).status_code == 401
 
 
 def test_others_cannot_list_or_revoke_foreign_tokens(
     client: TestClient, tokens: Path, provider: Any
 ) -> None:
-    """Ensure the administration of tokens is closed to non-editors."""
+    """Ensure the administration of tokens is closed to everyone but admins."""
     record, _ = app_tokens.mint(tokens, "bob")
     alice = _bearer(provider.keycloak_token())
     url = "/api/admin/app-tokens"

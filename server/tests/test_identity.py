@@ -9,7 +9,6 @@ routes and the WebDAV app.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
@@ -125,33 +124,6 @@ def test_claims_visible_inside_mounted_app() -> None:
     assert TestClient(app).get("/kits/mcp").status_code == 200
     assert captured == {"sub": "sub-123", "azp": "platform"}
     assert dict(current_claims()) == {}
-
-
-@pytest.fixture()
-def full_app(
-    tmp_path: Path, provider: Any, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[FastAPI]:
-    """The production application over empty catalogs."""
-    (tmp_path / "kits").mkdir()
-    for key, value in {
-        "OIDC_ISSUER": provider.keycloak,
-        "OIDC_AUDIENCE": "quartermaster",
-        "KITS_ROOT": str(tmp_path / "kits"),
-        "PRIVATE_KITS_ROOT": str(tmp_path / "private-kits"),
-        "PROMPTS_ROOT": str(tmp_path / "prompts"),
-        "PRIVATE_PROMPTS_ROOT": str(tmp_path / "private-prompts"),
-        "APP_TOKENS_PATH": str(tmp_path / "tokens.json"),
-        "METRICS_LOCAL_DB_PATH": str(tmp_path / "metrics.db"),
-        "EMBEDDINGS_ENABLED": "false",
-        "DAV_REQUIRE_TLS": "false",
-        "WEBUI_DIST": "/nonexistent",
-    }.items():
-        monkeypatch.setenv(f"QM_{key}", value)
-    get_settings.cache_clear()
-    from app.main import create_app
-
-    yield create_app()
-    get_settings.cache_clear()
 
 
 def _headers(token: str) -> dict[str, str]:

@@ -18,7 +18,7 @@ from typing import Any
 from fastapi import Depends, Query, Response, status
 
 from app import kits as kits_mod
-from app.authz import require_editor
+from app.authz import require_admin
 from app.catalog.router_base import new_api_router
 from app.routers.kit_schemas import KitCreate, SectionUpsert, VersionCreate
 from app.routers.kit_schemas import section_inputs as _inputs
@@ -41,7 +41,7 @@ def list_kits() -> list[dict[str, Any]]:
 @router.post(
     "/kits",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def create_kit(payload: KitCreate, response: Response) -> dict[str, Any]:
     """Create a kit with its initial version."""
@@ -66,7 +66,7 @@ def get_kit(name: str) -> dict[str, Any]:
 @router.delete(
     "/kits/{name}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def delete_kit(name: str) -> Response:
     """Delete a kit and all its versions (idempotent)."""
@@ -87,7 +87,7 @@ def get_applicability(name: str) -> dict[str, Any]:
 
 @router.put(
     "/kits/{name}/applicability",
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def replace_applicability(
     name: str, applicability: dict[str, Any]
@@ -110,7 +110,7 @@ def list_versions(name: str) -> list[str]:
 @router.post(
     "/kits/{name}/versions",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def create_version(
     name: str, payload: VersionCreate, response: Response
@@ -131,7 +131,7 @@ def create_version(
 @router.delete(
     "/kits/{name}/versions/{version}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def delete_version(name: str, version: str) -> Response:
     """Delete one major version of a kit (idempotent, 204 no body)."""
@@ -158,7 +158,7 @@ def get_section(name: str, version: str, section_id: str) -> dict[str, Any]:
 
 @router.put(
     "/kits/{name}/versions/{version}/sections/{section_id}",
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def put_section(
     name: str,
@@ -181,7 +181,7 @@ def put_section(
 @router.delete(
     "/kits/{name}/versions/{version}/sections/{section_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def delete_section(name: str, version: str, section_id: str) -> Response:
     """Delete a section from a version (idempotent, 204 no body)."""

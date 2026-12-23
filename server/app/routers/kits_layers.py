@@ -29,7 +29,7 @@ from typing import Any
 from fastapi import Depends, Response, status
 
 from app import kits as kits_mod
-from app.authz import require_editor
+from app.authz import require_admin
 from app.catalog.router_base import new_api_router
 from app.routers.kit_schemas import KitCreate, SectionUpsert, VersionCreate
 from app.routers.kit_schemas import section_inputs as _inputs
@@ -79,7 +79,7 @@ def list_kits_in_layer(layer_id: str) -> list[dict[str, Any]]:
 @router.post(
     "/{layer_id}",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def create_kit_in_layer(
     layer_id: str, payload: KitCreate, response: Response
@@ -109,7 +109,7 @@ def get_kit_in_layer(layer_id: str, name: str) -> dict[str, Any]:
 @router.delete(
     "/{layer_id}/{name}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def delete_kit_from_layer(layer_id: str, name: str) -> Response:
     """Delete a kit from a specific layer (idempotent, 403 if readonly)."""
@@ -132,7 +132,7 @@ def get_applicability_in_layer(layer_id: str, name: str) -> dict[str, Any]:
 
 @router.put(
     "/{layer_id}/{name}/applicability",
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def replace_applicability_in_layer(
     layer_id: str, name: str, applicability: dict[str, Any]
@@ -157,7 +157,7 @@ def list_versions_in_layer(layer_id: str, name: str) -> list[str]:
 @router.post(
     "/{layer_id}/{name}/versions",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def create_version_in_layer(
     layer_id: str,
@@ -183,7 +183,7 @@ def create_version_in_layer(
 @router.delete(
     "/{layer_id}/{name}/versions/{version}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def delete_version_from_layer(
     layer_id: str, name: str, version: str
@@ -219,7 +219,7 @@ def get_section_in_layer(
 
 @router.put(
     "/{layer_id}/{name}/versions/{version}/sections/{section_id}",
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def put_section_in_layer(
     layer_id: str,
@@ -245,7 +245,7 @@ def put_section_in_layer(
 @router.delete(
     "/{layer_id}/{name}/versions/{version}/sections/{section_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def delete_section_from_layer(
     layer_id: str, name: str, version: str, section_id: str

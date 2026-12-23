@@ -59,7 +59,7 @@ logger = logging.getLogger(__name__)
 from app import health as health_probes
 from app import selection_metrics, telemetry
 from app.auth import JWTAuthMiddleware, NoAuthMiddleware
-from app.authz import EditorRequiredError, PrivateKitAccessError
+from app.authz import AccessDeniedError, PrivateKitAccessError
 from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
 from app.changelog import load_changelog_json
 from app.clarification import (
@@ -144,9 +144,6 @@ from app.routers import (
 )
 from app.routers import (
     private_prompts as private_prompts_router,
-)
-from app.routers import (
-    roles as roles_router,
 )
 from app.routers import (
     search as search_router,
@@ -1262,7 +1259,7 @@ def oauth_authorization_server_metadata() -> JSONResponse:
 # (HTTPException would couple the service layer to FastAPI; instead the
 # thin routers let domain exceptions propagate and we translate here.)
 _EXCEPTION_STATUS: dict[type[Exception], int] = {
-    EditorRequiredError: 403,
+    AccessDeniedError: 403,
     PrivateKitAccessError: 404,
     KitNotFoundError: 404,
     KitVersionNotFoundError: 404,
@@ -1431,7 +1428,6 @@ def create_app() -> FastAPI:
     application.include_router(app_tokens.router)
     application.include_router(metrics_router.router)
     application.include_router(me_router.router)
-    application.include_router(roles_router.router)
     application.include_router(private_kits_router.router)
     application.include_router(private_prompts_router.router)
     application.include_router(search_router.router)
@@ -1495,14 +1491,15 @@ def create_app() -> FastAPI:
     #                      (see app.identity_middleware).
     #
     # Auth-less mode (QM_AUTH_DISABLED) swaps the JWT middleware for
-    # NoAuthMiddleware (which stamps a synthetic local editor and does no token
-    # work) and drops the User-Agent gate entirely — the two auth/auth surfaces
-    # a trusted environment wants off. Everything outside stays identical.
+    # NoAuthMiddleware (which stamps a synthetic local operator holding every
+    # role and does no token work) and drops the User-Agent gate entirely —
+    # the two auth/auth surfaces a trusted environment wants off. Everything
+    # outside stays identical.
     application.add_middleware(IdentityMiddleware)
     if auth_disabled:
         logger.warning(
             "AUTH DISABLED: all authentication and authorization are OFF "
-            "(QM_AUTH_DISABLED). Every caller is a synthetic local editor. "
+            "(QM_AUTH_DISABLED). Every caller has full access. "
             "For trusted environments only — never set QM_AUTH_DISABLED in "
             "production."
         )

@@ -371,8 +371,8 @@ def client(kits_root: Path, monkeypatch: pytest.MonkeyPatch):
     from app.routers import kits_admin, search
 
     # These tests cover CRUD behavior, not authorization (see test_authz.py);
-    # act as an editor so the write-gate dependency is satisfied.
-    monkeypatch.setattr("app.authz.is_editor", lambda _sub: True)
+    # act as an admin so the write-gate dependency is satisfied.
+    monkeypatch.setattr("app.authz.is_admin", lambda _roles: True)
 
     app = FastAPI()
     app.include_router(kits_admin.router)

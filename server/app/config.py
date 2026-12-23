@@ -5,6 +5,7 @@ Application settings loaded from environment variables via pydantic-settings.
 from __future__ import annotations
 
 import json
+import os
 import tomllib
 from collections.abc import Mapping
 from functools import lru_cache
@@ -449,16 +450,22 @@ _WEBUI_DIST_DEFAULT = _SERVER_ROOT / "webui_dist"
 _DOCS_DIST_DEFAULT = _SERVER_ROOT / "docs_dist"
 _EMBEDDINGS_CACHE_DEFAULT = _SERVER_ROOT / "var" / "embeddings"
 _METRICS_LOCAL_DB_DEFAULT = _SERVER_ROOT / "var" / "metrics.db"
-_ROLE_STORE_DEFAULT = _SERVER_ROOT / "var" / "roles.toml"
 _PRIVATE_KITS_DEFAULT = _SERVER_ROOT / "var" / "private-kits"
 _PRIVATE_PROMPTS_DEFAULT = _SERVER_ROOT / "var" / "private-prompts"
 
-# Settings of releases that only supported Keycloak, and what replaces them.
+# Settings of older releases, and what replaces them. The first four belong to
+# releases that only supported Keycloak.
 _REPLACED_SETTINGS = {
     "QM_KEYCLOAK_URL": "QM_OIDC_ISSUER",
     "QM_KEYCLOAK_REALM": "QM_OIDC_ISSUER",
     "QM_KEYCLOAK_AUDIENCE": "QM_OIDC_AUDIENCE",
     "QM_WEBUI_KEYCLOAK_CLIENT_ID": "QM_WEBUI_OIDC_CLIENT_ID",
+    "QM_INITIAL_EDITORS": (
+        "QM_ADMIN_ROLE, a role that the identity provider grants"
+    ),
+    "QM_ROLE_STORE_PATH": (
+        "QM_ROLE_CLAIMS: roles now come from the identity provider's tokens"
+    ),
 }
 
 
@@ -473,7 +480,8 @@ class Settings(BaseSettings):
     :param auth_disabled: When true, run fully auth-less (all authentication
         and authorization off) for trusted environments — the JWT middleware
         and User-Agent gate are not installed, every caller is a single
-        synthetic local editor, and the OIDC well-known routes are not served.
+        synthetic local operator with full access, and the OIDC well-known
+        routes are not served.
         Makes ``oidc_issuer``/``oidc_audience`` optional. **Never enable in
         production.** Defaults false; logs a loud startup warning when on.
     :param oidc_issuer: Issuer URL of the OpenID Connect provider
@@ -786,6 +794,8 @@ class Settings(BaseSettings):
     client_registry_path: Path = _CLIENT_REGISTRY_DEFAULT
     app_tokens_path: Path = _APP_TOKENS_DEFAULT
     app_token_max_absence_days: int = Field(default=30, ge=1)
+    # Authorization: which token claims list roles, and which roles matter
+    # (see app.roles and app.authz).
     role_claims: Annotated[list[str], NoDecode] = Field(
         default=[
             "realm_access.roles",
@@ -796,13 +806,6 @@ class Settings(BaseSettings):
     )
     editor_role: str = Field(default="ai-skill-editor", min_length=1)
     admin_role: str = Field(default="ai-skill-admin", min_length=1)
-    # Authorization (module-authz). Roles map a user id (``oidc_user_id_claim``)
-    # to ``editor``/``consumer``; the store defaults to consumer for unknown
-    # users. ``initial_editors`` seeds bootstrap editors that can never be
-    # locked out (they always resolve to editor and cannot be revoked via the
-    # store). Accepts a JSON array or a comma-separated list of subjects.
-    role_store_path: Path = _ROLE_STORE_DEFAULT
-    initial_editors: Annotated[list[str], NoDecode] = []
     # Owner-only private kits live under a per-owner subtree of this root
     # (never the public catalog), so a missed enumeration path cannot leak
     # them. In production, point this at a writable data volume.
@@ -819,7 +822,7 @@ class Settings(BaseSettings):
     # Fully auth-less mode for trusted environments. When true, ALL
     # authentication and authorization are turned off: the JWT middleware and
     # the User-Agent gate are not installed, every caller is treated as a
-    # single synthetic local editor, and the OIDC well-known routes are not
+    # single synthetic local operator, and the OIDC well-known routes are not
     # served. The OIDC config becomes optional (see the validator). Defaults
     # off; the app logs a loud warning at startup when it is on. **For trusted
     # environments only — never enable in production.**
@@ -950,9 +953,7 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator(
-        "initial_editors", "role_claims", "dev_roles", mode="before"
-    )
+    @field_validator("role_claims", "dev_roles", mode="before")
     @classmethod
     def _split_comma_separated(cls, value: object) -> object:
         """Accept a comma-separated list in addition to a JSON array."""
@@ -987,9 +988,14 @@ class Settings(BaseSettings):
     @model_validator(mode="before")
     @classmethod
     def _reject_replaced_settings(cls, data: dict[str, Any]) -> dict[str, Any]:
-        """Name the new setting for a replaced one left in a ``.env`` file."""
+        """Name the new setting for a replaced one that is still set.
+
+        *data* holds unknown settings of a ``.env`` file only, so the
+        environment is checked too.
+        """
+        names = {name.lower() for name in (*data, *os.environ)}
         for old, new in _REPLACED_SETTINGS.items():
-            if old.lower() in data:
+            if old.lower() in names:
                 raise ValueError(f"{old} was replaced by {new}.")
         return data
 

@@ -32,10 +32,6 @@ def dav(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "RESOURCE_BASE_URL": "https://x.example.com",
         "KITS_ROOT": str(kits),
         "APP_TOKENS_PATH": str(tokens),
-        "ROLE_STORE_PATH": str(tmp_path / "roles.toml"),
-        # alice is a bootstrap editor so her app token may write the shared
-        # catalog over DAV; consumers are denied write (test below).
-        "INITIAL_EDITORS": "alice",
         "DAV_REQUIRE_TLS": "false",
         "WEBUI_DIST": "/nonexistent",
     }.items():
@@ -45,7 +41,11 @@ def dav(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from app.main import create_app
 
     client = TestClient(create_app())
-    _, token = app_tokens.mint(tokens, "alice", "test")
+    # alice is an admin, so her app token may write the shared catalog over
+    # DAV; others are denied write (test below).
+    _, token = app_tokens.mint(
+        tokens, "alice", "test", roles=["ai-skill-admin"]
+    )
     yield client, token, kits
     get_settings.cache_clear()
 
@@ -86,11 +86,13 @@ def test_dav_put_lands_on_kits_root(dav) -> None:
     assert on_disk.read_text() == "# new section\n"
 
 
-def test_dav_consumer_read_allowed_write_denied(dav) -> None:
-    """A consumer's app token may read over DAV but not mutate the catalog."""
+def test_dav_without_admin_role_read_allowed_write_denied(dav) -> None:
+    """An editor's app token may read over DAV but not mutate the catalog."""
     client, _token, _kits = dav
     tokens_path = get_settings().app_tokens_path
-    _, bob_token = app_tokens.mint(tokens_path, "bob", "consumer")
+    _, bob_token = app_tokens.mint(
+        tokens_path, "bob", roles=["ai-skill-editor"]
+    )
 
     # Read is open to any authenticated caller.
     read = client.get(
@@ -99,8 +101,8 @@ def test_dav_consumer_read_allowed_write_denied(dav) -> None:
     )
     assert read.status_code == 200
 
-    # Write is editor-only — bob is a consumer, so the app-token DAV path
-    # (which bypasses the REST editor dependency) is gated here.
+    # Write is admin-only — the app-token DAV path (which bypasses the REST
+    # admin dependency) is gated here.
     write = client.put(
         "/dav/module-x/v1/instructions/sneaky.md",
         content="# nope\n",

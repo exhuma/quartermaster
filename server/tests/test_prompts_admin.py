@@ -31,8 +31,8 @@ def prompts_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture()
 def client(prompts_root: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     # These tests cover CRUD behavior, not authorization (that's the
-    # writes-require-editor test below); act as an editor everywhere else.
-    monkeypatch.setattr("app.authz.is_editor", lambda _sub: True)
+    # writes-require-admin test below); act as an admin everywhere else.
+    monkeypatch.setattr("app.authz.is_admin", lambda _roles: True)
     app = FastAPI()
     app.include_router(prompts_admin.router)
     _register_exception_handlers(app)
@@ -117,8 +117,8 @@ def test_delete_is_idempotent(client: TestClient) -> None:
     assert client.delete("/api/prompts/nope").status_code == 204
 
 
-def test_writes_require_editor(prompts_root: Path) -> None:
-    # No is_editor monkeypatch here, and no auth_sub set: the default
+def test_writes_require_admin(prompts_root: Path) -> None:
+    # No is_admin monkeypatch here, and no caller set: the default
     # (fail-closed) role lookup applies, so writes must be rejected.
     app = FastAPI()
     app.include_router(prompts_admin.router)

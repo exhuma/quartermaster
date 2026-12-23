@@ -1,8 +1,8 @@
 """Private-kit CRUD API (owner-scoped).
 
 A private kit is a standalone kit visible only to its owner. These routes are
-gated by **ownership**, not the editor role: any authenticated user may manage
-their own private kits (consumers included). Every operation is confined to the
+gated by **ownership**, not a role: any authenticated user may manage
+their own private kits. Every operation is confined to the
 caller's private root (``private_root_for(sub)``) by passing ``root=`` to the
 shared :mod:`app.services.kit_service` functions — the same validate-before-
 commit logic as the public catalog, just rooted at the owner's subtree.

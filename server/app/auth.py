@@ -23,7 +23,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp
 
-from app.authz import is_editor
+from app.authz import admin_required, is_admin
 from app.config import Settings, get_settings
 from app.dev_auth import decode_dev_token
 from app.oidc import (
@@ -97,8 +97,8 @@ _METRICS_PATH = "/metrics"
 _BASIC_CHALLENGE = 'Basic realm="Instructions WebDAV"'
 # WebDAV methods that mutate the catalog. Read/discovery methods
 # (GET/PROPFIND/OPTIONS/HEAD) stay open to any authenticated caller; these are
-# gated to editors so a consumer's app token cannot write via the DAV mount
-# (which bypasses the REST editor dependency entirely).
+# gated to admins so nobody else's app token can write via the DAV mount
+# (which bypasses the REST admin dependency entirely).
 _DAV_WRITE_METHODS: frozenset[str] = frozenset(
     {"PUT", "DELETE", "MKCOL", "MOVE", "COPY", "PROPPATCH", "LOCK", "UNLOCK"}
 )
@@ -457,19 +457,11 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             )
         record = self._verify_basic_app_token(request)
         if record:
-            subject = record["user"]
             self._set_app_token_identity(request, record)
-            if request.method.upper() in _DAV_WRITE_METHODS and not is_editor(
-                subject
-            ):
+            writes = request.method.upper() in _DAV_WRITE_METHODS
+            if writes and not is_admin(record["roles"]):
                 return JSONResponse(
-                    status_code=403,
-                    content={
-                        "detail": (
-                            "Editing the shared kit catalog requires the "
-                            "'editor' role."
-                        )
-                    },
+                    status_code=403, content={"detail": str(admin_required())}
                 )
             return await call_next(request)
         return self._basic_unauthorized()
