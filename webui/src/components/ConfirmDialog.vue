@@ -1,5 +1,7 @@
 <script setup lang="ts">
-// Asks before something is removed for good.
+// Asks before something is removed for good. The focus returns to where it was.
+import { nextTick, watch } from 'vue'
+
 defineProps<{
   title: string
   text: string
@@ -11,6 +13,16 @@ const emit = defineEmits<{
   confirm: []
 }>()
 const open = defineModel<boolean>({ required: true })
+
+let opener: Element | null = null
+watch(open, async (isOpen) => {
+  if (isOpen) {
+    opener = document.activeElement
+    return
+  }
+  await nextTick()
+  if (opener instanceof HTMLElement) opener.focus()
+})
 
 function confirm(): void {
   emit('confirm')
