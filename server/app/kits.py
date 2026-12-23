@@ -1335,6 +1335,7 @@ def compare_kit_versions(
     name: str,
     from_version: str,
     to_version: str,
+    subject: Any = _CTX_SUBJECT,
 ) -> dict:
     """
     Summarise changes between two kit versions using ``CHANGELOG.md``.
@@ -1354,6 +1355,8 @@ def compare_kit_versions(
         ``"v1.0.0"``.
     :param to_version: Other end of the version range (inclusive), e.g.
         ``"v2.0.0"``.
+    :param subject: Caller identity for private-kit visibility (see
+        :func:`_caller_layers`).
     :returns: Dict with keys:
 
         ``changes``
@@ -1371,7 +1374,7 @@ def compare_kit_versions(
     logger.debug(
         "compare_kit_versions: name=%r %r..%r", name, from_version, to_version
     )
-    layers = _caller_layers()
+    layers = _caller_layers(subject)
     kit_dir: Path | None = None
     for layer in reversed(layers):
         candidate = layer.path / name

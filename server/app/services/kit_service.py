@@ -12,6 +12,9 @@ The layer reuses ``app.kits`` for all reads and path resolution so there is
 a single source of truth for both discovery and validation. It obtains the
 kits root via ``app.kits.get_settings`` (the same indirection reads use),
 so tests that monkeypatch that callable affect writes too.
+
+Without a *root*, reads cover the shared catalog only (``subject=None``): an
+owner's private entry must not stand in for the shared one they work on.
 """
 
 from __future__ import annotations
@@ -282,7 +285,7 @@ def list_kits() -> list[dict[str, Any]]:
             "broken": kit.broken,
             "error": kit.error,
         }
-        for kit in kits_mod.list_all_kits()
+        for kit in kits_mod.list_all_kits(subject=None)
     ]
 
 
@@ -297,7 +300,9 @@ def _require_kit(name: str, root: Path | None = None) -> None:
     if root is not None:
         exists = name in kits_mod._kit_version_paths(root)
     else:
-        exists = any(k.name == name for k in kits_mod.list_all_kits())
+        exists = any(
+            k.name == name for k in kits_mod.list_all_kits(subject=None)
+        )
     catalog_svc.require_exists(name, exists, not_found=KitNotFoundError)
 
 
@@ -335,7 +340,8 @@ def get_kit_detail(name: str, root: Path | None = None) -> dict[str, Any]:
         }
     # Merged view
     kit_info = next(
-        (k for k in kits_mod.list_all_kits() if k.name == name), None
+        (k for k in kits_mod.list_all_kits(subject=None) if k.name == name),
+        None,
     )
     if kit_info is None:
         raise KitNotFoundError(name)
@@ -362,7 +368,8 @@ def list_versions(name: str, root: Path | None = None) -> list[str]:
         _require_kit(name, root=root)
         return list(kits_mod._kit_version_paths(root)[name].keys())
     kit_info = next(
-        (k for k in kits_mod.list_all_kits() if k.name == name), None
+        (k for k in kits_mod.list_all_kits(subject=None) if k.name == name),
+        None,
     )
     if kit_info is None:
         raise KitNotFoundError(name)
@@ -379,7 +386,7 @@ def get_applicability(name: str, root: Path | None = None) -> dict[str, Any]:
         kit has none (the file is optional).
     :raises KitNotFoundError: If the kit is missing.
     """
-    effective_root = root or kits_mod._resolve_kit_root(name)[0]
+    effective_root = root or kits_mod._resolve_kit_root(name, subject=None)[0]
     if not writes.resolve_within(effective_root, name).is_dir():
         raise KitNotFoundError(name)
     manifest_file = kits_mod._manifest_path(effective_root, name)
@@ -419,7 +426,7 @@ def get_changelog(name: str, root: Path | None = None) -> str:
     :returns: Changelog text, or ``""`` if the file is absent.
     :raises KitNotFoundError: If the kit does not exist.
     """
-    effective_root = root or kits_mod._resolve_kit_root(name)[0]
+    effective_root = root or kits_mod._resolve_kit_root(name, subject=None)[0]
     path = writes.resolve_within(effective_root, name, "CHANGELOG.md")
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
@@ -438,9 +445,11 @@ def get_section(
     :raises KitNotFoundError / KitVersionNotFoundError: If unresolved.
     :raises KitSectionNotFoundError: If the section id is unknown.
     """
-    outline = kits_mod.read_kit_outline(name, version, root=root)
+    outline = kits_mod.read_kit_outline(name, version, root=root, subject=None)
     meta = next((s for s in outline["sections"] if s["id"] == section_id), None)
-    body = kits_mod.read_kit(name, version, sections=[section_id], root=root)
+    body = kits_mod.read_kit(
+        name, version, sections=[section_id], root=root, subject=None
+    )
     return {
         "id": section_id,
         "title": meta["title"] if meta else section_id,
@@ -781,5 +790,5 @@ def delete_section(
         )
 
     _rewrite_instructions(name, version, _transform, root=root)
-    outline = kits_mod.read_kit_outline(name, version, root=root)
+    outline = kits_mod.read_kit_outline(name, version, root=root, subject=None)
     return [s["id"] for s in outline["sections"]]

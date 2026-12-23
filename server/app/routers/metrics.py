@@ -192,7 +192,7 @@ def kit_version_adoption(
     ``kit_version_uses`` telemetry, so it only reflects usage recorded
     since version pinning shipped (empty until data accrues).
     """
-    known = {k.name: k for k in list_all_kits()}
+    known = {k.name: k for k in list_all_kits(subject=None)}
     if name not in known:
         raise HTTPException(status_code=404, detail=f"Kit not found: {name!r}")
     available = known[name].versions

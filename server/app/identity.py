@@ -3,15 +3,15 @@
 The authenticated caller's stable subject (`sub`), a human-readable label and
 the caller's validated token claims are resolved by
 :class:`~app.auth.JWTAuthMiddleware` and stored on ``request.state``. REST
-route handlers can read them directly from the request, but the FastMCP tool
-functions mounted at ``/kits/mcp`` never receive the Starlette ``Request`` —
-so identity must reach them another way.
+route handlers can read them directly from the request, but the services below
+them, the WebDAV app and the FastMCP tool functions never receive the
+Starlette ``Request`` — so identity must reach them another way.
 
 This module holds that channel: :class:`~contextvars.ContextVar` values that
-:class:`~app.mcp_identity.MCPIdentityASGI` sets **in the same task that runs
-the tool** (a plain-ASGI wrapper at the mount, not a
-``BaseHTTPMiddleware`` whose downstream runs in a separate task where the
-contextvar would not propagate). Kit discovery/read helpers fall back to
+:class:`~app.identity_middleware.IdentityMiddleware` sets **in the same task
+that runs the application** (plain ASGI, not a ``BaseHTTPMiddleware`` whose
+downstream runs in a separate task where the contextvar would not propagate).
+Kit discovery/read helpers fall back to
 :func:`current_sub` so that owner-scoped private kits surface for the caller
 without threading a ``subject`` argument through every call site.
 

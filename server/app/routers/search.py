@@ -33,8 +33,8 @@ def search(
     q: str = Query("", description="Free-text search phrase."),
     limit: int = Query(20, ge=1, le=100),
 ) -> dict[str, Any]:
-    """Search kit names, applicability metadata, and section content."""
-    return search_catalog(q, limit=limit)
+    """Search the names, metadata and section content of shared kits."""
+    return search_catalog(q, limit=limit, subject=None)
 
 
 @router.get("/kit-suggestions")

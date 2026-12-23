@@ -73,6 +73,7 @@ from app.dav.webdav_app import mount_dav
 from app.docs_site import mount_docs
 from app.eval.jobs import EvalJobNotFoundError
 from app.identity import current_sub
+from app.identity_middleware import IdentityMiddleware
 from app.kits import (
     KitConflictError,
     KitLayerNotFoundError,
@@ -88,7 +89,6 @@ from app.kits import (
 from app.kits import (
     compare_kit_versions as _compare_kit_versions,
 )
-from app.mcp_identity import MCPIdentityASGI
 from app.mcp_logging import ToolCallAuditMiddleware
 from app.mcp_protocol import client_supports_elicitation, mcp_session_id
 from app.middleware import (
@@ -1455,11 +1455,7 @@ def create_app() -> FastAPI:
 
     _register_exception_handlers(application)
 
-    # Wrap the MCP mount so the authenticated caller's identity (stashed on
-    # scope["state"] by JWTAuthMiddleware) is bound to context variables in the
-    # same task the tool runs in — the only reliable way to make identity
-    # visible inside @mcp.tool functions (see app.mcp_identity).
-    application.mount("/kits", MCPIdentityASGI(mcp_app))
+    application.mount("/kits", mcp_app)
 
     # WebDAV authoring endpoint over the kit catalog (Basic + app token,
     # enforced by JWTAuthMiddleware). Writes land on kits_root and are
@@ -1493,12 +1489,16 @@ def create_app() -> FastAPI:
     #                      even 401/403 responses carry them.
     #   UserAgent        - rejects unregistered non-browser clients before any
     #                      token work (clear pointer to the registration route).
-    #   JWTAuth          - validates the bearer token (innermost).
+    #   JWTAuth          - validates the bearer token.
+    #   Identity         - innermost: binds the caller JWTAuth found to context
+    #                      variables, in the task that runs the application
+    #                      (see app.identity_middleware).
     #
-    # Auth-less mode (QM_AUTH_DISABLED) swaps the innermost JWT middleware for
+    # Auth-less mode (QM_AUTH_DISABLED) swaps the JWT middleware for
     # NoAuthMiddleware (which stamps a synthetic local editor and does no token
     # work) and drops the User-Agent gate entirely — the two auth/auth surfaces
     # a trusted environment wants off. Everything outside stays identical.
+    application.add_middleware(IdentityMiddleware)
     if auth_disabled:
         logger.warning(
             "AUTH DISABLED: all authentication and authorization are OFF "

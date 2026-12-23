@@ -13,6 +13,9 @@ commit.
 
 The layer reuses ``app.prompt_catalog`` for all reads and path resolution,
 mirroring ``app.services.kit_service``.
+
+Without a *root*, reads cover the shared catalog only (``subject=None``): an
+owner's private entry must not stand in for the shared one they work on.
 """
 
 from __future__ import annotations
@@ -127,7 +130,7 @@ def list_prompts() -> list[dict[str, Any]]:
             "broken": p.broken,
             "error": p.error,
         }
-        for p in prompts_mod.list_all_prompts()
+        for p in prompts_mod.list_all_prompts(subject=None)
     ]
 
 
@@ -154,7 +157,9 @@ def _require_prompt(name: str, root: Path | None = None) -> None:
     if root is not None:
         exists = name in prompts_mod._prompt_paths(root)
     else:
-        exists = any(p.name == name for p in prompts_mod.list_all_prompts())
+        exists = any(
+            p.name == name for p in prompts_mod.list_all_prompts(subject=None)
+        )
     catalog_svc.require_exists(name, exists, not_found=PromptNotFoundError)
 
 
@@ -169,7 +174,7 @@ def get_prompt_detail(name: str, root: Path | None = None) -> dict[str, Any]:
         ``editable``).
     :raises PromptNotFoundError: If the prompt does not exist.
     """
-    detail = prompts_mod.read_prompt(name, root=root)
+    detail = prompts_mod.read_prompt(name, subject=None, root=root)
     result: dict[str, Any] = {
         "name": detail.name,
         "title": detail.title,

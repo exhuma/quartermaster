@@ -142,7 +142,7 @@ def delete_version(name: str, version: str) -> Response:
 @router.get("/kits/{name}/versions/{version}/outline")
 def get_outline(name: str, version: str) -> dict[str, Any]:
     """Return the cheap section map for a kit version."""
-    return kits_mod.read_kit_outline(name, version)
+    return kits_mod.read_kit_outline(name, version, subject=None)
 
 
 # ---------------------------------------------------------------------------
@@ -207,4 +207,6 @@ def compare_versions(
     to_version: str = Query(alias="to"),
 ) -> dict[str, Any]:
     """Summarise changes between two versions from the changelog."""
-    return kits_mod.compare_kit_versions(name, from_version, to_version)
+    return kits_mod.compare_kit_versions(
+        name, from_version, to_version, subject=None
+    )
