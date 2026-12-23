@@ -57,6 +57,9 @@ The page shows, for the last 24 hours, 7 days or 30 days:
 | **Missed by search** | Kits fetched without having been offered. |
 | **Tool calls** | Calls, failures and latency (p50, p95) per tool. |
 
+The totals cover all users. Kits are named only if the viewer may see them, so
+the lists differ between users.
+
 Kit overlap, catalog growth and the figures of the selection engine are in the
 response of `GET /api/metrics/overview`.
 
@@ -72,7 +75,7 @@ response of the same session or caller that offered the kit:
   30 minutes (one caller may run several agents at once, so only a short
   window is meaningful);
 - a linked fetch of an offered kit records the rank it was offered at
-  (`always` for an `always_select` kit appended after the limit);
+  (`always` for a mandatory kit appended after the limit);
 - a linked fetch of a kit no such response offered is a **selection miss**;
 - a fetch with neither a session nor an authenticated caller is **unlinked**
   and left out of the recall proxy.
@@ -177,7 +180,7 @@ writes to Prometheus also appends `_ratio` to gauges without a unit (e.g.
 | `qm.catalog.total_tokens` | gauge | token | — | Total kit tokens. |
 | `qm.catalog.always_load_tokens` | gauge | token | — | Always-load (force-delivered) tokens. |
 
-Gauges are computed
+The gauges count the company-wide kits. They are computed
 lazily from the catalog and cached by catalog fingerprint, so a scrape recomputes
 token counts only when the catalog changes.
 
@@ -185,9 +188,9 @@ token counts only when the catalog changes.
 
 | Metric | Type | Unit | Labels | Meaning |
 |---|---|---|---|---|
-| `qm.resolve.calls` | counter | 1 | `engine`, `confidence`, `needs_clarification`, `context_source` | `resolve_kits` calls. `confidence` is `low` when no kit matches the task well. `engine` is `hybrid` or `bm25`, each optionally `+rerank`, or `none` for an empty task. `context_source` is `none` (no context), `agent` (the call passed one), `profile` (a context profile supplied it) or `both`. |
+| `qm.resolve.calls` | counter | 1 | `engine`, `confidence`, `needs_clarification`, `context_source` | `resolve_kits` calls. `confidence` is `low` when no kit matches the task well. `engine` is `hybrid` or `bm25`, each optionally `+rerank`, or `none` for an empty task. `context_source` is `none` (no context) or `agent` (the call passed one). |
 | `qm.resolve.response_tokens` | histogram | token | — | Tokens of the response the client received. |
-| `qm.resolve.kits` | histogram | 1 | — | Kits offered per response (including appended `always_select` kits). |
+| `qm.resolve.kits` | histogram | 1 | — | Kits offered per response (including mandatory kits appended after the limit). |
 | `qm.resolve.candidates` | histogram | 1 | — | Retrieval candidates before the rerank and the `limit` cut. |
 | `qm.rerank.duration` | histogram | ms | `outcome` | LLM rerank latency. `outcome` is `changed` (the order or set changed), `unchanged`, or `failed` (the fused order was kept). |
 | `qm.gap.detected` | counter | 1 | — | Resolves that found no kit (a `gap` block). |
@@ -197,9 +200,9 @@ token counts only when the catalog changes.
 
 | Metric | Type | Unit | Labels | Meaning |
 |---|---|---|---|---|
-| `qm.kit.offers` | counter | 1 | `kit`, `rank` | Kits offered by `resolve_kits`. `rank` is the 1-based position, or `always` for an `always_select` kit appended after the limit. |
+| `qm.kit.offers` | counter | 1 | `kit`, `rank` | Kits offered by `resolve_kits`. `rank` is the 1-based position, or `always` for a mandatory kit appended after the limit. `kit` is the name of a company-wide kit, `(team)` for every kit of a team and `(private)` for every private kit. |
 | `qm.kit.fetches` | counter | 1 | `kit`, `via`, `offered_rank` | Kit fetches. `via` is `get_kit`, `resources/read` or `skills/get`; `offered_rank` is the rank the kit was offered at (see [Linking fetches to offers](#linking-fetches-to-offers)), `none` for a selection miss, `unlinked` when the fetch cannot be attributed. |
-| `qm.section.fetches` | counter | 1 | `kit`, `section_id`, `via` | Fetches per section (opt-in via `QM_METRICS_SECTION_LEVEL`). |
+| `qm.section.fetches` | counter | 1 | `kit`, `section_id`, `via` | Fetches per section of company-wide kits (opt-in via `QM_METRICS_SECTION_LEVEL`). |
 
 Cardinality stays bounded: kit names come from the catalog, ranks from the
 `limit` (at most 30), and the other labels are fixed sets.

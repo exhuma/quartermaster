@@ -13,6 +13,7 @@ Each major version of a kit is its own skill:
 ```text
 skill://v2/module-fastapi/SKILL.md      the skill entry point
 skill://v2/module-fastapi/testing.md    one section of the kit
+skill://v2/design/colours/SKILL.md      a kit of the team "design"
 ```
 
 The skill's `name` is the kit name and its path starts with the major, so
@@ -28,7 +29,8 @@ skill holds:
 
 `always_load` sections appear only in `SKILL.md`, never as separate files.
 
-Your private kits are skills for you only; for anyone else their URIs do not
+A skill exists only for those who may see its kit.
+For anyone else, the URIs of private kits and of other teams' kits do not
 exist.
 
 ## Reading skills

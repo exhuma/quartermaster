@@ -66,8 +66,8 @@ flowchart TB
 ```
 
 :::{note}
-Setting `QM_AUTH_DISABLED=true` removes both gate stages — every caller is a
-single local editor. See [Running without
+Setting `QM_AUTH_DISABLED=true` removes both gate stages — every caller is one
+local user with all rights. See [Running without
 authentication](#running-without-authentication-trusted-environments-only).
 :::
 
@@ -96,8 +96,9 @@ development, standing up an identity provider is friction you may not want. Set
 - The JWT auth middleware and the User-Agent registration gate are **not
   installed** — every `/api`, `/kits`, and `/dav` request is accepted with no
   token and no client registration.
-- Every caller is treated as a **single synthetic local `editor`** (subject
-  `local`), so kit CRUD, role management, and WebDAV writes all work.
+- Every caller is the same local user (subject `local`) with **every role**:
+  admin, editor and all teams. The web UI, the API and WebDAV can change
+  everything.
 - The OIDC discovery routes (`/.well-known/oauth-*`) are not served, and the
   web UI skips the login flow entirely (it loads straight to the catalog).
 - `QM_OIDC_ISSUER` / `QM_OIDC_AUDIENCE` become optional; the server logs a
@@ -115,7 +116,7 @@ docker run -d --name quartermaster -p 8000:8000 \
 :::{danger}
 **Never set `QM_AUTH_DISABLED` in a production or internet-exposed
 deployment.** It turns off *all* authentication and authorization; anyone who
-can reach the port has full editor access. This is distinct from the dev-auth
+can reach the port can read and change everything. This is distinct from the dev-auth
 *bypass* (`QM_DEV_AUTH_ENABLED`), which keeps auth on but lets you mint local
 HS256 tokens to exercise the real auth path.
 :::
@@ -132,8 +133,10 @@ persist; `/data` itself must be writable by uid 1001.
 | `/data/kits` | **The kit catalog.** Bind-mount your own (possibly private) catalog checkout here. Writes via the `/dav` WebDAV endpoint land here and are visible to the MCP immediately — no restart. | **Required** | `QM_KITS_ROOT=/data/kits` |
 | `/data/prompts` | Optional shared prompts catalog (see §3a). Unlike `/data/kits`, nothing needs to be mounted here at all — omitting it just means there is no shared/team prompt library, not a broken deployment. | Optional | `QM_PROMPTS_ROOT` unset |
 | `/data/private-prompts` | Per-owner private prompt overlay (used even when no shared prompts catalog is mounted). Recommended once users start authoring personal prompts, so they persist across upgrades. | Recommended | `QM_PRIVATE_PROMPTS_ROOT=server/var/private-prompts` (dev); point at a writable `/data` path in production |
+| `/data/private-kits` | Private kits of the users. The default lies inside the container: without this setting and a mounted `/data`, private kits are lost when the container is recreated. Users are kept apart by the server, but the files are plain text: whoever can read the disk can read them. | Recommended | Set `QM_PRIVATE_KITS_ROOT=/data/private-kits` |
+| `/data/layers.toml` | Optional. Declares several kit folders and the teams, for `QM_KIT_LAYERS_FILE`. Mount every folder it names. See [Kit layers](kit-layers.md) and [Roles and teams](teams.md). | Optional | unset |
 | `/data/client_registry.json` | Registered non-browser client User-Agents. | Recommended | `QM_CLIENT_REGISTRY_PATH` |
-| `/data/app_tokens.json` | Hashed WebDAV app tokens. | Recommended (if you use `/dav`) | `QM_APP_TOKENS_PATH` |
+| `/data/app_tokens.json` | App tokens (hashed) and the roles their owners had at the latest sign-in. | Recommended (if you use app tokens) | `QM_APP_TOKENS_PATH` |
 | `/data/logging.toml` | Optional `dictConfig` logging file, if you set `QM_LOG_CONFIG`. | Optional | unset |
 | `/data/pin-profiles.toml`, `/data/version-policy.toml`, `/data/known-tools.txt`, `/data/mcp-instructions.md` | Optional configuration files for `QM_PIN_PROFILES_FILE`, `QM_VERSION_POLICY_FILE`, `QM_KNOWN_TOOLS_FILE` and `QM_MCP_INSTRUCTIONS_FILE`. Read at startup: restart after an edit. A missing or malformed file stops startup. Any path inside the container works; a read-only bind mount is enough. | Optional | unset |
 
@@ -170,7 +173,7 @@ library.
 | Variable | Purpose |
 |---|---|
 | `QM_PROMPTS_ROOT` | Single shared prompts root, mirrors `QM_KITS_ROOT`. |
-| `QM_PROMPT_LAYERS_FILE` | TOML file of ordered named prompt layers, same `[[layer]]` shape as `QM_KIT_LAYERS_FILE` — see [Layered kit catalogs](../developer/migrations/kit-layers.md) for the format. Takes precedence over `QM_PROMPTS_ROOT` when both are set. |
+| `QM_PROMPT_LAYERS_FILE` | TOML file of ordered named prompt layers, same `[[layer]]` shape as `QM_KIT_LAYERS_FILE` — see [Kit layers](kit-layers.md) for the format. Takes precedence over `QM_PROMPTS_ROOT` when both are set. |
 | `QM_PRIVATE_PROMPTS_ROOT` | Per-owner private prompt overlay (see the mounts table above). |
 
 When `QM_PROMPT_LAYERS_FILE` is set, at least one layer must still be
@@ -278,52 +281,63 @@ the delay. Expect the container to sit briefly between the
 is normal, not a stuck boot.
 :::
 
-(context-profiles)=
-### Caller context and domains
+### The context of a task and domains
 
-A catalog may declare [domains](../user/authoring-kits.md#domains-kits-for-different-audiences)
-and tag its kits with them. `resolve_kits` takes an optional `context` (what
-the caller's project or team does) and matches it against the domain
-descriptions. When a domain matches, the kits of that domain and the untagged
-kits rank ahead of kits tagged only with other domains. Nothing is removed.
-Without a context, or without tags, selection is unchanged. Every setting below
-is read per request and optional.
+Agents tell `resolve_kits` what the work is about (`context`).
+A catalog can say which kits are made for which field, its
+[domains](../user/authoring-kits.md#domains-kits-for-different-fields).
+Kits made only for fields that the context does not fit are left out.
+Kits without a domain always stay, and without a context nothing is left out.
 
-| Variable | Default | Set it if… |
-|---|---|---|
-| `QM_DOMAIN_MIN_SCORE` | `0.58` | contexts match no domain (lower it) or match every domain (raise it). The cosine similarity between a context and a domain description that a domain must reach. Belongs to the embedding model: choose a new value when you change `QM_EMBEDDINGS_MODEL`. |
-| `QM_DOMAIN_MAX_GAP` | `0.05` | one context should match several domains (raise it) or only the best one (`0`). How far below the best domain's similarity another domain may lie and still match. |
-| `QM_DOMAIN_BOOST_WEIGHT` | `0.05` | the context should weigh more or less against the task text. Weight of the ranked list of fitting kits in the rank fusion; `0` turns the boost off while the LLM rerank still sees the context. |
-| `QM_CONTEXT_PROFILES_FILE` | unset | callers should get a default context from their token. TOML file, read at startup; a missing or malformed file stops startup. |
+How the server compares them:
 
-Without embeddings (`QM_EMBEDDINGS_ENABLED=false`) the domain that shares the
-most keywords with the context matches, and `QM_DOMAIN_MIN_SCORE` and
-`QM_DOMAIN_MAX_GAP` are not used.
+1. It measures how close the context is to the description of every domain, and
+   to 18 fixed everyday fields such as cooking, travel or law.
+2. A domain fits when the context is about as close to it as to the closest
+   everyday field, and not much further away than the closest domain.
+3. When it fits only just, the kits stay, but none is sent with its content.
+   The agent is told to judge whether they apply.
 
-A context profile gives all callers whose token carries a claim a default
-context, for agents that have no repository to take one from. The first
-profile that matches applies:
+`QM_DOMAIN_MIN_SCORE`
+: Optional, default `-0.08`.
+  How much closer the context must be to the domain than to the closest
+  everyday field.
+  The value is a difference of two similarities, so it may be negative.
+  Lower it when kits are left out that people need; a lower value leaves out
+  less.
 
-```toml
-[[profiles]]
-name = "platform-team"
-match = { claim = "groups", value = "platform" }
-context = "Internal platform team; Python services on Kubernetes."
+`QM_DOMAIN_MAX_GAP`
+: Optional, default `0.08`, at least `0`.
+  How much further away than the closest domain another domain may be.
+  With `0`, only the closest domain fits.
 
-[[profiles]]
-name = "network-operations"
-match = { claim = "groups", value = "noc" }
-context = "Network operations centre of an internet provider: provisioning customer services, maintenance windows and monitoring."
-```
+`QM_DOMAIN_SURE_SCORE`
+: Optional, default `0`.
+  From which value a domain fits clearly, on the scale of
+  `QM_DOMAIN_MIN_SCORE`.
+  Raise it when agents get content for the wrong field.
+  Lower it when they have to open kits that clearly belong to the work.
+  A value not above `QM_DOMAIN_MIN_SCORE` turns the step off.
 
-The profile's context and the context the agent passes are combined, the
-profile's first. The *Diagnostics* of a `resolve_kits` call show where the
-context came from (`context_source`: `none`, `agent`, `profile` or `both`)
-and which domains matched. The context text is never logged or stored.
+The three values belong to the embedding model.
+Choose new ones when you change `QM_EMBEDDINGS_MODEL`;
+[Evaluating kits](../user/evaluating-kits.md#cases-with-a-context) shows how to
+measure them.
 
-When no context arrives at all, the response asks the agent once per session
-to find one (`needs_clarification` with reason `no_context`); the kits are
-returned either way. See [Downstream agent guidance](../user/downstream-agent-guidance.md#when-the-context-is-missing).
+:::{important}
+The comparison needs the embeddings.
+Without them (`QM_EMBEDDINGS_ENABLED=false`, a missing model, or a warmup that
+has not finished) **nothing is left out**: agents then get kits of all fields.
+:::
+
+**Check:** call `resolve_kits` with a `context` and
+`include_diagnostics=true`.
+In the diagnostics, `context_filter` is `applied`, and `domains` lists the
+domains that fit.
+`skipped` means that the embeddings were not ready.
+
+The context is never logged or stored.
+With an LLM configured (stage 2), it is sent to the LLM together with the task.
 
 ---
 

@@ -263,6 +263,10 @@ rejected; `QM_DEV_AUTH_ENABLED` unset ⇒ `/auth/dev/*` is a 404; and the SPA's
 `devAuth` gate folds to `false` at build time, so the dev-login code never
 ships. Never set any of these in a deployed environment.
 
+Dev tokens carry every configured role: admin, editor and all teams of the
+layers file. Set `QM_DEV_ROLES` to try the app with fewer rights, for example
+`QM_DEV_ROLES=ai-skill-editor,team-design`, or empty for none.
+
 ## An OIDC provider for the web UI
 
 To develop against real OIDC (instead of the bypass above), the browser UI
@@ -314,8 +318,9 @@ TLS by default**. For local non-TLS testing, disable that guard:
 QM_DAV_REQUIRE_TLS=false   # in server/.env — local testing only
 ```
 
-Mint an app token from the UI's **Mount** page (you must be signed in),
-then mount with any username and the token as the password — for example:
+Mint an app token under **App tokens** on the UI's **Connect** page (you must
+be signed in), then mount with any username and the token as the password — for
+example:
 
 ```bash
 rclone config           # WebDAV remote, vendor=other, url=http://localhost:8000/dav

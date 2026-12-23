@@ -12,7 +12,7 @@ matches what you are doing:
 - **[Users](user/index.md)** — use a running instance: connect an agent to the
   MCP and let it load kits, or author and evaluate the kits it serves.
 - **[Developers](developer/index.md)** — work on the server and web UI from
-  source: the architecture contract, local development, releasing, migrations,
+  source: the architecture contract, local development, releasing
   and the Python API reference.
 - **[Operators](operator/index.md)** — deploy and observe the hosted service
   from the published container image.

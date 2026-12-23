@@ -5,12 +5,12 @@ already hosts, or the published container an operator has deployed. You do not
 need the source code or a local build to follow anything here.
 
 :::{figure} /_static/img/kit-list.png
-:alt: The Quartermaster web UI kit catalog — a table of instruction kits, each row showing its source layer, summary, latest version, and available versions, with a New kit button for editors.
+:alt: The Quartermaster web UI kit catalog — a table of instruction kits, each row showing its source layer, summary, latest version, and available versions, with a New kit button.
 :width: 100%
 
 The web UI's kit catalog: every instruction kit a running instance serves,
-with its summary and versions. Editors also manage kits here; MCP users never
-need to open it — their agent loads kits automatically.
+with its summary and versions. MCP users never need to open it — their agent
+loads kits automatically.
 :::
 
 There are two kinds of user:
@@ -47,6 +47,8 @@ serves.
 
 - **[Authoring kits](authoring-kits.md)** — how a kit is structured, and how to
   write one against a running instance.
+- **[Kits and teams in the web UI](teams.md)** — who sees and changes which
+  kits, mandatory kits, kits from other teams, and trying what an agent gets.
 - **[Evaluating kits](evaluating-kits.md)** — measure how well a catalog
   resolves: self-probes, authored cases, cross-kit interference, and the impact
   of a change.
@@ -64,6 +66,7 @@ version-pins
 quartermaster-toml
 diagnostics
 authoring-kits
+teams
 evaluating-kits
 prompts-catalog
 skills

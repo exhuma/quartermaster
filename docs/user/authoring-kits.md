@@ -5,11 +5,12 @@ uses to discover, rank, and serve it. Kits live in the **catalog** an instance
 serves — the directory its `QM_KITS_ROOT` points at — never inside a target
 project.
 
-You author against a running instance in one of two ways, whichever suits you:
+You author against a running instance in one of these ways:
 
-- **Mount the catalog as a drive** over the instance's `/dav` endpoint (get a
-  app token from the web UI's **Connect** page) and edit kits with your usual
+- **Mount the catalog as a drive** over the instance's `/dav` endpoint (create
+  an app token under *App tokens* on the web UI's *Connect* page) and edit kits with your usual
   tools or a coding agent; writes are visible to the server immediately.
+- **Use the web UI**: see [Kits and teams in the web UI](teams.md).
 - **Edit the kit-catalog repository** directly, if you have access to the
   checkout the instance serves.
 
@@ -20,8 +21,9 @@ ship](#validate-before-you-ship)).
 ## Layout
 
 ```text
+catalog.toml                # optional: mandatory kits, offers, domains
 <kit-name>/
-  applicability.json        # optional: always_select, requires_tools
+  applicability.json        # optional: requires_tools
   CHANGELOG.md              # version history (required)
   v1/                       # one folder per MAJOR version
     instructions/
@@ -72,8 +74,15 @@ Optional per-section field:
   down the layer stack: an overlay that shadows the kit still inherits it and
   cannot drop or replace it. Inert in single-root deployments. Reserve it for
   genuinely non-negotiable sections (security policy, compliance rules). See
-  [Binding sections](../developer/migrations/kit-layers.md#binding-sections-the-binding-flag)
+  [Binding sections](../operator/kit-layers.md#binding-sections)
   for the full semantics.
+
+`index.toml` and `applicability.json` may have at most 256 KB each, and the
+section files must be UTF-8 text.
+A kit that cannot be loaded is not given to agents.
+The web UI lists it as broken, with the reason, to those who may see its
+catalog.
+Other teams that subscribe to the kit do not see it until it is repaired.
 
 ## Descriptions are how a kit gets selected
 
@@ -87,83 +96,110 @@ and one `title: gloss` line per section. Nothing else steers selection, so:
 - Check the result with the self-probes of [Evaluating kits](evaluating-kits.md),
   which write a task from each summary and expect that kit back.
 
-## Domains: kits for different audiences
+## Domains: kits for different fields
 
-One catalog may serve kits for several domains where the same task needs
-different guidance: "deploy a new service" means a web API for an application
-team and a provisioning order for a network team. A caller passes a `context`
-(what its project or team does, see [Downstream agent
-guidance](downstream-agent-guidance.md#the-context)) and the catalog says
-which kits are made for which domain. A catalog with a single audience needs
-none of this.
+One server may hold kits for several fields: writing software, planning events,
+running a network.
+An agent says what its work is about, the
+[context](downstream-agent-guidance.md#the-context).
+Kits that are made only for other fields are then left out.
+A catalog for a single audience can skip this section.
 
-Declare the domains in a `domains.toml` at the root of a kit layer, next to
-the kit directories. The description says what the domain covers, in the
-words people in that domain use; contexts are matched against it:
+**Declare the fields** as domains in the file `catalog.toml`, next to the kit
+folders:
 
 ```toml
 [domains.software-development]
 description = "Building and running application software: web APIs and backend services, libraries, front ends, application databases, CI pipelines and releases."
 
-[domains.network-operations]
-description = "Operating a service provider's network: routers and switches, provisioning network services such as internet access and VPNs for customers, maintenance windows and NOC monitoring."
+[domains.event-planning]
+description = "Planning events: venues and catering, guest lists and invitations, schedules, speakers and stage equipment."
 ```
 
-Domain ids are lowercase kebab-case. Layers merge in order: a later layer, and
-a user's private overlay last, replaces the description of an id an earlier
-layer declared.
+The name of a domain has lowercase letters, digits and single hyphens.
 
-Tag a kit major with `domains` next to its `summary` in
-`instructions/index.toml`:
+**Tag a kit** with `domains`, next to the `summary` in the `index.toml` of a
+major version:
 
 ```toml
-summary = "Provision a customer's internet access or VPN on the provider network."
-domains = ["network-operations"]
+summary = "Plan the catering of an event: guest numbers, diets and offers."
+domains = ["event-planning"]
 ```
 
-How the tags work:
+- **A kit without tags fits every context.**
+  Leave general kits untagged, for example a kit for writing style.
+- **A kit with several tags** stays if the context fits one of them.
+- **Tags belong to a major version.**
+  An agent that is pinned to `v1` is matched with the tags of `v1`.
+- **Mandatory kits follow the same rule.**
+  A mandatory kit for software development does not reach an agent that plans a
+  holiday.
+- **Without a context, nothing is left out.**
 
-- **A kit without tags fits every domain.** Leave general kits (version
-  control, documentation) untagged.
-- **A matching context moves kits up.** When the context fits a domain, the
-  kits tagged with it and the untagged kits rank ahead of kits tagged only
-  with other domains. A context that fits no domain, or no context at all,
-  changes nothing.
-- **The served major's tags count.** Tags belong to a major. A caller is
-  matched with the tags of the major it gets (its pin, else the deployment's
-  policy, by default the newest), so a v2 made for another domain moves the
-  kit only for callers served v2.
-- **Nothing is removed.** A kit of another domain is still delivered when the
-  task names it clearly. The boost reorders; it does not filter.
-- **A task decides first.** The context never selects a kit by itself.
+The answer to the agent says how many kits of which domain were left out.
+The agent can call again if the task does belong to that field.
 
-Where the wording of two kits overlaps across domains, write each `summary`
-so it says who the kit is for ("for a service provider's network team
-provisioning a customer service"). The same words in both summaries leave
-nothing for the context to tell apart.
+### Describe a domain
 
-The catalog check (below) reports a tag no `domains.toml` declares as an
-error, and the server ignores such a tag. A malformed `domains.toml` is
-reported too.
+The server compares the context with the description, one phrase at a time.
+Commas, colons and full stops separate the phrases.
+
+- Name the things people work with in this field, in their words: "venues and
+  catering", not "event excellence".
+- Give each activity its own phrase.
+  A context is short, and one close phrase is enough.
+- Leave out words that fit every field, such as "planning", "team" or
+  "projects" alone.
+
+Several catalogs may declare the same domain.
+The description in the later layer counts, and a team's description counts only
+for people who see kits of that team.
+
+**Check:** try contexts with the kit finder in the web UI, or
+[measure them](evaluating-kits.md#cases-with-a-context).
+The catalog check (below) reports a tag that no `catalog.toml` declares.
+The server ignores such a tag.
+
+## Mandatory kits and offers
+
+Three more parts of `catalog.toml` say who gets a kit:
+
+```toml
+# Kits that every agent is told about, whatever the task.
+mandatory = ["tone-of-voice", "brand-colours"]
+
+# Kits that other teams may subscribe to: kit = the day it was offered.
+[offer]
+ux-principles = 2026-12-01
+
+# Kits of other teams that this team uses: "team/kit" = major version.
+[subscribe]
+"programming/accessibility" = "v1"
+```
+
+- A mandatory kit is listed at the end of every answer, with its description.
+  In the catalog of a team it is mandatory for the team, in a company-wide
+  catalog for everybody.
+  Keep the list short: every entry takes space in every answer.
+- `[offer]` and `[subscribe]` work only in the catalog of a team.
+  An offer changes nothing for other teams until they subscribe.
+- A subscriber gets every change you make within a major version.
+  Add a new major version for a change they have to agree to.
+
+You can edit all three on the [Teams page](teams.md#the-teams-page).
+The web UI keeps your comments in the file.
+[Roles and teams](../operator/teams.md#mandatory-kits-offers-and-domains) has the full rules.
 
 ## `applicability.json` — optional
 
-The file is optional; a kit without it gets the defaults. It has two keys,
-both optional:
+The file is optional; a kit without it gets the defaults. It has one key:
 
 ```json
 {
-  "always_select": false,
   "requires_tools": ["mail.send", "files-server/read_file"]
 }
 ```
 
-- `always_select` — boolean, defaults to `false`. When `true`, the kit is
-  appended to every selection, after the `limit` cut, whatever the task says.
-  Use this only for kits that are genuinely tech-agnostic. Setting it on more
-  than a handful of kits reintroduces the context bloat this flag exists to
-  avoid, since every flagged kit's `always_load` content ships on every
-  resolve.
 - `requires_tools` — optional list of opaque **tool IDs** the agent needs to
   act on this kit, such as a capability tag (`mail.send`) or
   `<mcp-server-label>/<tool-name>`. Quartermaster does not know where tools
@@ -215,16 +251,21 @@ $ docker run --rm -v "$PWD/kits:/data/kits:ro" \
     python -m app.catalog_check --kits-root /data/kits
 ```
 
+For the catalog of a team, add `--team <id>` with the name of the team's layer.
+Without it, the check reports `[offer]` and `[subscribe]` as having no effect.
+
 (From a checkout of the server: `uv run python -m app.catalog_check
 --kits-root ../kits`.) `--json` prints the report as data, and `--strict`
 makes the quality findings fail the run.
 
-- **Errors** (exit status 1): a major whose `index.toml` or
-  `applicability.json` does not load, and a major that is not served as a
+- **Errors** (exit status 1): a major whose `index.toml`, section files or
+  `applicability.json` do not load, and a major that is not served as a
   skill (invalid kit name, a section named `SKILL`, over 512 files or 16 MiB),
-  a `domains` tag that no `domains.toml` declares (`unknown-domain`), and a
-  `domains.toml` that does not parse.
-- **Warnings**: manifest keys with no effect, `requires_tools` missing from
+  a `domains` tag that no `catalog.toml` declares (`unknown-domain`), a part
+  of `catalog.toml` that is not valid (`catalog`), and an offered kit that the
+  folder does not hold (`offer-unknown-kit`).
+- **Warnings**: manifest keys with no effect, a `mandatory` kit that the
+  folder does not hold (another catalog may hold it), `requires_tools` missing from
   the file named by `QM_KNOWN_TOOLS_FILE` (only checked when set), a
   description under 20 characters or over 1024.
 - **Quality** (warnings, errors with `--strict`): the task derived from each

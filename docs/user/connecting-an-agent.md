@@ -49,10 +49,42 @@ claude mcp add --transport http quartermaster \
   --header "Authorization: Bearer <token>"
 ```
 
+## Claude chat
+
+Claude in the browser, in the desktop app and on the phone uses a connector.
+
+1. In Claude, open *Customize > Connectors*, choose *+ Add*, then *Add custom
+   connector*.
+   Enter the MCP endpoint and sign in.
+   In a Team or Enterprise plan, an owner adds it first under *Organization
+   settings > Connectors*.
+2. If your operator gave you a client id, enter it in the advanced settings of
+   the connector.
+3. Tell Claude what each chat is about.
+   Quartermaster leaves out kits that do not fit the context.
+   Without one, a chat about dinner plans also gets the kits for coding.
+   Add this to your instructions in Claude (*Settings > Your Claude*, under
+   *Instructions*):
+
+   ```text
+   When a Quartermaster connector is available, call its resolve_kits tool before you start a task. Describe the task, and pass as context one or two sentences on what this chat is about, who it is for and the field it belongs to. Judge the context from the chat, not from my job. Examples: "Planning meals and shopping for a private household." or "Building a Python web API for a small shop."
+   ```
+
+For a Claude project with one topic, put a fixed context in the project
+instructions instead:
+
+```text
+Context for Quartermaster: Planning meals and shopping for a private household.
+```
+
+Claude connects from Anthropic's cloud, so the instance must be reachable from
+the internet on port 443.
+Ask your operator if signing in fails.
+
 ## Verify
 
 Ask the agent to call `resolve_kits` with a short description of the task you
-are about to do and, as `context`, what your project does. A successful response
+are about to do and, as `context`, what the work is about. A successful response
 means the connection and credential are good.
 
 ## What happens next

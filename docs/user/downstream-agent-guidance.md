@@ -101,32 +101,64 @@ Why each part is there:
 (the-context)=
 ### The context
 
-The `Context:` line says what the project or team does, its domain, who uses
-it and its main stack. A catalog that serves several domains uses it to move
-the kits made for that context up the ranking: "deploy a new service" needs a
-web-API kit for an application team and a provisioning kit for a network
-team. The context never selects a kit on its own and never removes one; a
-catalog without domains ignores it. See [Authoring kits](authoring-kits.md)
-for how a catalog declares domains.
+The context says what the work is about, who it is for and the field it belongs
+to.
+For a repository, the `Context:` line says what the project or team does, its
+field, who uses it and its main stack.
 
-Write the line for the project, not the task: it stays the same across tasks.
-Name the domain in the words people in that domain use.
+A catalog can serve several fields, its
+[domains](authoring-kits.md#domains-kits-for-different-fields).
+Kits made only for fields that the context does not fit are left out, mandatory
+ones included.
+Kits without a domain always stay.
+The context never adds a kit: the task decides which of the remaining kits
+match.
 
-An agent without a repository (a chat agent, a scheduled job) has no
-`AGENTS.md`. Put the context into its system prompt and have it pass the text
-as `context`. An operator can also set a default per class of callers (see
-{ref}`Caller context and domains <context-profiles>`).
+- Write the line for the project, not for the task.
+  It stays the same across tasks.
+- Name the field in the words people in that field use, even when it seems
+  obvious.
+- Describe the work, not the job of the person.
+  A programmer who plans a holiday needs no coding kits.
+
+An agent without a repository has no `AGENTS.md`:
+
+- **An agent with one purpose** (a scheduled job, a support bot): put the
+  context into its system prompt and have it pass the text as `context`.
+- **A chat agent**: tell it to judge the context from each chat.
+  [Connect your agent](connecting-an-agent.md#claude-chat) has a text for that.
+
+### When the context left out too much
+
+The answer says what was left out, in `left_out_by_context`: the number of kits
+per domain and how many of them are mandatory for the user.
+If the task does belong to one of these fields, the agent calls `resolve_kits`
+again with a context that says so.
+
+### When the server is not sure
+
+Some contexts are close to a field without belonging to it, such as marketing
+for a software company.
+The kits of that field then stay, with three differences:
+
+- `unsure_by_context` names the field and tells the agent to judge.
+- Each of these kits names its field under `only_for`.
+- None of them comes with its content.
+
+The agent skips these kits, mandatory ones too, when the work is something else.
+A context that names the field clearly avoids the question.
 
 ### When the context is missing
 
-A `resolve_kits` call without a context still returns its kits. Once per MCP
+A `resolve_kits` call without a context returns kits of all fields. Once per MCP
 session (on every call when the connection has no session) the response also
 carries `needs_clarification` with reason `no_context`. Its text is an
 instruction for the agent, not a question for the user:
 
 - take the context from the `Context:` line of the Quartermaster section in
   `AGENTS.md`, or from the system prompt;
-- otherwise infer it from the repository and call again with it;
+- otherwise infer it from the conversation or the repository and call again
+  with it;
 - offer the person the upgraded Quartermaster section from the
   `integrate_project` prompt and write it only after their approval;
 - when no person can answer, edit no file.
@@ -158,7 +190,7 @@ capability:
 3. Read another listed kit's skill (`SKILL.md`, or `get_kit(name)`) when its
    description fits the work, and the first kit's `fetch_on_demand` sections
    from its skill files (or with section-scoped `get_kit`) when you reach
-   them, not full kits up front. Read every kit marked `always_select` once. To preserve token space, deliver each required section's contents
+   them, not full kits up front. Read every kit marked `mandatory` once. To preserve token space, deliver each required section's contents
    only once per session/conversation. Keep optional section offerings minimal,
    as they do not consume much context. If previous sections were cleared or
    "compacted away" from your context by environment policies, you are permitted

@@ -3,7 +3,9 @@
 Quartermaster accepts access tokens from one OpenID Connect provider:
 Keycloak, Microsoft Entra ID, or any other that publishes a discovery document
 and signs JWT access tokens with RS256 or ES256. Every user who can obtain a
-token for Quartermaster has access.
+token for Quartermaster can read the company-wide kits.
+Who may change kits, and who sees the kits of a team, depends on roles in the
+token: see [Roles and teams](teams.md).
 
 ## Settings
 
@@ -17,10 +19,12 @@ token for Quartermaster has access.
 | `QM_MCP_CLIENT_ID` | No | Public client id for MCP clients. The *Connect* page puts it into its setup snippets. |
 | `QM_APP_TOKEN_MAX_ABSENCE_DAYS` | No | Days without a login after which a user's app tokens stop working. Default `30`. |
 
+The settings for roles are in [Roles and teams](teams.md#settings).
+
 :::{warning}
-Choose the user id claim before the first users sign in. Roles, private kits
-and app tokens belong to its value: changing it later detaches users from what
-they own.
+Choose the user id claim before the first users sign in. Private kits,
+private prompts and app tokens belong to its value: changing it later detaches
+users from what they own.
 :::
 
 While the provider is unreachable, `GET /healthz` reports `degraded` and tokens
@@ -54,6 +58,9 @@ QM_MCP_CLIENT_ID=quartermaster-cli
 
 **Check:** *Clients → quartermaster-webui → Client scopes → Evaluate*, pick a
 user and open *Generated access token*. `aud` contains `quartermaster`.
+
+**Next:** [create the roles](teams.md#create-the-roles-in-keycloak). Without
+the admin role nobody can change the company-wide kits.
 
 ## Microsoft Entra ID
 
@@ -99,7 +106,11 @@ tenant, while Entra's `sub` differs for each application. `oid` needs the
 `profile` scope.
 
 **Check:** sign in to the web UI. `GET /api/me` shows the user's object id
-from the Entra admin centre.
+from the Entra admin centre (see
+[Check what a user has](teams.md#check-what-a-user-has)).
+
+**Next:** [create the roles](teams.md#create-the-roles-in-microsoft-entra-id).
+Without the admin role nobody can change the company-wide kits.
 
 (mcp-clients)=
 ## MCP clients
@@ -115,6 +126,20 @@ these redirect URIs:
 | Claude Code | `http://localhost:8080/callback` |
 | VS Code | `http://127.0.0.1:33418/` and `https://vscode.dev/redirect` |
 | opencode | `http://127.0.0.1:19876/mcp/oauth/callback` |
+| Claude chat | `https://claude.ai/api/mcp/auth_callback` |
+
+Claude chat means Claude in the browser, in the desktop app and on the phone.
+Its connectors run in Anthropic's cloud:
+
+- Quartermaster **and** the identity provider must be reachable from there.
+  Anthropic publishes the
+  [addresses](https://platform.claude.com/docs/en/api/ip-addresses).
+- Users enter the client id in the advanced settings of the connector and
+  leave the secret empty.
+  To change it later, they remove the connector and add it again.
+- With Entra, also add `https://qm.example.com/kits/mcp` as an Application ID
+  URI of the API registration (*Expose an API*).
+  Otherwise Entra refuses the token with `AADSTS9010010`.
 
 VS Code can also use its built-in Microsoft sign-in with Entra. For that,
 authorise its client id `aebc6443-996d-45c2-90f0-388ff96faa56` in step 3 above.
@@ -129,8 +154,8 @@ not settled by Microsoft's documentation:
 - Entra's discovery document does not announce PKCE support, which a strict
   client may require.
 
-A client that cannot sign in can use an app token instead (web UI, *App
-tokens*).
+A client that cannot sign in can use an app token instead (web UI,
+*Connect → App tokens*).
 :::
 
 (clients-without-a-browser)=
@@ -138,7 +163,9 @@ tokens*).
 
 A service account gets a token with the client credentials grant. Create a
 confidential client per use, so you can revoke each one alone. It acts under
-its own identity, not a person's.
+its own identity, not a person's. It gets roles like a person:
+assign them to the client's service account (Keycloak) or grant it the app role
+(Entra).
 
 ```bash
 QUARTERMASTER_TOKEN=$(curl -fsS "$TOKEN_ENDPOINT" \
@@ -160,16 +187,19 @@ any other. With Entra, also set
 (app-tokens)=
 ## App tokens
 
-Users create app tokens in the web UI for clients that cannot sign in through
-the provider: WebDAV mounts, metrics scrapers and some MCP clients. A token acts
-as its owner and ends with the owner's access:
+Users create app tokens in the web UI (*Connect → App tokens*) for clients that
+cannot sign in through the provider: WebDAV mounts, metrics scrapers and some MCP clients. A token acts
+as its owner, with the roles the owner had at the latest sign-in:
 
 - It is rejected once its owner has not signed in for
   `QM_APP_TOKEN_MAX_ABSENCE_DAYS` days. Any request with a valid token of the
   identity provider counts as signing in; using the app token does not.
 - When the owner signs in again, the token works again.
-- Editors can list and revoke the tokens of all users in the web UI under
-  *Users*. Revoking takes effect at once.
+- Admins list and revoke the tokens of all users in the web UI under *App
+  tokens*. Revoking takes effect at once.
+
+A role that you take away stays in the owner's tokens for a while: see
+[When a role is taken away](teams.md#when-a-role-is-taken-away).
 
 A metrics scraper stops when the owner of its token does not sign in. To avoid
 that, restrict `/metrics` at the network and set `QM_METRICS_ALLOW_ANONYMOUS=true`.
@@ -184,7 +214,8 @@ that, restrict `/metrics` at the network and set `QM_METRICS_ALLOW_ANONYMOUS=tru
      account is re-enabled.
    - **Entra:** *Users → the user → Account status → Edit*: clear *Account
      enabled*. Then *Overview → Revoke sessions*. Both are needed.
-2. Revoke the person's app tokens in Quartermaster (*Users → App tokens*).
+2. Revoke the person's app tokens in Quartermaster (*App tokens*, as
+   an admin).
    Without this they stop on their own after the absence period.
 
 Access tokens already issued stay valid until they expire: 60 to 90
@@ -201,7 +232,7 @@ access.
 
 :::{warning}
 Don't use one service token for everyone. Every user would get the same
-identity, with the same private kits and the same role.
+identity, with the same private kits and the same roles.
 :::
 
 ### Chat: exchange the user's token

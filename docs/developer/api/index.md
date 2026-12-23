@@ -25,6 +25,28 @@ FastAPI app at import time and is covered narratively in the
 .. automodule:: app.domain_ids
 ```
 
+## Roles, teams and visibility
+
+```{eval-rst}
+.. automodule:: app.roles
+```
+
+```{eval-rst}
+.. automodule:: app.authz
+```
+
+```{eval-rst}
+.. automodule:: app.visibility
+```
+
+```{eval-rst}
+.. automodule:: app.catalog_rules
+```
+
+```{eval-rst}
+.. automodule:: app.mandatory
+```
+
 ## Resolver pipeline
 
 ```{eval-rst}
@@ -33,6 +55,14 @@ FastAPI app at import time and is covered narratively in the
 
 ```{eval-rst}
 .. automodule:: app.clarification
+```
+
+```{eval-rst}
+.. automodule:: app.context_filter
+```
+
+```{eval-rst}
+.. automodule:: app.domain_matching
 ```
 
 ## Kits as skills

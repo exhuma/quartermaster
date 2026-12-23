@@ -81,7 +81,7 @@ transport) and exposes these kit tools:
 
 | Tool | Description |
 |---|---|
-| `resolve_kits(task, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Ranks the kits by their descriptions against the task and returns each with its description, skill URI and a `version_note` when the kit has other majors. Only the first kit carries its `always_load` sections inline and its other relevant sections under `fetch_on_demand`; the agent reads the other kits' skills when the work needs them. |
+| `resolve_kits(task, context?, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Ranks the kits by their descriptions against the task and returns each with its description, skill URI and a `version_note` when the kit has other majors. Only the first kit carries its `always_load` sections inline and its other relevant sections under `fetch_on_demand`; the agent reads the other kits' skills when the work needs them. |
 | `get_kit(name, version?, sections?, pin?)` | Returns Markdown for the named kit, for clients that cannot read the skill files. Pass `sections` to load only specific sections; omit it for the full guide. Without `version` or `pin`, the served major follows the [pin rules](docs/user/version-pins.md). |
 | `search_kit_content(query, limit?)` | Free-text search over kit metadata and section text, for a literal phrase such as a config key or an error message. Each hit names its skill and the skill file of every matched section. |
 | `compare_kit_versions(name, from_version, to_version)` | Summarises changelog entries between two versions and warns when any change would affect end-users. |
@@ -125,10 +125,10 @@ OIDC kits into scope that were irrelevant when the task began.
 So for each new task an agent should:
 
 1. **Resolve** — call `resolve_kits(task="…", context="…")` with a plain
-   description of the work and what the project does (the `Context:` line of
+   description of the work and what it is about (the `Context:` line of
    `AGENTS.md`); the server matches the task against the kit descriptions and
    returns the matching kits, best first, with the first kit's core sections
-   inlined. A catalog with domains moves the kits made for that context up.
+   inlined. Kits made only for other fields than the context are left out.
 2. **Load lean** — read another kit's skill (`SKILL.md`, or `get_kit(name)`)
    and pull the sections listed under `fetch_on_demand` only when the work
    reaches them, from the kit's skill files or with
@@ -491,14 +491,19 @@ to `.env`, but the table below is the authoritative reference.
 
 | Name | Required | Purpose | Default |
 |---|---|---|---|
-| `QM_AUTH_DISABLED` | No | **Trusted environments only — never set in production.** Run fully auth-less: no JWT middleware, no User-Agent gate, every caller is a synthetic local editor, OIDC discovery off. Makes the two required `QM_OIDC_*` vars optional. | `false` |
+| `QM_AUTH_DISABLED` | No | **Trusted environments only — never set in production.** Run fully auth-less: no JWT middleware, no User-Agent gate, every caller is one local user with all roles, OIDC discovery off. Makes the two required `QM_OIDC_*` vars optional. | `false` |
 | `QM_OIDC_ISSUER` | Yes† | Issuer URL of the OpenID Connect provider, exactly as its discovery document states it. See [Authentication](docs/operator/authentication.md). †Optional when `QM_AUTH_DISABLED=true`. | — |
 | `QM_OIDC_AUDIENCE` | Yes† | Value the `aud` claim of access tokens must contain. †Optional when `QM_AUTH_DISABLED=true`. | — |
-| `QM_OIDC_USER_ID_CLAIM` | No | Claim that identifies a user for good; roles, private kits and app tokens belong to its value. Use `oid` for Entra. | `sub` |
+| `QM_OIDC_USER_ID_CLAIM` | No | Claim that identifies a user for good; private kits, private prompts and app tokens belong to its value. Use `oid` for Entra. | `sub` |
+| `QM_ROLE_CLAIMS` | No | Claim paths that list a user's roles, comma-separated; the roles of all paths are merged. See [Roles and teams](docs/operator/teams.md). | `realm_access.roles,resource_access.{audience}.roles,roles` |
+| `QM_ADMIN_ROLE` | No | Role that may change company-wide kits and shared prompts and manage all app tokens. Without it nobody can. | `ai-skill-admin` |
+| `QM_EDITOR_ROLE` | No | Role that may change the kits of the holder's own teams. | `ai-skill-editor` |
 | `QM_WEBUI_OIDC_CLIENT_ID` | No | Public client id of the web UI. | `quartermaster-webui` |
 | `QM_MCP_CLIENT_ID` | No | Public client id for MCP clients, shown in the snippets of the *Connect* page. | unset |
 | `QM_RESOURCE_BASE_URL` | Yes | Public origin (scheme + host) as reached by the browser; drives OAuth metadata and the SPA redirect URIs. Required even in auth-less mode. | — |
 | `QM_KITS_ROOT` | No* | Kit catalog directory. Required at runtime (the catalog is external). | `/data/kits` (Docker image) |
+| `QM_KIT_LAYERS_FILE` | No | TOML file of ordered kit layers, which also declares the teams. Overrides `QM_KITS_ROOT`. Read at startup; an invalid file aborts startup. See [Kit layers](docs/operator/kit-layers.md). | unset |
+| `QM_PRIVATE_KITS_ROOT` | No | Folder of the users' private kits. Point it at the data volume in production, outside the kit folders. | `server/var/private-kits` |
 | `QM_PROMPTS_ROOT` | No | Single-root prompts catalog directory, mirrors `QM_KITS_ROOT` for the separate prompts catalog. Unlike kits, no root is required at all — omitting it (and `QM_PROMPT_LAYERS_FILE`) is valid; private-overlay prompts still work. | unset |
 | `QM_PROMPT_LAYERS_FILE` | No | TOML file of ordered named prompt layers, same shape as `QM_KIT_LAYERS_FILE`. Takes precedence over `QM_PROMPTS_ROOT` when both are set. | unset |
 | `QM_PRIVATE_PROMPTS_ROOT` | No | Per-owner private prompt overlay root, mirrors `QM_PRIVATE_KITS_ROOT`. Point at a writable data volume in production. | `server/var/private-prompts` |
@@ -529,12 +534,12 @@ to `.env`, but the table below is the authoritative reference.
 | `QM_SELECTION_CANDIDATES` | No | Number of retrieved kits passed to the LLM rerank (at least the call's `limit`). | `25` |
 | `QM_SELECTION_MIN_SCORE` | No | Cosine similarity to the task that the best kit must reach. Below it, `resolve_kits` lists the kits with `confidence: "low"` and inlines none. The value belongs to the embedding model: choose a new one when you change `QM_EMBEDDINGS_MODEL`. People writing in another language than the kit descriptions are flagged more often; an LLM rerank or a multilingual model helps. `0` turns it off. | `0.55` |
 | `QM_ELICITATION_ENABLED` | No | Let `resolve_kits` ask the user (MCP elicitation) to clarify an empty or vague task, when the call is interactive and the client can be asked. Set `false` for a non-interactive deployment (unattended agents): no call is asked, whatever its `interactive` argument. Open questions are always returned as `needs_clarification`. | `true` |
-| `QM_CONTEXT_PROFILES_FILE` | No | TOML file of default caller contexts matched by a token claim (`[[profiles]]` with `name`, `match = { claim, value }`, `context`). The first match wins and is combined with the `context` the agent passes. A missing or malformed file aborts startup. See [Operations](docs/operator/operations.md#context-profiles). | unset |
-| `QM_DOMAIN_MIN_SCORE` | No | Cosine similarity a caller's context must reach against a catalog domain's description for the domain to match. Belongs to the embedding model. | `0.58` |
-| `QM_DOMAIN_MAX_GAP` | No | How far below the best domain's similarity another domain may lie and still match. | `0.05` |
-| `QM_DOMAIN_BOOST_WEIGHT` | No | Weight of the boost for kits of the matched domains and untagged kits. `0` turns it off. | `0.05` |
+| `QM_DOMAIN_MIN_SCORE` | No | How much closer a caller's context must be to a catalog domain than to the closest of a fixed list of everyday fields, for the domain to fit. Kits made only for domains that do not fit are left out; a lower value leaves out less. Belongs to the embedding model. See [Operations](docs/operator/operations.md#the-context-of-a-task-and-domains). | `-0.08` |
+| `QM_DOMAIN_MAX_GAP` | No | How far below the closest domain's similarity another domain may lie and still fit. `0`: only the closest. | `0.08` |
+| `QM_DOMAIN_SURE_SCORE` | No | The score, on the scale of `QM_DOMAIN_MIN_SCORE`, from which a domain fits clearly. Below it the kits of the domain stay, but none is inlined and the agent is told to judge whether they apply. A value not above `QM_DOMAIN_MIN_SCORE` turns this off. | `0` |
 | `QM_DEV_AUTH_ENABLED` | No | **Dev only — never set in production.** Local auth bypass / token-minting routes. | `false` |
 | `QM_DEV_SHARED_SECRET` | No | **Dev only — never set in production.** HS256 signing secret for dev tokens. | unset (HS256 rejected) |
+| `QM_DEV_ROLES` | No | **Dev only — never set in production.** Comma-separated roles that dev tokens carry. Empty: none. | unset (every configured role) |
 | `QM_UNPINNED_POLICY` | No | How a multi-version kit is served when no pin covers it: `latest` or `earliest`. A matching pin profile can override it. | `latest` |
 | `QM_PIN_PROFILES_FILE` | No | TOML file of server-side pin profiles: per-kit pins and an unpinned policy for callers whose token carries a given claim. Read at startup; a missing or malformed file aborts startup. See [Kit version pins](docs/user/version-pins.md). | unset (no profiles) |
 | `QM_KNOWN_TOOLS_FILE` | No | Plain text file of tool IDs the deployment knows, one per line (`#` comments allowed). When set, a kit whose `requires_tools` names an unlisted ID gets a catalog warning; the kit stays usable. A missing or unreadable file aborts startup. | unset (no check) |
@@ -556,7 +561,10 @@ lives on the `/data` volume:
 
 - the kit catalog, if you mount it there;
 - `client_registry.json` (registered client User-Agents);
-- `app_tokens.json` (hashed WebDAV app tokens).
+- `app_tokens.json` (hashed app tokens and the roles of their owners);
+- private kits and private prompts, if you point `QM_PRIVATE_KITS_ROOT` and
+  `QM_PRIVATE_PROMPTS_ROOT` there;
+- `metrics.db` (figures of the *Metrics* page).
 
 To upgrade:
 
@@ -568,7 +576,8 @@ To upgrade:
    across the upgrade (do **not** delete or recreate the volume).
 
 There are no data migrations to run; the new container reads the existing
-state as-is.
+state as-is. [Upgrading](docs/upgrading.md) lists the settings and files to
+change for each release.
 
 ---
 
@@ -612,7 +621,7 @@ root) or `QM_PROMPT_LAYERS_FILE` (multiple named layers, same TOML shape as
 kit layers).
 
 Author prompts three ways: directly in the catalog directory, over the
-`/api/prompts` REST API (editor-role-gated for the shared catalog), over
+`/api/prompts` REST API (the shared catalog needs the admin role), over
 WebDAV, or — for your own private prompts only — via the
 `create_catalog_prompt`/`update_catalog_prompt`/`delete_catalog_prompt` MCP
 tools (always scoped to your private overlay, never the shared catalog).

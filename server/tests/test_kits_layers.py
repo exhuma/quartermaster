@@ -13,6 +13,7 @@ Covers:
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -1306,6 +1307,23 @@ def test_private_kits_lie_outside_the_layers(
             private_kits_root=tmp_path / private,
             **where,  # type: ignore[arg-type]
         )
+
+
+def test_the_documented_layouts_load(tmp_path: Path) -> None:
+    """Ensure the layers files of the operator documentation are accepted."""
+    docs = Path(__file__).parents[2] / "docs" / "operator"
+    found = 0
+    for page in ("teams.md", "kit-layers.md"):
+        for block in re.findall(
+            r"```toml\n(.*?)```", (docs / page).read_text(), re.DOTALL
+        ):
+            if "[[layer]]" not in block:
+                continue
+            found += 1
+            file = tmp_path / "layers.toml"
+            file.write_text(block)
+            assert load_layers_from_toml(file)
+    assert found == 2
 
 
 def test_prompt_layers_may_not_be_teams(tmp_path: Path) -> None:
