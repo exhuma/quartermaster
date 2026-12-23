@@ -13,6 +13,7 @@ import { useDiscardGuard } from '@/composables/useDiscardGuard'
 import { useKitAccess } from '@/composables/useKitAccess'
 import { useKitEditor } from '@/composables/useKitEditor'
 import { teamKitRoute, useKits } from '@/composables/useKits'
+import { fieldsText } from '@/format'
 import type { KitDetail, KitOutline, SectionContent } from '@/types/kit'
 
 const props = defineProps<{
@@ -132,6 +133,7 @@ async function deleted(): Promise<void> {
     <p class="summary text-medium-emphasis">
       <MarkdownView :source="outline.summary" inline />
     </p>
+    <p class="fields">{{ fieldsText(outline.domains) }}</p>
     <KitProvenance :text="text" :link="link" :git="git" />
     <KitOffer
       v-if="detail.offer"
@@ -185,6 +187,10 @@ async function deleted(): Promise<void> {
 .summary {
   max-width: 80ch;
   margin: 4px 0 4px;
+}
+
+.fields {
+  max-width: 80ch;
 }
 
 .columns {

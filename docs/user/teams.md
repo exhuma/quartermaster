@@ -26,7 +26,18 @@ The list has one group per source: **Only you**, one for each of your teams,
 **From other teams** for what your teams subscribe to, and **Company-wide**.
 
 Select a kit to read it.
-The line below its name says where it comes from, for example:
+Below its description, one line says which work it is for:
+
+- "Made for software development. Agents get it unless their context is about
+  other work."
+- "Fits every kind of work."
+
+The author of the kit sets this with
+[domains](authoring-kits.md#domains-kits-for-different-fields), and the server
+compares them with the [context](downstream-agent-guidance.md#the-context) that
+an agent passes.
+
+The next line says where the kit comes from, for example:
 
 - "From Design. Offered to other teams: 2 teams subscribe. Not mandatory."
 - "From Programming. Subscribed by Design (v1). Mandatory for Design."

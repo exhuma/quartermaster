@@ -103,3 +103,10 @@ export function sourceSentence({ kind, title }: KitSource): string {
 export function inWords(id: string): string {
   return id.replace(/-/g, ' ')
 }
+
+/** Return the kind of work a kit is made for, given its field ids. */
+export function fieldsText(ids: string[]): string {
+  return ids.length
+    ? `Made for ${inShort(ids.map(inWords))}. Agents get it unless their context is about other work.`
+    : 'Fits every kind of work.'
+}

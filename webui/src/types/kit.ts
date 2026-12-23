@@ -73,6 +73,8 @@ export interface KitOutline {
   name: string
   version: string
   summary: string
+  /** Ids of the fields of work this major is made for; none fits all. */
+  domains: string[]
   sections: SectionMeta[]
 }
 

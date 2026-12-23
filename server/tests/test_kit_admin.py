@@ -563,6 +563,7 @@ def test_api_outline_changelog_applicability(client) -> None:
     client.post("/api/kits", json=_create_payload())
     outline = client.get("/api/kits/module-test/versions/v1/outline").json()
     assert [s["id"] for s in outline["sections"]] == ["invariant"]
+    assert outline["domains"] == []
     cl = client.get("/api/kits/module-test/changelog").json()
     assert "changelog" in cl
     app = client.get("/api/kits/module-test/applicability").json()
