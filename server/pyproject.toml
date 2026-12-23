@@ -21,7 +21,7 @@ dependencies = [
     "pydantic-settings>=2.7",
     "pyjwt[crypto]>=2.10",
     "rich>=14",
-    "tomli-w>=1.0",
+    "tomlkit>=0.15.3",
     "uvicorn[standard]>=0.34",
     "wsgidav>=4.3.4",
 ]

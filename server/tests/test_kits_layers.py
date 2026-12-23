@@ -34,7 +34,7 @@ from app.services.kit_service import _layer_path, _layer_write_path
 # Helpers
 # ---------------------------------------------------------------------------
 
-_APPLICABILITY: dict = {"always_select": False}
+_APPLICABILITY: dict = {"requires_tools": []}
 
 
 def _make_kit(root: Path, name: str, binding: bool = False) -> None:
@@ -1134,3 +1134,52 @@ def test_webdav_single_root_backward_compat(
 
     resolved = _resolve_layers()
     assert resolved == [("default", tmp_path, False)]
+
+
+def _layers_file(tmp_path: Path, body: str) -> Path:
+    path = tmp_path / "layers.toml"
+    path.write_text(f'[[layer]]\nname = "design"\npath = "/abs/d"\n{body}')
+    return path
+
+
+def test_load_layers_reads_the_team_fields(tmp_path: Path) -> None:
+    """Ensure role, title and source_url make a layer a team's catalog."""
+    path = _layers_file(
+        tmp_path,
+        'role = "team-design"\ntitle = "Design"\n'
+        'source_url = "https://git.example.com/d"\n',
+    )
+    (layer,) = load_layers_from_toml(path)
+    assert (layer.role, layer.title, layer.source_url) == (
+        "team-design",
+        "Design",
+        "https://git.example.com/d",
+    )
+    assert not layer.company_wide
+    assert load_layers_from_toml(_layers_file(tmp_path, ""))[0].company_wide
+
+
+@pytest.mark.parametrize(
+    ("body", "name", "message"),
+    [
+        ('role = ""\n', "design", "non-empty"),
+        ('role = "r"\n', "Design Team", "team id"),
+        ('source_url = "ftp://x/y"\n', "design", "http"),
+    ],
+)
+def test_load_layers_rejects_bad_team_fields(
+    tmp_path: Path, body: str, name: str, message: str
+) -> None:
+    """Ensure malformed team fields fail at startup."""
+    path = _layers_file(tmp_path, body)
+    path.write_text(path.read_text().replace('"design"', f'"{name}"'))
+    with pytest.raises(ValueError, match=message):
+        load_layers_from_toml(path)
+
+
+def test_prompt_layers_may_not_be_teams(tmp_path: Path) -> None:
+    """Ensure prompt layers reject the team fields."""
+    with pytest.raises(ValueError, match="kit layers only"):
+        load_layers_from_toml(
+            _layers_file(tmp_path, 'role = "r"\n'), kits=False
+        )

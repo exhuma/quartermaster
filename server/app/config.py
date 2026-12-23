@@ -26,6 +26,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from app.catalog_rules import validate_team_id
 from app.roles import parse_claim_path
 
 
@@ -53,8 +54,11 @@ class KitLayerConfig(BaseModel):
         ``None`` it falls back to :attr:`readonly`. Lets an externally-synced
         (e.g. rsync'd) layer lock one surface while leaving the other writable.
     :param role: Token role that makes a caller a member of the team this
-        layer belongs to. ``None``: the layer is company-wide. The layers
-        file cannot set it yet.
+        layer belongs to. ``None``: the layer is company-wide. A layer with
+        a role is a team's catalog and its name is the team id.
+    :param title: Display name of the team (default: the layer name).
+    :param source_url: Link to the git repository a read-only team catalog
+        comes from.
     """
 
     name: str
@@ -63,6 +67,13 @@ class KitLayerConfig(BaseModel):
     readonly_rest: bool | None = None
     readonly_webdav: bool | None = None
     role: str | None = None
+    title: str | None = None
+    source_url: str | None = None
+
+    @property
+    def company_wide(self) -> bool:
+        """Whether the layer belongs to no team (it has no role)."""
+        return self.role is None
 
     @property
     def rest_readonly(self) -> bool:
@@ -81,7 +92,9 @@ class KitLayerConfig(BaseModel):
         )
 
 
-def load_layers_from_toml(file_path: Path) -> list[KitLayerConfig]:
+def load_layers_from_toml(
+    file_path: Path, *, kits: bool = True
+) -> list[KitLayerConfig]:
     """
     Parse an ordered list of kit layers from a TOML config file.
 
@@ -99,8 +112,15 @@ def load_layers_from_toml(file_path: Path) -> list[KitLayerConfig]:
         readonly_webdav = true  # rsync'd layer: block WebDAV, allow REST
 
         [[layer]]
-        name = "team"
-        path = "/data/team-kits"
+        name = "design"          # a team's catalog: the name is the team id
+        path = "/data/design-kits"
+        role = "team-design"     # token role of the team's members
+        title = "Design team"    # optional display name
+        source_url = "https://git.example.com/design/kits"  # optional
+
+    ``role``, ``title`` and ``source_url`` are for kit layers only
+    (*kits* false, for prompt layers, rejects them). A layer with a role
+    has a lowercase kebab-case name; a layer without one is company-wide.
 
     Relative ``path`` values are resolved against the **directory of the
     TOML file** (not the process CWD), so a self-contained
@@ -111,6 +131,7 @@ def load_layers_from_toml(file_path: Path) -> list[KitLayerConfig]:
     WebDAV mount, so the file schema lives in exactly one place.
 
     :param file_path: Path to the layers TOML file.
+    :param kits: Whether the file lists kit layers (teams allowed).
     :returns: Ordered, non-empty list of :class:`KitLayerConfig`.
     :raises FileNotFoundError: If *file_path* does not exist.
     :raises ValueError: If the document is malformed or defines no layers.
@@ -162,6 +183,7 @@ def load_layers_from_toml(file_path: Path) -> list[KitLayerConfig]:
                 f"Kit layers file {file_path}: duplicate layer name {name!r}"
             )
         seen_names.add(name)
+        team = _team_fields(entry, name, kits, f"{file_path}: [[layer]] #{pos}")
         layer_path = Path(path_str)
         if not layer_path.is_absolute():
             layer_path = (base_dir / layer_path).resolve()
@@ -172,9 +194,32 @@ def load_layers_from_toml(file_path: Path) -> list[KitLayerConfig]:
                 readonly=readonly,
                 readonly_rest=readonly_rest,
                 readonly_webdav=readonly_webdav,
+                **team,
             )
         )
     return layers
+
+
+def _team_fields(
+    entry: dict[str, Any], name: str, kits: bool, where: str
+) -> dict[str, str]:
+    """Validate and return the team keys of a ``[[layer]]`` entry."""
+    given = {k: entry[k] for k in ("role", "title", "source_url") if k in entry}
+    if not given:
+        return {}
+    if not kits:
+        raise ValueError(
+            f"Layers file {where}: {', '.join(given)} are for kit layers only"
+        )
+    for key, value in given.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{where}: {key!r} must be a non-empty string")
+    if "role" in given:
+        validate_team_id(name, f"{where}: layer name (a team id)")
+    url = given.get("source_url")
+    if url is not None and urlparse(url).scheme not in ("http", "https"):
+        raise ValueError(f"{where}: 'source_url' must be an http(s) URL")
+    return {k: v.strip() for k, v in given.items()}
 
 
 def load_version_policy_from_toml(
@@ -1051,7 +1096,7 @@ class Settings(BaseSettings):
         """
         if self.prompt_layers_file is not None:
             self._prompt_file_layers = load_layers_from_toml(
-                self.prompt_layers_file
+                self.prompt_layers_file, kits=False
             )
             if all(layer.readonly for layer in self._prompt_file_layers):
                 raise ValueError(
