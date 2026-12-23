@@ -49,12 +49,15 @@ from tests.team_catalogs import (
     signed_in,
     write_kit,
 )
+from tests.word_embedder import WordEmbedder
 
 MARK = "qzxhidden"
 LAYER = f"{MARK}-team"
 KIT = f"{MARK}-kit"
 #: Held by the company-wide layer and, with other content, by the hidden one.
 TWIN = "base-kit"
+
+NO_TRANSIT = "Planning dinners for a private household."
 
 MEMBER = (f"{MARK}-role", EDITOR)
 OUTSIDERS = {
@@ -68,6 +71,9 @@ KIT_NAMES = (KIT, TWIN, f"{MARK}-broken", "no-such-kit")
 #: Values for path and query parameters, by name.
 PARAMETERS: dict[str, tuple[str, ...]] = {
     "layer_id": (LAYER,),
+    "team_id": (LAYER,),
+    "address": (KIT, f"{LAYER}/{KIT}", TWIN),
+    "kit": (KIT, TWIN),
     "name": KIT_NAMES,
     "version": ("v1",),
     "section_id": ("rules",),
@@ -108,6 +114,11 @@ BODIES: dict[tuple[str, str], Any] = {
     ("PUT", "/prompts/{name}"): _PROMPT,
     ("PUT", "/private-prompts/{name}"): _PROMPT,
     ("POST", "/eval/resolution"): {"cases": "all"},
+    ("PUT", "/subscriptions/{address:path}"): {"version": "v1"},
+    ("POST", "/kit-suggestions"): {
+        "task": f"always {MARK} when you prepare a base",
+        "context": NO_TRANSIT,
+    },
     ("POST", "/clients"): {"user_agent": KIT},
     ("POST", "/app-tokens"): {"label": KIT},
 }
@@ -136,6 +147,8 @@ TOOL_CALLS: dict[str, list[dict[str, Any]]] = {
             {},
             {"include_diagnostics": True, "limit": 50},
             {"context": f"{MARK}-domain", "limit": 50},
+            # Leaves out the kits of the transit domain, and counts them.
+            {"context": NO_TRANSIT, "limit": 50},
             {"pins": {f"{LAYER}/{KIT}": "v1", KIT: "v9"}, "limit": 50},
         )
     ],
@@ -233,6 +246,10 @@ class Server:
 
 def _write_catalogs(layers: dict[str, Path]) -> None:
     write_kit(layers["company"], TWIN, "prepare a base", ("v1", "v2"))
+    _tag(layers["company"] / TWIN, "transit")
+    (layers["company"] / "catalog.toml").write_text(
+        '[domains.transit]\ndescription = "Bus routes."\n'
+    )
     write_kit(layers["events"], "events-kit", "plan an event")
     if LAYER not in layers:
         return
@@ -249,6 +266,13 @@ def _write_catalogs(layers: dict[str, Path]) -> None:
     manifest = {"domains": [f"{MARK}-domain"], "always_select": True}
     for kit in (KIT, TWIN):
         (hidden / kit / "applicability.json").write_text(json.dumps(manifest))
+        _tag(hidden / kit, f"{MARK}-domain", "transit")
+
+
+def _tag(kit: Path, *domains: str) -> None:
+    """Say that all majors of a kit are made for *domains*."""
+    for index in kit.glob("*/instructions/index.toml"):
+        index.write_text(f"domains = {list(domains)}\n{index.read_text()}")
 
 
 def _forget() -> None:
@@ -290,7 +314,9 @@ def start(
             SKILLS_LISTING="all",
             DAV_REQUIRE_TLS="false",
             WEBUI_DIST="/nonexistent",
+            EMBEDDINGS_CACHE_DIR=str(root / "embeddings"),
         )
+        WordEmbedder.install(monkeypatch)
         _write_catalogs(layers)
         app = create_app()
         client = TestClient(
@@ -340,7 +366,9 @@ def _bodies_longest_first() -> list[tuple[tuple[str, str], Any]]:
 
 
 def _matches(path: str, url: str) -> bool:
-    pattern = re.sub(r"\\\{\w+\\\}", "[^/]+", re.escape(path))
+    escaped = re.escape(path)
+    escaped = re.sub(r"\\\{\w+:path\\\}", ".+", escaped)
+    pattern = re.sub(r"\\\{\w+\\\}", "[^/]+", escaped)
     return re.search(pattern + "$", url.partition("?")[0]) is not None
 
 
@@ -404,9 +432,8 @@ def _rest_answers(server: Server, roles: tuple[str, ...]) -> Answers:
         response = server.rest(roles, method, sent)
         if path == "/api/eval/resolution":
             response = _finished(server, roles, response.json()["job_id"])
-        headers = dict(response.headers)
         answers[f"{method} {url}"] = server.text(
-            [response.status_code, headers, response.text]
+            [response.status_code, dict(response.headers), response.text]
         )
     return answers
 
@@ -575,7 +602,44 @@ def test_a_hidden_layer_is_as_if_it_did_not_exist(
     }
     assert not different
     assert not [request for request in totals if MARK in answers[request]]
+    left_out = [a for r, a in answers.items() if NO_TRANSIT in r]
+    assert left_out
+    assert all("left_out_by_context" in answer for answer in left_out)
     assert _files(server.root / LAYER) == before
+
+
+def test_no_agent_hears_of_an_offer(start: Callable[[bool], Server]) -> None:
+    """Ensure an offer nobody subscribed to changes no answer of MCP and
+    WebDAV, and over REST only those people read offers from."""
+    roles = ("events-role", EDITOR)
+
+    def ask(server: Server) -> tuple[Answers, Answers]:
+        with signed_in(*roles, sub="the-outsider"):
+            agents = asyncio.run(_mcp_answers(server))
+        reads = {
+            url: server.text(server.rest(roles, method, url).text)
+            for method, _, url in _requests(server.app)
+            if method == "GET" and not any(t in url for t in TOTALS)
+        }
+        return {**agents, **_dav_answers(server, roles)}, reads
+
+    without, reads_without = ask(start(False))
+    server = start(True)
+    rules = server.root / LAYER / "catalog.toml"
+    rules.write_text(f"{rules.read_text()}\n[offer]\n{KIT} = 2026-12-01\n")
+    agents, reads = ask(server)
+
+    assert agents == without
+    different = {url for url in reads if reads[url] != reads_without[url]}
+    kit = f"/api/kits/layers/{LAYER}/{KIT}"
+    assert {"/api/offers", kit} <= different
+    assert not {
+        url
+        for url in different
+        if url != "/api/offers"
+        and not url.startswith((kit, "/api/kit-suggestions"))
+        and f"{LAYER}/{KIT}" not in url
+    }
 
 
 def test_a_member_sees_the_kit_everywhere(
@@ -602,7 +666,7 @@ def test_a_member_sees_the_kit_everywhere(
         assert not unseen(answers, f"read skill://v1/{address}/SKILL.md")
         assert not unseen(answers, f"read skill://v1/{address}/more.md")
         assert not unseen(answers, f"skill skill://v1/{address}/SKILL.md")
-    assert not unseen(answers, "resolve_kits")
+    assert all(NO_TRANSIT in r for r in unseen(answers, "resolve_kits"))
     assert not unseen(answers, "search_kit_content", "always")
     for listing in ("evaluate_catalog", "list resources", "list skills"):
         assert any(KIT in a for r, a in answers.items() if listing in r)
@@ -624,6 +688,18 @@ def test_a_member_sees_the_kit_everywhere(
         assert response.status_code == 200, url
         # The versions are the kit's, but do not name it.
         assert MARK in response.text or url.endswith("/versions"), url
+
+    for url in (
+        f"/api/teams/{LAYER}",
+        f"/api/teams/{LAYER}/mandatory-candidates",
+    ):
+        response = server.rest(MEMBER, "GET", url)
+        assert response.status_code == 200, url
+    page = server.rest(MEMBER, "GET", f"/api/teams/{LAYER}").json()
+    assert [e["address"] for e in page["agents_get"]["mandatory"]] == [KIT]
+    assert [
+        t["id"] for t in server.rest(MEMBER, "GET", "/api/teams").json()
+    ] == [LAYER]
 
     _, token = app_tokens.mint(
         get_settings().app_tokens_path, "member", roles=MEMBER

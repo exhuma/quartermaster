@@ -32,7 +32,6 @@ from app.catalog.errors import (
 )
 from app.catalog.layering import (
     CTX_SUBJECT,
-    PRIVATE_LAYER_NAME,
     private_layer,
 )
 from app.catalog_files import (
@@ -1032,25 +1031,6 @@ def _describe(
         logger.warning("kit %r cannot be loaded: %s", address, exc)
         return replace(info, broken=True, error=str(exc))
     return replace(info, description=index.summary)
-
-
-def list_private_kits(subject: str) -> list[KitInfo]:
-    """
-    Return only the private kits owned by *subject* (never public kits).
-
-    Powers the owner's private-kit management view. Returns an empty list for
-    an owner with no private catalog.
-
-    :param subject: The owner's stable subject.
-    :returns: The owner's private :class:`KitInfo` entries, sorted by name.
-    """
-    if not subject:
-        return []
-    return [
-        kit
-        for kit in list_all_kits(subject=subject)
-        if kit.source_layer == PRIVATE_LAYER_NAME
-    ]
 
 
 def offer_info(offer: Offer) -> KitInfo:

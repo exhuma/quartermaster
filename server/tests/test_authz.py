@@ -23,6 +23,8 @@ EDITOR = "ai-skill-editor"
 # Every caller may change these: what they own, or what only tells the server
 # about their client. Any other route that changes something is for admins.
 OPEN_TO_ALL = (
+    "/api/teams",  # a team's editors, see test_team_api
+    "/api/kit-suggestions",  # a preview; POST only carries a private body
     "/api/private-kits",
     "/api/private-prompts",
     "/api/app-tokens",

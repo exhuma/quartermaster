@@ -44,18 +44,7 @@ def _root(request: Request) -> Path:
 @router.get("")
 def list_private_kits(request: Request) -> list[dict[str, Any]]:
     """List the caller's own private kits (never anyone else's)."""
-    kits = kits_mod.list_private_kits(_subject(request))
-    return [
-        {
-            "name": k.name,
-            "description": k.description,
-            "versions": k.versions,
-            "latest_version": k.latest_version,
-            "broken": k.broken,
-            "error": k.error,
-        }
-        for k in kits
-    ]
+    return svc.list_own_private_kits(_subject(request))
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

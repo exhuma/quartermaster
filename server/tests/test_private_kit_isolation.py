@@ -23,6 +23,7 @@ import pytest
 from app import kits as kits_mod
 from app.identity import reset_identity, set_identity
 from app.private_kits import private_root_for
+from app.services import kit_service
 
 
 def _write_kit(base: Path, kit: str, summary: str, *, ver: str = "v1") -> None:
@@ -109,10 +110,10 @@ def test_other_user_read_private_kit_is_404(catalog) -> None:
         kits_mod.read_kit("alice-secret", subject=None)
 
 
-def test_list_private_kits_helper(catalog) -> None:
-    private = kits_mod.list_private_kits(catalog.alice)
-    assert _names(private) == {"alice-secret"}
-    assert kits_mod.list_private_kits("bob-sub") == []
+def test_list_own_private_kits(catalog) -> None:
+    private = kit_service.list_own_private_kits(catalog.alice)
+    assert [kit["name"] for kit in private] == ["alice-secret"]
+    assert kit_service.list_own_private_kits("bob-sub") == []
 
 
 def test_fingerprint_unchanged_by_private_kit(catalog) -> None:

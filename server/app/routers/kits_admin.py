@@ -28,7 +28,7 @@ from app.routers.kit_schemas import KitCreate, SectionUpsert, VersionCreate
 from app.routers.kit_schemas import section_inputs as _inputs
 from app.services import kit_access as access
 from app.services import kit_service as svc
-from app.visibility import shared_view
+from app.visibility import browsing_view
 
 router = new_api_router(prefix="/api", tags=["kits"])
 
@@ -150,7 +150,7 @@ def delete_version(name: str, version: str, root: KitRoot) -> Response:
 @router.get("/kits/{name}/versions/{version}/outline")
 def get_outline(name: str, version: str) -> dict[str, Any]:
     """Return the cheap section map for a kit version."""
-    return kits_mod.read_kit_outline(name, version, subject=shared_view())
+    return kits_mod.read_kit_outline(name, version, subject=browsing_view())
 
 
 # ---------------------------------------------------------------------------
@@ -216,5 +216,5 @@ def compare_versions(
 ) -> dict[str, Any]:
     """Summarise changes between two versions from the changelog."""
     return kits_mod.compare_kit_versions(
-        name, from_version, to_version, subject=shared_view()
+        name, from_version, to_version, subject=browsing_view()
     )

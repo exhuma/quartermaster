@@ -6,8 +6,8 @@ callers can read and write a specific layer rather than the merged view.  The
 merged-view endpoints in ``kits_admin`` remain the default.
 
 A layer the caller may not see answers like one that does not exist. The one
-exception is a kit its team shares with the caller: that kit is readable here,
-since this is where a ``team/name`` address is served.
+exception is a kit its team offers: anybody may read it here, to decide on a
+subscription, since this is where a ``team/name`` address is served.
 
 URL shape (every path below starts with ``/api/kits/layers``):
   GET    /                                   → list layers
@@ -43,7 +43,7 @@ from app.routers.kit_schemas import section_inputs as _inputs
 from app.services import kit_access as access
 from app.services import kit_service as svc
 from app.services.kit_access import KitPlace
-from app.visibility import shared_view
+from app.visibility import browsing_view
 
 router = new_api_router(prefix="/api/kits/layers", tags=["kit-layers"])
 
@@ -62,7 +62,7 @@ WritableKitLayer = Annotated[Path, Depends(access.writable_kit_layer)]
 
 @router.get("")
 def list_layers() -> list[dict[str, Any]]:
-    """Return the kit layers the caller may see (name, path, readonly)."""
+    """Return the kit layers the caller may see (name, read-only flags)."""
     return svc.list_layers()
 
 
@@ -76,21 +76,7 @@ def list_kits_in_layer(
     layer_id: str, root: ReadableLayer
 ) -> list[dict[str, Any]]:
     """List kits present in a specific layer (un-merged view)."""
-    all_versions = kits_mod._kit_version_paths(root)
-    kits = []
-    for name, versions in all_versions.items():
-        latest = max(versions, key=kits_mod._version_key)
-        index = kits_mod._load_kit_index(versions[latest], name)
-        kits.append(
-            {
-                "name": name,
-                "description": index.summary,
-                "versions": list(versions.keys()),
-                "latest_version": latest,
-                "layer": layer_id,
-            }
-        )
-    return kits
+    return svc.list_layer_kits(root, layer_id)
 
 
 @router.post(
@@ -206,7 +192,7 @@ def delete_version_from_layer(
 def get_outline_in_layer(kit: ReadableKit, version: str) -> dict[str, Any]:
     """Return the section outline for a kit version in a specific layer."""
     return kits_mod.read_kit_outline(
-        kit.name, version, root=kit.root, subject=shared_view()
+        kit.name, version, root=kit.root, subject=browsing_view()
     )
 
 
@@ -281,5 +267,5 @@ def compare_versions_in_layer(
         from_version,
         to_version,
         root=kit.root,
-        subject=shared_view(),
+        subject=browsing_view(),
     )

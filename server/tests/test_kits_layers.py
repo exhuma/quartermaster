@@ -646,7 +646,7 @@ def test_writable_layer_allows_webdav_only_readonly(
 def test_list_kits_editable_reflects_rest_readonly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """svc.list_kits marks kits from a rest-readonly layer editable=False."""
+    """svc.list_kits marks kits of a rest-readonly layer editable_here=False."""
     writable = tmp_path / "writable"
     locked = tmp_path / "locked"
     writable.mkdir()
@@ -659,8 +659,8 @@ def test_list_kits_editable_reflects_rest_readonly(
     ]
     _settings_with_layers(layers, monkeypatch)
     by_name = {k["name"]: k for k in svc.list_kits()}
-    assert by_name["free-kit"]["editable"] is True
-    assert by_name["locked-kit"]["editable"] is False
+    assert by_name["free-kit"]["editable_here"] is True
+    assert by_name["locked-kit"]["editable_here"] is False
 
 
 def test_dav_resolve_layers_uses_webdav_surface_flag(
@@ -935,6 +935,51 @@ def test_rest_list_kits_in_layer(
     names = [k["name"] for k in resp.json()]
     assert "base-kit" in names
     assert "overlay-kit" not in names
+
+
+def test_rest_layer_list_reports_broken_kit_and_lists_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure a layer with a broken kit lists the others and flags it."""
+    base = tmp_path / "base"
+    base.mkdir()
+    _make_kit(base, "good-kit")
+    _make_kit(base, "bad-kit")
+    (base / "bad-kit/v1/instructions/index.toml").write_text("not = [toml")
+
+    client = _make_client(
+        monkeypatch, tmp_path, [KitLayerConfig(name="base", path=base)]
+    )
+    resp = client.get("/api/kits/layers/base", headers={"Accept": _VENDOR})
+
+    assert resp.status_code == 200
+    kits = {k["name"]: k for k in resp.json()}
+    assert kits["good-kit"]["broken"] is False
+    assert kits["good-kit"]["description"] == "Summary for good-kit"
+    assert kits["bad-kit"]["broken"] is True
+    assert kits["bad-kit"]["error"]
+
+
+def test_rest_layer_list_does_not_show_server_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure the layer list names no file path of the server."""
+    base = tmp_path / "base"
+    base.mkdir()
+    client = _make_client(
+        monkeypatch, tmp_path, [KitLayerConfig(name="base", path=base)]
+    )
+    resp = client.get("/api/kits/layers", headers={"Accept": _VENDOR})
+
+    assert resp.json() == [
+        {
+            "name": "base",
+            "readonly": False,
+            "rest_readonly": False,
+            "webdav_readonly": False,
+        }
+    ]
+    assert str(tmp_path) not in resp.text
 
 
 def test_rest_create_kit_in_layer(

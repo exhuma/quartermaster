@@ -26,7 +26,6 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
-import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +33,8 @@ from typing import Any
 
 from app import domains as domains_mod
 from app import kits as kits_mod
+from app.catalog.layering import PRIVATE_LAYER_NAME
+from app.catalog_files import clipped, parse_toml, read_text
 from app.catalog_rules import CATALOG_FILENAME
 from app.domain_ids import coerce_domain_ids
 from app.kits import (
@@ -41,9 +42,12 @@ from app.kits import (
     KitNotFoundError,
     KitValidationError,
 )
+from app.mandatory import mandatory_layers
 from app.services import catalog_service as catalog_svc
+from app.services.kit_facts import kit_facts
+from app.services.offer_service import offer_of
 from app.storage import kit_writes as writes
-from app.visibility import shared_view
+from app.visibility import VisibleCatalog, browsing_view, shared_view
 
 __all__ = [
     "SectionInput",
@@ -206,24 +210,8 @@ def _kit_place(name: str, root: Path | None) -> tuple[Path, str]:
     they are, or those of the kit at the address *name*."""
     if root is not None:
         return root, name
-    kit = kits_mod.find_kit(name, shared_view())
+    kit = kits_mod.find_kit(name, browsing_view())
     return kit.layer.path, kit.name
-
-
-def _layer_rest_editable(source_layer: str | None) -> bool:
-    """
-    Return whether a kit owned by *source_layer* is editable over REST.
-
-    A missing or unrecognised layer (legacy single-root usage) is treated as
-    editable. This is the signal the web UI uses to hide its edit affordances
-    for read-only (e.g. externally-synced) layers.
-
-    :param source_layer: Owning layer name, or ``None``.
-    :returns: ``True`` when REST writes to the layer are allowed.
-    """
-    settings = kits_mod.get_settings()
-    layers = kits_mod._get_effective_layers(settings)
-    return catalog_svc.layer_rest_editable(layers, source_layer)
 
 
 def list_kits() -> list[dict[str, Any]]:
@@ -231,10 +219,64 @@ def list_kits() -> list[dict[str, Any]]:
     List the shared kits the caller sees with compact metadata.
 
     :returns: List of ``{name, description, versions, latest_version,
-        source_layer, editable, broken, error}``. *name* is the kit's
-        address for the caller: ``team/name`` when another kit holds the
-        bare name. *editable* says whether REST writes to the kit are
-        possible at all, not whether the caller has the right.
+        source_layer, broken, error}`` and the facts of
+        :func:`app.services.kit_facts.kit_facts` (``source``, ``mandatory``,
+        ``mandatory_by``, ``editable``, ``editable_here``).
+        *name* is the kit's address for the caller: ``team/name`` when
+        another kit holds the bare name.
+    """
+    return _entries(kits_mod.visible_catalog(shared_view()))
+
+
+def list_own_private_kits(subject: str) -> list[dict[str, Any]]:
+    """
+    List a caller's private kits, with the same facts as :func:`list_kits`.
+
+    :param subject: The owner's stable subject.
+    """
+    return [
+        entry
+        for entry in _entries(kits_mod.visible_catalog(subject))
+        if entry["source_layer"] == PRIVATE_LAYER_NAME
+    ]
+
+
+def _entries(catalog: VisibleCatalog) -> list[dict[str, Any]]:
+    mandatory = mandatory_layers(catalog)
+    by_address = {kit.address: kit for kit in catalog.kits}
+    entries = []
+    for info in kits_mod.list_all_kits(subject=catalog):
+        kit = by_address[info.name]
+        entries.append(
+            {
+                "name": info.name,
+                "description": info.description,
+                "versions": info.versions,
+                "latest_version": info.latest_version,
+                "source_layer": info.source_layer,
+                "broken": info.broken,
+                "error": info.error,
+                **kit_facts(
+                    catalog,
+                    kit.layer,
+                    address=kit.address,
+                    relation=kit.relation,
+                    mandatory=mandatory,
+                ),
+            }
+        )
+    return entries
+
+
+def list_layer_kits(root: Path, layer: str) -> list[dict[str, Any]]:
+    """
+    List the kits one layer holds, without merging.
+
+    :param root: The layer root.
+    :param layer: The layer's name.
+    :returns: List of ``{name, description, versions, latest_version, layer,
+        broken, error}``; a kit with a broken index is reported as broken
+        and the others are still listed.
     """
     return [
         {
@@ -242,13 +284,11 @@ def list_kits() -> list[dict[str, Any]]:
             "description": kit.description,
             "versions": kit.versions,
             "latest_version": kit.latest_version,
-            "source_layer": kit.source_layer,
-            "editable": not kit.foreign
-            and _layer_rest_editable(kit.source_layer),
+            "layer": layer,
             "broken": kit.broken,
             "error": kit.error,
         }
-        for kit in kits_mod.list_all_kits(subject=shared_view())
+        for kit in kits_mod.list_layer_kits(root, layer)
     ]
 
 
@@ -263,8 +303,8 @@ def list_layers() -> list[dict[str, Any]]:
     """
     Return metadata for the kit layers the caller may see as a whole.
 
-    :returns: List of ``{name, path, readonly, rest_readonly,
-        webdav_readonly}`` dicts, ordered base → overlay.
+    :returns: List of ``{name, readonly, rest_readonly, webdav_readonly}``
+        dicts, ordered base → overlay.
     """
     layers = kits_mod.visible_catalog(shared_view()).layers
     return catalog_svc.list_layers(list(layers))
@@ -272,33 +312,68 @@ def list_layers() -> list[dict[str, Any]]:
 
 def get_kit_detail(name: str, root: Path | None = None) -> dict[str, Any]:
     """
-    Return detail for a single kit: versions and applicability summary.
+    Return detail for a single kit: versions, applicability and facts.
 
     :param name: Kit name.
     :param root: When given, read from this root only (layer-specific).
-    :returns: ``{name, versions, latest_version, source_layer, editable,
-        applicability}`` for the merged view (layer-specific view omits
-        ``source_layer``/``editable``).
+    :returns: ``{name, versions, latest_version, source_layer, applicability}``
+        and the facts of :func:`app.services.kit_facts.kit_facts` (``source``,
+        ``mandatory``, ``mandatory_by``, ``editable``, ``editable_here``),
+        plus *offer*: what other teams get of it, see
+        :func:`app.services.offer_service.offer_of`. *latest_version* is the
+        newest major the caller is served; of another team's kit there may be
+        newer ones to read. For the layer-specific view *name* is the plain name
+        and the kit is *mandatory* only when that layer's kit is the one the
+        caller is served.
     :raises KitNotFoundError: If the kit does not exist.
     """
     if root is not None:
-        _require_kit(name, root=root)
-        versions = list(kits_mod._kit_version_paths(root)[name].keys())
-        return {
-            "name": name,
-            "versions": versions,
-            "latest_version": max(versions, key=kits_mod._version_key),
-            "applicability": get_applicability(name, root=root),
-        }
-    kit = kits_mod.find_kit(name, shared_view())
-    versions = list(kit.versions)
+        return _layer_detail(name, root)
+    catalog = kits_mod.visible_catalog(browsing_view())
+    kit = kits_mod.find_kit(name, catalog)
     return {
         "name": kit.address,
-        "versions": versions,
-        "latest_version": versions[-1],
+        "versions": list(kit.versions),
+        "latest_version": kit.latest,
         "source_layer": kit.layer.name,
-        "editable": not (kit.foreign or kit.layer.rest_readonly),
         "applicability": get_applicability(name),
+        "offer": offer_of(catalog, kit.key),
+        **kit_facts(
+            catalog,
+            kit.layer,
+            address=kit.address,
+            relation=kit.relation,
+        ),
+    }
+
+
+def _layer_detail(name: str, root: Path) -> dict[str, Any]:
+    _require_kit(name, root=root)
+    versions = list(kits_mod._kit_version_paths(root)[name].keys())
+    detail: dict[str, Any] = {
+        "name": name,
+        "versions": versions,
+        "latest_version": max(versions, key=kits_mod._version_key),
+        "applicability": get_applicability(name, root=root),
+    }
+    catalog = kits_mod.visible_catalog(browsing_view())
+    layer = catalog.layer_at(root)
+    if layer is None:  # the caller's private layer
+        catalog = kits_mod.visible_catalog()
+        layer = catalog.layer_at(root)
+    if layer is None:
+        return detail
+    held = catalog.find(name if layer.company_wide else f"{layer.name}/{name}")
+    served = held is not None and held.layer.name == layer.name
+    return {
+        **detail,
+        "source_layer": layer.name,
+        "offer": offer_of(catalog, f"{layer.name}/{name}"),
+        **kit_facts(
+            catalog,
+            layer,
+            address=held.address if served and held else None,
+        ),
     }
 
 
@@ -314,7 +389,7 @@ def list_versions(name: str, root: Path | None = None) -> list[str]:
     if root is not None:
         _require_kit(name, root=root)
         return list(kits_mod._kit_version_paths(root)[name].keys())
-    return list(kits_mod.find_kit(name, shared_view()).versions)
+    return list(kits_mod.find_kit(name, browsing_view()).versions)
 
 
 def get_applicability(name: str, root: Path | None = None) -> dict[str, Any]:
@@ -326,14 +401,12 @@ def get_applicability(name: str, root: Path | None = None) -> dict[str, Any]:
     :returns: The parsed manifest object as stored on disk; ``{}`` when the
         kit has none (the file is optional).
     :raises KitNotFoundError: If the kit is missing.
+    :raises BrokenKitError: If the file cannot be parsed.
     """
     root, name = _kit_place(name, root)
     if not writes.resolve_within(root, name).is_dir():
         raise KitNotFoundError(name)
-    manifest_file = kits_mod._manifest_path(root, name)
-    if not manifest_file.exists():
-        return {}
-    return json.loads(manifest_file.read_text(encoding="utf-8"))
+    return kits_mod.read_manifest(root, name)
 
 
 def _validate_new_manifest(applicability: dict[str, Any], name: str) -> None:
@@ -369,7 +442,9 @@ def get_changelog(name: str, root: Path | None = None) -> str:
     """
     root, name = _kit_place(name, root)
     path = writes.resolve_within(root, name, "CHANGELOG.md")
-    return path.read_text(encoding="utf-8") if path.exists() else ""
+    if not path.exists():
+        return ""
+    return path.read_text(encoding="utf-8", errors="replace")
 
 
 def get_section(
@@ -387,11 +462,11 @@ def get_section(
     :raises KitSectionNotFoundError: If the section id is unknown.
     """
     outline = kits_mod.read_kit_outline(
-        name, version, root=root, subject=shared_view()
+        name, version, root=root, subject=browsing_view()
     )
     meta = next((s for s in outline["sections"] if s["id"] == section_id), None)
     body = kits_mod.read_kit(
-        name, version, sections=[section_id], root=root, subject=shared_view()
+        name, version, sections=[section_id], root=root, subject=browsing_view()
     )
     return {
         "id": section_id,
@@ -605,16 +680,19 @@ def _read_index_sections(
 
     :param instr_dir: The staged ``instructions/`` directory.
     :param name: Kit name (for error messages).
-    :raises KitValidationError: If the index's ``domains`` is malformed, so
-        a rewrite never drops or silently repairs the tags.
+    :raises KitValidationError: If the index cannot be parsed or its
+        ``domains`` is malformed, so a rewrite never drops or silently
+        repairs the tags.
     """
-    raw = tomllib.loads((instr_dir / "index.toml").read_text(encoding="utf-8"))
-    summary = str(raw.get("summary", ""))
-    sections = [dict(s) for s in raw.get("sections", [])]
     try:
+        raw = parse_toml(read_text(instr_dir / "index.toml"))
+        summary = str(raw.get("summary", ""))
+        sections = [dict(s) for s in raw.get("sections", [])]
         domains = coerce_domain_ids(raw.get("domains", []), kit_name=name)
-    except ValueError as exc:
-        raise KitValidationError(str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise KitValidationError(
+            f"Index for kit {name!r}: {clipped(str(exc))}"
+        ) from exc
     return summary, sections, domains
 
 

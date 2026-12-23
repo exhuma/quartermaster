@@ -74,6 +74,8 @@ from app.eval.jobs import EvalJobNotFoundError
 from app.identity import current_sub
 from app.identity_middleware import IdentityMiddleware
 from app.kits import (
+    BrokenKitError,
+    CatalogRulesWriteError,
     KitConflictError,
     KitLayerNotFoundError,
     KitLayerReadonlyError,
@@ -81,6 +83,7 @@ from app.kits import (
     KitSectionNotFoundError,
     KitValidationError,
     KitVersionNotFoundError,
+    TeamNotFoundError,
     find_kit,
     read_kit,
     resolve_effective_version,
@@ -141,6 +144,9 @@ from app.routers import (
     metrics as metrics_router,
 )
 from app.routers import (
+    offers as offers_router,
+)
+from app.routers import (
     private_kits as private_kits_router,
 )
 from app.routers import (
@@ -148,6 +154,9 @@ from app.routers import (
 )
 from app.routers import (
     search as search_router,
+)
+from app.routers import (
+    teams as teams_router,
 )
 from app.services import prompt_catalog_service as prompt_catalog_svc
 from app.skills.catalog import link_search_results
@@ -1289,7 +1298,10 @@ _EXCEPTION_STATUS: dict[type[Exception], int] = {
     KitSectionNotFoundError: 404,
     KitLayerNotFoundError: 404,
     KitConflictError: 409,
+    BrokenKitError: 409,
     KitValidationError: 422,
+    CatalogRulesWriteError: 500,
+    TeamNotFoundError: 404,
     KitPathError: 400,
     KitLayerReadonlyError: 403,
     EvalJobNotFoundError: 404,
@@ -1454,6 +1466,8 @@ def create_app() -> FastAPI:
     application.include_router(private_kits_router.router)
     application.include_router(private_prompts_router.router)
     application.include_router(search_router.router)
+    application.include_router(teams_router.router)
+    application.include_router(offers_router.router)
 
     # Dev-only auth bypass: the token-minting router is imported and mounted
     # ONLY when explicitly enabled, so /auth/dev/* is a plain 404 in
