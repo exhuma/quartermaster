@@ -57,8 +57,12 @@ onMounted(fetchInfo)
       <ApiClients v-else-if="topic === 'api'" :info="info" />
       <template v-else-if="guide">
         <h1>Connect {{ guide.title }}</h1>
-        <section v-for="step in guide.steps" :key="step.title" class="mt-5">
-          <h2>{{ step.title }}</h2>
+        <section
+          v-for="(step, index) in guide.steps"
+          :key="index"
+          :class="step.title ? 'mt-5' : 'mt-3'"
+        >
+          <h2 v-if="step.title">{{ step.title }}</h2>
           <p>{{ step.text }}</p>
           <CodeSnippet
             v-for="snippet in step.snippets"

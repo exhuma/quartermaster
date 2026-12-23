@@ -31,6 +31,22 @@ describe('agentGuides', () => {
     expect(snippets('claude-code')).toContain(block.trimEnd())
   })
 
+  it('guides Claude chat to a context for every chat', () => {
+    const ids = agentGuides({
+      mcp_url: url,
+      mcp_client_id: null,
+      copilot_auth_enabled: false,
+      agents_md_block: block,
+    }).map((guide) => guide.id)
+    expect(ids.indexOf('claude-chat')).toBe(ids.indexOf('claude-code') + 1)
+    expect(snippets('claude-chat')).toContain(url)
+    expect(snippets('claude-chat')).toContain('call its resolve_kits tool')
+    expect(snippets('claude-chat')).toContain(
+      'Context for Quartermaster: Planning meals'
+    )
+    expect(snippets('claude-chat', 'qm-cli')).toContain('qm-cli')
+  })
+
   it.each(['claude-code', 'vs-code', 'opencode'])(
     'gives %s the client id when there is one',
     (id) => {
