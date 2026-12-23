@@ -2,7 +2,7 @@
 Cached search representations of texts: embeddings and BM25 indexes.
 
 Kit retrieval (:mod:`app.retrieval`) and domain matching
-(:mod:`app.domains`) both match a free text against a small set of
+(:mod:`app.domain_matching`) both match a free text against a small set of
 described items. This module holds what they share: the BM25 tokenizer, a
 BM25 index per set of texts, and the embedding of each text with the cosine
 similarity of a query to a set of texts.
@@ -38,18 +38,22 @@ _MEMO_MAX = 8192
 _BM25_CACHE_MAX = 32
 
 
-class IndexedText(Protocol):
-    """A text to index: its content, digest and visibility."""
+class EmbeddedText(Protocol):
+    """A text to embed: its content and visibility."""
 
     @property
     def text(self) -> str:
-        """The indexed text."""
+        """The text."""
         ...
 
     @property
     def private(self) -> bool:
         """Whether the text is private (its embedding never goes to disk)."""
         ...
+
+
+class IndexedText(EmbeddedText, Protocol):
+    """A text of a BM25 index, which is found again by its digest."""
 
     @property
     def digest(self) -> str:
@@ -92,7 +96,7 @@ def _write_vector(path: Path, vector: list[float]) -> None:
 
 
 def document_vectors(
-    embedder: Any, docs: Sequence[IndexedText], cache_dir: Path
+    embedder: Any, docs: Sequence[EmbeddedText], cache_dir: Path
 ) -> list[list[float]]:
     """
     Return one embedding per text, encoding only uncached ones.
@@ -129,7 +133,7 @@ def document_vectors(
 
 
 def cosines(
-    embedder: Any, text: str, docs: Sequence[IndexedText], cache_dir: Path
+    embedder: Any, text: str, docs: Sequence[EmbeddedText], cache_dir: Path
 ) -> np.ndarray:
     """
     Return the cosine similarity of *text* to each of *docs*.
@@ -194,6 +198,7 @@ def clear_caches() -> None:
 
 
 __all__ = [
+    "EmbeddedText",
     "IndexedText",
     "bm25_index",
     "clear_caches",

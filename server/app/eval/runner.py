@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from app import kits as kits_mod
-from app.kits import iter_catalog, read_kit_outline
+from app.kits import BrokenKitError, iter_catalog, read_kit_outline
 from app.resolver import assemble, slim_response
 from app.retrieval import CallerScope, select_hybrid
 from app.tokens import count_tokens
@@ -35,7 +35,7 @@ from .selection import (
     build_selection_report,
 )
 
-# ``resolve_kits``' default candidate limit (always_select kits come on top).
+# ``resolve_kits``' default candidate limit (mandatory kits come on top).
 RESOLVE_LIMIT = 8
 
 
@@ -209,7 +209,10 @@ def _catalog_majors() -> list[tuple[str, str, str]]:
         if info.broken:
             continue
         for version in info.versions:
-            outline = read_kit_outline(info.name, version, subject=view)
+            try:
+                outline = read_kit_outline(info.name, version, subject=view)
+            except BrokenKitError:  # an older major; the kit is served
+                continue
             majors.append((info.name, version, str(outline["summary"])))
     return majors
 

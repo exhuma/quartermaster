@@ -24,6 +24,7 @@ from app.eval.selection import (
     recall_at,
     summarize,
 )
+from tests.word_embedder import WordEmbedder
 
 
 def _result(
@@ -238,7 +239,7 @@ def context_cases(selection_catalog: Path) -> Path:
     """Two kits for one task, tagged with different domains, and the task
     asked by a team of each domain."""
     kits = selection_catalog.parent / "kits"
-    for kit, domain in (("mod-py", "software"), ("mod-vue", "networks")):
+    for kit, domain in (("mod-py", "software"), ("mod-vue", "transit")):
         index = kits / kit / "v1" / "instructions" / "index.toml"
         index.write_text(
             index.read_text().replace(
@@ -249,28 +250,31 @@ def context_cases(selection_catalog: Path) -> Path:
         )
     (kits / "catalog.toml").write_text(
         '[domains.software]\ndescription = "Python backend services."\n\n'
-        '[domains.networks]\ndescription = "Routers and customer VPNs."\n'
+        '[domains.transit]\ndescription = "Bus routes."\n'
     )
     cases = selection_catalog.parent / "context-cases.yaml"
     cases.write_text(
         "cases:\n"
-        "  - {id: app, task: write the guidance, context: our python backend,"
+        "  - {id: app, task: write the guidance, context: our software,"
         " kits_include: [mod-py], kits_forbid: [mod-vue]}\n"
-        "  - {id: net, task: write the guidance, context: our routers,"
+        "  - {id: net, task: write the guidance, context: our bus lines,"
         " kits_include: [mod-vue], kits_forbid: [mod-py]}\n"
     )
     return cases
 
 
-def test_pipelines_select_by_the_case_context(context_cases: Path) -> None:
+def test_pipelines_select_by_the_case_context(
+    context_cases: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """
-    Ensure the eval selects each case in its context: the same task puts
+    Ensure the eval selects each case in its context: the same task gets
     each team's kit first (one ranking for both could not), through the
     stub rerank too.
     """
     from app import retrieval_index
 
     retrieval_index.clear_caches()
+    WordEmbedder.install(monkeypatch)
     report = run_selection_eval(
         context_cases,
         pipelines=["hybrid", "hybrid+rerank"],
@@ -280,7 +284,7 @@ def test_pipelines_select_by_the_case_context(context_cases: Path) -> None:
         overall = report["pipelines"][name]["overall"]
         assert (overall["recall@1"], overall["ordered"]) == (1.0, 1.0)
     assert report["pipelines"]["hybrid+rerank"]["overall"]["engines"] == {
-        "bm25+rerank": 2
+        "hybrid+rerank": 2
     }
 
 

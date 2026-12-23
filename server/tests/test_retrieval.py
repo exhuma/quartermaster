@@ -250,10 +250,10 @@ def hybrid_runtime(catalog, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return settings
 
 
-def test_select_hybrid_appends_always_select_after_limit(
+def test_select_hybrid_appends_mandatory_after_limit(
     hybrid_runtime,
 ) -> None:
-    """Ensure the limit cuts retrieval and always_select kits come on top."""
+    """Ensure the limit cuts retrieval and mandatory kits come on top."""
     engine, selection = select_hybrid(
         "python", limit=1, subject=None, settings=hybrid_runtime
     )
@@ -326,7 +326,7 @@ def test_resolve_kits_hybrid_returns_retrieved_kits(
     assert result["engine"] == "hybrid"
     names = [k["name"] for k in result["kits"]]
     assert names[0] == "kit-release"
-    assert names[-1] == "kit-style"  # always_select, after the limit
+    assert names[-1] == "kit-style"  # mandatory, after the limit
     assert len(names) == 3
     release = result["kits"][0]
     assert release["requires_tools"] == ["git.tag"]
@@ -358,8 +358,8 @@ def test_resolve_kits_inlines_only_the_top_kit(hybrid_runtime) -> None:
         assert kit["skill"] == f"skill://v1/{kit['name']}/SKILL.md"
 
 
-def test_always_select_kits_are_flagged_pointers(hybrid_runtime) -> None:
-    """Ensure an appended always_select kit is named, flagged, not inlined."""
+def test_mandatory_kits_are_flagged_pointers(hybrid_runtime) -> None:
+    """Ensure an appended mandatory kit is named, flagged, not inlined."""
     result = resolver.resolve_kits(task="tag a release", limit=1)
     style = result["kits"][-1]
     assert (style["name"], style["mandatory"]) == ("kit-style", True)
@@ -467,7 +467,7 @@ def test_rerank_rejecting_every_kit_is_a_gap(
     hybrid_runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ensure no kit at all is a gap with an open question, and the
-    always_select kit is still listed."""
+    mandatory kit is still listed."""
     backend = _Backend({"kits": []})
     monkeypatch.setattr("app.llm.get_llm_backend", lambda _s: backend)
     result = resolver.resolve_kits(task="bake sourdough bread", limit=3)

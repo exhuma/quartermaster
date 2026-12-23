@@ -746,6 +746,7 @@ def _build_diagnostics(
         "engine": result.get("engine"),
         "clarification_used": clarification_used,
         "context_source": context_source,
+        "context_filter": result.get("context_filter", "none"),
         "domains": result.get("domains", []),
         "kit_scores": [
             {
@@ -808,8 +809,10 @@ async def resolve_kits(
     listed but none is inlined. Judge from the descriptions and load one only
     if it fits the task; otherwise carry on without a kit.
 
-    Pass the *context* of the project or team the task is asked in with
-    every call, so kits made for it come first.
+    Pass *context* with every call: it leaves out the kits made for other
+    work than this one. When the response has ``unsure_by_context``, the
+    server could not tell: skip the kits with ``only_for``, mandatory ones
+    too, if your work is in none of the fields they name.
 
     Re-call this whenever the work changes shape — a new change/plan request, a
     new subsystem or aspect, a direction shift, or right after a context
@@ -823,15 +826,16 @@ async def resolve_kits(
     :param task: Natural-language description of the work to be done. An
         empty task is not an error: the response carries no kits and a
         ``needs_clarification`` with reason ``"empty_task"``.
-    :param context: One to three sentences on where the task is asked: what
-        the project or team does, its domain, who uses it and its main
-        stack. Take it from the ``Context:`` line in the Quartermaster
-        section of AGENTS.md or of your system prompt, and pass the same
-        text on every call. It never selects kits by itself: it moves kits
-        made for that context up and kits made for other domains down, and
-        the reranker sees it. Without it you get the kits for the task
-        alone and, once per session, a ``needs_clarification`` with reason
-        ``"no_context"``.
+    :param context: One or two sentences on the work this task belongs to:
+        what it is about, who it is for and its field, e.g. "Web shop of a
+        small bakery, Python backend, for its customers." or "Planning meals
+        for a private household." Take it from the conversation or the
+        project (a ``Context:`` line in AGENTS.md or your system prompt, if
+        there is one), not from the user's job: a programmer may be asking
+        about a holiday. Name the field even when it seems obvious. Kits made
+        for other fields, mandatory ones included, are left out; leaving
+        *context* out offers every kit and, once per session, returns a
+        ``needs_clarification`` with reason ``"no_context"``.
     :param limit: Maximum number of retrieved kits to return. Mandatory
         kits (``mandatory`` in the ``catalog.toml`` of a company-wide layer
         or of one of the user's teams) are appended after this cut and
@@ -859,7 +863,9 @@ async def resolve_kits(
         client that advertised elicitation); it cannot override a deployment
         that disabled asking.
     :returns: A lean ``{confidence, kits, requires_tools, version_report,
-        needs_clarification, warnings, gap}``. *confidence* is ``"low"`` when
+        needs_clarification, warnings, gap}``, plus ``left_out_by_context``
+        when your *context* left kits out and ``unsure_by_context`` when it
+        fits a field only just. *confidence* is ``"low"`` when
         the listed kits probably do not apply or no kit matched the task,
         else ``"medium"``.
         ``requires_tools`` is the sorted union of the opaque tool IDs the
@@ -873,17 +879,25 @@ async def resolve_kits(
         *context*: the kits are still returned, it comes once per session
         (on every call without a session) and its *question* is an
         instruction for you, not a question for the user.
+        ``left_out_by_context`` is ``{domains, hint}``: by field, how many
+        ``kits`` your context left out and how many of them are
+        ``mandatory``. Nothing is wrong when the work is not in one of those
+        fields, also when no kit is left; otherwise call again with a
+        context that names the field.
+        ``unsure_by_context`` is ``{domains, hint}``: the fields your context
+        may or may not belong to. The kits made for them carry ``only_for``
+        (their fields) and are not inlined; you decide whether they apply.
         ``version_report`` is ``null`` unless a kit has a ``version_note``
         (other majors exist), then how to report it to the user. ``gap`` is
-        ``null`` unless no kit matched, then ``{detected, reason,
+        ``null`` unless the catalog lacks a kit, then ``{detected, reason,
         suggested_title, suggested_summary, file_hint}``. Each kit carries
         ``name``, ``version``, ``description`` and ``skill`` (the
         ``skill://`` URI of the served major's ``SKILL.md``, readable with
         ``resources/read``;
         ``skills/get`` lists its files with digests), plus
-        ``mandatory: true``, ``requires_tools`` and
+        ``mandatory: true``, ``only_for``, ``requires_tools`` and
         ``version_note`` when they apply. Unless *confidence* is
-        ``"low"``, the first kit also carries
+        ``"low"`` or it has ``only_for``, the first kit also carries
         ``always_load_markdown`` and ``fetch_on_demand``
         (``[{id, title}]``; fetch with ``get_kit(name, sections=[id])`` or
         the skill file ``<id>.md``). Reading a skill file in an MCP session
@@ -895,7 +909,9 @@ async def resolve_kits(
         the request belongs to no MCP session (the sessionless 2026-07-28
         protocol). When *include_diagnostics* is set, the response also
         carries ``_diagnostics`` and the diagnostic fields (``engine``,
-        ``candidates``, ``rerank``, ``coverage``, per-kit
+        ``candidates``, ``rerank``, ``coverage``, ``context_filter`` (whether
+        the context was judged; ``skipped`` without embeddings, when every
+        kit stays), the matched ``domains``, per-kit
         ``score``/``confidence``/``reasons``).
     """
     can_elicit = _may_elicit(ctx, interactive=interactive)

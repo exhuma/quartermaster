@@ -1,0 +1,4 @@
+# The domain of a catalog for software development only. There are no kits.
+
+[domains.software-development]
+description = "Building and maintaining software: web applications and websites, mobile apps, web APIs and backend services, libraries, front ends, scripts, application databases, CI pipelines and releases."

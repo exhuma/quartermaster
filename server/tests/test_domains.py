@@ -13,11 +13,13 @@ import pytest
 
 from app import retrieval_index
 from app.config import KitLayerConfig
-from app.domains import Domain, MatchRule, load_registry, match_domains
+from app.domain_matching import MatchRule, match_domains
+from app.domains import Domain, load_registry
 from app.kits import KitValidationError, read_kit_outline
 from app.private_kits import private_root_for
 from app.retrieval_documents import build_documents
 from app.services import kit_service
+from tests.word_embedder import WordEmbedder
 
 
 def _write_domains(root: Path, descriptions: dict[str, str]) -> None:
@@ -157,106 +159,98 @@ def test_section_write_rejects_bad_domain_tags(
 
 
 _DOMAINS = [
-    Domain("network-operations", "Routers, customer VPNs and internet access."),
-    Domain("software-development", "Web APIs, backend services and apps."),
-    Domain(
-        "transit-operations", "Bus routes, timetables and the tram network."
-    ),
+    Domain("network-operations", "Customer VPNs, and internet access."),
+    Domain("software-development", "Apps: web APIs, front ends."),
+    Domain("transit-operations", "Bus routes and timetables."),
+    Domain("home-cooking", "Dinner recipes and shopping."),
 ]
-
-
-class _AxisEmbedder:
-    """A stub embedder: one axis per domain word, so cosines are exact."""
-
-    model_id = "axis-stub"
-    _axes = ("routers", "backend", "bus")
-
-    def encode(self, texts: list[str]) -> list[list[float]]:
-        return [
-            [float(word in text.lower()) for word in self._axes] + [0.5]
-            for text in texts
-        ]
-
-
-class _FailingEmbedder:
-    model_id = "failing-stub"
-
-    def encode(self, texts: list[str]) -> list[list[float]]:
-        raise RuntimeError("model gone")
 
 
 @pytest.mark.parametrize(
     ("context", "expected"),
     [
-        ("We run the routers of an ISP.", ["network-operations"]),
-        # "network" names one domain's text and another's name: the best
-        # BM25 score wins alone.
-        ("Our network team runs routers.", ["network-operations"]),
-        ("We bake bread.", []),
+        ("We run routers.", ["network-operations"]),
+        ("A web API.", ["software-development"]),
         ("Bus routers.", ["network-operations", "transit-operations"]),
+        # As close to its own domain as to the everyday field about cooking.
+        ("Plan dinner.", ["home-cooking"]),
+        ("We bake bread.", []),
     ],
-    ids=["one", "best-only", "none", "tie"],
+    ids=["one", "another", "two", "everyday-domain", "none"],
 )
-def test_keywords_match_the_best_domain_without_embeddings(
-    context: str, expected: list[str]
+def test_a_context_fits_the_domains_it_is_closest_to(
+    tmp_path: Path, context: str, expected: list[str]
 ) -> None:
-    """
-    Ensure that without an embedder a context matches the domain sharing
-    the most keyword weight with it (all of them on a tie), and none when
-    it shares no keyword.
-    """
-    retrieval_index.clear_caches()
-    matched = match_domains(context, _DOMAINS, rule=MatchRule(0.9, 0.0))
-    assert list(matched) == expected
-
-
-@pytest.mark.parametrize(
-    ("context", "rule", "expected"),
-    [
-        # Two domains at ~0.745 each, the third at ~0.149.
-        (
-            "Routers and a backend.",
-            MatchRule(min_score=0.7, max_gap=0.05),
-            ["network-operations", "software-development"],
-        ),
-        ("Routers and a backend.", MatchRule(min_score=0.8, max_gap=0.5), []),
-        # One domain at 1.0, the others at 0.2: above the floor, too far.
-        (
-            "Routers of an ISP.",
-            MatchRule(min_score=0.1, max_gap=0.5),
-            ["network-operations"],
-        ),
-    ],
-    ids=["even", "below-floor", "beyond-gap"],
-)
-def test_embeddings_match_domains_by_floor_and_gap(
-    tmp_path: Path, context: str, rule: MatchRule, expected: list[str]
-) -> None:
-    """
-    Ensure that with an embedder a domain matches when its cosine
-    similarity to the context reaches the floor and lies within the gap
-    below the best domain's: every domain the context fits about equally,
-    none when the best is below the floor, not one far below the best.
-    """
+    """Ensure a context fits every domain it is about, and none when it is
+    about something else."""
     retrieval_index.clear_caches()
     matched = match_domains(
         context,
         _DOMAINS,
-        rule=rule,
-        embedder=_AxisEmbedder(),
+        rule=MatchRule(0.1, 0.05),
+        embedder=WordEmbedder(),
         cache_dir=tmp_path,
     )
+    assert matched is not None
     assert list(matched) == expected
 
 
-def test_failed_embedding_falls_back_to_keywords(tmp_path: Path) -> None:
-    """Ensure an embedder failure never breaks matching: keywords decide."""
+def test_the_best_phrase_of_a_description_counts(tmp_path: Path) -> None:
+    """Ensure a context about one thing of a long list is as close to the
+    domain as if the list had nothing else."""
+    retrieval_index.clear_caches()
+
+    def score(description: str) -> float:
+        matched = match_domains(
+            "A web API.",
+            [Domain("shop", description)],
+            rule=MatchRule(0.1, 0.0),
+            embedder=WordEmbedder(),
+            cache_dir=tmp_path,
+        )
+        assert matched is not None
+        return matched["shop"]
+
+    assert score("Web APIs.") == score("Bus lines: web APIs, dinner, routers.")
+
+
+class _Angles:
+    """A stub embedder with chosen similarities to the context."""
+
+    model_id = "angles-stub"
+    _cosines = {"near": 0.9, "far": 0.7}
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        vectors = []
+        for text in texts:
+            word = text.partition(":")[0]
+            cosine = {"context": 1.0, **self._cosines}.get(word, 0.6)
+            vectors.append([cosine, (1 - cosine**2) ** 0.5])
+        return vectors
+
+
+@pytest.mark.parametrize(
+    ("rule", "expected"),
+    [
+        (MatchRule(0.05, 0.25), ["near", "far"]),
+        (MatchRule(0.15, 0.25), ["near"]),
+        (MatchRule(0.05, 0.15), ["near"]),
+        (MatchRule(0.35, 0.25), []),
+    ],
+    ids=["both", "score", "gap", "none"],
+)
+def test_the_settings_say_how_close_a_domain_must_be(
+    tmp_path: Path, rule: MatchRule, expected: list[str]
+) -> None:
+    """Ensure the least lead over the everyday fields (here 0.3 and 0.1) and
+    the largest distance to the closest domain (0.2) both count."""
     retrieval_index.clear_caches()
     matched = match_domains(
-        "We run the routers of an ISP.",
-        _DOMAINS,
-        rule=MatchRule(0.99, 0.0),
-        embedder=_FailingEmbedder(),
+        "context",
+        [Domain("near", "Near."), Domain("far", "Far.")],
+        rule=rule,
+        embedder=_Angles(),
         cache_dir=tmp_path,
     )
-    assert list(matched) == ["network-operations"]
+    assert matched is not None
+    assert list(matched) == expected

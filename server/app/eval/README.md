@@ -20,9 +20,9 @@ Corpus sources (`corpus.py`):
   major's summary (`corpus.self_probe_text`), expecting that kit.
 - **authored** — an optional `eval-cases.yaml` at the catalog root, written by
   the domain owner: tasks with `kits_include` / `kits_forbid`, and an
-  optional `context`. The context says what the project or team does,
-  in one to three sentences; the runner passes it to the selection with
-  the task. Self-probes have no context.
+  optional `context`. The context says what the work is about, who it is for
+  and its field, in one or two sentences; the runner passes it to the
+  selection with the task. Self-probes have no context.
 
 ```yaml
 cases:
@@ -60,6 +60,17 @@ replaced the trait vocabulary with this selection live in
 
     uv run python -m app.eval --kits-root ./my-kits \
         --selection tests/fixtures/eval/description-selection-cases.yaml
+
+
+## Contexts
+
+`python -m app.eval --contexts FILE` runs a list of contexts, each with the
+domains it belongs to, through the context filter's domain match and counts
+the contexts that miss their domain and those kept for another one
+(`contexts.py`). It needs the domains of a catalog only, no kits. The
+contexts of this repository are in
+`server/tests/fixtures/eval/context-cases.yaml`, the results in
+`CONTEXT-RESULTS.md` beside it.
 
 ## Surfaces
 

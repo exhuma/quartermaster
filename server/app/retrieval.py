@@ -9,14 +9,10 @@ reciprocal rank fusion. When an LLM backend is configured (:mod:`app.llm`),
 it reorders the top candidates and may drop the ones that do not fit; any
 failure keeps the fused order.
 
-A caller may describe its context: what the project or team the task is for
-does. The context never selects kits by itself. When it matches a catalog
-domain (:mod:`app.domains`), the kits that fit the context form one more
-ranked list in the fusion, weighted by ``QM_DOMAIN_BOOST_WEIGHT``: the kits
-tagged with a matched domain, and the untagged kits, which fit every
-domain, each by the tags of the major the caller is served. Only the kits
-made for other domains get no push, and no kit is removed. The rerank sees
-the context and each candidate's domain tags.
+A caller may describe its context: what the work is about. Kits made for
+other work are left out before any ranking (:mod:`app.context_filter`), so
+neither the rankings nor the rerank ever see them. The rerank sees the
+context and each candidate's domain tags.
 
 The response scales with the number of kits returned, never with the
 catalog: only the fused top candidates reach the reranker, and only the top
@@ -31,22 +27,18 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from app import domains as domains_mod
 from app.catalog.layering import CTX_SUBJECT
+from app.context_filter import filter_by_context
 from app.kits import visible_catalog
 from app.rerank import rerank, rerank_outcome
-from app.retrieval_documents import (
-    KitDocument,
-    build_documents,
-    served_domains,
-)
+from app.retrieval_documents import KitDocument, build_documents
 from app.retrieval_index import bm25_index, cosines, tokenize
 
 logger = logging.getLogger(__name__)
@@ -57,10 +49,6 @@ RERANK_SUFFIX = "+rerank"
 #: The only ``reasons`` entry of a mandatory kit appended after the
 #: ``limit`` cut.
 MANDATORY_REASON = "mandatory"
-#: Stands for the domain of an untagged kit the caller's context boosted: it
-#: fits any domain. Its reason reads ``domain:*``; domain ids never contain
-#: ``*``.
-ANY_DOMAIN = "*"
 RETRIEVAL_ENGINES = frozenset(
     {
         ENGINE_HYBRID,
@@ -86,8 +74,6 @@ class Hit:
     :param dense_rank: 1-based embedding rank, ``None`` without embeddings.
     :param cosine: Cosine similarity to the task, ``None`` without
         embeddings.
-    :param domains: Why the context boosted the kit: the matched domains it
-        is tagged with, or ``(ANY_DOMAIN,)`` for an untagged kit.
     """
 
     doc: KitDocument
@@ -95,7 +81,6 @@ class Hit:
     bm25_rank: int | None
     dense_rank: int | None
     cosine: float | None
-    domains: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -103,36 +88,15 @@ class CallerScope:
     """
     What selection knows about the caller's project besides the task.
 
-    :param context: What the project or team the task is for does (free
-        text): it boosts the kits of the domains it matches, and the rerank
-        sees it. ``None`` or blank for no context.
+    :param context: What the work is about (free text): it leaves out the
+        kits made for other work, and the rerank sees it. ``None`` or blank
+        for no context.
     :param pins: The caller's per-kit major-version pins: a kit fits the
-        domains of the major it is served at (see
-        :func:`app.retrieval_documents.served_domains`).
+        domains of the major it is served at.
     """
 
     context: str | None = None
     pins: Mapping[str, str] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class DomainBoost:
-    """
-    The push a caller's context gives the kits that fit it.
-
-    :param matched: The domains the context matched, ``{id: score}``, best
-        first (:func:`app.domains.match_domains`); empty for no push.
-    :param weight: The weight of the domain list relative to the task's
-        rankings together (one or two), so that it means the same with and
-        without embeddings; ``0`` for no push.
-    :param fit: The domain tags of the major each kit is served at
-        (:func:`app.retrieval_documents.served_domains`); a kit missing
-        from it fits by the tags of its own document.
-    """
-
-    matched: Mapping[str, float]
-    weight: float
-    fit: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 # --- retrieval ---------------------------------------------------------------
@@ -162,15 +126,13 @@ def retrieve(
     cache_dir: Path | None = None,
     top_n: int = 25,
     rrf_k: int = RRF_K,
-    boost: DomainBoost | None = None,
 ) -> list[Hit]:
     """
     Rank kits for *task* by fused BM25 and embedding ranks.
 
     A document enters the BM25 ranking only when it shares a keyword with
     the task; with an embedder every document is in the embedding ranking.
-    Each kit appears once, with its best major. With a *boost*, the domain
-    list is fused in before the *top_n* cut (:func:`_boost`).
+    Each kit appears once, with its best major.
 
     :param task: The task text.
     :param docs: The caller's documents
@@ -180,7 +142,6 @@ def retrieve(
         embedder).
     :param top_n: Number of kits to return.
     :param rrf_k: The reciprocal rank fusion constant.
-    :param boost: The push of the caller's context, ``None`` for none.
     :returns: Up to *top_n* hits, best first.
     """
     if not docs or not task.strip():
@@ -214,10 +175,7 @@ def retrieve(
                 cosine=None if cos is None else float(cos[i]),
             )
         )
-    hits.sort(key=_by_score)
-    if boost is not None and boost.matched and boost.weight > 0:
-        weight = boost.weight * (1 if cos is None else 2)
-        hits = sorted(_boost(hits, boost, weight, rrf_k), key=_by_score)
+    hits.sort(key=lambda h: (-h.score, h.doc.name, h.doc.version))
     seen: set[str] = set()
     best: list[Hit] = []
     for hit in hits:
@@ -225,39 +183,6 @@ def retrieve(
             seen.add(hit.doc.name)
             best.append(hit)
     return best[:top_n]
-
-
-def _by_score(hit: Hit) -> tuple[float, str, str]:
-    return -hit.score, hit.doc.name, hit.doc.version
-
-
-def _boost(
-    hits: Sequence[Hit],
-    boost: DomainBoost,
-    weight: float,
-    rrf_k: int,
-) -> list[Hit]:
-    """
-    Fuse the domain list into *hits* (fused, best first).
-
-    The list holds the kits that fit the context, in their fused order: a
-    kit served at a major tagged with a matched domain, or with no domain
-    at all (it fits every domain). The majors of one kit share its rank and
-    its fit. Each adds ``weight / (rrf_k + rank)`` to its score. A kit made
-    only for other domains keeps its score: the boost reorders, it never
-    removes.
-    """
-    ranks: dict[str, int] = {}
-    boosted = []
-    for hit in hits:
-        kit_tags = boost.fit.get(hit.doc.name, hit.doc.domains)
-        tags = tuple(t for t in kit_tags if t in boost.matched)
-        if tags or not kit_tags:
-            rank = ranks.setdefault(hit.doc.name, len(ranks) + 1)
-            score = hit.score + weight / (rrf_k + rank)
-            hit = replace(hit, score=score, domains=tags or (ANY_DOMAIN,))
-        boosted.append(hit)
-    return boosted
 
 
 # --- the resolve_kits selection ----------------------------------------------
@@ -280,7 +205,6 @@ def _candidate(
         reasons.append(f"bm25:#{hit.bm25_rank}")
     if hit.dense_rank is not None:
         reasons.append(f"embedding:#{hit.dense_rank}")
-    reasons += [f"domain:{d}" for d in hit.domains]
     if rerank_rank is not None:
         reasons.append(f"rerank:#{rerank_rank}")
     return _entry(hit.doc, round(hit.score, 4), confidence, reasons)
@@ -323,40 +247,6 @@ def _runtime(settings: Any, backend: Any) -> tuple[Any, Path | None, Any]:
     return embedder, Path(settings.embeddings_cache_dir), backend
 
 
-def _match_context(
-    scope: CallerScope,
-    docs: Sequence[KitDocument],
-    subject: Any,
-    settings: Any,
-    embedder: Any,
-) -> DomainBoost:
-    """
-    Return the push the context of *scope* gives the kits that fit it.
-
-    The context is matched against the declared domains of the majors the
-    caller is served at. Nothing matches without a context, a boost weight
-    in *settings* or a served major with a tag.
-    """
-    weight = getattr(settings, "domain_boost_weight", 0.0)
-    if not scope.context or weight <= 0 or not any(d.domains for d in docs):
-        return DomainBoost({}, weight)
-    fit = served_domains(docs, scope.pins, subject)
-    tags = {tag for kit_tags in fit.values() for tag in kit_tags}
-    if not tags:
-        return DomainBoost({}, weight)
-    registry, _problems = domains_mod.load_registry(subject)
-    matched = domains_mod.match_domains(
-        scope.context,
-        [registry[tag] for tag in sorted(tags) if tag in registry],
-        rule=domains_mod.MatchRule(
-            settings.domain_min_score, settings.domain_max_gap
-        ),
-        embedder=embedder,
-        cache_dir=Path(settings.embeddings_cache_dir),
-    )
-    return DomainBoost(matched, weight, fit)
-
-
 def _run_rerank(
     backend: Any,
     task: str,
@@ -374,7 +264,7 @@ def _run_rerank(
     }
 
 
-def _always_selected(
+def _mandatory(
     docs: Sequence[KitDocument], chosen: set[str]
 ) -> list[dict[str, Any]]:
     """Return the entries of the mandatory kits not *chosen*."""
@@ -409,7 +299,7 @@ def select_hybrid(
     :param subject: As for
         :func:`app.retrieval_documents.build_documents`.
     :param settings: Application settings; ``None`` runs BM25 alone with the
-        default candidate count and no domain boost.
+        default candidate count, and no context leaves anything out.
     :param backend: The LLM backend for the rerank: the configured one by
         default, ``None`` for no rerank.
     :param scope: The caller's context and pins (:class:`CallerScope`);
@@ -417,11 +307,9 @@ def select_hybrid(
     :returns: ``(engine, selection)``; *engine* is ``hybrid`` or ``bm25``
         (no embedder), with ``+rerank`` when an LLM reordered the result.
         *selection* is ``{candidates, retrieved, rerank, confidence,
-        coverage, domains, warnings}``: each candidate
+        coverage, context_filter, warnings}``: each candidate
         ``{name, latest_version, score, confidence, reasons, summary}``
-        (plus ``mandatory`` and ``requires_tools`` when set), with a
-        ``domain:<id>`` reason per matched domain that boosted it
-        (``domain:*`` for an untagged kit, see :data:`ANY_DOMAIN`); an
+        (plus ``mandatory`` and ``requires_tools`` when set); an
         appended mandatory kit has the reasons
         ``[MANDATORY_REASON]``; *retrieved* is the number of fused
         candidates before the rerank and the *limit* cut; *rerank* is
@@ -429,17 +317,22 @@ def select_hybrid(
         ``changed``, ``unchanged`` or ``failed`` (the fused order was
         kept); *confidence* is ``low`` when no kit was retrieved or the match
         is weak, else ``medium``; *coverage* is ``1.0`` when any kit was
-        retrieved, else ``0.0``; *domains* lists the domains the context
-        matched, ``{id, score}`` each, best first (empty without a context,
-        matched domain or boost).
+        retrieved, else ``0.0``; *context_filter* is the
+        :class:`~app.context_filter.ContextFilter`: what the context left
+        out and why.
     """
     embedder, cache_dir, backend = _runtime(settings, backend)
     scope = scope or CallerScope()
     context = (scope.context or "").strip() or None
     catalog = visible_catalog(subject)
     docs, warnings = build_documents(catalog)
-    boost = _match_context(
-        replace(scope, context=context), docs, catalog, settings, embedder
+    docs, context_filter = filter_by_context(
+        docs,
+        context,
+        pins=scope.pins,
+        subject=catalog,
+        settings=settings,
+        embedder=embedder,
     )
     hits = retrieve(
         task,
@@ -447,7 +340,6 @@ def select_hybrid(
         embedder=embedder,
         cache_dir=cache_dir,
         top_n=max(limit, getattr(settings, "selection_candidates", 25)),
-        boost=boost,
     )
     engine = ENGINE_HYBRID if embedder is not None else ENGINE_BM25
     retrieved = len(hits)
@@ -467,26 +359,66 @@ def select_hybrid(
     ]
     return engine, {
         "candidates": selected
-        + _always_selected(docs, {c["name"] for c in selected}),
+        + _mandatory(docs, {c["name"] for c in selected}),
         "retrieved": retrieved,
         "rerank": rerank_info,
         "confidence": confidence,
         "coverage": 1.0 if selected else 0.0,
-        "domains": [{"id": i, "score": s} for i, s in boost.matched.items()],
+        "context_filter": context_filter,
         "warnings": warnings,
     }
 
 
+def retrieve_fitting(
+    task: str,
+    subject: Any,
+    names: Collection[str],
+    *,
+    context: str | None,
+    settings: Any,
+) -> list[str]:
+    """
+    Return which of some kits fit *task* and *context*, best first.
+
+    Unlike :func:`select_hybrid`, which always lists the closest kits, this
+    keeps only those that fit by themselves: with embeddings, a kit must
+    reach ``selection_min_score``; without, share a keyword. No rerank.
+
+    :param task: The task text.
+    :param subject: A view that has the kits, as for
+        :func:`app.retrieval_documents.build_documents`.
+    :param names: The addresses of the kits to choose from.
+    :param context: What the work is about; ``None`` for none.
+    :param settings: As for :func:`select_hybrid`.
+    """
+    embedder, cache_dir, _ = _runtime(settings, None)
+    catalog = visible_catalog(subject)
+    docs, _warnings = build_documents(catalog)
+    docs, _filter = filter_by_context(
+        [doc for doc in docs if doc.name in names],
+        (context or "").strip() or None,
+        pins={},
+        subject=catalog,
+        settings=settings,
+        embedder=embedder,
+    )
+    floor = getattr(settings, "selection_min_score", 0.0)
+    return [
+        hit.doc.name
+        for hit in retrieve(task, docs, embedder=embedder, cache_dir=cache_dir)
+        if hit.cosine is None or hit.cosine >= floor
+    ]
+
+
 __all__ = [
     "MANDATORY_REASON",
-    "ANY_DOMAIN",
     "ENGINE_BM25",
     "ENGINE_HYBRID",
     "RERANK_SUFFIX",
     "RETRIEVAL_ENGINES",
     "CallerScope",
-    "DomainBoost",
     "Hit",
     "retrieve",
+    "retrieve_fitting",
     "select_hybrid",
 ]

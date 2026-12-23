@@ -669,26 +669,20 @@ class Settings(BaseSettings):
         kit must reach (``QM_SELECTION_MIN_SCORE``). Below it the kits are
         listed with ``low`` confidence and none is inlined. The default suits
         the default ``embeddings_model``; ``0`` turns the check off.
-    :param domain_min_score: Cosine similarity between a caller's context
-        and a catalog domain's description that a matched domain reaches
-        (``QM_DOMAIN_MIN_SCORE``; see :class:`app.domains.MatchRule`): a
-        context below it for every domain matches none. The value belongs
-        to the embedding model and the domain descriptions; the default
-        suits the default ``embeddings_model``. Without embeddings, the
-        domain that shares the most keywords with the context matches.
-    :param domain_max_gap: How far below the best domain's cosine
-        similarity another domain may lie and still match
-        (``QM_DOMAIN_MAX_GAP``): a context matches the domain it fits best,
-        and others only when it fits them about as well. ``0`` matches the
-        best domain only.
-    :param domain_boost_weight: Weight of the ranked list of the kits that
-        fit a matched context (tagged with a matched domain, or untagged),
-        relative to the task's keyword and embedding rankings together
-        (``QM_DOMAIN_BOOST_WEIGHT``; see :mod:`app.retrieval`). The default
-        lets such a kit pass kits made for other domains only when they fit
-        the task about as well (see
-        ``tests/fixtures/eval/CONTEXT-RESULTS.md``); ``0`` turns the boost
-        off (the rerank still sees the context).
+    :param domain_min_score: When a caller's context fits a catalog domain
+        (``QM_DOMAIN_MIN_SCORE``; see :mod:`app.domain_matching`): how much
+        closer the context must be to the domain's description than to the
+        closest of a fixed list of everyday fields, as a difference of
+        cosine similarities. A kit made only for domains the context does not
+        fit is left out. Lower values leave out less. The default suits the
+        default ``embeddings_model``. Without embeddings nothing is left out.
+    :param domain_max_gap: How far below the closest domain's cosine
+        similarity another domain may lie and still fit
+        (``QM_DOMAIN_MAX_GAP``). ``0`` fits the closest domain only.
+    :param domain_sure_score: The score, on the scale of *domain_min_score*,
+        from which a domain fits clearly (``QM_DOMAIN_SURE_SCORE``). Kits of
+        domains that fit less are listed for the agent to judge and not
+        inlined. A value not above *domain_min_score* turns this off.
     :param elicitation_enabled: When true (default), ``resolve_kits`` may ask
         the user (via MCP elicitation) to clarify an empty task or one no kit
         matched, if the call is interactive (its ``interactive`` argument, true
@@ -879,10 +873,10 @@ class Settings(BaseSettings):
     # descriptions (app/retrieval.py). Read per request.
     selection_candidates: int = Field(default=25, ge=1, le=100)
     selection_min_score: float = 0.55
-    # Caller context: domains matched against it boost their kits.
-    domain_min_score: float = 0.58
-    domain_max_gap: float = Field(default=0.05, ge=0.0)
-    domain_boost_weight: float = Field(default=0.05, ge=0.0)
+    # Caller context: when it fits a domain (app/domain_matching.py).
+    domain_min_score: float = -0.08
+    domain_max_gap: float = Field(default=0.08, ge=0.0)
+    domain_sure_score: float = 0.0
     # MCP elicitation for the one-shot ``resolve_kits`` tool: the deployment
     # switch for asking the user to clarify empty or unmatched tasks. Off,
     # or when the client cannot be asked, open questions are returned as

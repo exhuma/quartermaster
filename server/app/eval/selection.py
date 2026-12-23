@@ -23,9 +23,9 @@ Metrics, per pipeline, over the *positive* cases (at least one expected kit):
 * ``miss@5`` — share of cases with no expected kit in the top 5.
 
 Over the positive cases that also name kits they must not select
-(``kits_forbid``): a pipeline delivers at most ``limit`` kits and never
-filters by anything but the task, so a forbidden kit often comes along;
-what matters is where it ranks.
+(``kits_forbid``): a pipeline delivers up to ``limit`` kits however well
+they fit the task, so a forbidden kit that the case's context does not leave
+out often comes along; what matters is where it ranks.
 
 * ``forbid@1`` — share of those cases whose first kit, the one
   ``resolve_kits`` inlines, is forbidden.
@@ -73,7 +73,7 @@ class SelectionPipeline(Protocol):
 
     def rank(self, task: str, context: str | None = None) -> Ranking:
         """Return the ranked kits the pipeline would deliver for *task* in
-        *context* (what the project or team does; ``None`` for none)."""
+        *context* (what the work is about; ``None`` for none)."""
         ...
 
 

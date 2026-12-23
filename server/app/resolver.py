@@ -33,6 +33,16 @@ count as delivered too.
 
 When retrieval finds no kit for the task, the response carries a ``gap``
 block, so the agent can file the missing capability with the gap tools.
+
+A context leaves out the kits made for other work
+(:mod:`app.context_filter`). The response then says, under
+``left_out_by_context``, how many of the caller's kits that were, by domain,
+so the agent can call again when its context was too vague. Having no kit
+for work outside every domain is the right answer and no gap.
+
+Kits made for a field the context fits only just are never inlined. They name
+their fields under ``only_for``, and ``unsure_by_context`` tells the agent to
+skip them, mandatory ones included, when its work is something else.
 """
 
 from __future__ import annotations
@@ -45,8 +55,10 @@ from app import embeddings, session_ledger, telemetry
 from app.catalog.layering import CTX_SUBJECT
 from app.clarification import NO_CONTEXT, needs_clarification
 from app.config import get_settings
+from app.context_filter import ContextFilter
 from app.identity import current_sub
 from app.kits import (
+    BrokenKitError,
     find_kit,
     read_kit,
     read_kit_outline,
@@ -81,12 +93,28 @@ VERSION_REPORT = (
     "repository root and pass that table as pins from then on."
 )
 
+#: What the agent does with ``left_out_by_context``.
+LEFT_OUT_HINT = (
+    "Kits for these fields were left out: your context is about other work. "
+    "If the task does belong to one of them, call again with a context that "
+    "says so."
+)
+
+#: What the agent does with ``unsure_by_context``.
+UNSURE_HINT = (
+    "Your context does not say clearly whether the work is in these fields. "
+    "Judge it yourself: if it is not, skip every kit whose only_for names "
+    "them, also the mandatory ones. If it is, use these kits as usual; none "
+    "of them is inlined, so read the ones you need."
+)
+
 # Fields returned only under ``include_diagnostics``; see slim_response.
 _DIAGNOSTIC_TOP_KEYS = (
     "engine",
     "candidates",
     "rerank",
     "coverage",
+    "context_filter",
     "domains",
 )
 _DIAGNOSTIC_KIT_KEYS = ("score", "confidence", "reasons", "key")
@@ -235,8 +263,11 @@ def _gap_block(task: str, selection: dict[str, Any]) -> dict[str, Any] | None:
     A gap is a task for which selection returned no kit (mandatory
     kits do not count). With embeddings, every kit has some similarity to
     any task, so a gap is only reported when the LLM rerank rejects them all.
+    A context that left kits out because it fits no domain is about work this
+    catalog is not for, so nothing is missing from it.
     """
-    if selection["coverage"] > 0:
+    context = _context_filter(selection)
+    if selection["coverage"] > 0 or (context.left_out and not context.matched):
         return None
     return {
         "detected": True,
@@ -249,6 +280,36 @@ def _gap_block(task: str, selection: dict[str, Any]) -> dict[str, Any] | None:
             else "No issue backend configured."
         ),
     }
+
+
+def _context_filter(selection: dict[str, Any]) -> ContextFilter:
+    return selection.get("context_filter") or ContextFilter()
+
+
+def _left_out(context: ContextFilter) -> dict[str, Any]:
+    """
+    Return the ``left_out_by_context`` field, nothing when all kits fit.
+
+    Only kits the caller may see are counted. A kit made for several of the
+    domains counts under each (:class:`app.context_filter.LeftOut`).
+    """
+    if not context.left_out:
+        return {}
+    domains = {}
+    for domain_id, count in context.left_out.items():
+        domains[domain_id] = {"kits": count.kits}
+        if count.mandatory:
+            domains[domain_id]["mandatory"] = count.mandatory
+    return {"left_out_by_context": {"domains": domains, "hint": LEFT_OUT_HINT}}
+
+
+def _unsure(kits: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return the ``unsure_by_context`` field, nothing when no kit in the
+    response is unsure."""
+    fields = sorted({f for kit in kits for f in kit.get("only_for", [])})
+    if not fields:
+        return {}
+    return {"unsure_by_context": {"domains": fields, "hint": UNSURE_HINT}}
 
 
 def _version_report(kits: list[dict[str, Any]]) -> str | None:
@@ -275,6 +336,7 @@ def empty_task_result() -> dict[str, Any]:
         "rerank": None,
         "confidence": "low",
         "coverage": 0.0,
+        "context_filter": "none",
         "domains": [],
         "kits": [],
         "requires_tools": [],
@@ -344,9 +406,21 @@ class _Inliner:
 
 
 def _kit_entry(
-    candidate: dict[str, Any], *, inline: _Inliner | None, request: _Request
+    candidate: dict[str, Any],
+    *,
+    inline: _Inliner | None,
+    request: _Request,
+    only_for: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Assemble one kit of the response, inlined when *inline* is given."""
+    """
+    Assemble one kit of the response.
+
+    :param candidate: The selected kit.
+    :param inline: Adds its content, when given.
+    :param request: What the caller asked for.
+    :param only_for: The domains the context may or may not fit, when the
+        kit depends on them.
+    """
     name = candidate["name"]
     catalog = visible_catalog()
     kit = find_kit(name, catalog)
@@ -372,6 +446,8 @@ def _kit_entry(
         entry.update(inline.content(kit, version, outline))
     if candidate.get("mandatory"):
         entry["mandatory"] = True
+    if only_for:
+        entry["only_for"] = list(only_for)
     if candidate.get("requires_tools"):
         entry["requires_tools"] = candidate["requires_tools"]
     if note is not None:
@@ -388,48 +464,81 @@ def _kit_entry(
 
 
 def _is_inlined(
-    rank: int, candidate: dict[str, Any], confidence: str, inline_kits: int
+    rank: int,
+    candidate: dict[str, Any],
+    selection: dict[str, Any],
+    inline_kits: int,
 ) -> bool:
     """Return whether the kit at *rank* (from 1) is sent with its content."""
     return (
-        confidence != "low"
+        selection["confidence"] != "low"
         and rank <= inline_kits
+        and candidate["name"] not in _context_filter(selection).unsure
         and candidate["reasons"] != [MANDATORY_REASON]
     )
 
 
-def preview_kits(task: str, subject: Any = CTX_SUBJECT) -> dict[str, Any]:
+def preview_kits(
+    task: str, subject: Any = CTX_SUBJECT, context: str | None = None
+) -> dict[str, Any]:
     """
     Return which kits an agent would get for *task*, without recording it.
 
     :param task: Natural-language description of the work to be done.
     :param subject: Whose kits (see :func:`app.kits.visible_catalog`).
-    :returns: ``{confidence, kits}`` as :func:`resolve_kits` selects them.
-        Each kit is ``{name, description, delivery}`` with the *delivery*
+    :param context: What the work is about, as an agent would pass it to
+        :func:`resolve_kits`; it can leave kits out.
+    :returns: ``{confidence, kits, context}``. Each kit is ``{name,
+        description, delivery, task_match, mandatory, only_for}``: *delivery* is
         ``inlined`` (sent with its content), ``listed`` (the agent can open
-        it) or ``mandatory`` (listed whatever the task).
+        it) or ``mandatory`` (listed whatever the task); *task_match*
+        whether the task selected it (false for a kit that is only there
+        because it is mandatory); *only_for* the domains the context
+        may or may not fit, when the kit depends on them. *context* is
+        ``{state, matched, left_out}``: ``state`` is ``none`` (no context, or
+        nothing to filter by),
+        ``applied`` or ``skipped`` (it could not be judged, so nothing was
+        left out); *matched* ``[{id, score}]``, best first; *left_out*
+        ``[{id, kits, mandatory}]`` per domain.
     """
     _, selection = select_hybrid(
-        task, subject=subject, settings=_settings_or_none()
+        task,
+        subject=subject,
+        settings=_settings_or_none(),
+        scope=CallerScope(context=context),
     )
-    confidence = selection["confidence"]
 
     def delivery(rank: int, candidate: dict[str, Any]) -> str:
-        if _is_inlined(rank, candidate, confidence, INLINE_KITS):
+        if _is_inlined(rank, candidate, selection, INLINE_KITS):
             return "inlined"
         mandatory = candidate["reasons"] == [MANDATORY_REASON]
         return "mandatory" if mandatory else "listed"
 
+    filtered = _context_filter(selection)
     return {
-        "confidence": confidence,
+        "confidence": selection["confidence"],
         "kits": [
             {
                 "name": candidate["name"],
                 "description": candidate["summary"],
                 "delivery": delivery(rank, candidate),
+                "task_match": candidate["reasons"] != [MANDATORY_REASON],
+                "mandatory": bool(candidate.get("mandatory")),
+                "only_for": list(filtered.unsure.get(candidate["name"], ())),
             }
             for rank, candidate in enumerate(selection["candidates"], start=1)
         ],
+        "context": {
+            "state": filtered.state,
+            "matched": [
+                {"id": domain, "score": score}
+                for domain, score in filtered.matched.items()
+            ],
+            "left_out": [
+                {"id": domain, "kits": n.kits, "mandatory": n.mandatory}
+                for domain, n in filtered.left_out.items()
+            ],
+        },
     }
 
 
@@ -472,28 +581,33 @@ def assemble(
         project_id=project_id,
     )
     inliner = _Inliner(request, settings)
-    kits_out = [
-        _kit_entry(
-            candidate,
-            inline=(
-                inliner
-                if _is_inlined(
-                    rank, candidate, selection["confidence"], inline_kits
-                )
-                else None
-            ),
-            request=request,
-        )
-        for rank, candidate in enumerate(selection["candidates"], start=1)
-    ]
+    context = _context_filter(selection)
+    kits_out = []
+    for rank, candidate in enumerate(selection["candidates"], start=1):
+        inlined = _is_inlined(rank, candidate, selection, inline_kits)
+        try:
+            entry = _kit_entry(
+                candidate,
+                inline=inliner if inlined else None,
+                request=request,
+                only_for=context.unsure.get(candidate["name"], ()),
+            )
+        except BrokenKitError as exc:
+            # A pinned major, say, when only the latest one can be loaded.
+            logger.warning("kit %r left out: %s", candidate["name"], exc)
+            continue
+        kits_out.append(entry)
     return {
         "engine": engine,
         "candidates": selection["retrieved"],
         "rerank": selection["rerank"],
         "confidence": selection["confidence"],
         "coverage": selection["coverage"],
-        "domains": selection.get("domains", []),
+        "context_filter": context.state,
+        "domains": [{"id": i, "score": s} for i, s in context.matched.items()],
         "kits": kits_out,
+        **_left_out(context),
+        **_unsure(kits_out),
         "requires_tools": sorted(
             {t for kit in kits_out for t in kit.get("requires_tools", [])}
         ),
@@ -507,12 +621,11 @@ def slim_response(result: dict[str, Any]) -> dict[str, Any]:
     """
     Return *result* without its diagnostics-only fields.
 
-    The default ``resolve_kits`` payload keeps what changes a coding agent's
-    decisions; ``engine``, ``candidates``, ``rerank``, ``coverage``,
-    the matched ``domains`` and each
-    kit's ``score``, ``confidence``, ``reasons`` and ``key`` (what the metrics
-    record it as) are returned only under
-    ``include_diagnostics``.
+    The default ``resolve_kits`` payload keeps what changes an agent's
+    decisions; ``engine``, ``candidates``, ``rerank``, ``coverage``, the state
+    of the ``context_filter``, the matched ``domains`` and each kit's
+    ``score``, ``confidence``, ``reasons`` and ``key`` (what the metrics
+    record it as) are returned only under ``include_diagnostics``.
 
     :param result: A full resolve result; not modified.
     :returns: A copy without the diagnostic fields.
@@ -557,10 +670,9 @@ def resolve_kits(
         enabled), ``always_load`` sections already inlined in this session are
         omitted and listed under ``already_delivered`` instead. ``None`` (e.g.
         a client without a session) inlines them every time.
-    :param context: What the project or team the task is for does (free
-        text, see :func:`app.retrieval.select_hybrid`); it moves the kits
-        made for that context up and those made for other domains down.
-        ``None`` or blank selects by the task alone.
+    :param context: What the work is about (free text): kits made for other
+        work are left out (:mod:`app.context_filter`). ``None`` or blank
+        offers every kit the caller may see.
     :returns: The response described in this module's docstring, with the
         diagnostic fields :func:`slim_response` removes.
     :raises ValueError: If *task* is empty.

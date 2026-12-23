@@ -20,9 +20,9 @@ with ``domains = ["<id>", ...]`` next to the ``summary`` of its
 ``instructions/index.toml`` (parsed by :mod:`app.kits`); an untagged kit fits
 every domain. Ids are lowercase kebab-case.
 
-Selection (:mod:`app.retrieval`) matches the caller's context against the
-domain descriptions (:func:`match_domains`) and boosts the kits tagged with
-a matched domain and the untagged ones. A tag no ``catalog.toml`` declares
+Selection matches the caller's context against the domain descriptions
+(:mod:`app.domain_matching`) and leaves out the kits made for other domains
+only (:mod:`app.context_filter`). A tag no ``catalog.toml`` declares
 is ignored there, with one catalog warning; a malformed ``domains`` part
 declares nothing, with a warning of its own.
 ``python -m app.catalog_check`` reports both as errors, and the kit write
@@ -30,18 +30,15 @@ path rejects them.
 """
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-import numpy as np
 
 from app import kits as kits_mod
 from app.catalog.layering import PRIVATE_LAYER_NAME
 from app.catalog.merge import scan_layers_merged
 from app.catalog_rules import CATALOG_FILENAME
-from app.retrieval_index import bm25_index, cosines, text_digest, tokenize
 
 logger = logging.getLogger(__name__)
 
@@ -64,39 +61,6 @@ class Domain:
     id: str
     description: str
     private: bool = False
-
-    @property
-    def text(self) -> str:
-        """
-        The text a context is matched against: the id's words and the
-        description.
-        """
-        return f"{self.id.replace('-', ' ')}\n{self.description}"
-
-    @property
-    def digest(self) -> str:
-        """SHA-256 of :attr:`text`."""
-        return text_digest(self.text)
-
-
-@dataclass(frozen=True)
-class MatchRule:
-    """
-    When a context matches a domain by embeddings.
-
-    A domain matches when its cosine similarity to the context reaches
-    *min_score* and lies at most *max_gap* below the best domain's. The
-    floor leaves a context that fits no domain unmatched; the gap holds a
-    context to the domain it fits best, or to several that it fits about
-    equally well.
-
-    :param min_score: The cosine similarity a matched domain reaches.
-    :param max_gap: How far a matched domain's cosine similarity may lie
-        below the best domain's (``0``: the best domain only).
-    """
-
-    min_score: float
-    max_gap: float
 
 
 def load_registry(subject: Any) -> tuple[dict[str, Domain], list[str]]:
@@ -145,58 +109,6 @@ def load_write_registry(
     return load_registry(kits_mod.audience_catalog(root))
 
 
-def match_domains(
-    context: str,
-    domains: Sequence[Domain],
-    *,
-    rule: MatchRule,
-    embedder: Any = None,
-    cache_dir: Path | None = None,
-) -> dict[str, float]:
-    """
-    Return the domains a caller's *context* describes.
-
-    With an embedder, *rule* decides on the cosine similarity of the
-    context to each domain's :attr:`Domain.text`. Without one, or when
-    embedding fails, keywords decide: the domain with the best BM25 score
-    matches (all of them on a tie), if the context shares a keyword with
-    it.
-
-    :param context: What the project or team the task is for does.
-    :param domains: The domains to match.
-    :param rule: When a domain matches by embeddings.
-    :param embedder: An embedder, or ``None`` for keywords alone.
-    :param cache_dir: The embeddings cache directory (needed with an
-        embedder).
-    :returns: ``{id: score}``, best first: the cosine similarity, or the
-        BM25 score without embeddings; empty when nothing matches.
-    """
-    if not domains or not context.strip():
-        return {}
-    scores = None
-    if embedder is not None and cache_dir is not None:
-        try:
-            scores = cosines(embedder, context, domains, cache_dir)
-        except Exception as exc:  # noqa: BLE001 - must never break selection
-            logger.warning("domain matching failed, keywords only: %s", exc)
-    if scores is not None:
-        keep = (scores >= rule.min_score) & (
-            scores >= scores.max() - rule.max_gap
-        )
-    else:
-        query = tokenize([context])[0]
-        scores = (
-            np.asarray(bm25_index(domains).get_scores(query))
-            if query
-            else np.zeros(len(domains))
-        )
-        keep = (scores > 0) & (scores == scores.max())
-    matched = sorted(
-        (-float(scores[i]), d.id) for i, d in enumerate(domains) if keep[i]
-    )
-    return {domain_id: round(-score, 4) for score, domain_id in matched}
-
-
 def catalog_warnings(
     problems: list[str], unknown: Mapping[str, set[str]]
 ) -> list[dict[str, str]]:
@@ -227,9 +139,7 @@ def catalog_warnings(
 
 __all__ = [
     "Domain",
-    "MatchRule",
     "catalog_warnings",
     "load_registry",
     "load_write_registry",
-    "match_domains",
 ]

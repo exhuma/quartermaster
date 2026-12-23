@@ -1,0 +1,13 @@
+# Domains that everyday fields come close to. There are no kits.
+
+[domains.events]
+description = "Planning and running events: conferences, trade fairs, company parties and weddings, with venues, catering, guest lists, budgets and schedules for the day."
+
+[domains.graphic-design]
+description = "Visual design work: brand identities, logos, colour palettes, typography, layouts for print and screen, and design reviews."
+
+[domains.human-resources]
+description = "Personnel work in a company: job adverts, interviews, onboarding, staff reviews, training and leaving employees."
+
+[domains.home-cooking]
+description = "Cooking at home: recipes, weekly meal plans, shopping lists, diets and allergies, baking and preserving."

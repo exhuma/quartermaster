@@ -18,6 +18,7 @@ import pytest
 
 from app import resolver, session_ledger
 from app.config import PinProfile
+from app.context_filter import ContextFilter
 from app.identity import reset_identity, set_identity
 from app.retrieval import CallerScope
 
@@ -133,6 +134,7 @@ def test_response_has_full_schema() -> None:
         "rerank",
         "confidence",
         "coverage",
+        "context_filter",
         "domains",
         "kits",
         "requires_tools",
@@ -257,8 +259,9 @@ def test_context_reaches_the_selection(
     assert seen == [CallerScope("A bank.", {"kit": "v1"})]
 
 
-def test_matched_domains_are_diagnostics_only() -> None:
-    """Ensure assemble carries the matched domains and slim drops them."""
+def test_what_the_context_did_is_diagnostics_only() -> None:
+    """Ensure assemble carries the matched domains and the filter's state,
+    and slim drops them."""
     selection = {
         "confidence": "medium",
         "retrieved": 0,
@@ -266,11 +269,14 @@ def test_matched_domains_are_diagnostics_only() -> None:
         "coverage": 1.0,
         "warnings": [],
         "candidates": [],
-        "domains": [{"id": "finance", "score": 0.7}],
+        "context_filter": ContextFilter("applied", {"finance": 0.7}),
     }
     full = resolver.assemble("t", "bm25", selection)
     assert full["domains"] == [{"id": "finance", "score": 0.7}]
-    assert "domains" not in resolver.slim_response(full)
+    assert full["context_filter"] == "applied"
+    assert (
+        not {"domains", "context_filter"} & resolver.slim_response(full).keys()
+    )
 
 
 def test_irrelevant_sections_are_not_offered() -> None:

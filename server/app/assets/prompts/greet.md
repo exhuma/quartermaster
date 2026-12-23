@@ -4,7 +4,7 @@ What it is: kits are agent-facing guidance for specific architecture, tooling, a
 
 How to load kits:
 1. Call `resolve_kits(task="…", context="…")` on any edit/plan task (including subsequent user prompts requesting changes, or internally-driven agent edit loops). It selects the kits whose descriptions match the task and inlines `always_load` sections. Pull on-demand sections from each kit's skill files (`resources/read` on the URIs under `skill`) or with `get_kit(name, sections=[…])`, only once per session to save context, unless previous sections were compacted away from your context.
-2. Pass `context`: one to three sentences on what the project or team does, its domain, who uses it and its main stack (the `Context:` line of the Quartermaster section in AGENTS.md). It moves kits made for that context up the ranking; it never selects on its own.
+2. Pass `context`: one or two sentences on what the work is about, who it is for and its field (the `Context:` line of the Quartermaster section in AGENTS.md, if there is one). Kits made for other fields are left out.
 3. Describe the task in plain words, naming the language, framework or capability when you know them; to find a literal phrase in the kits, use `search_kit_content`.
 
 Discover more: call `list_prompts` to see the guided workflows available (bootstrapping, legacy assessment, tech-debt modernization, and more).

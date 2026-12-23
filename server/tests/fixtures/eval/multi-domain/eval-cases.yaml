@@ -10,7 +10,7 @@
 #   expects its own domain's kit and forbids the other domains' kits that
 #   share the task's words.
 # - cross: a context is given, but the kit the task needs is untagged or
-#   belongs to another domain; the context must not push it down.
+#   belongs to another domain, whose kits the context leaves out.
 # - no-context: the task alone names the kit.
 #
 # Contexts, as an agent would describe its project or team:

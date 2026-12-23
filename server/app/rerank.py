@@ -30,9 +30,9 @@ _RERANK_SYSTEM = (
 # Appended to the system prompt when the caller described its context, so a
 # rerank without context sees exactly the prompt above.
 _RERANK_CONTEXT = (
-    " You also get the context: what the project or team the task is for "
-    "does. A kit may name the domains it is made for in brackets after its "
-    "name. Prefer kits made for that context; a kit without domains fits "
+    " You also get the context: what the work is about, who it is for and "
+    "its field. A kit may name the domains it is made for in brackets after "
+    "its name. Prefer kits made for that context; a kit without domains fits "
     "any context."
 )
 
@@ -57,7 +57,7 @@ def rerank(
     :param task: The task text.
     :param hits: The fused candidates.
     :param timeout: The LLM request timeout in seconds.
-    :param context: What the project or team does, or ``None``.
+    :param context: What the work is about, or ``None``.
     :returns: The chosen hits in the model's order (possibly empty), or
         ``None`` on any failure (the caller keeps the fused order).
     """

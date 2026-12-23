@@ -26,11 +26,12 @@ NO_MATCH_QUESTION = (
     "narrow it down."
 )
 NO_CONTEXT_QUESTION = (
-    "Pass `context` with every resolve_kits call: one to three sentences on "
-    "what this project or team does, its domain, who uses it and its main "
-    "stack. Take it from the `Context:` line in the Quartermaster section of "
-    "AGENTS.md or of your system prompt; if there is none, infer it and "
-    "pass it from now on. If a person can answer, offer to record it by "
+    "Pass `context` with every resolve_kits call: one or two sentences on "
+    "what the work is about, who it is for and its field. Without it you are "
+    "offered every kit, also those for other work. Take it from the "
+    "`Context:` line in AGENTS.md or your system prompt; if there is none, "
+    "infer it from the conversation or the project, not from the user's job. "
+    "If this is a project and a person can answer, offer to record it by "
     "following the prompt from `get_prompt('integrate_project')`. If no "
     "person can answer, change no files."
 )

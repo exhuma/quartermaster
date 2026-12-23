@@ -43,7 +43,7 @@ class Case:
     :param source: ``self-probe``, ``authored`` or a file's own subset tag.
     :param kits_include: Kits the task should select.
     :param kits_forbid: Kits the task must not select.
-    :param context: What the project or team does, passed to the selection
+    :param context: What the work is about, passed to the selection
         with the task; ``None`` for a task without context.
     """
 
@@ -109,8 +109,8 @@ def load_cases_file(path: Path | str, source: str = "authored") -> list[Case]:
 
     A case may set ``source`` to tag its subset (e.g. ``negative``); it
     defaults to *source*. A case with ``kits_include: []`` expects no kit.
-    A case may set ``context``: what the project or team does, passed to
-    the selection with the task.
+    A case may set ``context``: what the work is about, passed to the
+    selection with the task.
     """
     doc = yaml.safe_load(Path(path).read_text()) or {}
     raw_cases = doc.get("cases") or []

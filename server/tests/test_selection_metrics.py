@@ -138,7 +138,7 @@ def test_newest_offer_wins(store) -> None:
 
 
 def test_forced_kits_are_offered_as_always(store) -> None:
-    """Ensure an appended always_select kit is marked as forced."""
+    """Ensure an appended mandatory kit is marked as forced."""
     sm.record_resolve(
         _result("kit-a", forced=("kit-v",)), response_tokens=1, session_id="s"
     )

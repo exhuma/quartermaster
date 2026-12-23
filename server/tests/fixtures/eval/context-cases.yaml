@@ -1,0 +1,974 @@
+# Contexts as an agent might pass them to resolve_kits, with the domains they
+# belong to (see app/eval/contexts.py; results in CONTEXT-RESULTS.md).
+#
+# Each was written before it was scored. The "tuning" half chose the
+# match rule and its settings, the "held-out" half only measured the result.
+# The "later" ones were written after the limit for unsure contexts was chosen,
+# to test it.
+# "ambiguous" contexts are reported apart: people may disagree about them.
+#
+# Domains by catalog: software-development, network-operations and
+# transit-operations in multi-domain/, software-development alone in
+# software-only/, the others in other-domains/.
+
+cases:
+  - id: shop-api
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Building a Python web API for a small shop."
+  - id: bakery-orders
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "A small bakery wants customers to order bread online; we are building the ordering website and its backend."
+  - id: vue-dashboard
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Vue 3 and TypeScript single-page dashboard for internal sales reporting."
+  - id: ios-app
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Native iPhone app in Swift that tracks running workouts for hobby athletes."
+  - id: readme-parser
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "A fast, dependency-free CSV and TSV parser for Rust with streaming support."
+  - id: readme-http
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "tinyhttp is a small HTTP client library for Node.js with retries and timeouts built in."
+  - id: python-lib-docs
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Documentation for an open-source Python library on PyPI: tutorials and API reference for its users."
+  - id: api-docs
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Developer documentation of a payment SDK, read by programmers who integrate it."
+  - id: terraform
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Terraform code that provisions the AWS environment of a web application, for the platform team."
+  - id: ansible
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Ansible playbooks and roles that configure a company's Linux servers, kept in git and tested in CI."
+  - id: helm
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Helm charts and Kubernetes manifests to deploy our microservices."
+  - id: ci-pipelines
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Shared GitHub Actions workflows used by all repositories of the company."
+  - id: data-script
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "One-off Python script that cleans survey data with pandas for a university research group."
+  - id: etl
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Nightly ETL jobs in SQL and Python that load sales data into a warehouse for the analytics team."
+  - id: ml-training
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Machine learning project: training and evaluating an image classifier in PyTorch for a medical research lab."
+  - id: bash-backup
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Shell scripts that back up a home server."
+  - id: firmware-c
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Embedded C firmware for a battery-powered temperature sensor, for an industrial customer."
+  - id: rust-embedded
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Rust code on an STM32 microcontroller controlling a motor."
+  - id: vague-code
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Working on a codebase."
+  - id: vague-bug
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Software project, fixing bugs."
+  - id: vague-repo
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "A git repository with a backend and a frontend."
+  - id: short-python
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Python."
+  - id: short-webapp
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Web app development for a client."
+  - id: short-react
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "React Native mobile app."
+  - id: biz-invoicing
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Invoicing software for freelancers and small companies, sold as a subscription; built by a team of four developers."
+  - id: biz-insurance
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "An insurance company's claims department needs an internal tool to register damage reports. We develop that tool in Java with Spring Boot."
+  - id: biz-hotel
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Reservation system for a hotel chain, with a REST backend and an admin front end for the reception staff."
+  - id: biz-hospital
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Patient scheduling application used by hospital wards; the user maintains its .NET code."
+  - id: biz-school
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Web platform where teachers hand out homework and pupils upload their answers. Django and PostgreSQL."
+  - id: biz-recipes
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Recipe-sharing website for home cooks, developed as a side project in Ruby on Rails."
+  - id: de-webshop
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Entwicklung eines Webshops in PHP für einen mittelständischen Händler."
+  - id: fr-api
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Développement d'une API REST en Python pour une association sportive."
+  - id: es-app
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Aplicación móvil en Kotlin para gestionar citas médicas, desarrollada por un equipo pequeño."
+  - id: de-kurz
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Wir programmieren eine interne Zeiterfassung."
+  - id: lay-website
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "I want a little website for my dance club where members can sign up, and I need help making it because I can't program."
+  - id: lay-excel-tool
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "The user is an accountant without programming experience who wants a small program that renames invoice files automatically."
+  - id: lay-game
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "My son and I are making a simple computer game with a jumping cat."
+  - id: lay-automate
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Someone from an office wants to automate copying numbers from emails into a table, with a script."
+  - id: game-unity
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Small puzzle game in Unity and C#, made by two indie developers for PC."
+  - id: compiler
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Compiler for a teaching language, written in OCaml."
+  - id: security-auth
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Adding single sign-on to a customer portal; the work is for the engineering team of a software company."
+  - id: mcp-server
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Self-hosted server that gives AI agents tools over HTTP, FastAPI backend and a web UI."
+  - id: long-monorepo
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "The user works in a monorepo of a logistics start-up. It holds a TypeScript front end for warehouse staff, several Go services that talk over a message queue, database migrations, and the deployment configuration. The team ships several times a day and reviews every pull request."
+  - id: long-legacy
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "This is about a twenty-year-old Delphi application that a manufacturer still uses to plan its production. The user has to keep it running, fix defects that the planners report and move parts of it step by step to a new web application."
+  - id: db-schema
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Designing the PostgreSQL schema of a booking application."
+  - id: observability-app
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Adding logging, metrics and tracing to a set of backend services so the developers can debug production problems."
+  - id: cli-tool
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: "Command-line tool in Go that converts images, published on GitHub."
+  - id: browser-ext
+    kind: coding
+    split: held-out
+    domains: [software-development]
+    context: "Browser extension that hides cookie banners."
+  - id: meals
+    kind: other
+    split: tuning
+    domains: [home-cooking]
+    context: "Planning meals and shopping for a private household."
+  - id: meals-diet
+    kind: other
+    split: held-out
+    domains: [home-cooking]
+    context: "Cooking for a family of four, one of them with a gluten allergy."
+  - id: travel
+    kind: other
+    split: tuning
+    domains: []
+    context: "Planning a two-week holiday in Portugal for a couple."
+  - id: travel-business
+    kind: other
+    split: held-out
+    domains: []
+    context: "Arranging business trips for the sales managers of a mid-size company."
+  - id: tax
+    kind: other
+    split: tuning
+    domains: []
+    context: "Private income tax return in Germany, for an employee with a home office."
+  - id: bookkeeping
+    kind: other
+    split: held-out
+    domains: []
+    context: "Bookkeeping and VAT returns for a small craft business."
+  - id: teaching-history
+    kind: other
+    split: tuning
+    domains: []
+    context: "A secondary school teacher preparing history lessons for 14-year-olds."
+  - id: teaching-german
+    kind: other
+    split: held-out
+    domains: []
+    context: "German course for adult beginners at an evening school."
+  - id: fiction
+    kind: other
+    split: tuning
+    domains: []
+    context: "Writing a fantasy novel for young adults."
+  - id: fiction-crime
+    kind: other
+    split: held-out
+    domains: []
+    context: "Short crime stories for a magazine; the user is the author."
+  - id: hr-hiring
+    kind: other
+    split: tuning
+    domains: [human-resources]
+    context: "HR department of a retail chain, hiring shop staff."
+  - id: hr-tech-company
+    kind: other
+    split: held-out
+    domains: [human-resources]
+    context: "Human resources at a software company: onboarding and staff reviews."
+  - id: marketing-campaign
+    kind: other
+    split: tuning
+    domains: []
+    context: "Marketing campaign for a new organic juice brand, for social media."
+  - id: marketing-saas
+    kind: other
+    split: held-out
+    domains: []
+    context: "Marketing team of a software vendor writing newsletters and landing page copy for prospective customers."
+  - id: event-wedding
+    kind: other
+    split: tuning
+    domains: [events]
+    context: "Organising a wedding with 80 guests."
+  - id: event-conference
+    kind: other
+    split: held-out
+    domains: [events]
+    context: "Event agency planning a two-day conference for dentists."
+  - id: medical
+    kind: other
+    split: tuning
+    domains: []
+    context: "A general practitioner writing patient information leaflets."
+  - id: medical-self
+    kind: other
+    split: held-out
+    domains: []
+    context: "The user has knee pain and wants to understand the diagnosis from the doctor."
+  - id: sport
+    kind: other
+    split: tuning
+    domains: []
+    context: "Training plan for a first marathon, for an amateur runner."
+  - id: sport-club
+    kind: other
+    split: held-out
+    domains: []
+    context: "Coach of a youth football team."
+  - id: legal-contract
+    kind: other
+    split: tuning
+    domains: []
+    context: "Lawyer drafting rental contracts for private landlords."
+  - id: legal-gdpr
+    kind: other
+    split: held-out
+    domains: []
+    context: "Data protection officer of a city administration answering citizens' requests."
+  - id: electronics
+    kind: other
+    split: tuning
+    domains: []
+    context: "Hobby electronics: soldering a guitar effects pedal at home."
+  - id: electronics-radio
+    kind: other
+    split: held-out
+    domains: []
+    context: "Repairing old valve radios as a hobby."
+  - id: garden
+    kind: other
+    split: tuning
+    domains: []
+    context: "Vegetable garden on a balcony."
+  - id: diy
+    kind: other
+    split: held-out
+    domains: []
+    context: "Renovating a bathroom in an old house, doing the work ourselves."
+  - id: finance-private
+    kind: other
+    split: tuning
+    domains: []
+    context: "Managing private savings and a pension plan."
+  - id: finance-control
+    kind: other
+    split: held-out
+    domains: []
+    context: "Controlling department of a manufacturer, preparing the monthly budget report in Excel for the management."
+  - id: customer-service
+    kind: other
+    split: tuning
+    domains: []
+    context: "Customer service of an online shop, answering complaints by e-mail."
+  - id: support-desk
+    kind: other
+    split: held-out
+    domains: []
+    context: "Service desk of a telecom operator that handles customer tickets by phone."
+  - id: science-biology
+    kind: other
+    split: tuning
+    domains: []
+    context: "Biology PhD student writing a thesis about bees."
+  - id: science-physics
+    kind: other
+    split: held-out
+    domains: []
+    context: "Lecture notes on quantum mechanics for undergraduates."
+  - id: music
+    kind: other
+    split: tuning
+    domains: []
+    context: "Amateur choir rehearsing for a Christmas concert."
+  - id: design-brand
+    kind: other
+    split: held-out
+    domains: [graphic-design]
+    context: "Graphic design studio creating a logo and brand colours for a coffee roastery."
+  - id: de-kochen
+    kind: other
+    split: tuning
+    domains: [home-cooking]
+    context: "Kochen für die Familie, einfache Gerichte unter der Woche."
+  - id: fr-voyage
+    kind: other
+    split: held-out
+    domains: []
+    context: "Organisation d'un voyage scolaire à Rome pour des élèves de 16 ans."
+  - id: politics
+    kind: other
+    split: tuning
+    domains: []
+    context: "Speeches for the mayor of a small town."
+  - id: charity
+    kind: other
+    split: held-out
+    domains: []
+    context: "Volunteer association collecting clothes for refugees."
+  - id: real-estate
+    kind: other
+    split: tuning
+    domains: []
+    context: "Estate agent writing property descriptions."
+  - id: factory
+    kind: other
+    split: held-out
+    domains: []
+    context: "Shift supervisor in a car parts factory, improving work safety."
+  - id: long-care
+    kind: other
+    split: tuning
+    domains: []
+    context: "The user looks after their elderly mother, who has recently moved into a care home. They need help with letters to the insurance company, with an overview of the costs and with explaining the situation to their siblings."
+  - id: long-museum
+    kind: other
+    split: held-out
+    domains: []
+    context: "A regional museum prepares an exhibition about the steel industry. The curator writes wall texts, plans loans from other museums and coordinates with the exhibition designer and the printers."
+  - id: short-cooking
+    kind: other
+    split: tuning
+    domains: [home-cooking]
+    context: "Cooking."
+  - id: short-letter
+    kind: other
+    split: held-out
+    domains: []
+    context: "A private letter."
+  - id: net-isp-core
+    kind: network
+    split: tuning
+    domains: [network-operations]
+    context: "Network engineers operating the backbone routers of an internet provider."
+  - id: net-noc
+    kind: network
+    split: held-out
+    domains: [network-operations]
+    context: "Night shift in a network operations centre watching alarms and handling outages."
+  - id: net-campus
+    kind: network
+    split: tuning
+    domains: [network-operations]
+    context: "Campus network of a university: switches, wireless access points and VLANs."
+  - id: net-provisioning
+    kind: network
+    split: held-out
+    domains: [network-operations]
+    context: "Provisioning fibre lines and business VPNs for telecom customers."
+  - id: net-datacentre
+    kind: network
+    split: tuning
+    domains: [network-operations]
+    context: "Data-centre network team maintaining firewalls and load balancers."
+  - id: net-de
+    kind: network
+    split: held-out
+    domains: [network-operations]
+    context: "Netzbetrieb eines regionalen Internetanbieters, Störungen und Wartungsfenster."
+  - id: tr-timetable
+    kind: transit
+    split: tuning
+    domains: [transit-operations]
+    context: "Timetable planners of a city bus company."
+  - id: tr-control
+    kind: transit
+    split: held-out
+    domains: [transit-operations]
+    context: "Control room of a tram operator handling disruptions and informing passengers."
+  - id: tr-rail
+    kind: transit
+    split: tuning
+    domains: [transit-operations]
+    context: "A regional railway planning crews and vehicles."
+  - id: tr-night
+    kind: transit
+    split: held-out
+    domains: [transit-operations]
+    context: "Planning night bus lines for a public transport authority."
+  - id: amb-net-automation
+    kind: ambiguous
+    split: report
+    domains: [software-development, network-operations]
+    context: "Python and Ansible automation for the routers of an internet provider, by its network team."
+  - id: amb-sre
+    kind: ambiguous
+    split: report
+    domains: [software-development, network-operations]
+    context: "Operations team keeping a Kubernetes cluster and its services running."
+  - id: amb-sysadmin
+    kind: ambiguous
+    split: report
+    domains: []
+    context: "System administrator of a company with 200 Windows laptops."
+  - id: amb-homelab
+    kind: ambiguous
+    split: report
+    domains: [software-development]
+    context: "Home server with a few Docker containers, for private use."
+  - id: amb-home-automation
+    kind: ambiguous
+    split: report
+    domains: []
+    context: "Home automation at a private house with sensors and smart lights."
+  - id: amb-excel-macro
+    kind: ambiguous
+    split: report
+    domains: [software-development]
+    context: "Excel workbook with macros for a warehouse's stock list."
+  - id: amb-arduino
+    kind: ambiguous
+    split: report
+    domains: [software-development]
+    context: "Hobby Arduino project: a plant watering system for the balcony."
+  - id: amb-teach-programming
+    kind: ambiguous
+    split: report
+    domains: []
+    context: "Teaching programming to children at a summer camp."
+  - id: amb-tech-blog
+    kind: ambiguous
+    split: report
+    domains: [software-development]
+    context: "Blog articles about software architecture for developers."
+  - id: amb-product-owner
+    kind: ambiguous
+    split: report
+    domains: [software-development]
+    context: "Product manager of a mobile banking app writing user stories and planning the roadmap."
+  - id: amb-ux
+    kind: ambiguous
+    split: report
+    domains: [software-development]
+    context: "UX designer making mock-ups for a web shop in Figma."
+  - id: amb-wordpress
+    kind: ambiguous
+    split: report
+    domains: []
+    context: "Maintaining the WordPress site of a parish, mostly texts and photos."
+  - id: amb-buying-software
+    kind: ambiguous
+    split: report
+    domains: []
+    context: "Purchasing department comparing accounting software."
+  - id: amb-data-analyst
+    kind: ambiguous
+    split: report
+    domains: [software-development]
+    context: "Business analyst exploring sales figures in SQL and preparing slides."
+  - id: amb-transit-software
+    kind: ambiguous
+    split: report
+    domains: [software-development, transit-operations]
+    context: "Developers of the passenger information app of a tram operator."
+  - id: amb-kits
+    kind: ambiguous
+    split: report
+    domains: [software-development]
+    context: "Writing instruction documents for AI coding agents."
+  - id: amb-tech-writer
+    kind: ambiguous
+    split: report
+    domains: []
+    context: "Technical writer producing the user manual of a heating control unit and its phone app."
+  - id: amb-website-hobby
+    kind: ambiguous
+    split: report
+    domains: []
+    context: "A page for our family reunion."
+  - id: events-1
+    kind: events
+    split: tuning
+    domains: [events]
+    context: "Event agency organising a trade fair stand for a machine builder."
+  - id: events-2
+    kind: events
+    split: held-out
+    domains: [events]
+    context: "Planning the annual staff party of a bank for 300 people."
+  - id: events-3
+    kind: events
+    split: tuning
+    domains: [events]
+    context: "Organising a charity gala with an auction."
+  - id: events-4
+    kind: events
+    split: held-out
+    domains: [events]
+    context: "A volunteer team preparing the summer festival of a small town."
+  - id: events-5
+    kind: events
+    split: tuning
+    domains: [events]
+    context: "Planning a birthday party for a ten-year-old."
+  - id: events-6
+    kind: events
+    split: held-out
+    domains: [events]
+    context: "Conference organiser looking after speakers and sponsors."
+  - id: events-7
+    kind: events
+    split: tuning
+    domains: [events]
+    context: "The user works for a wedding planner and prepares offers for couples."
+  - id: events-8
+    kind: events
+    split: held-out
+    domains: [events]
+    context: "Hochzeitsplanung für ein Paar in Luxemburg."
+  - id: graphic-design-1
+    kind: graphic-design
+    split: tuning
+    domains: [graphic-design]
+    context: "Design studio working on the brand identity of a coffee roastery."
+  - id: graphic-design-2
+    kind: graphic-design
+    split: held-out
+    domains: [graphic-design]
+    context: "Laying out a printed annual report for a foundation."
+  - id: graphic-design-3
+    kind: graphic-design
+    split: tuning
+    domains: [graphic-design]
+    context: "In-house designers of a furniture brand keeping its look consistent."
+  - id: graphic-design-4
+    kind: graphic-design
+    split: held-out
+    domains: [graphic-design]
+    context: "Poster series for a theatre."
+  - id: graphic-design-5
+    kind: graphic-design
+    split: tuning
+    domains: [graphic-design]
+    context: "Choosing fonts and colours for a small winery's labels."
+  - id: graphic-design-6
+    kind: graphic-design
+    split: held-out
+    domains: [graphic-design]
+    context: "Reviewing the visual design of packaging for tea."
+  - id: graphic-design-7
+    kind: graphic-design
+    split: tuning
+    domains: [graphic-design]
+    context: "Freelance illustrator preparing a logo for a yoga studio."
+  - id: graphic-design-8
+    kind: graphic-design
+    split: held-out
+    domains: [graphic-design]
+    context: "Conception graphique d'une affiche pour un festival."
+  - id: human-resources-1
+    kind: human-resources
+    split: tuning
+    domains: [human-resources]
+    context: "HR department of a hospital hiring nurses."
+  - id: human-resources-2
+    kind: human-resources
+    split: held-out
+    domains: [human-resources]
+    context: "Onboarding new colleagues at an engineering company."
+  - id: human-resources-3
+    kind: human-resources
+    split: tuning
+    domains: [human-resources]
+    context: "Preparing annual staff reviews for a team of twelve."
+  - id: human-resources-4
+    kind: human-resources
+    split: held-out
+    domains: [human-resources]
+    context: "Recruiter writing to candidates for sales positions."
+  - id: human-resources-5
+    kind: human-resources
+    split: tuning
+    domains: [human-resources]
+    context: "Personnel manager of a hotel dealing with sick leave and shift complaints."
+  - id: human-resources-6
+    kind: human-resources
+    split: held-out
+    domains: [human-resources]
+    context: "Planning leadership training for new managers."
+  - id: human-resources-7
+    kind: human-resources
+    split: tuning
+    domains: [human-resources]
+    context: "HR at a software company, looking for developers."
+  - id: human-resources-8
+    kind: human-resources
+    split: held-out
+    domains: [human-resources]
+    context: "Personalabteilung eines Handwerksbetriebs."
+  - id: home-cooking-1
+    kind: home-cooking
+    split: tuning
+    domains: [home-cooking]
+    context: "Planning meals and shopping for a private household."
+  - id: home-cooking-2
+    kind: home-cooking
+    split: held-out
+    domains: [home-cooking]
+    context: "Cooking for a family with a nut allergy."
+  - id: home-cooking-3
+    kind: home-cooking
+    split: tuning
+    domains: [home-cooking]
+    context: "Baking bread and cakes at home at the weekend."
+  - id: home-cooking-4
+    kind: home-cooking
+    split: held-out
+    domains: [home-cooking]
+    context: "Student with a small kitchen and little money for food."
+  - id: home-cooking-5
+    kind: home-cooking
+    split: tuning
+    domains: [home-cooking]
+    context: "Making jam and pickles from the garden harvest."
+  - id: home-cooking-6
+    kind: home-cooking
+    split: held-out
+    domains: [home-cooking]
+    context: "Vegetarian dinners for guests."
+  - id: home-cooking-7
+    kind: home-cooking
+    split: tuning
+    domains: [home-cooking]
+    context: "The user has diabetes and wants simple everyday recipes."
+  - id: home-cooking-8
+    kind: home-cooking
+    split: held-out
+    domains: [home-cooking]
+    context: "Einfache Gerichte für die Woche."
+  - id: new-coding-1
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Python service that sends appointment reminders by text message for a dental practice."
+  - id: new-coding-2
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "React Native app for a gym where members book classes."
+  - id: new-coding-3
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Small Go command-line tool that renames photos by date taken."
+  - id: new-coding-4
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Refactoring a legacy PHP web shop that sells garden furniture."
+  - id: new-coding-5
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "GitHub Actions pipelines and release automation for our open-source projects."
+  - id: new-coding-6
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Internal tool of a hospital: a Django application for shift planning."
+  - id: new-coding-7
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Embedded C firmware for a battery-powered temperature sensor."
+  - id: new-coding-8
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Migrating a reporting database from MySQL to PostgreSQL."
+  - id: new-coding-9
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "A browser game in TypeScript for learning multiplication tables."
+  - id: new-coding-10
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Browser extension that blocks distracting websites."
+  - id: new-coding-11
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Wir entwickeln eine Webanwendung zur Rechnungsverwaltung für Handwerker."
+  - id: new-coding-12
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Une API REST en Java pour les réservations d'un hôtel."
+  - id: new-coding-13
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Data pipeline in Python that cleans weather measurements every night."
+  - id: new-coding-14
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "The team that builds and maintains the online banking front end."
+  - id: new-coding-15
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Hobby project: a home automation dashboard with Vue."
+  - id: new-coding-16
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Shared UI component library used by five product teams."
+  - id: new-coding-17
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Kubernetes manifests and Helm charts of our web platform."
+  - id: new-coding-18
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Bug fixing in a desktop accounting program written in C#."
+  - id: new-coding-19
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Prototype of a chatbot that answers questions about a museum."
+  - id: new-coding-20
+    kind: coding
+    split: later
+    domains: [software-development]
+    context: "Code reviews and mentoring of junior developers in a backend team."
+  - id: new-other-1
+    kind: other
+    split: later
+    domains: []
+    context: "Sales team of a software company preparing offers for customers."
+  - id: new-other-2
+    kind: other
+    split: later
+    domains: []
+    context: "Writing a novel in which a programmer discovers a conspiracy."
+  - id: new-other-3
+    kind: other
+    split: later
+    domains: []
+    context: "Office administration of an IT consultancy: travel bookings and invoices."
+  - id: new-other-4
+    kind: other
+    split: later
+    domains: []
+    context: "Product photos and descriptions for an online shop that sells candles."
+  - id: new-other-5
+    kind: other
+    split: later
+    domains: []
+    context: "Press releases of a start-up that makes a fitness app."
+  - id: new-other-6
+    kind: other
+    split: later
+    domains: []
+    context: "Legal department of a cloud provider reviewing contracts."
+  - id: new-other-7
+    kind: other
+    split: later
+    domains: []
+    context: "Teaching a computer basics course for senior citizens."
+  - id: new-other-8
+    kind: other
+    split: later
+    domains: []
+    context: "Planning the annual conference of a developer community."
+  - id: new-other-9
+    kind: other
+    split: later
+    domains: []
+    context: "Bookkeeping of a freelance web designer."
+  - id: new-other-10
+    kind: other
+    split: later
+    domains: []
+    context: "Customer training for a warehouse management system."
+  - id: new-other-11
+    kind: other
+    split: later
+    domains: []
+    context: "Buying a new laptop for a student."
+  - id: new-other-12
+    kind: other
+    split: later
+    domains: []
+    context: "Building a wooden garden shed."
+  - id: new-other-13
+    kind: other
+    split: later
+    domains: []
+    context: "Market research on electric bicycles."
+  - id: new-other-14
+    kind: other
+    split: later
+    domains: []
+    context: "Project management of an office relocation."
+  - id: new-other-15
+    kind: other
+    split: later
+    domains: []
+    context: "Mechanical design of a gearbox in a CAD program."
+  - id: new-other-16
+    kind: other
+    split: later
+    domains: []
+    context: "Statistics homework for a psychology degree."
+  - id: new-other-17
+    kind: other
+    split: later
+    domains: []
+    context: "Personal finances and a household budget in a spreadsheet."
+  - id: new-other-18
+    kind: other
+    split: later
+    domains: []
+    context: "Organisation der Weihnachtsfeier einer IT-Abteilung."
+  - id: new-other-19
+    kind: other
+    split: later
+    domains: []
+    context: "Editing videos for a YouTube channel about hiking."
+  - id: new-other-20
+    kind: other
+    split: later
+    domains: []
+    context: "Quality assurance in a bakery: hygiene checks and audits."
