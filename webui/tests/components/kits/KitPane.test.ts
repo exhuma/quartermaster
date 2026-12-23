@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 
-const isEditor = ref(true)
-vi.mock('@/composables/useMe', () => ({ useMe: () => ({ isEditor }) }))
+const isAdmin = ref(true)
+vi.mock('@/composables/useMe', () => ({ useMe: () => ({ isAdmin }) }))
 vi.mock('@/api', () => ({
   api: { get: vi.fn() },
   errorMessage: (err: Error) => err.message,
@@ -39,7 +39,7 @@ async function open(query = '') {
 }
 
 beforeEach(() => {
-  isEditor.value = true
+  isAdmin.value = true
   editable = true
   vi.mocked(api.get).mockImplementation(async (path: string) => {
     if (path.endsWith('/outline')) return { summary: 'Demo', sections }
@@ -75,7 +75,7 @@ describe('KitPane', () => {
   })
 
   it.each([
-    ['the user is no editor', () => (isEditor.value = false)],
+    ['the user is no admin', () => (isAdmin.value = false)],
     ['its layer is read-only', () => (editable = false)],
   ])('offers no changes when %s', async (_reason, arrange) => {
     arrange()

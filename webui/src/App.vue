@@ -10,7 +10,7 @@ import { authDisabled } from '@/config'
 
 const { isAuthenticated, refresh, login, logout } = useAuth()
 const { isLoading } = useLoading()
-const { isEditor, fetchMe } = useMe()
+const { isAdmin, fetchMe } = useMe()
 
 // Each entry stays marked while any of its pages is open.
 const entries = computed(() => [
@@ -22,8 +22,14 @@ const entries = computed(() => [
   },
   { title: 'Metrics', to: 'metrics', pages: ['metrics'] },
   { title: 'Connect', to: 'connect', pages: ['connect'] },
-  ...(isEditor.value
-    ? [{ title: 'Users', to: 'admin-users', pages: ['admin-users'] }]
+  ...(isAdmin.value
+    ? [
+        {
+          title: 'App tokens',
+          to: 'admin-app-tokens',
+          pages: ['admin-app-tokens'],
+        },
+      ]
     : []),
 ])
 

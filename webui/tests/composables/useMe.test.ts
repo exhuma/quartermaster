@@ -16,34 +16,24 @@ beforeEach(() => {
 })
 
 describe('useMe', () => {
-  it('is not an editor before any fetch', () => {
-    const { isEditor } = useMe()
-    // Fresh singletons may carry state across tests; assert on the computed
-    // after an explicit consumer fetch below instead of the initial value.
-    expect(typeof isEditor.value).toBe('boolean')
-  })
-
-  it('reports editor when the server says so', async () => {
-    mockApi.get.mockResolvedValue({ sub: 's', label: 'A', role: 'editor' })
-    const { isEditor, fetchMe, me } = useMe()
+  it.each([
+    [true, false],
+    [false, true],
+  ])('reports admin %s and editor %s apart', async (admin, editor) => {
+    mockApi.get.mockResolvedValue({ sub: 's', label: 'A', admin, editor })
+    const { isAdmin, isEditor, fetchMe } = useMe()
     await fetchMe()
     expect(mockApi.get).toHaveBeenCalledWith('/api/me')
-    expect(me.value?.role).toBe('editor')
-    expect(isEditor.value).toBe(true)
+    expect([isAdmin.value, isEditor.value]).toEqual([admin, editor])
   })
 
-  it('reports consumer (not editor) for a consumer', async () => {
-    mockApi.get.mockResolvedValue({ sub: 's', label: 'A', role: 'consumer' })
-    const { isEditor, fetchMe } = useMe()
+  it('drops all rights when they cannot be fetched again', async () => {
+    const { isAdmin, isEditor, error, fetchMe } = useMe()
+    mockApi.get.mockResolvedValue({ sub: 's', admin: true, editor: true })
     await fetchMe()
-    expect(isEditor.value).toBe(false)
-  })
-
-  it('captures an error message on failure and is not editor', async () => {
     mockApi.get.mockRejectedValue(new Error('boom'))
-    const { isEditor, error, fetchMe } = useMe()
     await fetchMe()
     expect(error.value).toBe('boom')
-    expect(isEditor.value).toBe(false)
+    expect([isAdmin.value, isEditor.value]).toEqual([false, false])
   })
 })

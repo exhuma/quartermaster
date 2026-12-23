@@ -29,7 +29,7 @@ const router = createRouter({
     'prompts',
     'metrics',
     'connect',
-    'admin-users',
+    'admin-app-tokens',
     'changelog',
   ].map((name) => ({ path: `/${name}`, name, component: stub })),
 })
@@ -44,9 +44,9 @@ function mockAuth(isAuthenticated: boolean) {
   } as unknown as ReturnType<typeof useAuth>)
 }
 
-function mockMe(isEditor: boolean) {
+function mockMe(isAdmin: boolean) {
   vi.mocked(useMe).mockReturnValue({
-    isEditor: ref(isEditor),
+    isAdmin: ref(isAdmin),
     fetchMe: vi.fn(),
   } as unknown as ReturnType<typeof useMe>)
 }
@@ -87,7 +87,7 @@ describe('App shell', () => {
     wrapper.unmount()
   })
 
-  it('shows the main pages when signed in, and Users to editors only', async () => {
+  it('shows the main pages when signed in, and all app tokens to admins only', async () => {
     const pages = async () => {
       const wrapper = await mountApp()
       const titles = wrapper.findAll('.app-nav a').map((a) => a.text())
@@ -98,6 +98,6 @@ describe('App shell', () => {
     mockMe(false)
     expect(await pages()).toEqual(['Kits', 'Prompts', 'Metrics', 'Connect'])
     mockMe(true)
-    expect(await pages()).toContain('Users')
+    expect(await pages()).toContain('App tokens')
   })
 })

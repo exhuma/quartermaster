@@ -85,9 +85,9 @@ const router = createRouter({
       meta: requiresAuth,
     },
     {
-      path: '/admin/users',
-      name: 'admin-users',
-      component: () => import('@/views/AdminUsersView.vue'),
+      path: '/admin/app-tokens',
+      name: 'admin-app-tokens',
+      component: () => import('@/views/AdminAppTokensView.vue'),
       meta: requiresAuth,
     },
     {

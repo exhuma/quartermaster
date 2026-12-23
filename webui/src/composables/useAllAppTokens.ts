@@ -1,4 +1,4 @@
-// Editor-only view of every user's app tokens: list and revoke. The server
+// Admin-only view of every user's app tokens: list and revoke. The server
 // enforces the role.
 
 import { ref } from 'vue'

@@ -21,7 +21,7 @@ const props = defineProps<{
 
 const route = useRoute()
 const router = useRouter()
-const { isEditor } = useMe()
+const { isAdmin } = useMe()
 const api = useKitEditor(props.name, props.isPrivate)
 
 const detail = ref<KitDetail | null>(null)
@@ -45,7 +45,7 @@ const readOnlyReason = computed(() => {
   if (!detail.value.editable) {
     return `This kit comes from "${detail.value.source_layer}", which cannot be changed here.`
   }
-  return isEditor.value ? '' : 'Only editors can change shared kits.'
+  return isAdmin.value ? '' : 'Only admins can change shared kits.'
 })
 
 async function attempt(work: () => Promise<void>): Promise<void> {

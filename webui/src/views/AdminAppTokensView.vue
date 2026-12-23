@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The app tokens of all users, for editors.
+// The app tokens of all users, for admins.
 import { onMounted, ref } from 'vue'
 
 import { errorMessage } from '@/api'
@@ -27,8 +27,11 @@ onMounted(() => attempt(fetchTokens))
 </script>
 
 <template>
-  <section>
-    <h2 class="mb-2">App tokens of all users</h2>
+  <div class="page">
+    <h1>App tokens</h1>
+    <p class="mb-4 text-medium-emphasis">
+      The app tokens of all users. Each works with the rights of its owner.
+    </p>
     <v-alert v-if="error" type="error" class="mb-4" :text="error" />
     <v-table v-if="tokens.length">
       <thead>
@@ -65,5 +68,5 @@ onMounted(() => attempt(fetchTokens))
       @update:model-value="revoking = null"
       @confirm="revoking && attempt(() => revoke(revoking!.id))"
     />
-  </section>
+  </div>
 </template>
