@@ -68,7 +68,6 @@ from app.clarification import (
     no_kit_matched,
 )
 from app.config import Settings, get_settings
-from app.context import ContextSource, effective_context
 from app.dav.webdav_app import mount_dav
 from app.docs_site import mount_docs
 from app.eval.jobs import EvalJobNotFoundError
@@ -154,6 +153,7 @@ from app.skills.provider import KitSkillProvider
 from app.storage import app_tokens as app_tokens_store
 from app.storage.kit_writes import KitPathError
 from app.storage.prompt_writes import PromptPathError
+from app.telemetry import ContextSource
 from app.templating import load_asset
 from app.tokens import count_tokens
 from app.user_agent import UserAgentMiddleware
@@ -736,8 +736,8 @@ def _build_diagnostics(
 
     :param result: The finalised resolve result (post-elicitation).
     :param clarification_used: Whether an elicitation round refined the task.
-    :param context_source: Where the context came from (``none``,
-        ``agent``, ``profile`` or ``both``).
+    :param context_source: ``agent`` when the agent passed a context, else
+        ``none``.
     :returns: The diagnostics block to attach under ``result["_diagnostics"]``.
     """
     return {
@@ -902,7 +902,8 @@ async def resolve_kits(
 
     # The context text selects and reranks only; like the task it is never
     # logged or stored.
-    selection_context, context_source = effective_context(context)
+    context = (context or "").strip() or None
+    context_source: ContextSource = "agent" if context else "none"
 
     task = (task or "").strip()
     if not task and can_elicit:
@@ -919,7 +920,7 @@ async def resolve_kits(
             pins=pins,
             project_id=project_id,
             session_id=session_id,
-            context=selection_context,
+            context=context,
         )
         # One clarification round when nothing matched: ask for detail, then
         # re-resolve with the enriched task. Declining keeps the first
@@ -935,7 +936,7 @@ async def resolve_kits(
                     pins=pins,
                     project_id=project_id,
                     session_id=session_id,
-                    context=selection_context,
+                    context=context,
                 )
 
     # Whatever is still open is returned as data, so a caller that could not
@@ -944,7 +945,7 @@ async def resolve_kits(
         result,
         task_given=bool(task),
         session_id=session_id,
-        context=selection_context,
+        context=context,
     )
 
     # Full detail on request; otherwise strip the diagnostics-only fields so

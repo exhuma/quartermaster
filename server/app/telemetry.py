@@ -48,13 +48,15 @@ import time
 import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Literal, cast
 
-from app.context import ContextSource
 from app.tokens import count_tokens, estimate_tokens_from_bytes
 from app.version import app_version
 
 logger = logging.getLogger(__name__)
+
+#: Whether the agent passed a context with a ``resolve_kits`` call.
+ContextSource = Literal["none", "agent"]
 
 try:
     from opentelemetry import metrics, trace
@@ -814,8 +816,8 @@ def record_resolve(
         position, or ``always`` for an appended ``always_select`` kit.
     :param response_tokens: Tokens of the response.
     :param rerank: ``{ms, outcome}`` when an LLM reranked, else ``None``.
-    :param context_source: Where the context came from: ``none``,
-        ``agent``, ``profile`` or ``both``.
+    :param context_source: ``agent`` when the agent passed a context, else
+        ``none``.
     """
     if not _initialized:
         return

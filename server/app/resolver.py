@@ -160,7 +160,7 @@ def pending_clarification(
 
     Wraps :func:`app.clarification.needs_clarification` with the
     once-per-session gate of the ``no_context`` hint: it is due when the
-    call has no context (neither the agent's nor a profile's) and the
+    call has no context and the
     session was not told yet, and is recorded in the session ledger only
     when it is returned. Without a session or with the ledger off it
     repeats on every such call.
@@ -168,8 +168,7 @@ def pending_clarification(
     :param result: The final resolve result.
     :param task_given: Whether the call ended up with a non-empty task.
     :param session_id: The caller's MCP session id, or ``None``.
-    :param context: The context the call selected with: the agent's, a
-        profile's or both (:func:`app.context.effective_context`).
+    :param context: The context the call selected with.
     :returns: ``None`` or ``{reason, question}``.
     """
     ledger = _dedup_ledger(session_id) if session_id else None

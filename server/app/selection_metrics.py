@@ -37,10 +37,10 @@ from collections import OrderedDict
 from typing import Any
 
 from app import telemetry
-from app.context import ContextSource
 from app.identity import current_sub
 from app.observability import local_store
 from app.retrieval import ALWAYS_SELECT_REASON
+from app.telemetry import ContextSource
 
 logger = logging.getLogger(__name__)
 
@@ -135,8 +135,8 @@ def record_resolve(
         each kit with ``name`` and ``reasons``.
     :param response_tokens: Tokens of the payload returned to the client.
     :param session_id: The MCP session id, or ``None`` when sessionless.
-    :param context_source: Where the context came from (``none``,
-        ``agent``, ``profile`` or ``both``); never the context text.
+    :param context_source: ``agent`` when the agent passed a context, else
+        ``none``; never the context text.
     """
     try:
         resolve_id = uuid.uuid4().hex
