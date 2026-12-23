@@ -47,9 +47,9 @@ describe('useKitMetrics', () => {
   it('url-encodes the kit name', async () => {
     mockApi.get.mockResolvedValue(fakeAdoption())
     const { fetchAdoption } = useKitMetrics()
-    await fetchAdoption('scope/kit')
+    await fetchAdoption('odd kit')
     expect(mockApi.get).toHaveBeenCalledWith(
-      '/api/kits/scope%2Fkit/version-adoption?window=30d&granularity=1d'
+      '/api/kits/odd%20kit/version-adoption?window=30d&granularity=1d'
     )
   })
 

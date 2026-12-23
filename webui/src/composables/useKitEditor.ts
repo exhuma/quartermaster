@@ -9,14 +9,14 @@ import type {
   SectionContent,
   VersionCompare,
 } from '@/types/kit'
-import { kitsPath } from './useKits'
+import { kitPath } from './useKits'
 import { useLoading } from './useLoading'
 
 const { withLoading } = useLoading()
 const enc = encodeURIComponent
 
 export function useKitEditor(name: string, isPrivate = false) {
-  const kit = `${kitsPath(isPrivate)}/${enc(name)}`
+  const kit = kitPath(name, isPrivate)
   const section = (version: string, id: string) =>
     `${kit}/versions/${enc(version)}/sections/${enc(id)}`
 

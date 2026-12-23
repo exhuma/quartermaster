@@ -35,7 +35,7 @@ cases:
 
 The runner (`runner.py`) runs each task through `app.retrieval.select_hybrid`
 with `resolve_kits`' default `limit` and the configured rerank, over the
-public catalog, but bypasses the `resolve_kits` wrapper, so a caller-less
+shared kits its caller sees, but bypasses the `resolve_kits` wrapper, so a
 batch run never fires metrics attribution. `report.py` (pure) scores records
 into per-case verdicts (`missing-kit`, `forbidden-kit`, `engine-drift`) and
 cross-kit interference; `diff_reports` compares two reports.

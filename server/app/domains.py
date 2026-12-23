@@ -10,12 +10,15 @@ declare its domains in the ``[domains.<id>]`` tables of its
     [domains.network-operations]
     description = "Operating a service provider's network: routers, ..."
 
-Layers merge in layer order, like kits (:mod:`app.catalog.merge`): a later
-layer, and the caller's private overlay last, replaces the description of
-an id an earlier layer declared. A kit major tags itself with
-``domains = ["<id>", ...]`` next to the ``summary`` of its
-``instructions/index.toml`` (parsed by :mod:`app.kits`); an untagged kit
-fits every domain. Ids are lowercase kebab-case.
+Layers merge in layer order (:mod:`app.catalog.merge`): a later layer, and the
+caller's private overlay last, replaces the description of an id an earlier
+layer declared. The domains of a team the caller is not in count only as far as
+a kit of it they subscribe to is tagged with them, and only when none of the
+caller's own layers declares the id
+(:attr:`app.visibility.VisibleCatalog.foreign_domains`). A kit major tags itself
+with ``domains = ["<id>", ...]`` next to the ``summary`` of its
+``instructions/index.toml`` (parsed by :mod:`app.kits`); an untagged kit fits
+every domain. Ids are lowercase kebab-case.
 
 Selection (:mod:`app.retrieval`) matches the caller's context against the
 domain descriptions (:func:`match_domains`) and boosts the kits tagged with
@@ -37,8 +40,7 @@ import numpy as np
 from app import kits as kits_mod
 from app.catalog.layering import PRIVATE_LAYER_NAME
 from app.catalog.merge import scan_layers_merged
-from app.catalog_rules import CATALOG_FILENAME, read_rules
-from app.config import KitLayerConfig
+from app.catalog_rules import CATALOG_FILENAME
 from app.retrieval_index import bm25_index, cosines, text_digest, tokenize
 
 logger = logging.getLogger(__name__)
@@ -104,62 +106,43 @@ def load_registry(subject: Any) -> tuple[dict[str, Domain], list[str]]:
     A malformed ``catalog.toml`` part declares nothing; its problem is
     returned instead of raised, so selection never breaks on it.
 
-    :param subject: As for :func:`app.kits._caller_layers`: the caller (by
-        default from the request), a subject, or ``None`` for the public
-        layers only.
-    :returns: ``(registry, problems)``: the domains by id, sorted, and one
-        message per ignored ``catalog.toml`` part naming its layer.
+    :param subject: Whose view (see :func:`app.kits.visible_catalog`).
+    :returns: ``(registry, problems)``: the domains by id, sorted, and what
+        is wrong with the ``catalog.toml`` files the caller may know about
+        (:attr:`app.visibility.VisibleCatalog.problems`).
     """
-    return _registry_of(kits_mod._caller_layers(subject))
+    catalog = kits_mod.visible_catalog(subject)
+    layers = list(catalog.domain_layers)
+    by_root = {layer.path: layer for layer in layers}
+
+    def scan(root: Path) -> dict[str, str]:
+        return dict(catalog.rules(by_root[root]).domains)
+
+    registry = {
+        domain_id: Domain(domain_id, description, layer == PRIVATE_LAYER_NAME)
+        for domain_id, (description, _root, layer) in scan_layers_merged(
+            layers, scan
+        ).items()
+    }
+    for domain_id, description in catalog.foreign_domains.items():
+        registry[domain_id] = Domain(domain_id, description)
+    return dict(sorted(registry.items())), catalog.problems
 
 
 def load_write_registry(
-    root: Path | None,
+    root: Path,
 ) -> tuple[dict[str, Domain], list[str]]:
     """
     Return the domains a kit written into *root* may be tagged with.
 
-    A write is checked against the catalog it lands in: the public layers,
-    plus *root* itself when it is none of them (a user's private overlay,
-    whose ``catalog.toml`` declares domains for that user's kits). The
-    request identity plays no part, so a REST write, which carries none,
-    sees the owner's domains too.
+    A write is checked against what those who see the target layer have: the
+    company-wide layers, plus the layer itself when it is a team's or a
+    user's private overlay.
 
-    :param root: The root the kit is written into; ``None`` for its owning
-        public layer.
+    :param root: The layer root the kit is written into.
     :returns: As for :func:`load_registry`.
     """
-    layers = kits_mod._caller_layers(None)
-    public = {layer.path.resolve() for layer in layers}
-    if root is not None and root.resolve() not in public:
-        layers.append(
-            KitLayerConfig(name=PRIVATE_LAYER_NAME, path=root, readonly=False)
-        )
-    return _registry_of(layers)
-
-
-def _registry_of(
-    layers: list[KitLayerConfig],
-) -> tuple[dict[str, Domain], list[str]]:
-    """Merge the ``catalog.toml`` domains of *layers* (see
-    :func:`load_registry`)."""
-    by_root = {layer.path: layer for layer in layers}
-    problems: list[str] = []
-
-    def scan(root: Path) -> dict[str, str]:
-        layer = by_root[root]
-        rules, found = read_rules(
-            root, layer=layer.name, company_wide=layer.company_wide
-        )
-        problems.extend(found)
-        return dict(rules.domains)
-
-    merged = scan_layers_merged(layers, scan)
-    registry = {
-        domain_id: Domain(domain_id, description, layer == PRIVATE_LAYER_NAME)
-        for domain_id, (description, _root, layer) in merged.items()
-    }
-    return registry, problems
+    return load_registry(kits_mod.audience_catalog(root))
 
 
 def match_domains(

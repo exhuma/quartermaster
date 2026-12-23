@@ -44,6 +44,13 @@ describe('useKitEditor', () => {
     )
   })
 
+  it('reads the kit of a team from its layer', async () => {
+    await useKitEditor('design/tone').getOutline('v1')
+    expect(mockApi.get).toHaveBeenCalledWith(
+      '/api/kits/layers/design/tone/versions/v1/outline'
+    )
+  })
+
   it('names both versions to compare', async () => {
     await useKitEditor('a').compareVersions('v1', 'v2')
     expect(mockApi.get).toHaveBeenCalledWith(

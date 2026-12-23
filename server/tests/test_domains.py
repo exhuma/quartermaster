@@ -109,7 +109,14 @@ def test_section_write_keeps_declared_domain_tags(layers) -> None:
     _write_kit(layers.overlay, "net-kit", 'domains = ["networks"]')
 
     kit_service.put_section(
-        "net-kit", "v1", "extra", "Extra", "More", False, ""
+        "net-kit",
+        "v1",
+        "extra",
+        "Extra",
+        "More",
+        False,
+        "",
+        root=layers.overlay,
     )
 
     assert read_kit_outline("net-kit", "v1", subject=None)["domains"] == [
@@ -135,7 +142,14 @@ def test_section_write_rejects_bad_domain_tags(
 
     with pytest.raises(KitValidationError, match="domain"):
         kit_service.put_section(
-            "net-kit", "v1", "extra", "Extra", "More", False, ""
+            "net-kit",
+            "v1",
+            "extra",
+            "Extra",
+            "More",
+            False,
+            "",
+            root=layers.overlay,
         )
 
     assert (instr / "index.toml").read_text() == before

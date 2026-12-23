@@ -58,6 +58,7 @@ from app.skills.generate import (
     is_major_version,
     is_skill_name,
 )
+from app.visibility import Caller
 
 #: A self-probe must retrieve its kit within this many kits.
 PROBE_RANK = 3
@@ -65,6 +66,11 @@ PROBE_RANK = 3
 DUPLICATE_JACCARD = 0.6
 #: Descriptions shorter than this (characters) say too little to select by.
 MIN_DESCRIPTION = 20
+
+#: The role of the checked team's layer, and the viewer that holds it: the
+#: check sees everything the checked layer has.
+_CHECKED_ROLE = "checked"
+_VIEWER = Caller(None, frozenset({_CHECKED_ROLE}))
 
 ERROR = "error"
 WARNING = "warning"
@@ -97,7 +103,7 @@ def _load_problems(name: str, version: str, error: str | None) -> list[Finding]:
             )
         ]
     try:
-        render_kit_skill(name, version, None)
+        render_kit_skill(name, version, _VIEWER)
     except SKILL_ERRORS as exc:
         return [
             Finding(
@@ -140,8 +146,8 @@ def _manifest_findings(
     name: str, known_tools: frozenset[str] | None
 ) -> list[Finding]:
     try:
-        root, _layer = kits_mod._resolve_kit_root(name, subject=None)
-        manifest = kits_mod._load_manifest(root, name)
+        kit = kits_mod.find_kit(name, _VIEWER)
+        manifest = kits_mod._load_manifest(kit.layer.path, kit.name)
     except (ValueError, OSError, kits_mod.KitNotFoundError) as exc:
         return [Finding(ERROR, name, None, "manifest", str(exc))]
     out = []
@@ -203,7 +209,7 @@ def _domain_findings(
 def _rules_findings(known_kits: set[str]) -> list[Finding]:
     """Return the findings about the ``catalog.toml`` of every layer."""
     out: list[Finding] = []
-    for layer in kits_mod._caller_layers(None):
+    for layer in kits_mod.visible_catalog(_VIEWER).layers:
         where = f"layer {layer.name!r}"
         rules, problems = read_rules(
             layer.path, layer=layer.name, company_wide=layer.company_wide
@@ -239,7 +245,7 @@ def _rules_findings(known_kits: set[str]) -> list[Finding]:
 
 def _quality_findings(severity: str) -> list[Finding]:
     """Return the self-probe and near-duplicate findings."""
-    docs, _warnings = build_documents(subject=None)
+    docs, _warnings = build_documents(_VIEWER)
     out = []
     majors = [(d.name, d.version, d.summary) for d in docs]
     for case in derive_self_probes(majors):
@@ -289,8 +295,8 @@ def check_catalog(
     :returns: ``{kits, majors, errors, warnings}``; the last two are lists of
         :class:`Finding` as dicts.
     """
-    infos = kits_mod.list_all_kits(subject=None)
-    registry, _problems = domains_mod.load_registry(None)
+    infos = kits_mod.list_all_kits(_VIEWER)
+    registry, _problems = domains_mod.load_registry(_VIEWER)
     findings = _rules_findings({info.name for info in infos})
     majors = 0
     for info in infos:
@@ -299,7 +305,7 @@ def check_catalog(
             majors += 1
             try:
                 outline = kits_mod.read_kit_outline(
-                    info.name, version, subject=None
+                    info.name, version, subject=_VIEWER
                 )
                 error = None
             except (*SKILL_ERRORS, kits_mod.CatalogValidationError) as exc:
@@ -388,7 +394,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     layer = KitLayerConfig(
         name=args.team or "default",
         path=args.kits_root,
-        role="checked" if args.team else None,
+        role=_CHECKED_ROLE if args.team else None,
     )
     settings = SimpleNamespace(
         effective_layers=[layer],

@@ -30,7 +30,7 @@ const groups = computed(() =>
     [
       ['inlined', 'The agent gets this at once'],
       ['listed', 'The agent can open these'],
-      ['always', 'Offered for every task'],
+      ['mandatory', 'Mandatory'],
     ] as const
   )
     .map(([delivery, title]) => ({

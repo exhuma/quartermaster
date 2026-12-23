@@ -13,12 +13,14 @@ Covers:
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.config import KitLayerConfig, Settings, load_layers_from_toml
+from app.identity import reset_identity, set_identity
 from app.kits import (
     KitLayerNotFoundError,
     KitLayerReadonlyError,
@@ -28,7 +30,11 @@ from app.kits import (
     read_kit_outline,
 )
 from app.services import kit_service as svc
-from app.services.kit_service import _layer_path, _layer_write_path
+from app.services.kit_access import (
+    default_write_root,
+    readable_layer,
+    writable_layer,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -533,10 +539,10 @@ def test_binding_section_content_from_base_instr_dir(
 # ---------------------------------------------------------------------------
 
 
-def test_layer_path_resolves(
+def test_readable_layer_resolves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_layer_path returns the path for a named layer."""
+    """readable_layer returns the path for a named layer."""
     base = tmp_path / "base"
     base.mkdir()
     layers = [KitLayerConfig(name="base", path=base, readonly=True)]
@@ -551,13 +557,13 @@ def test_layer_path_resolves(
             },
         )(),
     )
-    assert _layer_path("base") == base
+    assert readable_layer("base") == base
 
 
-def test_layer_path_unknown_raises(
+def test_readable_layer_unknown_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_layer_path raises KitLayerNotFoundError for an unknown layer name."""
+    """readable_layer raises KitLayerNotFoundError for an unknown layer name."""
     layers = [KitLayerConfig(name="base", path=tmp_path, readonly=True)]
     monkeypatch.setattr(
         "app.kits.get_settings",
@@ -571,13 +577,21 @@ def test_layer_path_unknown_raises(
         )(),
     )
     with pytest.raises(KitLayerNotFoundError):
-        _layer_path("nonexistent")
+        readable_layer("nonexistent")
 
 
-def test_layer_write_path_blocks_readonly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.fixture()
+def admin() -> Iterator[None]:
+    """Bind a caller with the admin role."""
+    tokens = set_identity("ada", None, roles={"ai-skill-admin"})
+    yield
+    reset_identity(tokens)
+
+
+def test_writable_layer_blocks_readonly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin: None
 ) -> None:
-    """_layer_write_path raises KitLayerReadonlyError for readonly layers."""
+    """writable_layer raises KitLayerReadonlyError for readonly layers."""
     layers = [KitLayerConfig(name="company", path=tmp_path, readonly=True)]
     monkeypatch.setattr(
         "app.kits.get_settings",
@@ -591,7 +605,7 @@ def test_layer_write_path_blocks_readonly(
         )(),
     )
     with pytest.raises(KitLayerReadonlyError):
-        _layer_write_path("company")
+        writable_layer("company")
 
 
 def _settings_with_layers(
@@ -608,25 +622,25 @@ def _settings_with_layers(
     )
 
 
-def test_layer_write_path_blocks_rest_readonly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_writable_layer_blocks_rest_readonly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin: None
 ) -> None:
     """A rest-readonly layer is refused for REST writes."""
     layers = [KitLayerConfig(name="locked", path=tmp_path, readonly_rest=True)]
     _settings_with_layers(layers, monkeypatch)
     with pytest.raises(KitLayerReadonlyError):
-        _layer_write_path("locked")
+        writable_layer("locked")
 
 
-def test_layer_write_path_allows_webdav_only_readonly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_writable_layer_allows_webdav_only_readonly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin: None
 ) -> None:
     """A webdav-only readonly layer stays writable over REST."""
     layers = [
         KitLayerConfig(name="synced", path=tmp_path, readonly_webdav=True)
     ]
     _settings_with_layers(layers, monkeypatch)
-    assert _layer_write_path("synced") == tmp_path
+    assert writable_layer("synced") == tmp_path
 
 
 def test_list_kits_editable_reflects_rest_readonly(
@@ -671,8 +685,7 @@ def test_dav_resolve_layers_uses_webdav_surface_flag(
     )
     monkeypatch.setenv("QM_KIT_LAYERS_FILE", str(toml_file))
     layers = _resolve_layers()
-    # Tuple shape is (name, path, readonly) where readonly is webdav-effective.
-    by_name = {name: readonly for name, _path, readonly in layers}
+    by_name = {layer.name: layer.webdav_readonly for layer in layers}
     assert by_name["synced"] is True
     assert by_name["team"] is False
 
@@ -763,9 +776,12 @@ def test_delete_kit_from_specific_layer(
 
 
 def test_write_default_root_uses_writable_layer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin: None
 ) -> None:
-    """Writes without explicit root go to the last non-readonly layer."""
+    """
+    Ensure a kit created without naming a layer goes to the last writable
+    company-wide layer, not to a team's that comes later.
+    """
     base = tmp_path / "base"
     overlay = tmp_path / "overlay"
     base.mkdir()
@@ -774,6 +790,7 @@ def test_write_default_root_uses_writable_layer(
     layers = [
         KitLayerConfig(name="base", path=base, readonly=True),
         KitLayerConfig(name="overlay", path=overlay, readonly=False),
+        KitLayerConfig(name="design", path=tmp_path / "design", role="design"),
     ]
     monkeypatch.setattr(
         "app.kits.get_settings",
@@ -800,6 +817,7 @@ def test_write_default_root_uses_writable_layer(
                 body="# Core\n\nBody.",
             )
         ],
+        root=default_write_root(),
     )
     # Should land in overlay (the last writable layer)
     assert (overlay / "auto-routed").is_dir()
@@ -1115,12 +1133,12 @@ def test_webdav_resolves_from_layers_file(
     monkeypatch.setenv("QM_KITS_ROOT", str(tmp_path / "ignored"))
 
     resolved = _resolve_layers()
-    assert [(n, ro) for n, _p, ro in resolved] == [
+    assert [(x.name, x.webdav_readonly) for x in resolved] == [
         ("company", True),
         ("team", False),
     ]
     # Relative paths resolved against the TOML file's directory.
-    assert resolved[0][1] == (tmp_path / "company").resolve()
+    assert resolved[0].path == (tmp_path / "company").resolve()
 
 
 def test_webdav_single_root_backward_compat(
@@ -1133,7 +1151,9 @@ def test_webdav_single_root_backward_compat(
     monkeypatch.setenv("QM_KITS_ROOT", str(tmp_path))
 
     resolved = _resolve_layers()
-    assert resolved == [("default", tmp_path, False)]
+    assert [(x.name, x.path, x.webdav_readonly) for x in resolved] == [
+        ("default", tmp_path, False)
+    ]
 
 
 def _layers_file(tmp_path: Path, body: str) -> Path:

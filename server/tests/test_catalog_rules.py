@@ -7,22 +7,18 @@ the mandatory kits of company-wide layers that selection honours.
 import threading
 from datetime import date
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from app.catalog_rules import (
     CatalogRules,
     add_mandatory,
-    company_mandatory,
     read_rules,
     remove_mandatory,
     set_offer,
     set_subscription,
     update_rules,
 )
-from app.config import KitLayerConfig
-from app.retrieval_documents import build_documents
 
 DAY = date(2026, 12, 23)
 
@@ -259,42 +255,3 @@ def test_pure_changes_validate_their_input() -> None:
         add_mandatory(CatalogRules(), "a/b/c")
     with pytest.raises(ValueError):
         set_offer(CatalogRules(), "Not A Kit", DAY)
-
-
-def _write_kit(root: Path, name: str) -> None:
-    instr = root / name / "v1" / "instructions"
-    instr.mkdir(parents=True)
-    (instr / "invariant.md").write_text("## Rules\n\nDo.\n")
-    (instr / "index.toml").write_text(
-        f'summary = "Rules for {name}."\n\n[[sections]]\n'
-        'file = "invariant.md"\ntitle = "Rules"\ngloss = "g"\n'
-        "always_load = true\n"
-    )
-
-
-def test_only_company_wide_mandatory_kits_are_always_selected(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """
-    Ensure the public selection flags the mandatory kits of company-wide
-    layers, and not those a team layer lists.
-    """
-    company, team = tmp_path / "company", tmp_path / "design"
-    for root, kit in ((company, "tone"), (team, "brand")):
-        _write_kit(root, kit)
-        _write_kit(root, "other")
-    (company / "catalog.toml").write_text('mandatory = ["tone", "design/x"]\n')
-    (team / "catalog.toml").write_text('mandatory = ["brand"]\n')
-    layers = [
-        KitLayerConfig(name="company", path=company),
-        KitLayerConfig(name="design", path=team, role="design-team"),
-    ]
-    settings = SimpleNamespace(
-        effective_layers=layers, private_kits_root=tmp_path / "private"
-    )
-    monkeypatch.setattr("app.kits.get_settings", lambda: settings)
-    monkeypatch.setattr("app.private_kits.get_settings", lambda: settings)
-
-    assert company_mandatory(layers) == {"tone"}
-    docs, _ = build_documents(None)
-    assert {d.name for d in docs if d.always_select} == {"tone"}

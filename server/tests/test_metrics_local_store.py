@@ -17,6 +17,9 @@ import pytest
 
 from app.observability import local_store as ls
 
+# A viewer who sees every kit the tests record, under its own name.
+_NAMES = {k: k for k in ("kit-a", "kit-b", "kit-c", "v", "old", "new")}
+
 
 @pytest.fixture()
 def store(tmp_path: Path) -> ls.LocalMetricsStore:
@@ -52,7 +55,7 @@ def test_init_is_idempotent_and_creates_schema(tmp_path: Path) -> None:
     s = ls.LocalMetricsStore(tmp_path / "m.db", retention_days=7)
     s.init()
     s.init()
-    assert s.kit_selection(0.0) == []
+    assert s.kit_selection(0.0, {}) == []
     assert s.tokens_timeseries(0.0) == []
     assert s.resolve_health(0.0)["total_calls"] == 0
     assert s.selection_quality(0.0)["recall_proxy"] == 0.0
@@ -74,7 +77,7 @@ def test_kit_selection_counts_offers_fetches_and_misses(
     store.record_fetch(kit="kit-c", version="v1", via="get_kit", linked=True)
     store.record_fetch(kit="kit-c", version="v1", via="get_kit", linked=False)
 
-    rows = {r["kit"]: r for r in store.kit_selection(0.0)}
+    rows = {r["kit"]: r for r in store.kit_selection(0.0, _NAMES)}
     assert rows["kit-a"] == {
         "kit": "kit-a",
         "offered": 1,
@@ -220,7 +223,7 @@ def test_co_occurrence_jaccard_leaves_out_forced_kits(
         store, "r1", [("kit-a", 1, False), ("kit-b", 2, False), ("v", 3, True)]
     )
     _resolve(store, "r2", [("kit-a", 1, False), ("kit-c", 2, False)])
-    result = store.co_occurrence(0.0)
+    result = store.co_occurrence(0.0, _NAMES)
     assert result["kits"] == ["kit-a", "kit-b", "kit-c"]
     idx = {k: i for i, k in enumerate(result["kits"])}
     # kit-a appears in 2 resolves, kit-b in 1, together once → 1/(2+1-1)=0.5
@@ -248,7 +251,7 @@ def test_rolling_window_prunes_old_events(
     _resolve(s, "new", [("new", 1, False)])
 
     s._prune_locked()
-    assert {r["kit"] for r in s.kit_selection(0.0)} == {"new"}
+    assert {r["kit"] for r in s.kit_selection(0.0, _NAMES)} == {"new"}
 
 
 def test_structural_overlap_jaccard(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -262,7 +265,7 @@ def test_structural_overlap_jaccard(monkeypatch: pytest.MonkeyPatch) -> None:
             text=text,
             summary=text,
             latest_version="v1",
-            always_select=False,
+            mandatory=False,
             requires_tools=(),
             private=False,
         )

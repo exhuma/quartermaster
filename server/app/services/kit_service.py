@@ -13,8 +13,12 @@ a single source of truth for both discovery and validation. It obtains the
 kits root via ``app.kits.get_settings`` (the same indirection reads use),
 so tests that monkeypatch that callable affect writes too.
 
-Without a *root*, reads cover the shared catalog only (``subject=None``): an
-owner's private entry must not stand in for the shared one they work on.
+Reads and writes of one layer get its *root*. Without one, a read works on the
+request caller's shared view (:func:`app.visibility.shared_view`): the kits as
+they are served to the caller, without their private ones, which must not
+stand in for the shared one they work on. A write always names its root; the
+routers get it, with the caller's right to change it, from
+:mod:`app.services.kit_access`.
 """
 
 from __future__ import annotations
@@ -30,21 +34,16 @@ from typing import Any
 
 from app import domains as domains_mod
 from app import kits as kits_mod
-from app.catalog.errors import (
-    CatalogLayerNotFoundError,
-    CatalogLayerReadonlyError,
-)
 from app.catalog_rules import CATALOG_FILENAME
 from app.domain_ids import coerce_domain_ids
 from app.kits import (
     KitConflictError,
-    KitLayerNotFoundError,
-    KitLayerReadonlyError,
     KitNotFoundError,
     KitValidationError,
 )
 from app.services import catalog_service as catalog_svc
 from app.storage import kit_writes as writes
+from app.visibility import shared_view
 
 __all__ = [
     "SectionInput",
@@ -82,53 +81,6 @@ class SectionInput:
     gloss: str
     always_load: bool
     body: str
-
-
-def _kits_write_root() -> Path:
-    """Return the default writable layer root (last non-readonly layer)."""
-    settings = kits_mod.get_settings()
-    layers = kits_mod._get_effective_layers(settings)
-    try:
-        return catalog_svc.default_write_root(layers)
-    except RuntimeError as exc:
-        raise RuntimeError(
-            "No writable kit layer configured. "
-            "Set QM_KITS_ROOT or configure at least one non-readonly layer "
-            "in QM_KIT_LAYERS_FILE."
-        ) from exc
-
-
-def _layer_path(layer_id: str) -> Path:
-    """
-    Return the path for a named layer (read access, no readonly check).
-
-    :param layer_id: Layer name as configured in QM_KIT_LAYERS_FILE.
-    :raises KitLayerNotFoundError: If no such layer is configured.
-    """
-    settings = kits_mod.get_settings()
-    layers = kits_mod._get_effective_layers(settings)
-    try:
-        return catalog_svc.layer_path(layers, layer_id)
-    except CatalogLayerNotFoundError as exc:
-        raise KitLayerNotFoundError(layer_id) from exc
-
-
-def _layer_write_path(layer_id: str) -> Path:
-    """
-    Return the path for a named layer and enforce it is writable.
-
-    :param layer_id: Layer name as configured in QM_KIT_LAYERS_FILE.
-    :raises KitLayerNotFoundError: If no such layer is configured.
-    :raises KitLayerReadonlyError: If the layer is read-only for REST.
-    """
-    settings = kits_mod.get_settings()
-    layers = kits_mod._get_effective_layers(settings)
-    try:
-        return catalog_svc.layer_write_path(layers, layer_id)
-    except CatalogLayerReadonlyError as exc:
-        raise KitLayerReadonlyError(layer_id) from exc
-    except CatalogLayerNotFoundError as exc:
-        raise KitLayerNotFoundError(layer_id) from exc
 
 
 def _toml_basic_string(value: str) -> str:
@@ -215,9 +167,7 @@ def _populate_instructions(
     writes.atomic_write_text(instr_dir / "index.toml", index_text)
 
 
-def _validate_instructions(
-    instr_dir: Path, name: str, root: Path | None
-) -> None:
+def _validate_instructions(instr_dir: Path, name: str, root: Path) -> None:
     """
     Validate a staged ``instructions/`` directory, raising on failure.
 
@@ -227,8 +177,7 @@ def _validate_instructions(
 
     :param instr_dir: Staged directory containing ``index.toml``.
     :param name: Kit name (for error messages).
-    :param root: The root the kit is written into, ``None`` for its owning
-        public layer.
+    :param root: The layer root the kit is written into.
     :raises KitValidationError: If the index or its sections are invalid,
         or the index names an undeclared domain.
     """
@@ -252,6 +201,15 @@ def _validate_instructions(
 # ---------------------------------------------------------------------------
 
 
+def _kit_place(name: str, root: Path | None) -> tuple[Path, str]:
+    """Return the layer root and plain name of a kit: *root* and *name* as
+    they are, or those of the kit at the address *name*."""
+    if root is not None:
+        return root, name
+    kit = kits_mod.find_kit(name, shared_view())
+    return kit.layer.path, kit.name
+
+
 def _layer_rest_editable(source_layer: str | None) -> bool:
     """
     Return whether a kit owned by *source_layer* is editable over REST.
@@ -270,10 +228,13 @@ def _layer_rest_editable(source_layer: str | None) -> bool:
 
 def list_kits() -> list[dict[str, Any]]:
     """
-    List all kits with compact metadata.
+    List the shared kits the caller sees with compact metadata.
 
     :returns: List of ``{name, description, versions, latest_version,
-        source_layer, editable, broken, error}``.
+        source_layer, editable, broken, error}``. *name* is the kit's
+        address for the caller: ``team/name`` when another kit holds the
+        bare name. *editable* says whether REST writes to the kit are
+        possible at all, not whether the caller has the right.
     """
     return [
         {
@@ -282,41 +243,31 @@ def list_kits() -> list[dict[str, Any]]:
             "versions": kit.versions,
             "latest_version": kit.latest_version,
             "source_layer": kit.source_layer,
-            "editable": _layer_rest_editable(kit.source_layer),
+            "editable": not kit.foreign
+            and _layer_rest_editable(kit.source_layer),
             "broken": kit.broken,
             "error": kit.error,
         }
-        for kit in kits_mod.list_all_kits(subject=None)
+        for kit in kits_mod.list_all_kits(subject=shared_view())
     ]
 
 
-def _require_kit(name: str, root: Path | None = None) -> None:
-    """
-    Raise :class:`KitNotFoundError` if *name* is not a known kit.
-
-    When *root* is given, checks only that root (used by write ops that
-    target a specific layer). When *root* is ``None``, checks the merged
-    catalog across all configured layers.
-    """
-    if root is not None:
-        exists = name in kits_mod._kit_version_paths(root)
-    else:
-        exists = any(
-            k.name == name for k in kits_mod.list_all_kits(subject=None)
-        )
+def _require_kit(name: str, root: Path) -> None:
+    """Raise :class:`KitNotFoundError` if the layer at *root* has no kit
+    *name*."""
+    exists = name in kits_mod._kit_version_paths(root)
     catalog_svc.require_exists(name, exists, not_found=KitNotFoundError)
 
 
 def list_layers() -> list[dict[str, Any]]:
     """
-    Return metadata for all configured kit layers.
+    Return metadata for the kit layers the caller may see as a whole.
 
     :returns: List of ``{name, path, readonly, rest_readonly,
         webdav_readonly}`` dicts, ordered base → overlay.
     """
-    settings = kits_mod.get_settings()
-    layers = kits_mod._get_effective_layers(settings)
-    return catalog_svc.list_layers(layers)
+    layers = kits_mod.visible_catalog(shared_view()).layers
+    return catalog_svc.list_layers(list(layers))
 
 
 def get_kit_detail(name: str, root: Path | None = None) -> dict[str, Any]:
@@ -339,19 +290,14 @@ def get_kit_detail(name: str, root: Path | None = None) -> dict[str, Any]:
             "latest_version": max(versions, key=kits_mod._version_key),
             "applicability": get_applicability(name, root=root),
         }
-    # Merged view
-    kit_info = next(
-        (k for k in kits_mod.list_all_kits(subject=None) if k.name == name),
-        None,
-    )
-    if kit_info is None:
-        raise KitNotFoundError(name)
+    kit = kits_mod.find_kit(name, shared_view())
+    versions = list(kit.versions)
     return {
-        "name": name,
-        "versions": kit_info.versions,
-        "latest_version": kit_info.latest_version,
-        "source_layer": kit_info.source_layer,
-        "editable": _layer_rest_editable(kit_info.source_layer),
+        "name": kit.address,
+        "versions": versions,
+        "latest_version": versions[-1],
+        "source_layer": kit.layer.name,
+        "editable": not (kit.foreign or kit.layer.rest_readonly),
         "applicability": get_applicability(name),
     }
 
@@ -368,13 +314,7 @@ def list_versions(name: str, root: Path | None = None) -> list[str]:
     if root is not None:
         _require_kit(name, root=root)
         return list(kits_mod._kit_version_paths(root)[name].keys())
-    kit_info = next(
-        (k for k in kits_mod.list_all_kits(subject=None) if k.name == name),
-        None,
-    )
-    if kit_info is None:
-        raise KitNotFoundError(name)
-    return kit_info.versions
+    return list(kits_mod.find_kit(name, shared_view()).versions)
 
 
 def get_applicability(name: str, root: Path | None = None) -> dict[str, Any]:
@@ -387,10 +327,10 @@ def get_applicability(name: str, root: Path | None = None) -> dict[str, Any]:
         kit has none (the file is optional).
     :raises KitNotFoundError: If the kit is missing.
     """
-    effective_root = root or kits_mod._resolve_kit_root(name, subject=None)[0]
-    if not writes.resolve_within(effective_root, name).is_dir():
+    root, name = _kit_place(name, root)
+    if not writes.resolve_within(root, name).is_dir():
         raise KitNotFoundError(name)
-    manifest_file = kits_mod._manifest_path(effective_root, name)
+    manifest_file = kits_mod._manifest_path(root, name)
     if not manifest_file.exists():
         return {}
     return json.loads(manifest_file.read_text(encoding="utf-8"))
@@ -427,8 +367,8 @@ def get_changelog(name: str, root: Path | None = None) -> str:
     :returns: Changelog text, or ``""`` if the file is absent.
     :raises KitNotFoundError: If the kit does not exist.
     """
-    effective_root = root or kits_mod._resolve_kit_root(name, subject=None)[0]
-    path = writes.resolve_within(effective_root, name, "CHANGELOG.md")
+    root, name = _kit_place(name, root)
+    path = writes.resolve_within(root, name, "CHANGELOG.md")
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
@@ -446,10 +386,12 @@ def get_section(
     :raises KitNotFoundError / KitVersionNotFoundError: If unresolved.
     :raises KitSectionNotFoundError: If the section id is unknown.
     """
-    outline = kits_mod.read_kit_outline(name, version, root=root, subject=None)
+    outline = kits_mod.read_kit_outline(
+        name, version, root=root, subject=shared_view()
+    )
     meta = next((s for s in outline["sections"] if s["id"] == section_id), None)
     body = kits_mod.read_kit(
-        name, version, sections=[section_id], root=root, subject=None
+        name, version, sections=[section_id], root=root, subject=shared_view()
     )
     return {
         "id": section_id,
@@ -471,9 +413,10 @@ def create_kit(
     applicability: dict[str, Any],
     summary: str,
     sections: list[SectionInput],
+    *,
+    root: Path,
     changelog: str | None = None,
     version: str = "v1",
-    root: Path | None = None,
 ) -> dict[str, Any]:
     """
     Create a new kit with an initial version.
@@ -490,15 +433,14 @@ def create_kit(
     :param sections: Initial sections (at least one required).
     :param changelog: Optional initial ``CHANGELOG.md`` text.
     :param version: Initial version label (default ``"v1"``).
-    :param root: Target root; defaults to the default writable layer.
+    :param root: The layer root to write.
     :returns: Kit detail (see :func:`get_kit_detail`).
     :raises KitConflictError: If the kit already exists.
     :raises KitValidationError: If the manifest or index is invalid.
     """
     writes.validate_kit_name(name)
     writes.validate_version(version)
-    effective_root = root or _kits_write_root()
-    kit_dir = writes.resolve_within(effective_root, name)
+    kit_dir = writes.resolve_within(root, name)
     if kit_dir.exists():
         raise KitConflictError(f"Kit already exists: {name!r}")
     if not sections:
@@ -507,8 +449,8 @@ def create_kit(
         )
     _validate_new_manifest(applicability, name)
 
-    effective_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=effective_root) as tmp:
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
         staging = Path(tmp) / name
         _populate_instructions(
             staging / version / "instructions", summary, sections
@@ -526,48 +468,44 @@ def create_kit(
         )
         _validate_instructions(staging / version / "instructions", name, root)
         writes.replace_dir(staging, kit_dir)
-    return get_kit_detail(name, root=effective_root)
+    return get_kit_detail(name, root=root)
 
 
-def delete_kit(name: str, root: Path | None = None) -> None:
+def delete_kit(name: str, root: Path) -> None:
     """
     Delete a kit and all its versions. Idempotent.
 
     :param name: Kit name (no error if it does not exist).
-    :param root: Target root; defaults to the default writable layer.
+    :param root: The layer root to write.
     """
     writes.validate_kit_name(name)
-    effective_root = root or _kits_write_root()
-    kit_dir = writes.resolve_within(effective_root, name)
+    kit_dir = writes.resolve_within(root, name)
     writes.remove_path(kit_dir)
 
 
 def replace_applicability(
-    name: str, applicability: dict[str, Any], root: Path | None = None
+    name: str, applicability: dict[str, Any], root: Path
 ) -> dict[str, Any]:
     """
     Replace a kit's ``applicability.json`` (idempotent PUT).
 
     :param name: Kit name (must already exist in the target root).
     :param applicability: New manifest content; ``{}`` removes the file.
-    :param root: Target root; defaults to the default writable layer.
+    :param root: The layer root to write.
     :returns: The stored manifest.
     :raises KitNotFoundError: If the kit does not exist in the target root.
     :raises KitValidationError: If the manifest is invalid.
     """
-    effective_root = root or _kits_write_root()
-    _require_kit(name, root=effective_root)
+    _require_kit(name, root=root)
     _validate_new_manifest(applicability, name)
-    manifest_file = writes.resolve_within(
-        effective_root, name, "applicability.json"
-    )
+    manifest_file = writes.resolve_within(root, name, "applicability.json")
     if applicability:
         writes.atomic_write_text(
             manifest_file, json.dumps(applicability, indent=2) + "\n"
         )
     else:
         writes.remove_path(manifest_file)
-    return get_applicability(name, root=effective_root)
+    return get_applicability(name, root=root)
 
 
 def create_version(
@@ -575,7 +513,7 @@ def create_version(
     version: str,
     summary: str,
     sections: list[SectionInput],
-    root: Path | None = None,
+    root: Path,
 ) -> list[str]:
     """
     Add a new major version to an existing kit.
@@ -584,60 +522,56 @@ def create_version(
     :param version: New version label, e.g. ``"v2"``.
     :param summary: Version summary.
     :param sections: Sections for the new version (at least one).
-    :param root: Target root; defaults to the default writable layer.
+    :param root: The layer root to write.
     :returns: Updated version list.
     :raises KitNotFoundError: If the kit does not exist.
     :raises KitConflictError: If the version already exists.
     :raises KitValidationError: If the proposed index is invalid.
     """
-    effective_root = root or _kits_write_root()
-    _require_kit(name, root=effective_root)
+    _require_kit(name, root=root)
     writes.validate_version(version)
     if not sections:
         raise KitValidationError(
             f"Version {version!r} of kit {name!r} must define at least "
             f"one section"
         )
-    version_dir = writes.resolve_within(effective_root, name, version)
+    version_dir = writes.resolve_within(root, name, version)
     if version_dir.exists():
         raise KitConflictError(
             f"Version {version!r} already exists for kit {name!r}"
         )
-    kit_dir = writes.resolve_within(effective_root, name)
+    kit_dir = writes.resolve_within(root, name)
     with tempfile.TemporaryDirectory(dir=kit_dir) as tmp:
         staging = Path(tmp) / "instructions"
         _populate_instructions(staging, summary, sections)
         _validate_instructions(staging, name, root)
         version_dir.mkdir(parents=True, exist_ok=True)
         writes.replace_dir(staging, version_dir / "instructions")
-    return list_versions(name, root=effective_root)
+    return list_versions(name, root=root)
 
 
-def delete_version(
-    name: str, version: str, root: Path | None = None
-) -> list[str]:
+def delete_version(name: str, version: str, root: Path) -> list[str]:
     """
     Delete one major version of a kit. Idempotent.
 
     :param name: Kit name (must exist).
     :param version: Version label to remove (no error if absent).
-    :param root: Target root; defaults to the default writable layer.
+    :param root: The layer root to write.
     :returns: Updated version list.
     :raises KitNotFoundError: If the kit does not exist.
     """
-    effective_root = root or _kits_write_root()
-    _require_kit(name, root=effective_root)
+    _require_kit(name, root=root)
     writes.validate_version(version)
-    version_dir = writes.resolve_within(effective_root, name, version)
+    version_dir = writes.resolve_within(root, name, version)
     writes.remove_path(version_dir)
-    return list_versions(name, root=effective_root)
+    return list_versions(name, root=root)
 
 
 def _rewrite_instructions(
     name: str,
     version: str,
     transform: Callable[[Path], None],
-    root: Path | None = None,
+    root: Path,
 ) -> None:
     """
     Apply *transform* to a staged copy of a version's instructions.
@@ -646,32 +580,14 @@ def _rewrite_instructions(
     lets *transform* mutate it, validates the result, then atomically
     swaps it into place. The live directory is never partially modified.
 
-    When *root* is ``None``, the kit is resolved via the merged catalog
-    view and written to its owning layer (raises
-    :class:`~app.kits.KitLayerReadonlyError` if that layer is readonly).
-    When *root* is given, the kit is resolved and written to that root
-    directly (caller is responsible for readonly enforcement).
-
     :param name: Kit name.
     :param version: Version label.
     :param transform: Callable receiving the staging ``Path`` to mutate.
-    :param root: Target root; ``None`` resolves via merged catalog.
+    :param root: The layer root to write.
     :raises KitNotFoundError / KitVersionNotFoundError: If unresolved.
-    :raises KitLayerReadonlyError: If the resolved layer is readonly.
     :raises KitValidationError: If the transformed index is invalid.
     """
     _, index_path = kits_mod._resolve_kit_version(name, version, root=root)
-    if root is None:
-        settings = kits_mod.get_settings()
-        layers = kits_mod._get_effective_layers(settings)
-        for layer in layers:
-            try:
-                index_path.relative_to(layer.path)
-            except ValueError:
-                continue
-            if layer.rest_readonly:
-                raise KitLayerReadonlyError(layer.name)
-            break
     instr_dir = index_path.parent
     with tempfile.TemporaryDirectory(dir=instr_dir.parent) as tmp:
         staging = Path(tmp) / "instructions"
@@ -710,7 +626,7 @@ def put_section(
     gloss: str,
     always_load: bool,
     body: str,
-    root: Path | None = None,
+    root: Path,
 ) -> dict[str, Any]:
     """
     Create or replace a section (idempotent PUT).
@@ -726,7 +642,7 @@ def put_section(
     :param gloss: One-line outline summary.
     :param always_load: Always-load flag.
     :param body: Markdown body.
-    :param root: Target root; defaults to the kit's owning layer.
+    :param root: The layer root to write.
     :returns: The stored section (see :func:`get_section`).
     :raises KitNotFoundError / KitVersionNotFoundError: If unresolved.
     :raises KitLayerReadonlyError: If the target layer is readonly.
@@ -763,7 +679,7 @@ def put_section(
 
 
 def delete_section(
-    name: str, version: str, section_id: str, root: Path | None = None
+    name: str, version: str, section_id: str, root: Path
 ) -> list[str]:
     """
     Delete a section from a version. Idempotent for an absent section.
@@ -771,7 +687,7 @@ def delete_section(
     :param name: Kit name.
     :param version: Version label.
     :param section_id: Section id to remove.
-    :param root: Target root; defaults to the kit's owning layer.
+    :param root: The layer root to write.
     :returns: Remaining section ids in document order.
     :raises KitNotFoundError / KitVersionNotFoundError: If unresolved.
     :raises KitLayerReadonlyError: If the target layer is readonly.
@@ -791,5 +707,7 @@ def delete_section(
         )
 
     _rewrite_instructions(name, version, _transform, root=root)
-    outline = kits_mod.read_kit_outline(name, version, root=root, subject=None)
+    outline = kits_mod.read_kit_outline(
+        name, version, root=root, subject=shared_view()
+    )
     return [s["id"] for s in outline["sections"]]

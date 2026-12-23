@@ -31,7 +31,11 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 _MEMO_MAX = 8192
-_BM25_CACHE_MAX = 8
+# One index per distinct set of texts. Callers see different kits depending on
+# their teams and private kits, so this is about how many such combinations are
+# active at once, not about catalogs. An index of 300 documents of 120 words
+# takes about a megabyte and is rebuilt in well under a tenth of a second.
+_BM25_CACHE_MAX = 32
 
 
 class IndexedText(Protocol):

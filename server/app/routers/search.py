@@ -13,11 +13,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query
 
 from app.kits import search_catalog
 from app.media_types import VendorJSONResponse, require_vendor_accept
 from app.resolver import preview_kits
+from app.visibility import shared_view
 
 router = APIRouter(
     prefix="/api",
@@ -33,16 +34,16 @@ def search(
     q: str = Query("", description="Free-text search phrase."),
     limit: int = Query(20, ge=1, le=100),
 ) -> dict[str, Any]:
-    """Search the names, metadata and section content of shared kits."""
-    return search_catalog(q, limit=limit, subject=None)
+    """Search the names, metadata and section content of the shared kits the
+    caller may see (their private ones are left out)."""
+    return search_catalog(q, limit=limit, subject=shared_view())
 
 
 @router.get("/kit-suggestions")
 def kit_suggestions(
-    request: Request,
     task: str = Query(
         min_length=1, max_length=2000, description="The work to be done."
     ),
 ) -> dict[str, Any]:
     """Return which kits the caller's agent would get for a task."""
-    return preview_kits(task, getattr(request.state, "auth_sub", None))
+    return preview_kits(task)

@@ -76,7 +76,12 @@ def test_only_admins_reach_routes_that_change_shared_things(
     """Ensure editors get 403 where admins do, on each such route."""
     editor, admin = _as(provider, EDITOR), _as(provider, ADMIN)
     routes = [
-        (method, re.sub(r"\{\w+\}", "x", route.path))
+        (
+            method,
+            re.sub(r"\{\w+\}", "x", route.path)
+            # The one layer there is: an unknown one is not found.
+            .replace("/kits/layers/x", "/kits/layers/default"),
+        )
         for route in full_app.routes
         if isinstance(route, APIRoute)
         and route.path.startswith("/api/")

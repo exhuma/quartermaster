@@ -17,7 +17,7 @@ const suggestions = {
   kits: [
     { name: 'best', description: '', delivery: 'inlined' },
     { name: 'mine', description: '', delivery: 'listed' },
-    { name: 'rules', description: '', delivery: 'always' },
+    { name: 'rules', description: '', delivery: 'mandatory' },
   ],
 }
 const overview = {
@@ -73,7 +73,7 @@ describe('KitFinder', () => {
     expect(wrapper.findAll('h2').map((h) => h.text())).toEqual([
       'The agent gets this at once',
       'The agent can open these',
-      'Offered for every task',
+      'Mandatory',
     ])
   })
 

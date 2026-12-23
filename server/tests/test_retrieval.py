@@ -260,7 +260,7 @@ def test_select_hybrid_appends_always_select_after_limit(
     assert engine == "hybrid"
     names = [c["name"] for c in selection["candidates"]]
     assert names == ["kit-python", "kit-style"]
-    assert selection["candidates"][1]["reasons"] == ["always-select"]
+    assert selection["candidates"][1]["reasons"] == ["mandatory"]
 
 
 def test_select_hybrid_falls_back_to_fused_order_on_llm_failure(
@@ -351,7 +351,7 @@ def test_resolve_kits_inlines_only_the_top_kit(hybrid_runtime) -> None:
             "version",
             "description",
             "skill",
-            "always_select",
+            "mandatory",
             "requires_tools",
             "version_note",
         }
@@ -362,7 +362,7 @@ def test_always_select_kits_are_flagged_pointers(hybrid_runtime) -> None:
     """Ensure an appended always_select kit is named, flagged, not inlined."""
     result = resolver.resolve_kits(task="tag a release", limit=1)
     style = result["kits"][-1]
-    assert (style["name"], style["always_select"]) == ("kit-style", True)
+    assert (style["name"], style["mandatory"]) == ("kit-style", True)
     assert "always_load_markdown" not in style
     assert style["description"] == "General code style."
 

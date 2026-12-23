@@ -11,11 +11,13 @@ store is disabled (empty series, but structural overlap still present).
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.main import _register_exception_handlers
 from app.media_types import VENDOR_MEDIA_TYPE
 from app.observability import local_store
 from app.routers import metrics as metrics_router
@@ -66,10 +68,10 @@ def test_overview_rejects_bare_json(client: TestClient) -> None:
 
 
 def test_overview_reflects_offers_and_fetches(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Ensure offers and fetches feed the selection figures."""
-    _fake_kits(monkeypatch, "kit-a", "kit-idle")
+    _fake_kits(monkeypatch, tmp_path / "kits", "kit-a", "kit-idle")
     store = local_store.get_store()
     store.record_resolve(
         resolve_id="r1",
@@ -140,28 +142,26 @@ def test_overview_without_store_still_serves(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _fake_kits(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
-    from app.kits import KitInfo
-
-    monkeypatch.setattr(
-        metrics_router,
-        "list_all_kits",
-        lambda subject=None: [
-            KitInfo(
-                name=name,
-                description="d",
-                versions=["v1", "v2"],
-                latest_version="v2",
+def _fake_kits(
+    monkeypatch: pytest.MonkeyPatch, root: Path, *names: str
+) -> None:
+    for name in names or ("kit-alpha",):
+        for major in ("v1", "v2"):
+            instructions = root / name / major / "instructions"
+            instructions.mkdir(parents=True)
+            (instructions / "a.md").write_text("text")
+            (instructions / "index.toml").write_text(
+                'summary = "d"\n[[sections]]\nfile = "a.md"\ntitle = "A"\n'
             )
-            for name in names or ("kit-alpha",)
-        ],
+    monkeypatch.setattr(
+        "app.kits.get_settings", lambda: SimpleNamespace(kits_root=root)
     )
 
 
 def test_version_adoption_returns_vendor_series(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _fake_kits(monkeypatch)
+    _fake_kits(monkeypatch, tmp_path / "kits")
     store = local_store.get_store()
     store.record_kit_version_use(kit="kit-alpha", version="v1")
     store.record_kit_version_use(kit="kit-alpha", version="v2")
@@ -179,17 +179,18 @@ def test_version_adoption_returns_vendor_series(
 
 
 def test_version_adoption_unknown_kit_404(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _fake_kits(monkeypatch)
+    _fake_kits(monkeypatch, tmp_path / "kits")
+    _register_exception_handlers(client.app)
     resp = client.get("/api/kits/ghost/version-adoption")
     assert resp.status_code == 404
 
 
 def test_version_adoption_rejects_bare_json(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _fake_kits(monkeypatch)
+    _fake_kits(monkeypatch, tmp_path / "kits")
     resp = client.get(
         "/api/kits/kit-alpha/version-adoption",
         headers={"Accept": "application/json"},

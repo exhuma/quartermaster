@@ -11,6 +11,7 @@ import type {
   MetricsGranularity,
   MetricsWindow,
 } from '@/types/metrics'
+import { kitPath } from './useKits'
 import { useLoading } from './useLoading'
 
 const { withLoading } = useLoading()
@@ -28,7 +29,7 @@ export function useKitMetrics() {
     try {
       adoption.value = await withLoading(
         api.get<KitVersionAdoption>(
-          `/api/kits/${encodeURIComponent(name)}/version-adoption` +
+          `${kitPath(name)}/version-adoption` +
             `?window=${window}&granularity=${granularity}`
         )
       )

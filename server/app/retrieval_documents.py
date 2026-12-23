@@ -7,10 +7,10 @@ title and gloss of each section. The document also carries what selection
 needs besides the text: the manifest flags and the major's domain tags
 (:mod:`app.domains`).
 
-Visibility follows the kit read path: documents come from
-:func:`app.kits._catalog_entries` and :func:`app.kits.read_kit_outline` for
-the caller's layers, so a caller only ever retrieves public kits and their
-own private ones.
+Documents are built from the caller's :class:`~app.visibility.VisibleCatalog`,
+so a caller only ever retrieves kits they may see. The document names are the
+kits' addresses for that caller; the indexed text has the plain kit name, so
+it is the same for everybody.
 """
 
 from __future__ import annotations
@@ -22,9 +22,8 @@ from typing import Any
 
 from app import domains as domains_mod
 from app import kits as kits_mod
-from app.catalog.layering import CTX_SUBJECT, PRIVATE_LAYER_NAME
-from app.catalog.layering import resolve_subject as _resolve_subject
-from app.catalog_rules import company_mandatory
+from app.catalog.layering import CTX_SUBJECT
+from app.mandatory import mandatory_layers
 from app.retrieval_index import text_digest
 
 logger = logging.getLogger(__name__)
@@ -35,15 +34,16 @@ class KitDocument:
     """
     One kit major as a retrieval document.
 
-    :param name: Kit name.
+    :param name: The kit's address for the caller (``name`` or
+        ``team/name``).
     :param version: Major version label.
     :param text: The indexed text: name, summary, section titles and glosses.
     :param summary: The major's ``index.toml`` summary (the skill
         description): returned to the caller and shown to the reranker.
     :param latest_version: The kit's latest major.
-    :param always_select: Whether the kit is mandatory in a company-wide
-        layer (``mandatory`` in its ``catalog.toml``): selection always
-        lists it.
+    :param mandatory: Whether a company-wide layer or one of the caller's
+        teams makes the kit mandatory (:mod:`app.mandatory`): selection
+        always lists it.
     :param requires_tools: The manifest ``requires_tools``.
     :param private: Whether the kit comes from the caller's private overlay
         (its embedding is never written to disk).
@@ -57,7 +57,7 @@ class KitDocument:
     text: str
     summary: str
     latest_version: str
-    always_select: bool
+    mandatory: bool
     requires_tools: tuple[str, ...]
     private: bool
     domains: tuple[str, ...] = ()
@@ -96,29 +96,26 @@ def build_documents(
     """
     Return one document per kit major the caller can see.
 
-    :param subject: ``CTX_SUBJECT`` (the request's caller), a subject, or
-        ``None`` for public kits only.
+    :param subject: Whose kits (see :func:`app.kits.visible_catalog`).
     :param glosses: Include section titles and glosses in the text.
     :returns: ``(documents, warnings)``; the warnings are the catalog
         warnings of the kit selector (kits skipped for a bad manifest, a
         malformed ``catalog.toml`` part, domain tags the registry does not
         declare, which are left out of the documents).
     """
-    sub = _resolve_subject(subject)
-    entries, warnings = kits_mod._catalog_entries(subject=sub)
-    registry, problems = domains_mod.load_registry(sub)
-    mandatory = company_mandatory(
-        layer
-        for layer in kits_mod._caller_layers(sub)
-        if layer.name != PRIVATE_LAYER_NAME
-    )
+    catalog = kits_mod.visible_catalog(subject)
+    entries, warnings = kits_mod._catalog_entries(subject=catalog)
+    registry, problems = domains_mod.load_registry(catalog)
+    mandatory = mandatory_layers(catalog)
+    by_address = {kit.address: kit for kit in catalog.kits}
     unknown: dict[str, set[str]] = {}
     docs: list[KitDocument] = []
     for info, app in entries:
+        kit = by_address[info.name]
         for version in info.versions:
             try:
                 outline = kits_mod.read_kit_outline(
-                    info.name, version, subject=sub
+                    info.name, version, subject=catalog
                 )
             except (
                 kits_mod.KitNotFoundError,
@@ -135,18 +132,22 @@ def build_documents(
                     name=info.name,
                     version=version,
                     text=document_text(
-                        info.name,
+                        kit.name,
                         str(outline["summary"]),
                         outline["sections"],
                         glosses=glosses,
                     ),
                     summary=str(outline["summary"]),
                     latest_version=info.latest_version,
-                    always_select=info.name in mandatory,
+                    mandatory=info.name in mandatory,
                     requires_tools=tuple(app.requires_tools),
-                    private=info.source_layer == PRIVATE_LAYER_NAME,
+                    private=kit.private,
                     domains=_known_tags(
-                        info.name, outline["domains"], registry, unknown
+                        # Another team's unknown tags are its own to fix.
+                        None if kit.foreign else info.name,
+                        outline["domains"],
+                        registry,
+                        unknown,
                     ),
                 )
             )
@@ -154,15 +155,15 @@ def build_documents(
 
 
 def _known_tags(
-    name: str,
+    name: str | None,
     tags: Sequence[str],
     registry: Mapping[str, domains_mod.Domain],
     unknown: dict[str, set[str]],
 ) -> tuple[str, ...]:
     """Return the *tags* the registry declares; record the others under
-    *name* in *unknown*."""
+    *name*, if given, in *unknown*."""
     known = tuple(t for t in tags if t in registry)
-    if len(known) < len(tags):
+    if name is not None and len(known) < len(tags):
         unknown.setdefault(name, set()).update(set(tags) - set(known))
     return known
 
@@ -194,7 +195,7 @@ def served_domains(
             served = next(iter(tags))
         else:
             served = kits_mod.resolve_effective_version(
-                name, pin=pins.get(name), subject=subject
+                name, pins=pins, subject=subject
             ).version
         if served in tags:
             fit[name] = tags[served]

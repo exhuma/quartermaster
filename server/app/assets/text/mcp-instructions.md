@@ -54,8 +54,8 @@ the work needs it, and when it does, read its `SKILL.md` with
 `resources/read` (it holds the kit's core sections and links the others as
 `<section-id>.md`), or call `get_kit(name)` if your client does not support
 resources. Pull single sections with `get_kit(name, sections=[…])` or their
-skill files. A kit marked `always_select` applies to any task: read it once
-per conversation. To preserve token space, the server dedups per MCP session:
+skill files. A kit marked `mandatory` applies to every task in its context: read
+it once per conversation. To preserve token space, the server dedups per MCP session:
 `always_load` sections it already inlined (or you read as skill files)
 earlier this session are omitted from `always_load_markdown` and their ids
 listed under `already_delivered` — you already hold them, so do not re-request

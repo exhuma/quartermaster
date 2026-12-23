@@ -2,9 +2,10 @@
 
 For each case this runs the *real* selection a client hits —
 :func:`app.retrieval.select_hybrid` with ``resolve_kits``' default ``limit``
-and the configured LLM rerank — over the public catalog, but deliberately
-bypasses the ``resolve_kits`` wrapper so metrics attribution never fires: a
-batch eval has no caller.
+and the configured LLM rerank — over the shared kits the
+request's caller may see (without a caller: the company-wide ones), but
+deliberately bypasses the ``resolve_kits`` wrapper so metrics attribution
+never fires: a batch eval is no agent's use of a kit.
 
 The result is a report (see ``report.build_report``); each case carries the
 ``engine`` that ran, so a caller can tell when selection silently ran without
@@ -23,6 +24,7 @@ from app.kits import iter_catalog, read_kit_outline
 from app.resolver import assemble, slim_response
 from app.retrieval import CallerScope, select_hybrid
 from app.tokens import count_tokens
+from app.visibility import shared_view
 
 from .corpus import Case, build_cases, derive_self_probes, load_cases_file
 from .report import build_report
@@ -53,7 +55,7 @@ def _resolve_case(case: Case, settings: Any) -> dict[str, Any]:
     engine, selection = select_hybrid(
         case.task,
         limit=RESOLVE_LIMIT,
-        subject=None,
+        subject=shared_view(),
         settings=settings,
         scope=CallerScope(case.context),
     )
@@ -68,6 +70,15 @@ def _resolve_case(case: Case, settings: Any) -> dict[str, Any]:
         ],
         "expect": case.to_meta()["expect"],
     }
+
+
+def _authored_root() -> Path | None:
+    """Return the root holding the authored cases, ``None`` when it is the
+    layer of a team the caller is not in."""
+    root = kits_mod.get_settings().kits_root
+    if root is None or kits_mod.visible_catalog(shared_view()).hides(root):
+        return None
+    return root
 
 
 def run_resolution_eval(
@@ -85,8 +96,7 @@ def run_resolution_eval(
         runner itself stays UI-agnostic. Non-interactive callers omit it.
     """
     settings = _settings_or_none()
-    kits_root = kits_mod.get_settings().kits_root
-    cases = build_cases(which, _catalog_majors(), kits_root)
+    cases = build_cases(which, _catalog_majors(), _authored_root())
     if limit:
         cases = cases[:limit]
 
@@ -100,7 +110,7 @@ def run_resolution_eval(
             on_progress(i + 1, total)
     report = build_report(records)
     report["params"] = {"cases": which, "limit": limit}
-    report["catalog_size"] = len(iter_catalog())
+    report["catalog_size"] = len(iter_catalog(shared_view()))
     return report
 
 
@@ -111,8 +121,8 @@ class HybridPipeline:
     """
     ``resolve_kits``' selection: hybrid retrieval, no rerank.
 
-    Public kits only (no caller); ``always_select`` kits are appended as in
-    the real response.
+    The shared kits the request's caller may see; mandatory kits are
+    appended as in the real response.
     """
 
     name = "hybrid"
@@ -128,7 +138,7 @@ class HybridPipeline:
         engine, selection = select_hybrid(
             task,
             limit=RESOLVE_LIMIT,
-            subject=None,
+            subject=shared_view(),
             settings=self._settings,
             backend=self._backend,
             scope=CallerScope(context),
@@ -193,12 +203,13 @@ def response_tokens(
 
 def _catalog_majors() -> list[tuple[str, str, str]]:
     """Return ``(kit, version, summary)`` for every servable kit major."""
+    view = shared_view()
     majors: list[tuple[str, str, str]] = []
-    for info, _app in iter_catalog():
+    for info, _app in iter_catalog(view):
         if info.broken:
             continue
         for version in info.versions:
-            outline = read_kit_outline(info.name, version)
+            outline = read_kit_outline(info.name, version, subject=view)
             majors.append((info.name, version, str(outline["summary"])))
     return majors
 
@@ -258,7 +269,7 @@ def run_selection_eval(
                 on_progress(done, total)
         results[name] = rows
     report = build_selection_report(cases, results)
-    report["catalog_size"] = len(iter_catalog())
+    report["catalog_size"] = len(iter_catalog(shared_view()))
     report["params"] = {
         "cases_file": str(cases_file) if cases_file else None,
         "pipelines": names,

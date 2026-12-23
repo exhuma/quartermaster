@@ -40,7 +40,7 @@ import numpy as np
 
 from app import domains as domains_mod
 from app.catalog.layering import CTX_SUBJECT
-from app.catalog.layering import resolve_subject as _resolve_subject
+from app.kits import visible_catalog
 from app.rerank import rerank, rerank_outcome
 from app.retrieval_documents import (
     KitDocument,
@@ -54,9 +54,9 @@ logger = logging.getLogger(__name__)
 ENGINE_HYBRID = "hybrid"
 ENGINE_BM25 = "bm25"
 RERANK_SUFFIX = "+rerank"
-#: The only ``reasons`` entry of an ``always_select`` kit appended after the
+#: The only ``reasons`` entry of a mandatory kit appended after the
 #: ``limit`` cut.
-ALWAYS_SELECT_REASON = "always-select"
+MANDATORY_REASON = "mandatory"
 #: Stands for the domain of an untagged kit the caller's context boosted: it
 #: fits any domain. Its reason reads ``domain:*``; domain ids never contain
 #: ``*``.
@@ -297,8 +297,8 @@ def _entry(
         "reasons": reasons,
         "summary": doc.summary,
     }
-    if doc.always_select:
-        entry["always_select"] = True
+    if doc.mandatory:
+        entry["mandatory"] = True
     if doc.requires_tools:
         entry["requires_tools"] = list(doc.requires_tools)
     return entry
@@ -340,12 +340,11 @@ def _match_context(
     weight = getattr(settings, "domain_boost_weight", 0.0)
     if not scope.context or weight <= 0 or not any(d.domains for d in docs):
         return DomainBoost({}, weight)
-    caller = _resolve_subject(subject)
-    fit = served_domains(docs, scope.pins, caller)
+    fit = served_domains(docs, scope.pins, subject)
     tags = {tag for kit_tags in fit.values() for tag in kit_tags}
     if not tags:
         return DomainBoost({}, weight)
-    registry, _problems = domains_mod.load_registry(caller)
+    registry, _problems = domains_mod.load_registry(subject)
     matched = domains_mod.match_domains(
         scope.context,
         [registry[tag] for tag in sorted(tags) if tag in registry],
@@ -378,12 +377,12 @@ def _run_rerank(
 def _always_selected(
     docs: Sequence[KitDocument], chosen: set[str]
 ) -> list[dict[str, Any]]:
-    """Return the entries of the ``always_select`` kits not *chosen*."""
+    """Return the entries of the mandatory kits not *chosen*."""
     forced: dict[str, dict[str, Any]] = {}
     for doc in docs:
-        if doc.always_select and doc.name not in chosen:
+        if doc.mandatory and doc.name not in chosen:
             forced.setdefault(
-                doc.name, _entry(doc, 0.0, "low", [ALWAYS_SELECT_REASON])
+                doc.name, _entry(doc, 0.0, "low", [MANDATORY_REASON])
             )
     return list(forced.values())
 
@@ -400,7 +399,7 @@ def select_hybrid(
     """
     Select kits for *task* by hybrid retrieval (and an optional rerank).
 
-    ``always_select`` kits are appended after the *limit* cut.
+    mandatory kits are appended after the *limit* cut.
     The match is weak when no retrieved kit reaches the
     ``selection_min_score`` cosine similarity; the kits are still returned.
     A successful rerank decides instead of the score.
@@ -420,11 +419,11 @@ def select_hybrid(
         *selection* is ``{candidates, retrieved, rerank, confidence,
         coverage, domains, warnings}``: each candidate
         ``{name, latest_version, score, confidence, reasons, summary}``
-        (plus ``always_select`` and ``requires_tools`` when set), with a
+        (plus ``mandatory`` and ``requires_tools`` when set), with a
         ``domain:<id>`` reason per matched domain that boosted it
         (``domain:*`` for an untagged kit, see :data:`ANY_DOMAIN`); an
-        appended ``always_select`` kit has the reasons
-        ``[ALWAYS_SELECT_REASON]``; *retrieved* is the number of fused
+        appended mandatory kit has the reasons
+        ``[MANDATORY_REASON]``; *retrieved* is the number of fused
         candidates before the rerank and the *limit* cut; *rerank* is
         ``None`` when no LLM ran, else ``{ms, outcome}`` with *outcome*
         ``changed``, ``unchanged`` or ``failed`` (the fused order was
@@ -437,9 +436,10 @@ def select_hybrid(
     embedder, cache_dir, backend = _runtime(settings, backend)
     scope = scope or CallerScope()
     context = (scope.context or "").strip() or None
-    docs, warnings = build_documents(subject)
+    catalog = visible_catalog(subject)
+    docs, warnings = build_documents(catalog)
     boost = _match_context(
-        replace(scope, context=context), docs, subject, settings, embedder
+        replace(scope, context=context), docs, catalog, settings, embedder
     )
     hits = retrieve(
         task,
@@ -478,7 +478,7 @@ def select_hybrid(
 
 
 __all__ = [
-    "ALWAYS_SELECT_REASON",
+    "MANDATORY_REASON",
     "ANY_DOMAIN",
     "ENGINE_BM25",
     "ENGINE_HYBRID",

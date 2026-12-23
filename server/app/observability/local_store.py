@@ -33,6 +33,7 @@ import re
 import sqlite3
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -209,8 +210,9 @@ class LocalMetricsStore:
             minted for the response.
         :param engine: The selection engine that ran.
         :param candidates: Retrieval candidates before the limit cut.
-        :param offers: ``(kit, rank, forced)`` per offered kit; *forced*
-            marks an ``always_select`` kit appended after the cut.
+        :param offers: ``(kit, rank, forced)`` per offered kit, by its
+            :attr:`app.visibility.VisibleKit.key`; *forced*
+            marks a mandatory kit appended after the cut.
         :param response_tokens: Tokens of the response.
         :param needs_clarification: Whether the response asks to clarify.
         :param rerank: ``{ms, outcome}`` when an LLM reranked, else ``None``.
@@ -263,7 +265,7 @@ class LocalMetricsStore:
     ) -> None:
         """Record one fetch of kit content, with the offer it was linked to.
 
-        :param kit: Kit name.
+        :param kit: The kit's :attr:`app.visibility.VisibleKit.key`.
         :param version: The major served, when known.
         :param via: ``get_kit``, ``resources/read`` or ``skills/get``.
         :param linked: Whether the fetch could be attributed to a session or
@@ -312,7 +314,7 @@ class LocalMetricsStore:
         Kept in its own table so version/pin semantics stay isolated.
         Feeds the per-kit version-adoption chart and operator telemetry.
 
-        :param kit: Kit name.
+        :param kit: The kit's :attr:`app.visibility.VisibleKit.key`.
         :param version: The major version actually served (``v<N>``).
         :param pinned: Whether the served version came from a valid pin
             (the caller's or a server-side pin profile's).
@@ -468,11 +470,16 @@ class LocalMetricsStore:
                 return []
             return conn.execute(sql, params).fetchall()
 
-    def kit_selection(self, cutoff: float) -> list[dict[str, Any]]:
+    def kit_selection(
+        self, cutoff: float, names: Mapping[str, str]
+    ) -> list[dict[str, Any]]:
         """Per kit: how often it was offered, fetched, and fetched unoffered.
 
-        ``fetched_unoffered`` counts linked fetches no recent resolve of the
-        same session or caller had offered: a selection miss. Kits the
+        *names* maps the recorded key of every kit the viewer may see
+        (:attr:`app.visibility.VisibleKit.key`) to what the viewer calls it;
+        rows of any other kit are left out. ``fetched_unoffered`` counts
+        linked fetches no recent resolve of the same session or caller had
+        offered: a selection miss. Kits the
         catalog holds but no row names are added by the caller (the router),
         which knows the catalog.
         """
@@ -489,9 +496,14 @@ class LocalMetricsStore:
         )
         by_kit: dict[str, dict[str, Any]] = {}
         for r in offered:
-            by_kit.setdefault(r["kit"], _kit_row(r["kit"]))["offered"] = r["n"]
+            if r["kit"] in names:
+                name = names[r["kit"]]
+                by_kit.setdefault(name, _kit_row(name))["offered"] = r["n"]
         for r in fetched:
-            row = by_kit.setdefault(r["kit"], _kit_row(r["kit"]))
+            if r["kit"] not in names:
+                continue
+            name = names[r["kit"]]
+            row = by_kit.setdefault(name, _kit_row(name))
             row["fetched"] = r["n"]
             row["fetched_unoffered"] = r["missed"] or 0
         return sorted(
@@ -506,7 +518,7 @@ class LocalMetricsStore:
         those, ``offered`` were offered by a recent resolve of the same
         session or caller, ``missed`` were not. ``recall_proxy`` is
         ``offered / linked``; ``by_rank`` counts offered fetches by the rank
-        the kit was offered at (``always`` for appended ``always_select``
+        the kit was offered at (``always`` for appended mandatory
         kits).
         """
         rows = self._query(
@@ -561,6 +573,9 @@ class LocalMetricsStore:
         self, kit: str, cutoff: float, granularity: str = "1d"
     ) -> dict[str, Any]:
         """Per-bucket count of which major versions of *kit* were served.
+
+        *kit* is the recorded key (:attr:`app.visibility.VisibleKit.key`),
+        not the address a caller uses.
 
         Powers the per-kit version-adoption chart on the kit detail page.
         Reads ``kit_version_uses``. *granularity*
@@ -660,14 +675,17 @@ class LocalMetricsStore:
         out.sort(key=lambda e: e["calls"], reverse=True)
         return out
 
-    def co_occurrence(self, cutoff: float) -> dict[str, Any]:
+    def co_occurrence(
+        self, cutoff: float, names: Mapping[str, str]
+    ) -> dict[str, Any]:
         """Behavioural distinctness: how often two kits are offered together.
 
         Built from the retrieved offers of each resolve; appended
-        ``always_select`` kits are left out, as they travel with every
+        mandatory kits are left out, as they travel with every
         resolve. Cell value is the Jaccard ratio
         ``together / (times_a + times_b - together)`` in ``[0, 1]``;
-        ``count`` is the raw co-occurrence for tooltips.
+        ``count`` is the raw co-occurrence for tooltips. *names* limits and
+        names the kits as for :meth:`kit_selection`.
         """
         rows = self._query(
             "SELECT DISTINCT resolve_id, kit FROM offers "
@@ -676,7 +694,9 @@ class LocalMetricsStore:
         )
         by_resolve: dict[str, set[str]] = {}
         for r in rows:
-            by_resolve.setdefault(r["resolve_id"], set()).add(r["kit"])
+            if r["kit"] in names:
+                kits_of = by_resolve.setdefault(r["resolve_id"], set())
+                kits_of.add(names[r["kit"]])
 
         singles: dict[str, int] = {}
         pairs: dict[tuple[str, str], int] = {}
@@ -783,29 +803,32 @@ def _snapshot_point(bucket: str, row: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _kit_word_sets() -> dict[str, set[str]]:
-    """Return each public kit's description words: the stopword-free tokens
+def _kit_word_sets(subject: Any) -> dict[str, set[str]]:
+    """Return each visible kit's description words: the stopword-free tokens
     of its latest major's retrieval document (name, summary, section titles
     and glosses). Used for structural distinctness."""
     from app.retrieval_documents import build_documents
     from app.retrieval_index import tokenize
 
     docs = [
-        d for d in build_documents(None)[0] if d.version == d.latest_version
+        d for d in build_documents(subject)[0] if d.version == d.latest_version
     ]
     tokens = tokenize([d.text for d in docs])
     return {d.name: set(t) for d, t in zip(docs, tokens, strict=True)}
 
 
-def structural_overlap() -> dict[str, Any]:
+def structural_overlap(subject: Any = None) -> dict[str, Any]:
     """Structural distinctness: pairwise description-word Jaccard.
+
+    *subject* says whose kits take part (:func:`app.kits.visible_catalog`);
+    by default the company-wide ones.
 
     Static (needs no usage data), so it works on day one. A bright off-diagonal
     cell = two kits describe overlapping work → they compete for the same
     tasks in selection, or are redundant.
     """
     try:
-        sets = _kit_word_sets()
+        sets = _kit_word_sets(subject)
     except Exception:  # noqa: BLE001
         logger.debug("structural_overlap failed", exc_info=True)
         return {"kits": [], "cells": []}
@@ -823,7 +846,7 @@ def structural_overlap() -> dict[str, Any]:
 
 
 def _compute_catalog_stats() -> dict[str, int]:
-    """Kit/section/token tallies of the public catalog for the daily snapshot.
+    """Kit/section/token tallies of the company-wide kits, for the snapshot.
 
     Walks the catalog like ``telemetry._compute_catalog_stats`` but returns
     a plain dict and lives here so the local store never depends on OTEL
@@ -840,11 +863,13 @@ def _compute_catalog_stats() -> dict[str, int]:
     }
     for info, _applicability in iter_catalog():
         stats["kits"] += 1
-        outline = read_kit_outline(info.name)
+        outline = read_kit_outline(info.name, subject=None)
         version = outline["version"]
         for section in outline["sections"]:
             try:
-                body = read_kit(info.name, version, [section["id"]])
+                body = read_kit(
+                    info.name, version, [section["id"]], subject=None
+                )
                 toks = count_tokens(body)
             except Exception:  # noqa: BLE001
                 toks = estimate_tokens_from_bytes(section["bytes"])

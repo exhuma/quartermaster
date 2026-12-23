@@ -81,9 +81,11 @@ from app.kits import (
     KitSectionNotFoundError,
     KitValidationError,
     KitVersionNotFoundError,
+    find_kit,
     read_kit,
     resolve_effective_version,
     search_catalog,
+    visible_catalog,
 )
 from app.kits import (
     compare_kit_versions as _compare_kit_versions,
@@ -799,8 +801,8 @@ async def resolve_kits(
     sections listed under ``fetch_on_demand``. Every other kit is a pointer:
     when the work reaches it, read its ``skill`` (the ``SKILL.md`` holds its
     core sections and links the rest), or call ``get_kit(name)`` if your
-    client cannot read resources. Read every kit marked ``always_select``
-    once per conversation: it applies to any task.
+    client cannot read resources. Read every kit marked ``mandatory``
+    once per conversation: it applies to every task within the context.
 
     When ``confidence`` is ``"low"``, probably no kit applies: the kits are
     listed but none is inlined. Judge from the descriptions and load one only
@@ -831,8 +833,9 @@ async def resolve_kits(
         alone and, once per session, a ``needs_clarification`` with reason
         ``"no_context"``.
     :param limit: Maximum number of retrieved kits to return. Mandatory
-        kits (``mandatory`` in a company-wide ``catalog.toml``) are appended
-        after this cut and flagged ``always_select``, so the response may
+        kits (``mandatory`` in the ``catalog.toml`` of a company-wide layer
+        or of one of the user's teams) are appended after this cut and
+        flagged ``mandatory``, so the response may
         contain more than *limit* kits.
     :param max_sections_per_kit: Cap on non-``always_load`` sections offered
         for on-demand fetching from the inlined kit.
@@ -878,7 +881,7 @@ async def resolve_kits(
         ``skill://`` URI of the served major's ``SKILL.md``, readable with
         ``resources/read``;
         ``skills/get`` lists its files with digests), plus
-        ``always_select: true``, ``requires_tools`` and
+        ``mandatory: true``, ``requires_tools`` and
         ``version_note`` when they apply. Unless *confidence* is
         ``"low"``, the first kit also carries
         ``always_load_markdown`` and ``fetch_on_demand``
@@ -1000,7 +1003,7 @@ def get_kit(
     default its newest major).
 
     :param name: Kit name, e.g. ``stack-fastapi-vuetify`` or
-        ``module-auth-local``.
+        ``module-auth-local``, or ``team/name`` for a team's kit.
     :param version: Explicit major version override, e.g. ``"v1"``.
     :param sections: Optional section ids (see above). When omitted, the
         full instructions are returned.
@@ -1013,10 +1016,12 @@ def get_kit(
         *version* is not available, or if a section id is unknown.
     """
     try:
+        catalog = visible_catalog()
+        kit = find_kit(name, catalog)
         served, _note, pinned = resolve_effective_version(
-            name, version=version, pin=pin
+            name, version=version, pin=pin, subject=catalog
         )
-        markdown = read_kit(name, served, sections)
+        markdown = read_kit(name, served, sections, subject=catalog)
     except KitNotFoundError as exc:
         raise ValueError(str(exc)) from exc
     except KitVersionNotFoundError as exc:
@@ -1024,14 +1029,14 @@ def get_kit(
     except KitSectionNotFoundError as exc:
         raise ValueError(str(exc)) from exc
     selection_metrics.record_fetch(
-        kit=name,
+        kit=kit.key,
         version=served,
         via="get_kit",
         session_id=mcp_session_id(ctx),
         section_ids=sections or [],
     )
     local_store.record_kit_version_use(
-        kit=name,
+        kit=kit.key,
         version=served,
         pinned=pinned,
         advisory_shown=False,
@@ -1065,7 +1070,7 @@ def compare_kit_versions(
         flows, API shapes, URL routes, passwords, tokens, sessions, or
         database schemas).  Review carefully before upgrading.
 
-    :param name: Kit name, e.g. ``module-auth-oidc``.
+    :param name: Kit name, e.g. ``module-auth-oidc``, or ``team/name``.
     :param from_version: One end of the version range (exclusive),
         e.g. ``"v1.0.0"`` or ``"v1"``.
     :param to_version: Other end of the version range (inclusive),

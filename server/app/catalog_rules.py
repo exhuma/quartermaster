@@ -47,12 +47,12 @@ from __future__ import annotations
 import fcntl
 import os
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import tomlkit
 from tomlkit.items import Array, Table
@@ -67,9 +67,6 @@ from app.catalog_files import (
 from app.domain_ids import validate_domain_id
 from app.storage.catalog_writes import atomic_write_text
 from app.storage.kit_writes import validate_kit_name, validate_version
-
-if TYPE_CHECKING:
-    from app.config import KitLayerConfig
 
 #: The rules file at the root of a kit layer.
 CATALOG_FILENAME = "catalog.toml"
@@ -275,26 +272,6 @@ def _parse_domains(value: Any) -> dict[str, str]:
             )
         declared[domain_id] = description.strip()
     return declared
-
-
-def company_mandatory(layers: Iterable[KitLayerConfig]) -> frozenset[str]:
-    """
-    Return the kits that are mandatory for everyone.
-
-    Those are the bare kit names in the ``mandatory`` lists of the
-    company-wide layers among *layers*. Problems in the files are not
-    reported here (:func:`read_rules` does that).
-
-    :param layers: Configured kit layers (not a caller's private overlay).
-    """
-    names: set[str] = set()
-    for layer in layers:
-        if layer.company_wide:
-            rules, _ = read_rules(
-                layer.path, layer=layer.name, company_wide=True
-            )
-            names.update(a for a in rules.mandatory if "/" not in a)
-    return frozenset(names)
 
 
 # ---------------------------------------------------------------------------
@@ -517,7 +494,6 @@ __all__ = [
     "CATALOG_FILENAME",
     "CatalogRules",
     "add_mandatory",
-    "company_mandatory",
     "read_rules",
     "remove_mandatory",
     "set_offer",

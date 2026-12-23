@@ -216,7 +216,7 @@ def test_preview_tells_how_each_kit_is_delivered(
             for name, reasons in (
                 ("kit-alpha", ["bm25:#1"]),
                 ("kit-beta", ["bm25:#2"]),
-                ("kit-rules", [resolver.ALWAYS_SELECT_REASON]),
+                ("kit-rules", [resolver.MANDATORY_REASON]),
             )
         ],
     }
@@ -233,9 +233,9 @@ def test_preview_tells_how_each_kit_is_delivered(
         preview = resolver.preview_kits("build an api", None)
         return [kit["delivery"] for kit in preview["kits"]]
 
-    assert deliveries() == ["inlined", "listed", "always"]
+    assert deliveries() == ["inlined", "listed", "mandatory"]
     selection["confidence"] = "low"
-    assert deliveries() == ["listed", "listed", "always"]
+    assert deliveries() == ["listed", "listed", "mandatory"]
 
 
 def test_context_reaches_the_selection(

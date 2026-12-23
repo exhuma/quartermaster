@@ -24,7 +24,6 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp
 
-from app.authz import admin_required, is_admin
 from app.config import Settings, get_settings
 from app.dev_auth import decode_dev_token
 from app.oidc import (
@@ -96,13 +95,6 @@ _PROTECTED_PREFIXES: tuple[str, ...] = ("/api", "/kits", "/dav")
 _DAV_PREFIX = "/dav"
 _METRICS_PATH = "/metrics"
 _BASIC_CHALLENGE = 'Basic realm="Instructions WebDAV"'
-# WebDAV methods that mutate the catalog. Read/discovery methods
-# (GET/PROPFIND/OPTIONS/HEAD) stay open to any authenticated caller; these are
-# gated to admins so nobody else's app token can write via the DAV mount
-# (which bypasses the REST admin dependency entirely).
-_DAV_WRITE_METHODS: frozenset[str] = frozenset(
-    {"PUT", "DELETE", "MKCOL", "MOVE", "COPY", "PROPPATCH", "LOCK", "UNLOCK"}
-)
 
 
 def _requires_auth(path: str) -> bool:
@@ -454,7 +446,8 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         Authenticate a ``/dav`` request via HTTP Basic + app token.
 
         The Basic password is a per-user app token minted from the web UI.
-        Credentials must travel over TLS.
+        Credentials must travel over TLS. What the caller may read and change
+        there is decided by :mod:`app.dav.access`.
 
         :param request: Incoming WebDAV request.
         :param call_next: Downstream WebDAV handler.
@@ -468,11 +461,6 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         record = self._verify_basic_app_token(request)
         if record:
             self._set_app_token_identity(request, record)
-            writes = request.method.upper() in _DAV_WRITE_METHODS
-            if writes and not is_admin(record["roles"]):
-                return JSONResponse(
-                    status_code=403, content={"detail": str(admin_required())}
-                )
             return await call_next(request)
         return self._basic_unauthorized()
 

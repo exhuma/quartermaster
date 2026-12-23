@@ -2,16 +2,16 @@
 Generic layer-selection and readonly-enforcement helpers for a layered
 directory catalog's write path.
 
-Extracted from ``app.services.kit_service``: these functions are already
-generic over a ``list[KitLayerConfig]`` (plus, for existence checks, a
-caller-supplied predicate), with no kit-specific behavior baked in.
-``app.services.kit_service`` rewires them to kit settings/errors; a future
-second catalog type's service module would do the same.
+The functions work on a sequence of :class:`~app.config.KitLayerConfig` and
+know neither kits nor prompts. ``app.services.prompt_catalog_service`` uses them
+with the prompt layers. For kits, ``app.services.kit_access`` decides who may
+write where and takes only :func:`last_writable` from here, and
+``app.services.kit_service`` the layer list and the existence check.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +22,15 @@ from app.catalog.errors import (
 from app.config import KitLayerConfig
 
 
+def last_writable(layers: Sequence[KitLayerConfig]) -> KitLayerConfig | None:
+    """
+    Return the last layer REST may write, ``None`` when there is none.
+
+    :param layers: Layers, base → overlay.
+    """
+    return next((x for x in reversed(layers) if not x.rest_readonly), None)
+
+
 def default_write_root(layers: list[KitLayerConfig]) -> Path:
     """
     Return the default writable layer root: the last non-readonly layer.
@@ -30,12 +39,13 @@ def default_write_root(layers: list[KitLayerConfig]) -> Path:
     :returns: The path of the last layer that is not REST-readonly.
     :raises RuntimeError: If every configured layer is REST-readonly.
     """
-    for layer in reversed(layers):
-        if not layer.rest_readonly:
-            return layer.path
-    raise RuntimeError(
-        "No writable layer configured: every configured layer is REST-readonly."
-    )
+    layer = last_writable(layers)
+    if layer is None:
+        raise RuntimeError(
+            "No writable layer configured: every configured layer is "
+            "REST-readonly."
+        )
+    return layer.path
 
 
 def layer_path(layers: list[KitLayerConfig], layer_id: str) -> Path:
@@ -76,13 +86,13 @@ def list_layers(layers: list[KitLayerConfig]) -> list[dict[str, Any]]:
     Return metadata for every configured layer.
 
     :param layers: Configured layers, base → overlay.
-    :returns: List of ``{name, path, readonly, rest_readonly,
-        webdav_readonly}`` dicts, ordered base → overlay.
+    :returns: List of ``{name, readonly, rest_readonly, webdav_readonly}``
+        dicts, ordered base → overlay. The server path stays out: it tells
+        callers nothing they need.
     """
     return [
         {
             "name": layer.name,
-            "path": str(layer.path),
             "readonly": layer.readonly,
             "rest_readonly": layer.rest_readonly,
             "webdav_readonly": layer.webdav_readonly,

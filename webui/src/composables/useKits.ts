@@ -17,6 +17,18 @@ export function kitsPath(isPrivate: boolean): string {
   return isPrivate ? '/api/private-kits' : '/api/kits'
 }
 
+/**
+ * Return the API path of one kit. The name of a shared kit may be the address
+ * `team/name` of a team's kit, which is read from that team's layer.
+ */
+export function kitPath(name: string, isPrivate = false): string {
+  const parts = name.split('/').map(encodeURIComponent)
+  const root = kitsPath(isPrivate)
+  return parts.length > 1
+    ? `${root}/layers/${parts.join('/')}`
+    : `${root}/${parts[0]}`
+}
+
 /** Return the page of a kit, opened at one of its sections if given. */
 export function kitRoute(
   kit: Pick<KitInfo, 'name' | 'private'>,
@@ -76,9 +88,7 @@ export function useKits() {
   }
 
   async function deleteKit(name: string, isPrivate: boolean): Promise<void> {
-    await withLoading(
-      api.delete(`${kitsPath(isPrivate)}/${encodeURIComponent(name)}`)
-    )
+    await withLoading(api.delete(kitPath(name, isPrivate)))
     await fetchKits()
   }
 

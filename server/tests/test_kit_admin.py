@@ -64,6 +64,10 @@ def _ids(name: str = "module-test", version: str | None = None) -> list[str]:
     return [s["id"] for s in outline["sections"]]
 
 
+def _root() -> Path:
+    return kits_mod.get_settings().kits_root
+
+
 def _create(name: str = "module-test") -> dict:
     return svc.create_kit(
         name=name,
@@ -71,6 +75,7 @@ def _create(name: str = "module-test") -> dict:
         summary="A test kit.",
         sections=_sections(),
         changelog="# Changelog\n\n## v1.0.0\n\nInitial.\n",
+        root=_root(),
     )
 
 
@@ -100,6 +105,7 @@ def test_create_kit_rejects_invalid_manifest_without_writing(
             applicability=bad,
             summary="x",
             sections=_sections(),
+            root=_root(),
         )
     # Nothing was committed.
     assert not (kits_root / "module-bad").exists()
@@ -113,6 +119,7 @@ def test_create_kit_requires_a_section(kits_root: Path) -> None:
             applicability=_manifest(),
             summary="x",
             sections=[],
+            root=_root(),
         )
     assert not (kits_root / "module-empty").exists()
 
@@ -130,6 +137,7 @@ def test_create_kit_rejects_unsafe_name(kits_root: Path) -> None:
             applicability=_manifest(),
             summary="x",
             sections=_sections(),
+            root=_root(),
         )
 
 
@@ -141,7 +149,7 @@ def test_create_kit_rejects_unsafe_name(kits_root: Path) -> None:
 def test_replace_applicability(kits_root: Path) -> None:
     _create()
     result = svc.replace_applicability(
-        "module-test", {"requires_tools": ["a.b"]}
+        "module-test", {"requires_tools": ["a.b"]}, root=_root()
     )
     assert result == {"requires_tools": ["a.b"]}
     on_disk = json.loads(
@@ -153,7 +161,9 @@ def test_replace_applicability(kits_root: Path) -> None:
 def test_replace_applicability_invalid_keeps_original(kits_root: Path) -> None:
     _create()
     with pytest.raises(KitValidationError):
-        svc.replace_applicability("module-test", _manifest(requires_tools=1))
+        svc.replace_applicability(
+            "module-test", _manifest(requires_tools=1), root=_root()
+        )
     assert svc.get_applicability("module-test") == _manifest()
 
 
@@ -161,20 +171,26 @@ def test_replace_applicability_rejects_trait_keys(kits_root: Path) -> None:
     """Ensure a write cannot bring back a key of the trait vocabulary."""
     _create()
     with pytest.raises(KitValidationError, match="domains"):
-        svc.replace_applicability("module-test", _manifest(domains=["x"]))
+        svc.replace_applicability(
+            "module-test", _manifest(domains=["x"]), root=_root()
+        )
 
 
 def test_empty_applicability_removes_the_file(kits_root: Path) -> None:
     """Ensure an empty manifest leaves the kit without the optional file."""
     _create()
-    assert svc.replace_applicability("module-test", {}) == {}
+    assert svc.replace_applicability("module-test", {}, root=_root()) == {}
     assert not (kits_root / "module-test" / "applicability.json").exists()
 
 
 def test_create_kit_without_applicability(kits_root: Path) -> None:
     """Ensure a kit can be created without a manifest."""
     svc.create_kit(
-        name="module-bare", applicability={}, summary="x", sections=_sections()
+        name="module-bare",
+        applicability={},
+        summary="x",
+        sections=_sections(),
+        root=_root(),
     )
     assert not (kits_root / "module-bare" / "applicability.json").exists()
     assert svc.get_applicability("module-bare") == {}
@@ -201,6 +217,7 @@ def test_put_section_creates_and_updates(kits_root: Path) -> None:
         gloss="More",
         always_load=False,
         body="# Extra\n\nNew.\n",
+        root=_root(),
     )
     assert _ids() == ["invariant", "details", "extra"]
     # Update the same section in place (order preserved).
@@ -212,6 +229,7 @@ def test_put_section_creates_and_updates(kits_root: Path) -> None:
         gloss="More",
         always_load=True,
         body="# Extra\n\nChanged.\n",
+        root=_root(),
     )
     got = svc.get_section("module-test", "v1", "extra")
     assert got["title"] == "Extra v2"
@@ -222,7 +240,12 @@ def test_put_section_creates_and_updates(kits_root: Path) -> None:
 
 def test_delete_section(kits_root: Path) -> None:
     _create()
-    remaining = svc.delete_section("module-test", "v1", "details")
+    remaining = svc.delete_section(
+        "module-test",
+        "v1",
+        "details",
+        root=_root(),
+    )
     assert remaining == ["invariant"]
     assert kits_mod.read_kit("module-test")  # still loads
 
@@ -231,17 +254,32 @@ def test_delete_last_section_rejected_and_original_intact(
     kits_root: Path,
 ) -> None:
     _create()
-    svc.delete_section("module-test", "v1", "details")
+    svc.delete_section(
+        "module-test",
+        "v1",
+        "details",
+        root=_root(),
+    )
     # Removing the final section would empty the index -> rejected.
     with pytest.raises(KitValidationError):
-        svc.delete_section("module-test", "v1", "invariant")
+        svc.delete_section(
+            "module-test",
+            "v1",
+            "invariant",
+            root=_root(),
+        )
     # The kit still loads with its remaining section.
     assert _ids() == ["invariant"]
 
 
 def test_delete_absent_section_is_noop(kits_root: Path) -> None:
     _create()
-    remaining = svc.delete_section("module-test", "v1", "nope")
+    remaining = svc.delete_section(
+        "module-test",
+        "v1",
+        "nope",
+        root=_root(),
+    )
     assert remaining == ["invariant", "details"]
 
 
@@ -276,8 +314,14 @@ title = "Details"
             gloss="New",
             always_load=False,
             body="New.\n",
+            root=_root(),
         )
-    svc.delete_section("module-test", "v1", "extra")
+    svc.delete_section(
+        "module-test",
+        "v1",
+        "extra",
+        root=_root(),
+    )
 
     outline = kits_mod.read_kit_outline("module-test")
     binding = {s["id"]: s["binding"] for s in outline["sections"]}
@@ -295,6 +339,7 @@ def test_put_section_with_quotes_in_title(kits_root: Path) -> None:
         gloss="g",
         always_load=False,
         body="x\n",
+        root=_root(),
     )
     outline = kits_mod.read_kit_outline("module-test")
     titles = {s["id"]: s["title"] for s in outline["sections"]}
@@ -321,12 +366,17 @@ def test_create_and_delete_version(kits_root: Path) -> None:
                 body="# v2\n",
             )
         ],
+        root=_root(),
     )
     assert versions == ["v1", "v2"]
     assert "# v2" in kits_mod.read_kit("module-test", "v2")
     # Latest resolves to v2.
     assert svc.get_kit_detail("module-test")["latest_version"] == "v2"
-    remaining = svc.delete_version("module-test", "v2")
+    remaining = svc.delete_version(
+        "module-test",
+        "v2",
+        root=_root(),
+    )
     assert remaining == ["v1"]
 
 
@@ -334,14 +384,22 @@ def test_create_version_conflict(kits_root: Path) -> None:
     _create()
     with pytest.raises(KitConflictError):
         svc.create_version(
-            "module-test", "v1", summary="dup", sections=_sections()
+            "module-test",
+            "v1",
+            summary="dup",
+            sections=_sections(),
+            root=_root(),
         )
 
 
 def test_create_version_unknown_kit(kits_root: Path) -> None:
     with pytest.raises(KitNotFoundError):
         svc.create_version(
-            "module-ghost", "v2", summary="x", sections=_sections()
+            "module-ghost",
+            "v2",
+            summary="x",
+            sections=_sections(),
+            root=_root(),
         )
 
 
@@ -352,10 +410,16 @@ def test_create_version_unknown_kit(kits_root: Path) -> None:
 
 def test_delete_kit_idempotent(kits_root: Path) -> None:
     _create()
-    svc.delete_kit("module-test")
+    svc.delete_kit(
+        "module-test",
+        root=_root(),
+    )
     assert "module-test" not in [k["name"] for k in svc.list_kits()]
     # Second delete is a no-op, not an error.
-    svc.delete_kit("module-test")
+    svc.delete_kit(
+        "module-test",
+        root=_root(),
+    )
 
 
 # ---------------------------------------------------------------------------

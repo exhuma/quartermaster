@@ -24,6 +24,12 @@ session or subject the fetch is unlinked. The memory holds at most
 :data:`MAX_KEYS` keys and is lost on restart; keys are never persisted,
 exported or used as metric labels.
 
+Kits are recorded under their caller-independent key
+(:attr:`app.visibility.VisibleKit.key`). The local store keeps it; its readers
+name only the kits their viewer may see. The exported metrics go to people who
+are no callers of ours, so they carry the names of company-wide kits only and
+count the others as :data:`TEAM_KIT` or :data:`PRIVATE_KIT`.
+
 Every recording is best-effort and never raises into a request.
 """
 
@@ -39,7 +45,7 @@ from typing import Any
 from app import telemetry
 from app.identity import current_sub
 from app.observability import local_store
-from app.retrieval import ALWAYS_SELECT_REASON
+from app.retrieval import MANDATORY_REASON
 from app.telemetry import ContextSource
 
 logger = logging.getLogger(__name__)
@@ -53,8 +59,22 @@ MAX_KEYS = 2048
 #: Most responses remembered per session/caller.
 MAX_OFFERS_PER_KEY = 16
 
-#: Rank label of an ``always_select`` kit appended after the limit cut.
+#: Rank label of a mandatory kit appended after the limit cut.
 ALWAYS = "always"
+
+#: Exported label of every team's kit, and of every private one.
+TEAM_KIT = "(team)"
+PRIVATE_KIT = "(private)"
+
+# Who asked: a session with its caller, or a sessionless caller.
+_CallerKey = tuple[str, ...]
+
+
+def _exported(key: str) -> str:
+    """Return the metric label for the kit with *key*."""
+    if key.startswith("~"):
+        return PRIVATE_KIT
+    return TEAM_KIT if "/" in key else key
 
 
 class _Offer:
@@ -76,9 +96,9 @@ class OfferLedger:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._offers: OrderedDict[tuple[str, str], list[_Offer]] = OrderedDict()
+        self._offers: OrderedDict[_CallerKey, list[_Offer]] = OrderedDict()
 
-    def remember(self, key: tuple[str, str], offer: _Offer) -> None:
+    def remember(self, key: _CallerKey, offer: _Offer) -> None:
         """Remember *offer* as the newest response for *key*."""
         with self._lock:
             offers = self._offers.pop(key, [])
@@ -87,7 +107,7 @@ class OfferLedger:
             while len(self._offers) > MAX_KEYS:
                 self._offers.popitem(last=False)
 
-    def find(self, key: tuple[str, str], kit: str) -> _Offer | None:
+    def find(self, key: _CallerKey, kit: str) -> _Offer | None:
         """Return the newest offer of *kit* to *key* within its window."""
         window = (
             SESSION_WINDOW_SECONDS
@@ -112,11 +132,11 @@ class OfferLedger:
 _ledger = OfferLedger()
 
 
-def _key(session_id: str | None) -> tuple[str, str] | None:
+def _key(session_id: str | None) -> _CallerKey | None:
     """Return who asked: the session, else the caller, else ``None``."""
-    if session_id:
-        return ("session", session_id)
     subject = current_sub()
+    if session_id:
+        return ("session", session_id, subject or "")
     return ("caller", subject) if subject else None
 
 
@@ -132,7 +152,7 @@ def record_resolve(
 
     :param result: The full resolver result (diagnostic fields included):
         ``engine``, ``candidates``, ``rerank``, ``confidence`` and ``kits``,
-        each kit with ``name`` and ``reasons``.
+        each kit with ``name``, ``key`` and ``reasons``.
     :param response_tokens: Tokens of the payload returned to the client.
     :param session_id: The MCP session id, or ``None`` when sessionless.
     :param context_source: ``agent`` when the agent passed a context, else
@@ -143,9 +163,10 @@ def record_resolve(
         ranks: dict[str, int] = {}
         forced: set[str] = set()
         for rank, kit in enumerate(result.get("kits", []), start=1):
-            ranks[kit["name"]] = rank
-            if kit.get("reasons") == [ALWAYS_SELECT_REASON]:
-                forced.add(kit["name"])
+            key_of_kit = kit.get("key", kit["name"])
+            ranks[key_of_kit] = rank
+            if kit.get("reasons") == [MANDATORY_REASON]:
+                forced.add(key_of_kit)
         key = _key(session_id)
         if key is not None and ranks:
             _ledger.remember(key, _Offer(resolve_id, ranks, forced))
@@ -160,7 +181,7 @@ def record_resolve(
             context_source=context_source,
             candidates=candidates,
             offers=[
-                (kit, ALWAYS if kit in forced else str(rank))
+                (_exported(kit), ALWAYS if kit in forced else str(rank))
                 for kit, rank in ranks.items()
             ],
             response_tokens=response_tokens,
@@ -190,7 +211,7 @@ def record_fetch(
     """
     Record a fetch of kit content, linked to the offer that preceded it.
 
-    :param kit: Kit name.
+    :param kit: The kit's :attr:`app.visibility.VisibleKit.key`.
     :param version: The major served, when known.
     :param via: ``get_kit``, ``resources/read`` or ``skills/get``.
     :param session_id: The MCP session id, or ``None`` when sessionless.
@@ -208,8 +229,13 @@ def record_fetch(
             label = ALWAYS
         else:
             label = str(offer.ranks[kit])
+        exported = _exported(kit)
         telemetry.record_fetch(
-            kit=kit, via=via, offered_rank=label, section_ids=section_ids or []
+            kit=exported,
+            via=via,
+            offered_rank=label,
+            # Section ids of a kit nobody may be told about stay here too.
+            section_ids=(section_ids or []) if exported == kit else [],
         )
         local_store.record_fetch(
             kit=kit,

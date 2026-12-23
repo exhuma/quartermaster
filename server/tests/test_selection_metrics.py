@@ -36,7 +36,7 @@ def _result(*kits: str, forced: tuple[str, ...] = ()) -> dict[str, Any]:
         "rerank": None,
         "needs_clarification": None,
         "kits": [{"name": k, "reasons": ["bm25:#1"]} for k in kits]
-        + [{"name": k, "reasons": ["always-select"]} for k in forced],
+        + [{"name": k, "reasons": ["mandatory"]} for k in forced],
     }
 
 

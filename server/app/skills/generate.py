@@ -108,46 +108,49 @@ def is_major_version(version: str) -> bool:
     return bool(_VERSION_RE.fullmatch(version))
 
 
-def skill_path(name: str, version: str) -> str:
+def skill_path(address: str, version: str) -> str:
     """
     Return the skill path a kit major is served under.
 
-    :param name: Kit name.
+    :param address: Kit address, ``name`` or ``team/name``.
     :param version: Major version label.
-    :returns: ``"<version>/<name>"``, e.g. ``"v2/module-fastapi"``.
+    :returns: ``"<version>/<address>"``, e.g. ``"v2/module-fastapi"``.
     """
-    return f"{version}/{name}"
+    return f"{version}/{address}"
 
 
-def file_uri(name: str, version: str, file: str) -> str:
+def file_uri(address: str, version: str, file: str) -> str:
     """
     Return the ``skill://`` URI of one file of a kit major's skill.
 
-    :param name: Kit name.
+    :param address: Kit address, ``name`` or ``team/name``.
     :param version: Major version label.
     :param file: File path within the skill, e.g. ``"SKILL.md"``.
     :returns: e.g. ``"skill://v2/module-fastapi/SKILL.md"``.
     """
-    return f"{SKILL_SCHEME}{skill_path(name, version)}/{file}"
+    return f"{SKILL_SCHEME}{skill_path(address, version)}/{file}"
 
 
 def parse_file_uri(uri: str) -> tuple[str, str, str] | None:
     """
-    Split a kit skill URI into its kit name, major and file.
+    Split a kit skill URI into its kit address, major and file.
 
-    :param uri: A URI such as ``skill://v2/module-fastapi/testing.md``.
-    :returns: ``(name, version, file)``, or ``None`` when *uri* is not a
-        ``skill://v<N>/<kit>/<file>`` URI with a valid kit name.
+    :param uri: A URI such as ``skill://v2/module-fastapi/testing.md`` or
+        ``skill://v2/programming/code-review/SKILL.md``. A skill's files
+        have no subdirectories, so the number of parts tells the two forms
+        apart even when a team and a kit share a name.
+    :returns: ``(address, version, file)``, or ``None`` when *uri* is not a
+        ``skill://v<N>/[<team>/]<kit>/<file>`` URI with valid names.
     """
     if not uri.startswith(SKILL_SCHEME):
         return None
     parts = uri[len(SKILL_SCHEME) :].split("/")
-    if len(parts) != 3 or not all(parts):
+    if len(parts) not in (3, 4) or not all(parts):
         return None
-    version, name, file = parts
-    if not is_major_version(version) or not is_skill_name(name):
+    version, *names, file = parts
+    if not is_major_version(version) or not all(map(is_skill_name, names)):
         return None
-    return name, version, file
+    return "/".join(names), version, file
 
 
 def skill_description(summary: str) -> str:

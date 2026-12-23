@@ -12,7 +12,11 @@ The ledger is deliberately **in-memory, per-process, and disposable**: it must
 not persist across restarts (a restart harmlessly re-inlines once) and gates a
 hot path, so it is a plain dict + lock rather than a persisted store. It is
 keyed on the session id, *not* the user subject — a subject spans conversations,
-so subject-keying would wrongly suppress content in a fresh context window.
+so keying on the subject alone would wrongly suppress content in a fresh
+context window. The subject of the request is part of the key all the same, so
+one caller never reads what the ledger holds for another who presents the same
+session id. *kit* is always the kit's caller-independent key
+(:attr:`app.visibility.VisibleKit.key`), so two kits of one name stay apart.
 Only session-based (handshake-era) MCP connections have such an id; a request
 on the sessionless 2026-07-28 protocol reaches the resolver without one and is
 never deduplicated (see :func:`app.mcp_protocol.mcp_session_id`).
@@ -31,11 +35,17 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.identity import current_sub
+
 DEFAULT_TTL_SECONDS = 3600
 DEFAULT_MAX_SESSIONS = 2048
 
 # A delivered section is identified across kit majors by name + version + id.
 _SectionKey = tuple[str, str, str]
+
+
+# Who holds the sections: the session id and the caller's subject.
+_SessionKey = tuple[str, str | None]
 
 
 @dataclass
@@ -64,7 +74,7 @@ class SessionDeliveryLedger:
     ) -> None:
         self._ttl_seconds = ttl_seconds
         self._max_sessions = max(1, max_sessions)
-        self._sessions: OrderedDict[str, _SessionEntry] = OrderedDict()
+        self._sessions: OrderedDict[_SessionKey, _SessionEntry] = OrderedDict()
         self._lock = threading.Lock()
 
     def filter_already_delivered(
@@ -86,12 +96,13 @@ class SessionDeliveryLedger:
             return list(section_ids), []
         try:
             ts = time.time() if now is None else now
+            key = (session_id, current_sub())
             with self._lock:
                 self._evict_locked(ts)
-                entry = self._sessions.get(session_id)
+                entry = self._sessions.get(key)
                 if entry is None:
                     return list(section_ids), []
-                self._sessions.move_to_end(session_id)
+                self._sessions.move_to_end(key)
                 entry.last_seen = ts
                 fresh: list[str] = []
                 already: list[str] = []
@@ -121,13 +132,14 @@ class SessionDeliveryLedger:
             return
         try:
             ts = time.time() if now is None else now
+            key = (session_id, current_sub())
             with self._lock:
                 self._evict_locked(ts)
-                entry = self._sessions.get(session_id)
+                entry = self._sessions.get(key)
                 if entry is None:
                     entry = _SessionEntry(last_seen=ts)
-                    self._sessions[session_id] = entry
-                self._sessions.move_to_end(session_id)
+                    self._sessions[key] = entry
+                self._sessions.move_to_end(key)
                 entry.last_seen = ts
                 for sid in section_ids:
                     entry.delivered.add((kit, version, sid))
@@ -144,8 +156,9 @@ class SessionDeliveryLedger:
         if not session_id:
             return False
         try:
+            key = (session_id, current_sub())
             with self._lock:
-                entry = self._sessions.get(session_id)
+                entry = self._sessions.get(key)
                 return entry is not None and notice in entry.notices
         except Exception:
             return False
@@ -163,13 +176,14 @@ class SessionDeliveryLedger:
             return
         try:
             ts = time.time() if now is None else now
+            key = (session_id, current_sub())
             with self._lock:
                 self._evict_locked(ts)
-                entry = self._sessions.get(session_id)
+                entry = self._sessions.get(key)
                 if entry is None:
                     entry = _SessionEntry(last_seen=ts)
-                    self._sessions[session_id] = entry
-                self._sessions.move_to_end(session_id)
+                    self._sessions[key] = entry
+                self._sessions.move_to_end(key)
                 entry.last_seen = ts
                 entry.notices.add(notice)
                 self._enforce_capacity_locked()

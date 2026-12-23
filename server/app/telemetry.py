@@ -713,7 +713,7 @@ def _embeddings_niceness_observer(_options: Any) -> list[Any]:
 
 
 def _catalog_fingerprint() -> str:
-    """Return a hash of the public catalog's manifests and outlines.
+    """Return a hash of the company-wide kits' manifests and outlines.
 
     Editing any manifest or section (title, gloss or size) changes it, so it
     keys the catalog-stats cache.
@@ -755,17 +755,19 @@ def _catalog_stats() -> _CatalogStats:
 
 
 def _compute_catalog_stats() -> _CatalogStats:
-    """Walk the public catalog and tally kit/section/token counts."""
+    """Walk the company-wide kits and tally kit/section/token counts."""
     from app.kits import iter_catalog, read_kit, read_kit_outline
 
     stats = _CatalogStats()
     for info, _applicability in iter_catalog():
         stats.kits += 1
-        outline = read_kit_outline(info.name)
+        outline = read_kit_outline(info.name, subject=None)
         version = outline["version"]
         for section in outline["sections"]:
             try:
-                body = read_kit(info.name, version, [section["id"]])
+                body = read_kit(
+                    info.name, version, [section["id"]], subject=None
+                )
                 toks = count_tokens(body)
             except Exception:  # noqa: BLE001 - estimate if a body won't read
                 toks = estimate_tokens_from_bytes(section["bytes"])
@@ -813,7 +815,7 @@ def record_resolve(
     :param needs_clarification: Whether the response asks for clarification.
     :param candidates: Retrieval candidates before the limit cut.
     :param offers: ``(kit, rank)`` per offered kit; *rank* is the 1-based
-        position, or ``always`` for an appended ``always_select`` kit.
+        position, or ``always`` for an appended mandatory kit.
     :param response_tokens: Tokens of the response.
     :param rerank: ``{ms, outcome}`` when an LLM reranked, else ``None``.
     :param context_source: ``agent`` when the agent passed a context, else

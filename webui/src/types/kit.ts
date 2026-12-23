@@ -89,8 +89,8 @@ export interface KitSuggestions {
 export interface KitSuggestion {
   name: string
   description: string
-  /** Sent with its content, offered to open, or offered for every task. */
-  delivery: 'inlined' | 'listed' | 'always'
+  /** Sent with its content, offered to open, or mandatory. */
+  delivery: 'inlined' | 'listed' | 'mandatory'
 }
 
 export interface VersionCompare {

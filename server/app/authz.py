@@ -73,6 +73,23 @@ def admin_required() -> AccessDeniedError:
     )
 
 
+def layer_right_required(layer: KitLayerConfig) -> AccessDeniedError:
+    """Return the error for a caller who may see *layer* but not change it."""
+    if layer.role is None:
+        return admin_required()
+    return AccessDeniedError(
+        f"This requires the {get_settings().editor_role!r} role and "
+        f"membership of the team {layer.name!r}."
+    )
+
+
+def foreign_kit_unchangeable() -> AccessDeniedError:
+    """Return the error for changing a kit another team offers."""
+    return AccessDeniedError(
+        "This kit belongs to another team; only that team can change it."
+    )
+
+
 def require_admin() -> None:
     """FastAPI dependency letting only admins through.
 

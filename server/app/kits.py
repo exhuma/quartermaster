@@ -7,19 +7,21 @@ Kits are versioned: major versions live in subfolders
 Markdown file per logical section.  A ``CHANGELOG.md`` at
 ``kits/<name>/CHANGELOG.md`` tracks all version history and is used
 to summarise changes between versions.
+
+Which kits exist for a caller, and which kit an address (``name`` or
+``team/name``) means, is decided in :mod:`app.visibility`; every function
+here that takes a ``subject`` reads through :func:`visible_catalog`.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import re
-import tomllib
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from app.catalog import layering as _layering
 from app.catalog.errors import (
     CatalogConflictError,
     CatalogLayerNotFoundError,
@@ -28,7 +30,19 @@ from app.catalog.errors import (
     CatalogValidationError,
     CatalogVersionNotFoundError,
 )
-from app.catalog.merge import scan_layers_merged
+from app.catalog.layering import (
+    CTX_SUBJECT,
+    PRIVATE_LAYER_NAME,
+    private_layer,
+)
+from app.catalog_files import (
+    UnreadableFileError,
+    clipped,
+    is_text,
+    parse_json,
+    parse_toml,
+    read_text,
+)
 from app.config import (
     KitLayerConfig,
     PinProfile,
@@ -38,6 +52,14 @@ from app.config import (
 from app.domain_ids import coerce_domain_ids
 from app.identity import current_claims
 from app.private_kits import owned_private_roots
+from app.visibility import (
+    KitSource,
+    Offer,
+    VisibleCatalog,
+    VisibleKit,
+    as_caller,
+    shared_view,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +165,16 @@ class KitValidationError(CatalogValidationError):
         super().__init__(message)
 
 
+class BrokenKitError(ValueError):
+    """
+    Raised when the files of a stored kit cannot be loaded.
+
+    The message says what is wrong, for those who can repair the kit. A kit
+    another team offers never raises it: a major that cannot be loaded in
+    full does not exist for the other teams (:mod:`app.visibility`).
+    """
+
+
 class KitLayerNotFoundError(CatalogLayerNotFoundError):
     """
     Raised when a requested layer identifier is not configured.
@@ -153,6 +185,37 @@ class KitLayerNotFoundError(CatalogLayerNotFoundError):
     def __init__(self, layer_name: str) -> None:
         super().__init__(f"Kit layer not found: {layer_name!r}")
         self.layer_name = layer_name
+
+
+class TeamNotFoundError(CatalogNotFoundError):
+    """
+    Raised when there is no team of that id for the caller to see.
+
+    The answer is the same for a team that does not exist and for one the
+    caller is not in.
+
+    :param team_id: The requested team id.
+    """
+
+    def __init__(self, team_id: str) -> None:
+        super().__init__(f"Team not found: {team_id!r}")
+        self.team_id = team_id
+
+
+class CatalogRulesWriteError(Exception):
+    """
+    Raised when ``catalog.toml`` could not be changed for a reason of the
+    server's own.
+
+    The message is fixed on purpose: the cause is logged, and callers must
+    not learn about the server's internals.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The rules of this catalog could not be changed. Nothing was "
+            "written. Ask the operator to look at the server log."
+        )
 
 
 class KitLayerReadonlyError(CatalogLayerReadonlyError):
@@ -172,19 +235,21 @@ class KitInfo:
     """
     Lightweight metadata for a single instruction kit.
 
-    :param name: Directory name under the kits root.
+    :param name: The kit's address for this caller: its directory name, or
+        ``team/name`` when another kit holds that bare name.
     :param description: ``summary`` from the latest version's
         ``instructions/index.toml``, used as a brief summary.
     :param versions: Sorted list of available major version strings,
         e.g. ``["v1", "v2"]``, from oldest to newest.
     :param latest_version: The highest available major version string.
-    :param source_layer: Name of the layer that owns this kit (the
-        highest-priority layer containing it). ``None`` in legacy
-        single-root usage.
-    :param broken: True when the kit's ``instructions/index.toml`` is missing
-        or malformed. A broken kit is still listed (so it can be surfaced and
-        fixed) but is excluded from selection/serving.
+    :param source_layer: Name of the layer that owns this kit.
+    :param broken: True when the latest major cannot be loaded: its
+        ``instructions/index.toml`` or the kit's ``applicability.json`` is
+        malformed, or a section file is missing or no UTF-8. A broken kit is
+        still listed (so it can be surfaced and fixed) but is excluded from
+        selection/serving.
     :param error: Human-readable reason the kit is broken, or ``None``.
+    :param foreign: Whether the kit belongs to a team the caller is not in.
     """
 
     name: str
@@ -194,6 +259,7 @@ class KitInfo:
     source_layer: str | None = None
     broken: bool = False
     error: str | None = None
+    foreign: bool = False
 
 
 @dataclass(frozen=True)
@@ -312,13 +378,31 @@ def _load_manifest(root: Path, kit_name: str) -> KitApplicability:
     :param root: Kits root path.
     :param kit_name: Kit directory name.
     :returns: The parsed manifest; the defaults when the file is absent.
-    :raises ValueError: If the manifest is malformed.
+    :raises BrokenKitError: If the manifest is malformed.
+    """
+    raw = read_manifest(root, kit_name)
+    try:
+        return _validate_manifest(raw, kit_name)
+    except ValueError as exc:
+        raise BrokenKitError(clipped(str(exc))) from exc
+
+
+def read_manifest(root: Path, kit_name: str) -> Any:
+    """
+    Return a kit's ``applicability.json`` as stored, not validated.
+
+    :param root: Kits root path.
+    :param kit_name: Kit directory name.
+    :returns: The parsed file; ``{}`` when it is absent.
+    :raises BrokenKitError: If the file cannot be parsed.
     """
     manifest_file = _manifest_path(root, kit_name)
     if not manifest_file.exists():
-        return KitApplicability()
-    raw = json.loads(manifest_file.read_text(encoding="utf-8"))
-    return _validate_manifest(raw, kit_name)
+        return {}
+    try:
+        return parse_json(read_text(manifest_file))
+    except UnreadableFileError as exc:
+        raise BrokenKitError(f"Manifest for kit {kit_name!r} {exc}") from exc
 
 
 _TOOL_ID_PATTERN = re.compile(r"[A-Za-z0-9._:/-]+")
@@ -396,16 +480,24 @@ def _load_kit_index(index_path: Path, kit_name: str) -> KitIndex:
     :param index_path: Path to the ``index.toml`` file.
     :param kit_name: Kit directory name (for error messages).
     :returns: Parsed index with an ordered section list.
-    :raises ValueError: If the manifest is malformed or a referenced
-        section file is missing.
+    :raises BrokenKitError: If the manifest is malformed or a referenced
+        section file is missing or no UTF-8.
     """
     try:
-        raw = tomllib.loads(index_path.read_text(encoding="utf-8"))
-    except tomllib.TOMLDecodeError as exc:
-        raise ValueError(
-            f"Index for kit {kit_name!r} is not valid TOML: {exc}"
+        return _parse_kit_index(index_path, kit_name)
+    except UnreadableFileError as exc:
+        raise BrokenKitError(f"Index for kit {kit_name!r} {exc}") from exc
+    except ValueError as exc:
+        raise BrokenKitError(clipped(str(exc))) from exc
+    except OSError as exc:
+        raise BrokenKitError(
+            f"Kit {kit_name!r} cannot be read: "
+            f"{exc.strerror or 'input/output error'}"
         ) from exc
 
+
+def _parse_kit_index(index_path: Path, kit_name: str) -> KitIndex:
+    raw = parse_toml(read_text(index_path))
     summary = str(raw.get("summary", "")).strip()
     if not summary:
         raise ValueError(f"Index for kit {kit_name!r} has empty summary")
@@ -435,6 +527,11 @@ def _load_kit_index(index_path: Path, kit_name: str) -> KitIndex:
             raise ValueError(
                 f"Index for kit {kit_name!r}: section file {file!r} "
                 f"does not exist"
+            )
+        if not is_text(instr_dir / file):
+            raise ValueError(
+                f"Index for kit {kit_name!r}: section file {file!r} "
+                f"is not UTF-8 text"
             )
         title = str(entry.get("title", "")).strip()
         if not title:
@@ -491,23 +588,46 @@ def _kit_version_paths(root: Path) -> dict[str, dict[str, Path]]:
     :returns: Mapping of kit name → ``{version_string: index_path}``,
         with versions sorted in ascending numeric order.
     """
-    result: dict[str, dict[str, Path]] = {}
-    for p in sorted(root.glob("*/v*/instructions/index.toml")):
+    names = sorted(
         # p = <root>/<kit-name>/v<N>/instructions/index.toml
-        version = p.parent.parent.name  # v<N>
-        if not re.fullmatch(r"v\d+", version):
-            continue
-        kit_name = p.parent.parent.parent.name  # <kit-name>
-        result.setdefault(kit_name, {})[version] = p
-    return {
-        name: dict(
-            sorted(
-                versions.items(),
-                key=lambda kv: _version_key(kv[0]),
-            )
-        )
-        for name, versions in sorted(result.items())
+        {p.parents[2].name for p in root.glob("*/v*/instructions/index.toml")}
+    )
+    found = {name: _kit_versions(root, name) for name in names}
+    return {name: versions for name, versions in found.items() if versions}
+
+
+def _kit_versions(root: Path, name: str) -> dict[str, Path]:
+    """
+    Return the majors one layer holds of one kit.
+
+    :param root: The layer root.
+    :param name: Kit directory name.
+    :returns: ``{version_string: index_path}``, oldest first; empty when the
+        layer does not hold the kit.
+    """
+    found = {
+        p.parents[1].name: p
+        for p in (root / name).glob("v*/instructions/index.toml")
+        if re.fullmatch(r"v\d+", p.parents[1].name)
     }
+    return {v: found[v] for v in sorted(found, key=_version_key)}
+
+
+def _root_of(index_path: Path) -> Path:
+    """Return the layer root a major's index lies in."""
+    # <root>/<kit-name>/v<N>/instructions/index.toml
+    return index_path.parents[3]
+
+
+def _major_tags(index_path: Path, kit_name: str) -> tuple[str, ...] | None:
+    """Return the domain tags of a kit major, ``None`` when it, or the kit's
+    manifest, cannot be loaded."""
+    try:
+        index = _load_kit_index(index_path, kit_name)
+        _load_manifest(_root_of(index_path), kit_name)
+    except BrokenKitError:
+        return None
+    return index.domains
 
 
 def _get_effective_layers(settings: Any) -> list[KitLayerConfig]:
@@ -530,132 +650,118 @@ def _get_effective_layers(settings: Any) -> list[KitLayerConfig]:
     raise ValueError("Settings object has no kit root configured")
 
 
-# Kit-specific aliases over the generic layering primitives in
-# app.catalog.layering, kept under their original private names so every
-# existing call site in this module is unaffected.
-_PRIVATE_LAYER_NAME = _layering.PRIVATE_LAYER_NAME
-_CTX_SUBJECT: Any = _layering.CTX_SUBJECT
-_resolve_subject = _layering.resolve_subject
+_KIT_SOURCE = KitSource(_kit_version_paths, _kit_versions, _major_tags)
 
 
-def _caller_layers(subject: Any = _CTX_SUBJECT) -> list[KitLayerConfig]:
-    """Return the effective layers for a caller, private overlay last.
-
-    Thin kit-specific binding over :func:`app.catalog.layering.caller_layers`:
-    supplies this catalog's configured public layers and
-    :func:`app.private_kits.owned_private_roots` as the private-root lookup.
-
-    :param subject: ``_CTX_SUBJECT`` (contextvar), a ``str`` subject, or
-        ``None`` to force public-only.
-    :returns: Ordered layers, base → overlay, private overlay last if any.
+def visible_catalog(subject: Any = CTX_SUBJECT) -> VisibleCatalog:
     """
-    settings = get_settings()
-    base_layers = list(_get_effective_layers(settings))
-    return _layering.caller_layers(
-        base_layers, owned_private_roots, subject=subject
+    Return what a caller sees of the kit layers.
+
+    :param subject: Whose view: ``CTX_SUBJECT`` (the request's caller), a
+        :class:`~app.visibility.Caller`, a subject, ``None`` for the
+        company-wide kits only (see :func:`app.visibility.as_caller`), or a
+        catalog built earlier in the same operation, returned as it is. The
+        ``subject`` of every function in this module takes the same.
+    """
+    if isinstance(subject, VisibleCatalog):
+        return subject
+    caller = as_caller(subject)
+    return VisibleCatalog(
+        caller,
+        _get_effective_layers(get_settings()),
+        [private_layer(root) for root in owned_private_roots(caller.subject)],
+        _KIT_SOURCE,
     )
 
 
-def _kit_version_paths_layered(
-    layers: list[KitLayerConfig],
-) -> dict[str, dict[str, tuple[Path, Path, str]]]:
+def audience_catalog(root: Path) -> VisibleCatalog:
     """
-    Scan multiple kit layers and merge with kit-level shadowing.
+    Return the catalog of those a kit written into *root* is meant for.
 
-    Iterates *layers* from lowest to highest priority.  When the same
-    kit name appears in multiple layers, the highest-priority layer that
-    contains it owns **all** its versions (kit-level shadowing).
-
-    Thin reshape over :func:`app.catalog.merge.scan_layers_merged`: the
-    generic merge is oblivious to what a kit's per-name "entries" are, so
-    this function just distributes the winning layer's root/name across
-    every version of the winning kit's already-version-sorted entries (see
-    :func:`_kit_version_paths`).
-
-    :param layers: Ordered list of layers, base (index 0) → overlay
-        (last).
-    :returns: Mapping of kit name → ``{version: (index_path,
-        layer_root, layer_name)}``, versions sorted oldest → newest.
+    :param root: A configured layer's root, or an owner's private root.
+    :returns: The company-wide kits, plus a team's catalog when *root* is
+        its layer, or the private overlay at *root* with the teams of the
+        request's caller.
     """
-    merged = scan_layers_merged(layers, _kit_version_paths)
-    return {
-        kit_name: {
-            version: (index_path, layer_root, layer_name)
-            for version, index_path in versions.items()
-        }
-        for kit_name, (versions, layer_root, layer_name) in merged.items()
-    }
+    catalog = visible_catalog(shared_view())
+    target = root.resolve()
+    layer = next(
+        (x for x in catalog.configured if x.path.resolve() == target), None
+    )
+    if layer is not None:
+        return catalog.for_audience_of(layer)
+    return VisibleCatalog(
+        catalog.caller, catalog.configured, [private_layer(root)], _KIT_SOURCE
+    )
 
 
-def _resolve_kit_root(
-    name: str, subject: Any = _CTX_SUBJECT
-) -> tuple[Path, str]:
+def find_kit(name: str, subject: Any = CTX_SUBJECT) -> VisibleKit:
     """
-    Return the root and layer name for the highest-priority layer
-    containing *name*.
+    Return the kit at an address.
 
-    :param name: Kit name.
-    :param subject: Caller identity for private-kit visibility (see
-        :func:`_caller_layers`).
-    :returns: Tuple of ``(root_path, layer_name)``.
-    :raises KitNotFoundError: If no configured layer contains *name*.
+    :param name: ``name`` or ``team/name``.
+    :param subject: Whose view (see :func:`visible_catalog`).
+    :raises KitNotFoundError: If the caller sees no kit there. The error is
+        the same whether the kit is hidden or does not exist.
     """
-    layers = _caller_layers(subject)
-    for layer in reversed(layers):
-        if name in _kit_version_paths(layer.path):
-            return layer.path, layer.name
-    raise KitNotFoundError(name)
-
-
-def _resolve_merged_kit(
-    name: str, version: str | None = None, subject: Any = _CTX_SUBJECT
-) -> tuple[str, Path, list[tuple[KitSection, Path]]]:
-    """
-    Resolve a kit for a merged read, collecting binding section contributions.
-
-    Finds the primary (overlay) layer for *name* and then walks
-    lower-priority layers to collect sections whose ``binding=true``
-    attribute means they survive shadowing.
-
-    :param name: Kit name.
-    :param version: Major version string; defaults to latest.
-    :returns: Tuple of ``(resolved_version, primary_index_path,
-        binding_contributions)`` where *binding_contributions* is a list
-        of ``(KitSection, instr_dir)`` pairs from lower-priority layers.
-    :raises KitNotFoundError: If no layer has the kit.
-    :raises KitVersionNotFoundError: If the version does not exist in
-        the primary layer.
-    """
-    layers = _caller_layers(subject)
-    layered = _kit_version_paths_layered(layers)
-
-    if name not in layered:
+    kit = visible_catalog(subject).find(name)
+    if kit is None:
+        logger.debug("kit %r not found", name)
         raise KitNotFoundError(name)
+    return kit
 
-    kit_versions = layered[name]
-    resolved = version or max(kit_versions, key=_version_key)
-    if resolved not in kit_versions:
-        raise KitVersionNotFoundError(name, resolved)
 
-    primary_index_path, _primary_root, primary_layer_name = kit_versions[
-        resolved
+@dataclass(frozen=True)
+class _MergedKit:
+    """
+    One major of a kit as it is served.
+
+    :param version: The major.
+    :param index: The owning layer's index.
+    :param sections: The sections with the directory each is read from: the
+        ``binding`` ones of lower layers first, then the kit's own.
+    """
+
+    version: str
+    index: KitIndex
+    sections: list[tuple[KitSection, Path]]
+
+
+def _merged_kit(kit: VisibleKit, version: str | None, asked: str) -> _MergedKit:
+    """
+    Read one major of *kit* with the ``binding`` sections of lower layers.
+
+    :param kit: The kit.
+    :param version: The major; ``None`` for the latest the caller is served.
+    :param asked: The address the caller used, for the error.
+    :raises KitVersionNotFoundError: If the kit has no such major.
+    """
+    resolved = version or kit.latest
+    if resolved not in kit.versions:
+        raise KitVersionNotFoundError(asked, resolved)
+    merged: list[tuple[KitSection, Path]] = []
+    for layer in kit.stack[:-1]:
+        lower = _kit_versions(layer.path, kit.name).get(resolved)
+        if lower is not None:
+            index = _load_kit_index(lower, kit.name)
+            merged += [(s, lower.parent) for s in index.sections if s.binding]
+    binding_ids = {s.id for s, _ in merged}
+    own = kit.versions[resolved]
+    index = _load_kit_index(own, kit.name)
+    merged += [
+        (s, own.parent) for s in index.sections if s.id not in binding_ids
     ]
+    return _MergedKit(resolved, index, merged)
 
-    # Collect binding sections from lower-priority layers
-    binding_contributions: list[tuple[KitSection, Path]] = []
-    for layer in layers:
-        if layer.name == primary_layer_name:
-            break
-        lower_versions = _kit_version_paths(layer.path)
-        if name in lower_versions and resolved in lower_versions[name]:
-            lower_index_path = lower_versions[name][resolved]
-            lower_index = _load_kit_index(lower_index_path, name)
-            lower_instr_dir = lower_index_path.parent
-            for section in lower_index.sections:
-                if section.binding:
-                    binding_contributions.append((section, lower_instr_dir))
 
-    return resolved, primary_index_path, binding_contributions
+def _layer_kit(root: Path, name: str, version: str | None) -> _MergedKit:
+    """Read one major of a kit from exactly the layer at *root*, without
+    ``binding`` sections of other layers."""
+    resolved, path = _resolve_kit_version(name, version, root=root)
+    index = _load_kit_index(path, name)
+    return _MergedKit(
+        resolved, index, [(s, path.parent) for s in index.sections]
+    )
 
 
 def _parse_version_tuple(v: str) -> tuple[int, ...]:
@@ -742,20 +848,20 @@ def _unknown_tools(applicability: KitApplicability) -> list[str]:
 
 
 def _catalog_entries(
-    *, strict: bool = False, subject: Any = _CTX_SUBJECT
+    *, strict: bool = False, subject: Any = CTX_SUBJECT
 ) -> tuple[list[tuple[KitInfo, KitApplicability]], list[dict[str, str]]]:
     """
     Return all kits with validated applicability metadata.
 
-    A kit whose ``applicability.json`` is malformed is skipped and recorded
+    A kit that cannot be loaded is skipped and recorded
     as a warning rather than aborting the whole catalog, so a single bad
-    manifest does not take down discovery for every other kit. A missing
+    kit does not take down discovery for every other kit. A missing
     manifest means the defaults. Kits whose manifest holds keys with no
     effect share one warning (see :func:`_ignored_keys_warning`). In
     multi-root setups, the kit is loaded from its owning (highest-priority)
     layer.
 
-    :param strict: When true, re-raise the first manifest error instead of
+    :param strict: When true, raise for the first broken kit instead of
         skipping it. Useful for CI/tests that want fail-fast validation.
     :returns: A tuple ``(entries, warnings)`` where ``entries`` is a list of
         ``(KitInfo, KitApplicability)`` tuples sorted by kit name, and
@@ -763,61 +869,37 @@ def _catalog_entries(
     """
     entries: list[tuple[KitInfo, KitApplicability]] = []
     warnings: list[dict[str, str]] = []
-    layers = _caller_layers(subject)
-    layer_by_name = {layer.name: layer for layer in layers}
-    for info in list_all_kits(subject=subject):
-        # A kit with a broken index cannot be served, so it must never be
+
+    def warn(info: KitInfo, error: str) -> None:
+        # What is wrong with another team's kit is that team's to know.
+        if not info.foreign:
+            warnings.append({"kit": info.name, "error": error})
+
+    catalog = visible_catalog(subject)
+    for kit in catalog.kits:
+        info = kit_info(kit)
+        # A broken kit cannot be served, so it must never be
         # offered to the selector/resolver — record it and skip.
         if info.broken:
             if strict:
                 raise ValueError(
-                    f"kit {info.name!r} has an invalid index: {info.error}"
+                    f"kit {info.name!r} cannot be loaded: {info.error}"
                 )
-            warnings.append(
-                {
-                    "kit": info.name,
-                    "error": info.error or "invalid kit index",
-                }
-            )
+            warn(info, info.error or "cannot be loaded")
             continue
-        # Resolve the kit's owning layer root from the source_layer tag
-        layer = layer_by_name.get(info.source_layer or "")
-        if layer is None:
-            # Fallback for legacy single-root mocks without source_layer
-            try:
-                root, _ = _resolve_kit_root(info.name, subject=subject)
-            except KitNotFoundError:
-                warnings.append(
-                    {
-                        "kit": info.name,
-                        "error": "could not resolve kit layer",
-                    }
-                )
-                continue
-        else:
-            root = layer.path
-        try:
-            applicability = _load_manifest(root, info.name)
-        except (ValueError, OSError) as exc:
-            if strict:
-                raise
-            logger.warning("skipping kit %r: %s", info.name, exc)
-            warnings.append({"kit": info.name, "error": str(exc)})
-            continue
+        applicability = _load_manifest(kit.layer.path, kit.name)
         unknown = _unknown_tools(applicability)
         if unknown:
             logger.warning(
                 "kit %r requires unknown tools: %s", info.name, unknown
             )
-            warnings.append(
-                {
-                    "kit": info.name,
-                    "error": f"requires_tools names tools unknown to this "
-                    f"deployment: {', '.join(unknown)}",
-                }
+            warn(
+                info,
+                f"requires_tools names tools unknown to this deployment: "
+                f"{', '.join(unknown)}",
             )
         entries.append((info, applicability))
-    ignored = _ignored_keys_warning(entries)
+    ignored = _ignored_keys_warning([e for e in entries if not e[0].foreign])
     if ignored is not None:
         warnings.append(ignored)
     return entries, warnings
@@ -884,76 +966,72 @@ def bounded_names(names: list[str]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def iter_catalog() -> list[tuple[KitInfo, KitApplicability]]:
+def iter_catalog(
+    subject: Any = None,
+) -> list[tuple[KitInfo, KitApplicability]]:
     """
     Return all kits paired with their validated applicability metadata.
 
-    The public catalog accessor over :func:`_catalog_entries`, used by the
-    metrics and the evaluation. Kits whose manifest is malformed are skipped
-    (the same lenient behaviour as kit selection), so a single bad manifest
-    never aborts discovery.
+    Kits whose manifest is malformed are skipped (the same lenient behaviour
+    as kit selection), so a single bad manifest never aborts discovery.
 
+    :param subject: Whose view (see :func:`visible_catalog`). The metrics
+        about the catalog as a whole count the company-wide kits
+        (``None``).
     :returns: List of ``(KitInfo, KitApplicability)`` tuples sorted by
         kit name.
     """
-    # Public catalog only: never per-caller private kits.
-    entries, _warnings = _catalog_entries(subject=None)
+    entries, _warnings = _catalog_entries(subject=subject)
     return entries
 
 
-def list_all_kits(subject: Any = _CTX_SUBJECT) -> list[KitInfo]:
+def list_all_kits(subject: Any = CTX_SUBJECT) -> list[KitInfo]:
     """
-    Return metadata for all available instruction kits (merged view).
+    Return metadata for every kit the caller sees, each listed once.
 
-    In a multi-root setup, kit names present in multiple layers are
-    represented once, from the highest-priority (overlay) layer. The caller's
-    own private kits (if any) are merged in as the highest-priority overlay;
-    no other caller's private kits are ever visible.
-
-    :param subject: Caller identity for private-kit visibility (see
-        :func:`_caller_layers`).
+    :param subject: Whose view (see :func:`visible_catalog`).
     :returns: List of :class:`KitInfo` instances sorted alphabetically
         by kit name, each including available versions and the latest.
     """
-    layers = _caller_layers(subject)
-    logger.debug(
-        "list_all_kits: scanning %d layer(s): %s",
-        len(layers),
-        [layer.name for layer in layers],
+    return [kit_info(kit) for kit in visible_catalog(subject).kits]
+
+
+def kit_info(kit: VisibleKit) -> KitInfo:
+    """
+    Describe one kit by its latest major.
+
+    A single malformed kit must not abort the whole catalog: it is flagged
+    as broken (with the reason) and still lists its versions, which come
+    from the path scan.
+    """
+    return _describe(
+        kit.address, kit.name, kit.versions, kit.layer.name, kit.foreign
     )
-    kits: list[KitInfo] = []
-    for name, versions_with_src in _kit_version_paths_layered(layers).items():
-        latest = max(versions_with_src, key=_version_key)
-        index_path, _layer_root, layer_name = versions_with_src[latest]
-        # A single malformed kit must not abort the whole catalog: flag it as
-        # broken (with the reason) and keep going, mirroring the resilience
-        # pattern in ``_catalog_entries``. Version/name/layer come from the path
-        # scan, so a broken kit still lists its versions.
-        try:
-            index = _load_kit_index(index_path, name)
-            kits.append(
-                KitInfo(
-                    name=name,
-                    description=index.summary,
-                    versions=list(versions_with_src.keys()),
-                    latest_version=latest,
-                    source_layer=layer_name,
-                )
-            )
-        except (ValueError, OSError) as exc:
-            logger.warning("kit %r has an invalid index: %s", name, exc)
-            kits.append(
-                KitInfo(
-                    name=name,
-                    description="",
-                    versions=list(versions_with_src.keys()),
-                    latest_version=latest,
-                    source_layer=layer_name,
-                    broken=True,
-                    error=str(exc),
-                )
-            )
-    return kits
+
+
+def _describe(
+    address: str,
+    name: str,
+    versions: Mapping[str, Path],
+    layer: str,
+    foreign: bool = False,
+) -> KitInfo:
+    latest = list(versions)[-1]
+    info = KitInfo(
+        name=address,
+        description="",
+        versions=list(versions),
+        latest_version=latest,
+        source_layer=layer,
+        foreign=foreign,
+    )
+    try:
+        index = _load_kit_index(versions[latest], name)
+        _load_manifest(_root_of(versions[latest]), name)
+    except BrokenKitError as exc:
+        logger.warning("kit %r cannot be loaded: %s", address, exc)
+        return replace(info, broken=True, error=str(exc))
+    return replace(info, description=index.summary)
 
 
 def list_private_kits(subject: str) -> list[KitInfo]:
@@ -971,7 +1049,29 @@ def list_private_kits(subject: str) -> list[KitInfo]:
     return [
         kit
         for kit in list_all_kits(subject=subject)
-        if kit.source_layer == _PRIVATE_LAYER_NAME
+        if kit.source_layer == PRIVATE_LAYER_NAME
+    ]
+
+
+def offer_info(offer: Offer) -> KitInfo:
+    """Describe the kit of an offer that has a major, like :func:`kit_info`."""
+    return _describe(
+        offer.address, offer.name, offer.versions, offer.layer.name
+    )
+
+
+def list_layer_kits(root: Path, layer: str) -> list[KitInfo]:
+    """
+    Return the kits one layer holds, as they are in the layer.
+
+    :param root: The layer root.
+    :param layer: The layer's name.
+    :returns: A :class:`KitInfo` per kit, sorted by name; a kit with a
+        broken index is listed as broken, like in :func:`list_all_kits`.
+    """
+    return [
+        _describe(name, name, versions, layer)
+        for name, versions in _kit_version_paths(root).items()
     ]
 
 
@@ -979,7 +1079,7 @@ def _resolve_kit_version(
     name: str,
     version: str | None = None,
     root: Path | None = None,
-    subject: Any = _CTX_SUBJECT,
+    subject: Any = CTX_SUBJECT,
 ) -> tuple[str, Path]:
     """
     Resolve a kit name and optional version to its index path.
@@ -995,20 +1095,13 @@ def _resolve_kit_version(
     :raises KitVersionNotFoundError: If *version* does not exist for
         the kit.
     """
+    versions: Mapping[str, Path]
     if root is not None:
-        all_versions = _kit_version_paths(root)
-        if name not in all_versions:
-            logger.debug("resolve(root=%s): kit %r not found", root, name)
+        versions = _kit_version_paths(root).get(name, {})
+        if not versions:
             raise KitNotFoundError(name)
-        versions = all_versions[name]
     else:
-        layers = _caller_layers(subject)
-        layered = _kit_version_paths_layered(layers)
-        if name not in layered:
-            logger.debug("resolve: kit %r not found", name)
-            raise KitNotFoundError(name)
-        # Extract simple {version: index_path} for the kit
-        versions = {v: data[0] for v, data in layered[name].items()}
+        versions = find_kit(name, subject).versions
     resolved = version or max(versions, key=_version_key)
     if resolved not in versions:
         logger.debug("resolve: version %r not found for kit %r", resolved, name)
@@ -1020,7 +1113,7 @@ def read_kit_outline(
     name: str,
     version: str | None = None,
     root: Path | None = None,
-    subject: Any = _CTX_SUBJECT,
+    subject: Any = CTX_SUBJECT,
 ) -> dict[str, Any]:
     """
     Return a cheap section map for a kit without loading section bodies.
@@ -1044,58 +1137,26 @@ def read_kit_outline(
     :raises KitVersionNotFoundError: If *version* does not exist.
     """
     if root is not None:
-        resolved, index_path = _resolve_kit_version(name, version, root=root)
-        index = _load_kit_index(index_path, name)
-        instr_dir = index_path.parent
-        sections = [
+        address, merged = name, _layer_kit(root, name, version)
+    else:
+        kit = find_kit(name, subject)
+        address, merged = kit.address, _merged_kit(kit, version, name)
+    return {
+        "name": address,
+        "version": merged.version,
+        "summary": merged.index.summary,
+        "domains": list(merged.index.domains),
+        "sections": [
             {
                 "id": s.id,
                 "title": s.title,
                 "gloss": s.gloss,
                 "always_load": s.always_load,
                 "binding": s.binding,
-                "bytes": (instr_dir / s.file).stat().st_size,
+                "bytes": (directory / s.file).stat().st_size,
             }
-            for s in index.sections
-        ]
-        return {
-            "name": name,
-            "version": resolved,
-            "summary": index.summary,
-            "domains": list(index.domains),
-            "sections": sections,
-        }
-
-    # Merged mode: include binding contributions from lower-priority layers
-    resolved, primary_index_path, binding_contribs = _resolve_merged_kit(
-        name, version, subject=subject
-    )
-    primary_index = _load_kit_index(primary_index_path, name)
-    primary_instr_dir = primary_index_path.parent
-
-    binding_ids = {s.id for s, _ in binding_contribs}
-    merged: list[tuple[KitSection, Path]] = list(binding_contribs)
-    for s in primary_index.sections:
-        if s.id not in binding_ids:
-            merged.append((s, primary_instr_dir))
-
-    sections = [
-        {
-            "id": s.id,
-            "title": s.title,
-            "gloss": s.gloss,
-            "always_load": s.always_load,
-            "binding": s.binding,
-            "bytes": (d / s.file).stat().st_size,
-        }
-        for s, d in merged
-    ]
-    return {
-        "name": name,
-        "version": resolved,
-        "summary": primary_index.summary,
-        "domains": list(primary_index.domains),
-        "sections": sections,
+            for s, directory in merged.sections
+        ],
     }
 
 
@@ -1104,7 +1165,7 @@ def read_kit(
     version: str | None = None,
     sections: list[str] | None = None,
     root: Path | None = None,
-    subject: Any = _CTX_SUBJECT,
+    subject: Any = CTX_SUBJECT,
 ) -> str:
     """
     Return the content of a named instruction kit.
@@ -1127,6 +1188,7 @@ def read_kit(
     :raises KitVersionNotFoundError: If *version* does not exist.
     :raises KitSectionNotFoundError: If a requested section id is
         unknown for the kit.
+    :raises BrokenKitError: If the kit cannot be loaded.
     """
     logger.debug(
         "read_kit: name=%r version=%r sections=%r root=%r",
@@ -1137,53 +1199,28 @@ def read_kit(
     )
 
     if root is not None:
-        # Layer-specific read: no binding-section merging
-        resolved, index_path = _resolve_kit_version(name, version, root=root)
-        index = _load_kit_index(index_path, name)
-        instr_dir = index_path.parent
-        selected_sections = index.sections
-        if sections is not None:
-            by_id = {s.id: s for s in index.sections}
-            unknown = [s for s in sections if s not in by_id]
-            if unknown:
-                raise KitSectionNotFoundError(
-                    name, unknown, [s.id for s in index.sections]
-                )
-            wanted = set(sections)
-            selected_sections = [s for s in index.sections if s.id in wanted]
-        bodies = [
-            (instr_dir / s.file).read_text(encoding="utf-8").strip("\n")
-            for s in selected_sections
-        ]
-        return "\n\n".join(bodies) + "\n"
-
-    # Merged read: include binding contributions from lower-priority layers
-    resolved, primary_index_path, binding_contribs = _resolve_merged_kit(
-        name, version, subject=subject
-    )
-    primary_index = _load_kit_index(primary_index_path, name)
-    primary_instr_dir = primary_index_path.parent
-
-    binding_ids = {s.id for s, _ in binding_contribs}
-    merged: list[tuple[KitSection, Path]] = list(binding_contribs)
-    for s in primary_index.sections:
-        if s.id not in binding_ids:
-            merged.append((s, primary_instr_dir))
-
+        merged = _layer_kit(root, name, version)
+    else:
+        merged = _merged_kit(find_kit(name, subject), version, name)
+    selected = merged.sections
     if sections is not None:
-        all_ids = {s.id for s, _ in merged}
-        unknown = [s for s in sections if s not in all_ids]
+        valid = [s.id for s, _ in selected]
+        unknown = [s for s in sections if s not in valid]
         if unknown:
-            raise KitSectionNotFoundError(
-                name, unknown, [s.id for s, _ in merged]
-            )
-        wanted = set(sections)
-        merged = [(s, d) for s, d in merged if s.id in wanted]
-
-    bodies = [
-        (d / s.file).read_text(encoding="utf-8").strip("\n") for s, d in merged
-    ]
+            raise KitSectionNotFoundError(name, unknown, valid)
+        selected = [(s, d) for s, d in selected if s.id in sections]
+    bodies = [_section_body(d / s.file).strip("\n") for s, d in selected]
     return "\n\n".join(bodies) + "\n"
+
+
+def _section_body(path: Path) -> str:
+    """Return the text of a section file."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:  # changed since the check
+        raise BrokenKitError(
+            f"Section file {path.name!r} is unreadable"
+        ) from exc
 
 
 # Field weights for kit-level search matches: the name, then the summary.
@@ -1210,7 +1247,7 @@ def _search_snippet(body: str, term: str) -> str | None:
 
 
 def search_catalog(
-    query: str, limit: int = 20, subject: Any = _CTX_SUBJECT
+    query: str, limit: int = 20, subject: Any = CTX_SUBJECT
 ) -> dict[str, Any]:
     """
     Free-text search across kit names, summaries and instruction content.
@@ -1228,10 +1265,8 @@ def search_catalog(
     :param query: Free-text search phrase. A blank/whitespace-only query
         returns no results.
     :param limit: Maximum number of matching kits to return.
-    :param subject: Caller identity for private-kit visibility (see
-        :func:`_caller_layers`); defaults to the ambient identity
-        contextvar, so results match exactly what :func:`list_all_kits`
-        would show the same caller (including their own private kits).
+    :param subject: Whose view (see :func:`visible_catalog`); the results
+        match exactly what :func:`list_all_kits` shows the same caller.
     :returns: ``{"query": query, "results": [...]}``, each result being
         ``{name, version, score, summary, matched_fields, sections}``.
         ``sections`` is capped to the top-scoring matches per kit and
@@ -1242,7 +1277,8 @@ def search_catalog(
     if not terms:
         return {"query": query, "results": []}
 
-    entries, _warnings = _catalog_entries(subject=subject)
+    catalog = visible_catalog(subject)
+    entries, _warnings = _catalog_entries(subject=catalog)
     results: list[dict[str, Any]] = []
 
     for info, _applicability in entries:
@@ -1265,22 +1301,14 @@ def search_catalog(
         _match_scalar("summary", info.description)
 
         try:
-            resolved_version, primary_index_path, binding_contribs = (
-                _resolve_merged_kit(info.name, subject=subject)
-            )
-        except (KitNotFoundError, KitVersionNotFoundError):
+            merged = _merged_kit(find_kit(info.name, catalog), None, info.name)
+            bodies = [_section_body(d / s.file) for s, d in merged.sections]
+        except BrokenKitError as exc:
+            logger.warning("kit %r not searched: %s", info.name, exc)
             continue
-        primary_index = _load_kit_index(primary_index_path, info.name)
-        primary_instr_dir = primary_index_path.parent
-        binding_ids = {s.id for s, _ in binding_contribs}
-        merged: list[tuple[KitSection, Path]] = list(binding_contribs)
-        for s in primary_index.sections:
-            if s.id not in binding_ids:
-                merged.append((s, primary_instr_dir))
 
         section_hits: list[dict[str, Any]] = []
-        for section, instr_dir in merged:
-            body = (instr_dir / section.file).read_text(encoding="utf-8")
+        for (section, _dir), body in zip(merged.sections, bodies, strict=True):
             body_lower = body.lower()
             title_lower = section.title.lower()
             gloss_lower = section.gloss.lower()
@@ -1313,9 +1341,9 @@ def search_catalog(
         results.append(
             {
                 "name": info.name,
-                "version": resolved_version,
+                "version": merged.version,
                 "score": score,
-                "summary": primary_index.summary,
+                "summary": merged.index.summary,
                 "matched_fields": matched_fields[:_SEARCH_MAX_MATCHED_FIELDS],
                 "sections": section_hits[:_SEARCH_MAX_SECTIONS_PER_KIT],
             }
@@ -1329,7 +1357,8 @@ def compare_kit_versions(
     name: str,
     from_version: str,
     to_version: str,
-    subject: Any = _CTX_SUBJECT,
+    root: Path | None = None,
+    subject: Any = CTX_SUBJECT,
 ) -> dict:
     """
     Summarise changes between two kit versions using ``CHANGELOG.md``.
@@ -1349,8 +1378,8 @@ def compare_kit_versions(
         ``"v1.0.0"``.
     :param to_version: Other end of the version range (inclusive), e.g.
         ``"v2.0.0"``.
-    :param subject: Caller identity for private-kit visibility (see
-        :func:`_caller_layers`).
+    :param root: When given, read from exactly this layer root.
+    :param subject: Whose view (see :func:`visible_catalog`).
     :returns: Dict with keys:
 
         ``changes``
@@ -1368,20 +1397,19 @@ def compare_kit_versions(
     logger.debug(
         "compare_kit_versions: name=%r %r..%r", name, from_version, to_version
     )
-    layers = _caller_layers(subject)
-    kit_dir: Path | None = None
-    for layer in reversed(layers):
-        candidate = layer.path / name
-        if candidate.is_dir():
-            kit_dir = candidate
-            break
-    if kit_dir is None:
-        raise KitNotFoundError(name)
+    if root is not None:
+        _resolve_kit_version(name, root=root)
+        kit_dir = root / name
+    else:
+        kit = find_kit(name, subject)
+        kit_dir = kit.layer.path / kit.name
     changelog_path = kit_dir / "CHANGELOG.md"
     if not changelog_path.exists():
         raise FileNotFoundError(f"No CHANGELOG.md found for kit {name!r}")
 
-    sections = _parse_changelog(changelog_path.read_text(encoding="utf-8"))
+    sections = _parse_changelog(
+        changelog_path.read_text(encoding="utf-8", errors="replace")
+    )
 
     from_tuple = _parse_version_tuple(from_version)
     to_tuple = _parse_version_tuple(to_version)
@@ -1433,32 +1461,16 @@ def compare_kit_versions(
 # gets a short *note* on the others, which the agent reports after its work.
 
 
-def _available_versions(name: str, subject: Any = _CTX_SUBJECT) -> list[str]:
+def _version_policy_for(kit: VisibleKit) -> dict[str, Any]:
     """
-    Return the available major versions for a kit, oldest → newest.
-
-    :param name: Kit name as returned by :func:`list_all_kits`.
-    :param subject: Caller identity for private-kit visibility.
-    :returns: Sorted list of ``v<N>`` labels.
-    :raises KitNotFoundError: If no kit with *name* exists.
-    """
-    layers = _caller_layers(subject)
-    layered = _kit_version_paths_layered(layers)
-    if name not in layered:
-        raise KitNotFoundError(name)
-    return sorted(layered[name].keys(), key=_version_key)
-
-
-def _version_policy_for(name: str) -> dict[str, Any]:
-    """
-    Return the operator version policy for *name*, ``{}`` without one.
+    Return the operator version policy for *kit*, ``{}`` without one.
 
     Settings access is tolerant of an unconfigured/invalid environment
     (mirrors the resolver's engine-config handling): any failure yields
     no policy rather than breaking a resolve.
     """
     try:
-        return get_settings().version_policy().get(name) or {}
+        return kit.lookup(get_settings().version_policy()) or {}
     except Exception:  # noqa: BLE001 - never fail a resolve over the policy
         return {}
 
@@ -1532,7 +1544,8 @@ def resolve_effective_version(
     *,
     version: str | None = None,
     pin: str | None = None,
-    subject: Any = _CTX_SUBJECT,
+    pins: Mapping[str, str] | None = None,
+    subject: Any = CTX_SUBJECT,
 ) -> EffectiveVersion:
     """
     Resolve the version a caller should be served, plus any note on it.
@@ -1540,8 +1553,8 @@ def resolve_effective_version(
     Decision order:
 
     * an explicit *version* (validated) always wins;
-    * otherwise the pin applies: the caller's *pin*, or failing that the
-      matching pin profile's pin for *name*;
+    * otherwise the pin applies: the caller's, or failing that the
+      matching pin profile's (in either, any address of the kit counts);
     * a pin to a major that does not exist (rolled back or removed) falls
       through to the next rule and is named in the note; it never raises,
       so a stale pin cannot brick a resolve;
@@ -1559,12 +1572,14 @@ def resolve_effective_version(
     :param name: Kit name.
     :param version: Explicit version override, if any.
     :param pin: The caller's pin for this kit, if any.
-    :param subject: Caller identity for version resolution.
+    :param pins: Or all their pins by kit address, to pick this kit's from.
+    :param subject: Whose view (see :func:`visible_catalog`).
     :returns: The served version, the note on it and whether a pin chose it.
     :raises KitNotFoundError: If no kit with *name* exists.
     :raises KitVersionNotFoundError: If an explicit *version* is unknown.
     """
-    versions = _available_versions(name, subject)
+    kit = find_kit(name, subject)
+    versions = list(kit.versions)
 
     # An explicit version is authoritative.
     if version is not None:
@@ -1572,15 +1587,16 @@ def resolve_effective_version(
             raise KitVersionNotFoundError(name, version)
         return EffectiveVersion(version, None, pinned=False)
 
+    pin = pin if pin is not None else kit.lookup(pins or {})
     profile, unpinned = _pin_context()
     if profile is not None:
-        pin = pin if pin is not None else profile.pins.get(name)
+        pin = pin if pin is not None else kit.lookup(profile.pins)
         unpinned = profile.unpinned or unpinned
     if pin is not None and pin in versions:
         return EffectiveVersion(pin, None, pinned=True)
 
     served = versions[0] if unpinned == "earliest" else versions[-1]
-    policy = _version_policy_for(name)
+    policy = _version_policy_for(kit)
     floor = policy.get("min_version")
     if floor in versions:
         served = max(served, floor, key=_version_key)

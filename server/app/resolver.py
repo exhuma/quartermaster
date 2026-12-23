@@ -7,7 +7,7 @@ answers within a small token budget:
 
 - every kit carries ``name``, ``version``, ``description`` and ``skill``
   (the ``skill://`` URI of the served major's ``SKILL.md``), plus
-  ``requires_tools``, ``version_note`` and ``always_select`` when they
+  ``requires_tools``, ``version_note`` and ``mandatory`` when they
   apply. That is all the agent needs to fetch the kit when the work reaches
   it: the ``SKILL.md`` holds the ``always_load`` sections and links the rest,
   and ``get_kit`` serves the same text to clients without resources.
@@ -16,7 +16,7 @@ answers within a small token budget:
   titles of their other sections relevant to the task (``fetch_on_demand``,
   ranked by :func:`app.sections.rank_sections`).
 
-Mandatory kits (flagged ``always_select``) come after the ``limit`` cut as
+Mandatory kits (flagged ``mandatory``) come after the ``limit`` cut as
 plain entries: they are named in every response but never inlined, unless
 retrieval ranks them first.
 
@@ -42,15 +42,23 @@ from dataclasses import dataclass
 from typing import Any
 
 from app import embeddings, session_ledger, telemetry
+from app.catalog.layering import CTX_SUBJECT
 from app.clarification import NO_CONTEXT, needs_clarification
 from app.config import get_settings
 from app.identity import current_sub
-from app.kits import read_kit, read_kit_outline, resolve_effective_version
+from app.kits import (
+    find_kit,
+    read_kit,
+    read_kit_outline,
+    resolve_effective_version,
+    visible_catalog,
+)
 from app.notifications import gap_tools_enabled
 from app.observability import local_store
-from app.retrieval import ALWAYS_SELECT_REASON, CallerScope, select_hybrid
+from app.retrieval import MANDATORY_REASON, CallerScope, select_hybrid
 from app.sections import SectionRef, rank_sections, refs_from_outline
 from app.skills.catalog import kit_skill_uri
+from app.visibility import VisibleKit
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +89,7 @@ _DIAGNOSTIC_TOP_KEYS = (
     "coverage",
     "domains",
 )
-_DIAGNOSTIC_KIT_KEYS = ("score", "confidence", "reasons")
+_DIAGNOSTIC_KIT_KEYS = ("score", "confidence", "reasons", "key")
 
 
 def _settings_or_none() -> Any:
@@ -224,7 +232,7 @@ def _record_delivered(
 def _gap_block(task: str, selection: dict[str, Any]) -> dict[str, Any] | None:
     """Return the public ``gap`` field, or ``None`` when a kit was found.
 
-    A gap is a task for which selection returned no kit (``always_select``
+    A gap is a task for which selection returned no kit (mandatory
     kits do not count). With embeddings, every kit has some similarity to
     any task, so a gap is only reported when the LLM rerank rejects them all.
     """
@@ -296,11 +304,13 @@ class _Inliner:
         self._min_score = getattr(settings, "embeddings_min_score", 0.30)
         self._ledger = _dedup_ledger(request.session_id)
 
-    def content(self, name: str, version: str, outline: Any) -> dict[str, Any]:
+    def content(
+        self, kit: VisibleKit, version: str, outline: Any
+    ) -> dict[str, Any]:
         """Return ``always_load_markdown``, ``fetch_on_demand`` and, when
         the session already holds some sections, ``already_delivered``."""
         request = self._request
-        refs = refs_from_outline(name, outline)
+        refs = refs_from_outline(kit.address, outline)
         always_ids = [r.section_id for r in refs if r.always_load]
         relevant = _rank_offered(
             request.task,
@@ -312,15 +322,17 @@ class _Inliner:
         # Inline only the always_load sections not already delivered this
         # session; the rest are listed as already delivered.
         fresh_ids, already_ids = _split_always(
-            self._ledger, request.session_id, name, version, always_ids
+            self._ledger, request.session_id, kit.key, version, always_ids
         )
         markdown = (
-            read_kit(name, version, sections=fresh_ids) if fresh_ids else ""
+            read_kit(kit.address, version, sections=fresh_ids)
+            if fresh_ids
+            else ""
         )
         # Record only what was actually inlined, so a section can be
         # suppressed later only if it was delivered at least once here.
         _record_delivered(
-            self._ledger, request.session_id, name, version, fresh_ids
+            self._ledger, request.session_id, kit.key, version, fresh_ids
         )
         out: dict[str, Any] = {
             "always_load_markdown": markdown,
@@ -336,33 +348,36 @@ def _kit_entry(
 ) -> dict[str, Any]:
     """Assemble one kit of the response, inlined when *inline* is given."""
     name = candidate["name"]
+    catalog = visible_catalog()
+    kit = find_kit(name, catalog)
     # Serve the pinned major (or the unpinned policy's pick for a
     # multi-version kit) and describe that version.
     version, note, pinned = resolve_effective_version(
-        name, pin=request.pins.get(name)
+        name, pins=request.pins, subject=catalog
     )
-    outline = read_kit_outline(name, version)
+    outline = read_kit_outline(name, version, subject=catalog)
     entry: dict[str, Any] = {
         "name": name,
+        "key": kit.key,
         "version": version,
         "score": candidate["score"],
         "confidence": candidate["confidence"],
         "reasons": candidate["reasons"],
         "description": outline["summary"],
     }
-    skill = kit_skill_uri(name, version)
+    skill = kit_skill_uri(name, version, catalog)
     if skill is not None:
         entry["skill"] = skill
     if inline is not None:
-        entry.update(inline.content(name, version, outline))
-    if candidate.get("always_select"):
-        entry["always_select"] = True
+        entry.update(inline.content(kit, version, outline))
+    if candidate.get("mandatory"):
+        entry["mandatory"] = True
     if candidate.get("requires_tools"):
         entry["requires_tools"] = candidate["requires_tools"]
     if note is not None:
         entry["version_note"] = note
     local_store.record_kit_version_use(
-        kit=name,
+        kit=kit.key,
         version=version,
         pinned=pinned,
         advisory_shown=note is not None,
@@ -379,20 +394,20 @@ def _is_inlined(
     return (
         confidence != "low"
         and rank <= inline_kits
-        and candidate["reasons"] != [ALWAYS_SELECT_REASON]
+        and candidate["reasons"] != [MANDATORY_REASON]
     )
 
 
-def preview_kits(task: str, subject: str | None) -> dict[str, Any]:
+def preview_kits(task: str, subject: Any = CTX_SUBJECT) -> dict[str, Any]:
     """
     Return which kits an agent would get for *task*, without recording it.
 
     :param task: Natural-language description of the work to be done.
-    :param subject: The user whose private kits take part, or ``None``.
+    :param subject: Whose kits (see :func:`app.kits.visible_catalog`).
     :returns: ``{confidence, kits}`` as :func:`resolve_kits` selects them.
         Each kit is ``{name, description, delivery}`` with the *delivery*
         ``inlined`` (sent with its content), ``listed`` (the agent can open
-        it) or ``always`` (listed for every task).
+        it) or ``mandatory`` (listed whatever the task).
     """
     _, selection = select_hybrid(
         task, subject=subject, settings=_settings_or_none()
@@ -402,8 +417,8 @@ def preview_kits(task: str, subject: str | None) -> dict[str, Any]:
     def delivery(rank: int, candidate: dict[str, Any]) -> str:
         if _is_inlined(rank, candidate, confidence, INLINE_KITS):
             return "inlined"
-        always = candidate["reasons"] == [ALWAYS_SELECT_REASON]
-        return "always" if always else "listed"
+        mandatory = candidate["reasons"] == [MANDATORY_REASON]
+        return "mandatory" if mandatory else "listed"
 
     return {
         "confidence": confidence,
@@ -495,7 +510,8 @@ def slim_response(result: dict[str, Any]) -> dict[str, Any]:
     The default ``resolve_kits`` payload keeps what changes a coding agent's
     decisions; ``engine``, ``candidates``, ``rerank``, ``coverage``,
     the matched ``domains`` and each
-    kit's ``score``, ``confidence`` and ``reasons`` are returned only under
+    kit's ``score``, ``confidence``, ``reasons`` and ``key`` (what the metrics
+    record it as) are returned only under
     ``include_diagnostics``.
 
     :param result: A full resolve result; not modified.
@@ -525,12 +541,13 @@ def resolve_kits(
     :param task: Natural-language description of the work to be done. It
         selects the kits and ranks the inlined kits' on-demand sections.
     :param limit: Maximum number of retrieved kits to return. Mandatory
-        kits (``mandatory`` in a company-wide ``catalog.toml``) are appended
-        after this cut and flagged ``always_select``, so the response may
+        kits (:mod:`app.mandatory`) are appended after this cut and
+        flagged ``mandatory``, so the response may
         contain more than *limit* kits.
     :param max_sections_per_kit: Cap on non-``always_load`` sections offered
         for on-demand fetch per inlined kit.
-    :param pins: The caller's per-kit major-version pins. A pinned kit is
+    :param pins: The caller's per-kit major-version pins, by either address
+        of a kit (``name`` or ``team/name``). A pinned kit is
         served at its pinned major; other kits follow
         :func:`~app.kits.resolve_effective_version` (profile pin, then the
         unpinned policy, with a ``version_note`` when it has other majors).

@@ -801,11 +801,9 @@ def test_compare_kit_versions_no_false_positive_substring(
 ) -> None:
     """Words that merely contain a keyword as a substring must not trip
     the user-facing warning (the old `user.facing` wildcard did)."""
-    ai_dir = tmp_path / "my-kit" / "v1" / ".ai"
-    ai_dir.mkdir(parents=True)
-    (ai_dir / "instructions.md").write_text(
-        "# Agent instructions: my-kit\n\nDescription.", encoding="utf-8"
-    )
+    instructions = tmp_path / "my-kit" / "v1" / "instructions"
+    instructions.mkdir(parents=True)
+    (instructions / "index.toml").touch()
     (tmp_path / "my-kit" / "CHANGELOG.md").write_text(
         "# Changelog: my-kit\n\n"
         "## v1.1.0 — Docs\n\n"
@@ -824,11 +822,9 @@ def test_compare_kit_versions_no_false_positive_substring(
 def test_compare_kit_versions_routes_is_user_facing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ai_dir = tmp_path / "my-kit" / "v1" / ".ai"
-    ai_dir.mkdir(parents=True)
-    (ai_dir / "instructions.md").write_text(
-        "# Agent instructions: my-kit\n\nDescription.", encoding="utf-8"
-    )
+    instructions = tmp_path / "my-kit" / "v1" / "instructions"
+    instructions.mkdir(parents=True)
+    (instructions / "index.toml").touch()
     (tmp_path / "my-kit" / "CHANGELOG.md").write_text(
         "# Changelog: my-kit\n\n"
         "## v1.1.0 — Routing\n\n- Renamed several API routes.\n\n"
