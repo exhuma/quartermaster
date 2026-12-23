@@ -54,7 +54,6 @@ export interface SectionContent {
 // A kit's optional applicability.json. Kits are selected by their
 // descriptions; this only adds what a description cannot say.
 export interface Applicability {
-  always_select?: boolean
   requires_tools?: string[]
 }
 

@@ -11,7 +11,6 @@ const open = defineModel<boolean>({ required: true })
 
 const api = useKitEditor(props.name)
 const manifest = reactive({
-  always_select: false,
   requires_tools: [] as string[],
 })
 // Keys the server does not use. Saving drops them.
@@ -20,9 +19,7 @@ const error = ref('')
 
 onMounted(async () => {
   try {
-    const { always_select, requires_tools, ...rest } =
-      await api.getApplicability()
-    manifest.always_select = always_select === true
+    const { requires_tools, ...rest } = await api.getApplicability()
     manifest.requires_tools = requires_tools ?? []
     unused.value = Object.keys(rest).sort()
   } catch (err) {
@@ -32,7 +29,6 @@ onMounted(async () => {
 
 async function save(): Promise<void> {
   const body: Applicability = {}
-  if (manifest.always_select) body.always_select = true
   if (manifest.requires_tools.length) {
     body.requires_tools = manifest.requires_tools
   }
@@ -55,11 +51,6 @@ async function save(): Promise<void> {
           Agents get this kit when its summary and section titles fit their
           task.
         </p>
-        <v-checkbox
-          v-model="manifest.always_select"
-          label="Also send it when the task does not match"
-          :disabled="!canEdit"
-        />
         <v-combobox
           v-model="manifest.requires_tools"
           label="Tools an agent needs for it"
