@@ -195,6 +195,28 @@ def test_older_login_token_does_not_bring_old_roles_back(
         assert client.get("/api/me", headers=token).json()["admin"] is False
 
 
+@pytest.mark.parametrize(
+    "latest",
+    [pytest.param([], id="same-roles"), pytest.param(["b"], id="other-roles")],
+)
+def test_a_login_with_unchanged_roles_counts_as_the_latest(
+    tokens: Path, latest: list[str]
+) -> None:
+    """Ensure a token issued before the latest login changes nothing, also
+    when that login had the roles already on record."""
+    now = 1_000_000.0
+    _, token = app_tokens.mint(tokens, ALICE, roles=[], issued=now - 300)
+    app_tokens.record_login(tokens, ALICE, "ada", latest, now)
+    app_tokens.record_login(tokens, ALICE, "ada", ["editor"], now - 150)
+    _, second = app_tokens.mint(
+        tokens, ALICE, roles=["editor"], issued=now - 150
+    )
+    for each in (token, second):
+        found = app_tokens.verify(tokens, each, 30)
+        assert found is not None
+        assert found["roles"] == frozenset(latest)
+
+
 def test_token_without_stored_roles_has_none_until_the_next_login(
     client: TestClient, tokens: Path, provider: Any
 ) -> None:
@@ -225,10 +247,12 @@ def test_app_token_cannot_mint_another(
 def test_requests_do_not_rewrite_a_recent_login(
     client: TestClient, tokens: Path, provider: Any
 ) -> None:
-    """Ensure the registry is not written on every request."""
+    """Ensure the registry is not written on every request, but once per
+    login token."""
     app_tokens.mint(tokens, ALICE)
-    before = tokens.stat().st_ino, tokens.stat().st_mtime_ns
     login = _bearer(provider.keycloak_token())
+    assert client.get("/api/me", headers=login).status_code == 200
+    before = tokens.stat().st_ino, tokens.stat().st_mtime_ns
     assert client.get("/api/me", headers=login).status_code == 200
     assert (tokens.stat().st_ino, tokens.stat().st_mtime_ns) == before
 

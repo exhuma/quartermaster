@@ -87,6 +87,13 @@ def _superseded(record: dict[str, Any], issued: float | None) -> bool:
     return known is not None and (issued is None or issued < known)
 
 
+def _newer(record: dict[str, Any], issued: float | None) -> bool:
+    """Return whether a token *issued* at this time is known to be later than
+    the one *record* has its roles from."""
+    known = record.get("issued")
+    return issued is not None and (known is None or issued > known)
+
+
 def _public(record: dict[str, Any]) -> dict[str, Any]:
     """Return a record without the secret hash, safe to return to clients."""
     return {
@@ -155,9 +162,13 @@ def record_login(
     """
     Note that *user* signed in at the identity provider.
 
-    Writes only when the user owns tokens and their recorded login is more
-    than an hour old or has other roles: a role taken away must not live on
-    in the tokens. The roles stay when they come from a later login token.
+    Called on every request with a provider's token, so it writes only when
+    the user owns tokens and their recorded login is more than an hour old or
+    this token was issued later than the one on record. The issue time counts
+    even when the roles are the same: otherwise a token issued in between could
+    bring back roles that were gone by then. That is one write per newly issued
+    token, since requests with the same token have the same time. The roles stay
+    when they come from a later login token.
 
     :param path: Registry file path.
     :param user: User identifier from the provider's token.
@@ -173,7 +184,8 @@ def record_login(
             for r in records
             if r.get("user") == user
             and (
-                (r.get("roles") != current and not _superseded(r, issued))
+                _newer(r, issued)
+                or (r.get("roles") != current and not _superseded(r, issued))
                 or _older_than(r.get("last_login"), _LOGIN_RESOLUTION)
             )
         ]
