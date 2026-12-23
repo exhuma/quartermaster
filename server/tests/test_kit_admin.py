@@ -93,7 +93,7 @@ def test_create_kit_round_trips_through_read_path(kits_root: Path) -> None:
 def test_create_kit_rejects_invalid_manifest_without_writing(
     kits_root: Path,
 ) -> None:
-    bad = _manifest(always_select="yes")
+    bad = _manifest(requires_tools="yes")
     with pytest.raises(KitValidationError):
         svc.create_kit(
             name="module-bad",
@@ -140,18 +140,20 @@ def test_create_kit_rejects_unsafe_name(kits_root: Path) -> None:
 
 def test_replace_applicability(kits_root: Path) -> None:
     _create()
-    result = svc.replace_applicability("module-test", {"always_select": True})
-    assert result == {"always_select": True}
+    result = svc.replace_applicability(
+        "module-test", {"requires_tools": ["a.b"]}
+    )
+    assert result == {"requires_tools": ["a.b"]}
     on_disk = json.loads(
         (kits_root / "module-test" / "applicability.json").read_text()
     )
-    assert on_disk == {"always_select": True}
+    assert on_disk == {"requires_tools": ["a.b"]}
 
 
 def test_replace_applicability_invalid_keeps_original(kits_root: Path) -> None:
     _create()
     with pytest.raises(KitValidationError):
-        svc.replace_applicability("module-test", _manifest(always_select=1))
+        svc.replace_applicability("module-test", _manifest(requires_tools=1))
     assert svc.get_applicability("module-test") == _manifest()
 
 

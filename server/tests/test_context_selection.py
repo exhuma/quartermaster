@@ -115,7 +115,7 @@ def domain_catalog(catalog: Path) -> Path:
         )
     _write_kit(catalog, "service-docs", "Document a new service.")
     _write_kit(catalog, "release-notes", "Write release notes.")
-    (catalog / "domains.toml").write_text(
+    (catalog / "catalog.toml").write_text(
         "[domains.network-operations]\n"
         'description = "Routers, customer VPNs and internet access."\n\n'
         "[domains.software-development]\n"

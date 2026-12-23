@@ -208,7 +208,7 @@ def test_kit_with_invalid_manifest_is_not_a_skill(catalog) -> None:
     Ensure a kit left out of selection for a bad manifest is not served.
     """
     (catalog.public / "kit-alpha" / "applicability.json").write_text(
-        '{"always_select": "yes"}', encoding="utf-8"
+        '{"requires_tools": "yes"}', encoding="utf-8"
     )
 
     with pytest.raises(MCPError) as excinfo:

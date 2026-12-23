@@ -676,7 +676,7 @@ def test_catalog_entries_strict_raises(
 
 
 # ---------------------------------------------------------------------------
-# `always_select` manifest field and selection bypass
+# Manifest validation
 # ---------------------------------------------------------------------------
 
 
@@ -685,22 +685,12 @@ def _base_manifest_dict(**overrides: object) -> dict:
     return dict(overrides)
 
 
-def test_validate_manifest_always_select_defaults_false() -> None:
-    """A manifest with no ``always_select`` key parses unchanged."""
-    applicability = _validate_manifest(_base_manifest_dict(), "kit-x")
-    assert applicability.always_select is False
-
-
-def test_validate_manifest_always_select_true() -> None:
+def test_validate_manifest_always_select_has_no_effect() -> None:
+    """The removed key still loads but only counts as an ignored key."""
     applicability = _validate_manifest(
         _base_manifest_dict(always_select=True), "kit-x"
     )
-    assert applicability.always_select is True
-
-
-def test_validate_manifest_rejects_non_bool_always_select() -> None:
-    with pytest.raises(ValueError):
-        _validate_manifest(_base_manifest_dict(always_select="yes"), "kit-x")
+    assert applicability.ignored_keys == ("always_select",)
 
 
 def test_validate_manifest_requires_tools_defaults_empty() -> None:

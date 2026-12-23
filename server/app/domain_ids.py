@@ -2,7 +2,7 @@
 Domain ids: the names of catalog domains (:mod:`app.domains`).
 
 A domain id is lowercase kebab-case, at most 64 characters. Ids appear in
-a layer's ``domains.toml`` and in the ``domains`` field of a kit major's
+a layer's ``catalog.toml`` and in the ``domains`` field of a kit major's
 ``instructions/index.toml``. This module only checks them; it imports
 nothing from the application, so the kit loader (:mod:`app.kits`), the
 domain registry and the kit write path can all use it.

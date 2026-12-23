@@ -45,7 +45,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 def _payload(name: str = "my-notes") -> dict:
     return {
         "name": name,
-        "applicability": {"always_select": False},
+        "applicability": {"requires_tools": []},
         "summary": "Private notes.",
         "sections": [
             {
@@ -109,11 +109,11 @@ def test_owner_edits_sections_of_a_kit_tagged_with_a_private_domain(
 ) -> None:
     """
     Ensure the owner can add and delete a section of a private kit tagged
-    with a domain that only their own private domains.toml declares.
+    with a domain that only their own private catalog.toml declares.
     """
     client.post("/api/private-kits", headers=_as("alice"), json=_payload())
     root = private_root_for("alice")
-    (root / "domains.toml").write_text(
+    (root / "catalog.toml").write_text(
         '[domains.my-team]\ndescription = "What my team does."\n'
     )
     index = root / "my-notes" / "v1" / "instructions" / "index.toml"

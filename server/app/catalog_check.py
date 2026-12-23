@@ -6,11 +6,15 @@ Meant for catalog authors and their CI, with no Quartermaster environment
 
     uv run python -m app.catalog_check --kits-root ./kits
     uv run python -m app.catalog_check --kits-root ./kits --json --strict
+    uv run python -m app.catalog_check --kits-root ./design --team design
 
 Errors (exit status 1) are kit majors the server cannot load or cannot serve
-as a skill, a malformed ``domains.toml``, and domain tags no ``domains.toml``
-declares (the server ignores them). Warnings are things worth fixing:
-manifest keys with no effect, ``requires_tools`` unknown to
+as a skill, a malformed ``catalog.toml``, ``offer`` entries for kits the
+layer does not hold and domain tags no ``catalog.toml`` declares (the server
+ignores them). Warnings are things worth fixing:
+``mandatory`` names no kit of the checked catalog holds (another layer may),
+manifest keys with no effect (``always_select`` among them: use
+``mandatory``), ``requires_tools`` unknown to
 ``QM_KNOWN_TOOLS_FILE`` (the only setting read), descriptions that are very
 short or cut at 1024 characters. The
 quality gate adds two warnings, errors with ``--strict``:
@@ -38,7 +42,12 @@ from typing import Any
 from app import domains as domains_mod
 from app import kits as kits_mod
 from app import private_kits
-from app.config import load_known_tools
+from app.catalog_rules import (
+    CATALOG_FILENAME,
+    read_rules,
+    validate_team_id,
+)
+from app.config import KitLayerConfig, load_known_tools
 from app.eval.corpus import derive_self_probes
 from app.retrieval import retrieve
 from app.retrieval_documents import build_documents
@@ -144,7 +153,13 @@ def _manifest_findings(
                 name,
                 None,
                 "manifest-keys",
-                f"applicability.json keys have no effect, remove them: {keys}",
+                f"applicability.json keys have no effect, remove them: {keys}"
+                + (
+                    "; 'always_select' is replaced by 'mandatory' in "
+                    f"{CATALOG_FILENAME}"
+                    if "always_select" in manifest.ignored_keys
+                    else ""
+                ),
             )
         )
     unknown = [
@@ -169,7 +184,7 @@ def _manifest_findings(
 def _domain_findings(
     name: str, version: str, tags: list[str], declared: set[str]
 ) -> list[Finding]:
-    """Return the error for a major's tags no ``domains.toml`` declares."""
+    """Return the error for a major's tags no ``catalog.toml`` declares."""
     unknown = [tag for tag in tags if tag not in declared]
     if not unknown:
         return []
@@ -179,10 +194,47 @@ def _domain_findings(
             name,
             version,
             "unknown-domain",
-            f"names domains no {domains_mod.DOMAINS_FILENAME} declares, "
+            f"names domains no {CATALOG_FILENAME} declares, "
             f"ignored by the server: {', '.join(unknown)}",
         )
     ]
+
+
+def _rules_findings(known_kits: set[str]) -> list[Finding]:
+    """Return the findings about the ``catalog.toml`` of every layer."""
+    out: list[Finding] = []
+    for layer in kits_mod._caller_layers(None):
+        where = f"layer {layer.name!r}"
+        rules, problems = read_rules(
+            layer.path, layer=layer.name, company_wide=layer.company_wide
+        )
+        out += [Finding(ERROR, "*", None, "catalog", p) for p in problems]
+        own = set(kits_mod._kit_version_paths(layer.path))
+        out += [
+            Finding(
+                ERROR,
+                kit,
+                None,
+                "offer-unknown-kit",
+                f"{CATALOG_FILENAME} of {where} offers a kit it does not "
+                f"hold: only a layer's own kits can be offered",
+            )
+            for kit in sorted(set(rules.offer) - own)
+        ]
+        out += [
+            Finding(
+                WARNING,
+                address,
+                None,
+                "mandatory-unknown",
+                f"{CATALOG_FILENAME} of {where} makes {address!r} mandatory "
+                f"but no kit of this catalog has that name (it may be a "
+                f"company-wide kit of another layer)",
+            )
+            for address in rules.mandatory
+            if "/" not in address and address not in known_kits
+        ]
+    return out
 
 
 def _quality_findings(severity: str) -> list[Finding]:
@@ -238,11 +290,8 @@ def check_catalog(
         :class:`Finding` as dicts.
     """
     infos = kits_mod.list_all_kits(subject=None)
-    registry, registry_problems = domains_mod.load_registry(None)
-    findings = [
-        Finding(ERROR, "*", None, "domains", problem)
-        for problem in registry_problems
-    ]
+    registry, _problems = domains_mod.load_registry(None)
+    findings = _rules_findings({info.name for info in infos})
     majors = 0
     for info in infos:
         findings += _manifest_findings(info.name, known_tools)
@@ -305,6 +354,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--kits-root", type=Path, required=True, help="the kit catalog"
     )
+    parser.add_argument(
+        "--team",
+        metavar="ID",
+        help="check the catalog as the one of team ID (a kit layer with a "
+        "role) instead of a company-wide one: only then may it offer kits",
+    )
     parser.add_argument("--json", action="store_true", help="print JSON")
     parser.add_argument(
         "--strict",
@@ -315,6 +370,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.kits_root.is_dir():
         print(f"error: {args.kits_root} is not a directory", file=sys.stderr)
         return 1
+    try:
+        if args.team:
+            validate_team_id(args.team, "--team")
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     tools_file = os.environ.get("QM_KNOWN_TOOLS_FILE")
     try:
         known = load_known_tools(Path(tools_file)) if tools_file else None
@@ -324,7 +385,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     # The findings carry the loader's messages; its log lines would repeat them.
     logging.getLogger("app").setLevel(logging.ERROR)
     # Point the kit read path at the catalog without a full Settings.
+    layer = KitLayerConfig(
+        name=args.team or "default",
+        path=args.kits_root,
+        role="checked" if args.team else None,
+    )
     settings = SimpleNamespace(
+        effective_layers=[layer],
         kits_root=args.kits_root,
         private_kits_root=args.kits_root / ".no-private-kits",
     )

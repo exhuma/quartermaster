@@ -94,12 +94,8 @@ def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         "Database migrations for services.",
         gloss="Docker compose for the database",
     )
-    _write_kit(
-        public,
-        "kit-style",
-        "General code style.",
-        manifest={"always_select": True},
-    )
+    _write_kit(public, "kit-style", "General code style.")
+    (public / "catalog.toml").write_text('mandatory = ["kit-style"]\n')
     _write_kit(
         public,
         "kit-release",

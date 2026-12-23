@@ -22,7 +22,7 @@ from app.services import kit_service
 
 def _write_domains(root: Path, descriptions: dict[str, str]) -> None:
     root.mkdir(parents=True, exist_ok=True)
-    (root / "domains.toml").write_text(
+    (root / "catalog.toml").write_text(
         "".join(
             f'[domains.{domain_id}]\ndescription = "{text}"\n\n'
             for domain_id, text in descriptions.items()
@@ -86,18 +86,18 @@ def test_registry_merges_layers_in_order_private_last(layers) -> None:
 def test_selection_ignores_bad_domain_data_with_warnings(layers) -> None:
     """
     Ensure a kit naming an undeclared domain is still served without that
-    tag, and a malformed domains.toml declares nothing, each with a catalog
+    tag, and a malformed domains table declares nothing, each with a catalog
     warning.
     """
     _write_domains(layers.base, {"networks": "Networks."})
-    (layers.overlay / "domains.toml").write_text('[domains.Bad]\nx = "y"\n')
+    (layers.overlay / "catalog.toml").write_text('[domains.Bad]\nx = "y"\n')
     _write_kit(layers.base, "net-kit", 'domains = ["networks", "baking"]')
 
     docs, warnings = build_documents(None)
 
     assert [(d.name, d.domains) for d in docs] == [("net-kit", ("networks",))]
     first, second = (w["error"] for w in warnings)
-    assert first.startswith("domains.toml of layer 'overlay' is ignored")
+    assert first.startswith("catalog.toml of layer 'overlay' ignores 'domains'")
     assert "(net-kit)" in second and ": baking;" in second
 
 

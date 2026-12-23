@@ -248,9 +248,6 @@ class KitApplicability:
     A kit's optional ``applicability.json``: how it takes part in selection
     beyond its description.
 
-    :param always_select: When true, the kit is appended to every
-        ``resolve_kits`` selection, after the retrieved kits. For kits that
-        are genuinely task-agnostic and that no task description would match.
     :param requires_tools: Opaque IDs of the tools an agent needs to act on
         this kit (for example ``mail.send`` or ``<server>/<tool>``), in
         manifest order. The consuming platform maps them to its own tool
@@ -260,18 +257,22 @@ class KitApplicability:
         a catalog warning.
     """
 
-    always_select: bool = False
     requires_tools: list[str] = field(default_factory=list)
     ignored_keys: tuple[str, ...] = ()
 
 
 #: The keys ``applicability.json`` understands.
-MANIFEST_KEYS = frozenset({"always_select", "requires_tools"})
+MANIFEST_KEYS = frozenset({"requires_tools"})
 
 #: Where the catalog warning about ignored manifest keys points authors.
 IGNORED_KEYS_HINT = (
     "remove them: kits are selected by their descriptions (see 'Upgrading', "
     "kit catalog: remove the trait keys)"
+)
+
+#: Added to the hint when ``always_select`` is among the ignored keys.
+ALWAYS_SELECT_HINT = (
+    "'always_select' is replaced by 'mandatory' in the layer's catalog.toml"
 )
 
 
@@ -380,15 +381,7 @@ def _validate_manifest(raw: Any, kit_name: str) -> KitApplicability:
     if not isinstance(raw, dict):
         raise ValueError(f"Manifest for kit {kit_name!r} must be a JSON object")
 
-    always_select = raw.get("always_select", False)
-    if not isinstance(always_select, bool):
-        raise ValueError(
-            f"Manifest field 'always_select' for kit {kit_name!r} "
-            f"must be a boolean"
-        )
-
     return KitApplicability(
-        always_select=always_select,
         requires_tools=_coerce_tool_ids(
             raw.get("requires_tools", []), kit_name=kit_name
         ),
@@ -866,7 +859,8 @@ def _ignored_keys_warning(
         "kit": "*",
         "error": f"applicability.json of {len(names)} kit(s) "
         f"({bounded_names(names)}) has keys with no effect: "
-        f"{', '.join(union)}; {IGNORED_KEYS_HINT}",
+        f"{', '.join(union)}; {IGNORED_KEYS_HINT}"
+        + (f"; {ALWAYS_SELECT_HINT}" if "always_select" in union else ""),
     }
 
 

@@ -4,7 +4,8 @@ Catalog domains: what a catalog's kits are made for.
 One deployment may serve kits for several domains, for example application
 development and a service provider's network operations, where the same
 task ("deploy a new service") needs different kits. Each kit layer may
-declare its domains in a ``domains.toml`` at its root::
+declare its domains in the ``[domains.<id>]`` tables of its
+``catalog.toml`` (:mod:`app.catalog_rules`)::
 
     [domains.network-operations]
     description = "Operating a service provider's network: routers, ..."
@@ -18,15 +19,14 @@ fits every domain. Ids are lowercase kebab-case.
 
 Selection (:mod:`app.retrieval`) matches the caller's context against the
 domain descriptions (:func:`match_domains`) and boosts the kits tagged with
-a matched domain and the untagged ones. A tag no ``domains.toml`` declares
-is ignored there, with one catalog warning; a malformed ``domains.toml``
+a matched domain and the untagged ones. A tag no ``catalog.toml`` declares
+is ignored there, with one catalog warning; a malformed ``domains`` part
 declares nothing, with a warning of its own.
 ``python -m app.catalog_check`` reports both as errors, and the kit write
 path rejects them.
 """
 
 import logging
-import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,14 +37,11 @@ import numpy as np
 from app import kits as kits_mod
 from app.catalog.layering import PRIVATE_LAYER_NAME
 from app.catalog.merge import scan_layers_merged
+from app.catalog_rules import CATALOG_FILENAME, read_rules
 from app.config import KitLayerConfig
-from app.domain_ids import validate_domain_id
 from app.retrieval_index import bm25_index, cosines, text_digest, tokenize
 
 logger = logging.getLogger(__name__)
-
-#: The registry file at the root of a kit layer.
-DOMAINS_FILENAME = "domains.toml"
 
 # Warnings already logged (once per process each).
 _logged: set[str] = set()
@@ -100,52 +97,18 @@ class MatchRule:
     max_gap: float
 
 
-def read_domains_file(root: Path) -> dict[str, str]:
-    """
-    Return the domains one layer root declares.
-
-    :param root: The layer root.
-    :returns: ``{id: description}``; empty when the root has no
-        ``domains.toml``.
-    :raises ValueError: If the file is not valid TOML, ``domains`` is not a
-        table, an id is not kebab-case or a domain has no description.
-    """
-    path = root / DOMAINS_FILENAME
-    if not path.is_file():
-        return {}
-    try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except tomllib.TOMLDecodeError as exc:
-        raise ValueError(f"not valid TOML: {exc}") from exc
-    table = raw.get("domains", {})
-    if not isinstance(table, dict):
-        raise ValueError("'domains' must be a table of domains")
-    declared: dict[str, str] = {}
-    for domain_id, entry in table.items():
-        validate_domain_id(domain_id, DOMAINS_FILENAME)
-        description = (
-            entry.get("description") if isinstance(entry, dict) else ""
-        )
-        if not isinstance(description, str) or not description.strip():
-            raise ValueError(
-                f"domain {domain_id!r} needs a non-empty 'description'"
-            )
-        declared[domain_id] = description.strip()
-    return declared
-
-
 def load_registry(subject: Any) -> tuple[dict[str, Domain], list[str]]:
     """
     Return the domains the caller's kit layers declare, merged.
 
-    A malformed ``domains.toml`` declares nothing; its problem is returned
-    instead of raised, so selection never breaks on it.
+    A malformed ``catalog.toml`` part declares nothing; its problem is
+    returned instead of raised, so selection never breaks on it.
 
     :param subject: As for :func:`app.kits._caller_layers`: the caller (by
         default from the request), a subject, or ``None`` for the public
         layers only.
     :returns: ``(registry, problems)``: the domains by id, sorted, and one
-        message per malformed ``domains.toml`` naming its layer.
+        message per ignored ``catalog.toml`` part naming its layer.
     """
     return _registry_of(kits_mod._caller_layers(subject))
 
@@ -158,7 +121,7 @@ def load_write_registry(
 
     A write is checked against the catalog it lands in: the public layers,
     plus *root* itself when it is none of them (a user's private overlay,
-    whose ``domains.toml`` declares domains for that user's kits). The
+    whose ``catalog.toml`` declares domains for that user's kits). The
     request identity plays no part, so a REST write, which carries none,
     sees the owner's domains too.
 
@@ -178,18 +141,18 @@ def load_write_registry(
 def _registry_of(
     layers: list[KitLayerConfig],
 ) -> tuple[dict[str, Domain], list[str]]:
-    """Merge the ``domains.toml`` of *layers* (see :func:`load_registry`)."""
-    names = {layer.path: layer.name for layer in layers}
+    """Merge the ``catalog.toml`` domains of *layers* (see
+    :func:`load_registry`)."""
+    by_root = {layer.path: layer for layer in layers}
     problems: list[str] = []
 
     def scan(root: Path) -> dict[str, str]:
-        try:
-            return read_domains_file(root)
-        except (ValueError, OSError) as exc:
-            problems.append(
-                f"{DOMAINS_FILENAME} of layer {names[root]!r} is ignored: {exc}"
-            )
-            return {}
+        layer = by_root[root]
+        rules, found = read_rules(
+            root, layer=layer.name, company_wide=layer.company_wide
+        )
+        problems.extend(found)
+        return dict(rules.domains)
 
     merged = scan_layers_merged(layers, scan)
     registry = {
@@ -269,7 +232,7 @@ def catalog_warnings(
         tags = sorted({tag for tags in unknown.values() for tag in tags})
         messages.append(
             f"{len(kits)} kit(s) ({kits_mod.bounded_names(kits)}) name "
-            f"domains no {DOMAINS_FILENAME} declares: {', '.join(tags)}; "
+            f"domains no {CATALOG_FILENAME} declares: {', '.join(tags)}; "
             f"those tags are ignored: declare the domains or remove the tags"
         )
     for message in messages:
@@ -280,12 +243,10 @@ def catalog_warnings(
 
 
 __all__ = [
-    "DOMAINS_FILENAME",
     "Domain",
     "MatchRule",
     "catalog_warnings",
     "load_registry",
     "load_write_registry",
     "match_domains",
-    "read_domains_file",
 ]

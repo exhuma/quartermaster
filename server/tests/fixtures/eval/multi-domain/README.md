@@ -4,7 +4,7 @@ A small kit catalog for measuring kit selection when one deployment serves
 kits for several domains. `QM_KITS_ROOT` (or `--kits-root`) can point at
 this folder; nothing else in the test suite reads it.
 
-It holds three domains, declared in `domains.toml`:
+It holds three domains, declared in `catalog.toml`:
 
 - `software-development`: application teams (web APIs, releases,
   monitoring, incidents, database migrations);

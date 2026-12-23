@@ -24,6 +24,7 @@ from app import domains as domains_mod
 from app import kits as kits_mod
 from app.catalog.layering import CTX_SUBJECT, PRIVATE_LAYER_NAME
 from app.catalog.layering import resolve_subject as _resolve_subject
+from app.catalog_rules import company_mandatory
 from app.retrieval_index import text_digest
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,9 @@ class KitDocument:
     :param summary: The major's ``index.toml`` summary (the skill
         description): returned to the caller and shown to the reranker.
     :param latest_version: The kit's latest major.
-    :param always_select: The manifest ``always_select`` flag.
+    :param always_select: Whether the kit is mandatory in a company-wide
+        layer (``mandatory`` in its ``catalog.toml``): selection always
+        lists it.
     :param requires_tools: The manifest ``requires_tools``.
     :param private: Whether the kit comes from the caller's private overlay
         (its embedding is never written to disk).
@@ -98,12 +101,17 @@ def build_documents(
     :param glosses: Include section titles and glosses in the text.
     :returns: ``(documents, warnings)``; the warnings are the catalog
         warnings of the kit selector (kits skipped for a bad manifest, a
-        malformed ``domains.toml``, domain tags the registry does not
+        malformed ``catalog.toml`` part, domain tags the registry does not
         declare, which are left out of the documents).
     """
     sub = _resolve_subject(subject)
     entries, warnings = kits_mod._catalog_entries(subject=sub)
     registry, problems = domains_mod.load_registry(sub)
+    mandatory = company_mandatory(
+        layer
+        for layer in kits_mod._caller_layers(sub)
+        if layer.name != PRIVATE_LAYER_NAME
+    )
     unknown: dict[str, set[str]] = {}
     docs: list[KitDocument] = []
     for info, app in entries:
@@ -134,7 +142,7 @@ def build_documents(
                     ),
                     summary=str(outline["summary"]),
                     latest_version=info.latest_version,
-                    always_select=app.always_select,
+                    always_select=info.name in mandatory,
                     requires_tools=tuple(app.requires_tools),
                     private=info.source_layer == PRIVATE_LAYER_NAME,
                     domains=_known_tags(

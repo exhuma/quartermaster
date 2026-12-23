@@ -247,7 +247,7 @@ def context_cases(selection_catalog: Path) -> Path:
                 1,
             )
         )
-    (kits / "domains.toml").write_text(
+    (kits / "catalog.toml").write_text(
         '[domains.software]\ndescription = "Python backend services."\n\n'
         '[domains.networks]\ndescription = "Routers and customer VPNs."\n'
     )

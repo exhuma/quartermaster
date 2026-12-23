@@ -16,9 +16,9 @@ answers within a small token budget:
   titles of their other sections relevant to the task (``fetch_on_demand``,
   ranked by :func:`app.sections.rank_sections`).
 
-``always_select`` kits come after the ``limit`` cut as plain entries: they
-are named in every response but never inlined, unless retrieval ranks them
-first.
+Mandatory kits (flagged ``always_select``) come after the ``limit`` cut as
+plain entries: they are named in every response but never inlined, unless
+retrieval ranks them first.
 
 When even the best kit is hardly similar to the task (``confidence`` is
 ``low``), the kits are listed but none is inlined: the agent judges from their
@@ -525,9 +525,10 @@ def resolve_kits(
 
     :param task: Natural-language description of the work to be done. It
         selects the kits and ranks the inlined kits' on-demand sections.
-    :param limit: Maximum number of retrieved kits to return. Kits marked
-        ``always_select`` in their manifest are appended after this cut, so
-        the response may contain more than *limit* kits.
+    :param limit: Maximum number of retrieved kits to return. Mandatory
+        kits (``mandatory`` in a company-wide ``catalog.toml``) are appended
+        after this cut and flagged ``always_select``, so the response may
+        contain more than *limit* kits.
     :param max_sections_per_kit: Cap on non-``always_load`` sections offered
         for on-demand fetch per inlined kit.
     :param pins: The caller's per-kit major-version pins. A pinned kit is

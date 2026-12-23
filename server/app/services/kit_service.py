@@ -34,6 +34,7 @@ from app.catalog.errors import (
     CatalogLayerNotFoundError,
     CatalogLayerReadonlyError,
 )
+from app.catalog_rules import CATALOG_FILENAME
 from app.domain_ids import coerce_domain_ids
 from app.kits import (
     KitConflictError,
@@ -242,7 +243,7 @@ def _validate_instructions(
     if unknown:
         raise KitValidationError(
             f"Index for kit {name!r} names domains no "
-            f"{domains_mod.DOMAINS_FILENAME} declares: {', '.join(unknown)}"
+            f"{CATALOG_FILENAME} declares: {', '.join(unknown)}"
         )
 
 

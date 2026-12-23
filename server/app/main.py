@@ -830,9 +830,10 @@ async def resolve_kits(
         the reranker sees it. Without it you get the kits for the task
         alone and, once per session, a ``needs_clarification`` with reason
         ``"no_context"``.
-    :param limit: Maximum number of retrieved kits to return. Kits marked
-        ``always_select`` in their manifest are appended after this cut, so
-        the response may contain more than *limit* kits.
+    :param limit: Maximum number of retrieved kits to return. Mandatory
+        kits (``mandatory`` in a company-wide ``catalog.toml``) are appended
+        after this cut and flagged ``always_select``, so the response may
+        contain more than *limit* kits.
     :param max_sections_per_kit: Cap on non-``always_load`` sections offered
         for on-demand fetching from the inlined kit.
     :param include_diagnostics: When true, attach a ``_diagnostics`` block
