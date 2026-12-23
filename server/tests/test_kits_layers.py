@@ -1197,6 +1197,72 @@ def test_load_layers_rejects_bad_team_fields(
         load_layers_from_toml(path)
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "clash"),
+    [
+        (("kits", None), ("kits/teams/a", "r"), True),
+        (("kits/teams/a", "r"), ("kits", None), True),
+        (("a", "r"), ("a", "s"), True),
+        (("a", "r"), ("link-to-a", "s"), True),
+        (("a", "r"), ("a-b", "s"), False),
+        (("kits", None), ("kits/site", None), False),
+        (("kits", None), ("kits", None), False),
+    ],
+)
+def test_a_teams_folder_overlaps_no_other(
+    tmp_path: Path,
+    first: tuple[str, str | None],
+    second: tuple[str, str | None],
+    clash: bool,
+) -> None:
+    """Ensure startup refuses folders through which one team's files would
+    be open to others, naming both layers, and only those."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "link-to-a").symlink_to("a")
+    body = "".join(
+        f'[[layer]]\nname = "{name}"\npath = "{path}"\n'
+        + (f'role = "{role}"\n' if role else "")
+        for name, (path, role) in (("one", first), ("two", second))
+    )
+    file = tmp_path / "layers.toml"
+    file.write_text(body)
+    if clash:
+        with pytest.raises(ValueError, match="'one' and 'two' overlap"):
+            load_layers_from_toml(file)
+    else:
+        assert len(load_layers_from_toml(file)) == 2
+
+
+@pytest.mark.parametrize(
+    ("kits", "private"), [("data", "data/private"), ("data/kits", "data")]
+)
+@pytest.mark.parametrize("layers_file", [True, False])
+def test_private_kits_lie_outside_the_layers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kits: str,
+    private: str,
+    layers_file: bool,
+) -> None:
+    """Ensure startup refuses a layer through which everybody could read the
+    private kits of all users."""
+    file = tmp_path / "layers.toml"
+    file.write_text(f'[[layer]]\nname = "default"\npath = "{kits}"\n')
+    monkeypatch.delenv("QM_KITS_ROOT", raising=False)
+    monkeypatch.delenv("QM_KIT_LAYERS_FILE", raising=False)
+    where = (
+        {"kit_layers_file": file}
+        if layers_file
+        else {"kits_root": tmp_path / kits}
+    )
+    with pytest.raises(ValueError, match="'default'.*QM_PRIVATE_KITS_ROOT"):
+        Settings(
+            auth_disabled=True,
+            private_kits_root=tmp_path / private,
+            **where,  # type: ignore[arg-type]
+        )
+
+
 def test_prompt_layers_may_not_be_teams(tmp_path: Path) -> None:
     """Ensure prompt layers reject the team fields."""
     with pytest.raises(ValueError, match="kit layers only"):

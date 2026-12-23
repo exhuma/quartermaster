@@ -9,6 +9,7 @@ import os
 import tomllib
 from collections.abc import Mapping
 from functools import lru_cache
+from itertools import combinations
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
@@ -134,7 +135,8 @@ def load_layers_from_toml(
     :param kits: Whether the file lists kit layers (teams allowed).
     :returns: Ordered, non-empty list of :class:`KitLayerConfig`.
     :raises FileNotFoundError: If *file_path* does not exist.
-    :raises ValueError: If the document is malformed or defines no layers.
+    :raises ValueError: If the document is malformed or defines no layers, or
+        a team's folder overlaps another layer's.
     """
     if not file_path.exists():
         raise FileNotFoundError(
@@ -197,7 +199,35 @@ def load_layers_from_toml(
                 **team,
             )
         )
+    _require_teams_apart(layers, file_path)
     return layers
+
+
+def _overlap(one: Path, other: Path) -> bool:
+    """Return whether two folders are the same or one lies in the other,
+    symbolic links followed."""
+    one, other = one.resolve(), other.resolve()
+    return one.is_relative_to(other) or other.is_relative_to(one)
+
+
+def _require_teams_apart(layers: list[KitLayerConfig], file_path: Path) -> None:
+    """
+    Check that no folder of a team overlaps the folder of another layer.
+
+    Who may see a file is decided by the layer it is reached through, so in
+    overlapping folders one team's files would be open to others. Company-wide
+    layers may overlap: everybody sees them all.
+
+    :raises ValueError: Naming the first two layers that do.
+    """
+    for a, b in combinations(layers, 2):
+        if not (a.company_wide and b.company_wide) and _overlap(a.path, b.path):
+            raise ValueError(
+                f"Kit layers file {file_path}: the folders of the layers "
+                f"{a.name!r} and {b.name!r} overlap ({a.path} and {b.path}). "
+                f"A layer with a 'role' needs a folder of its own, neither "
+                f"inside another layer's nor around it."
+            )
 
 
 def _team_fields(
@@ -1013,6 +1043,15 @@ class Settings(BaseSettings):
                 "At least one kit layer must be writable "
                 "(not all layers can have readonly=true)."
             )
+        for layer in self.effective_layers:
+            if _overlap(layer.path, self.private_kits_root):
+                raise ValueError(
+                    f"The folder of the kit layer {layer.name!r} "
+                    f"({layer.path}) and the one of the users' private kits, "
+                    f"QM_PRIVATE_KITS_ROOT ({self.private_kits_root}), "
+                    f"overlap. Neither may lie inside the other: whoever may "
+                    f"open the layer could read the private kits."
+                )
         return self
 
     @model_validator(mode="after")
