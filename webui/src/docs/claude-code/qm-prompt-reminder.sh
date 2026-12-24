@@ -14,7 +14,8 @@ set -euo pipefail
 cat <<'EOF'
 [Quartermaster] Before you edit or plan, call
 mcp__quartermaster__resolve_kits(task="<plain description of the work>",
-context="<the Context line from AGENTS.md>") to load the right instruction kits — and re-call it whenever the work changes shape:
+context="<what the work is about, for whom, its field>") to load the right
+instruction kits — and re-call it whenever the work changes shape:
 a new change/plan request, a new subsystem or aspect, a direction shift (e.g.
 "add login" becoming OIDC), or right after a context compaction (re-resolve
 before your next edit). Kit guidance loaded once decays; resolve per task.
