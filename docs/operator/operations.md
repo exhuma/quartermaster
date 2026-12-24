@@ -295,7 +295,8 @@ How the server compares them:
    to 18 fixed everyday fields such as cooking, travel or law.
 2. A domain fits when the context is about as close to it as to the closest
    everyday field, and not much further away than the closest domain.
-3. When it fits only just, the kits stay, but none is sent with its content.
+3. When it fits only just, or another domain is much closer, the kits stay, but
+   none is sent with its content.
    The agent is told to judge whether they apply.
 
 `QM_DOMAIN_MIN_SCORE`
@@ -308,8 +309,10 @@ How the server compares them:
 
 `QM_DOMAIN_MAX_GAP`
 : Optional, default `0.08`, at least `0`.
-  How much further away than the closest domain another domain may be.
-  With `0`, only the closest domain fits.
+  How much further away than the closest domain another domain may be and still
+  fit clearly.
+  Beyond that, its kits stay for the agent to judge when the context reaches
+  `QM_DOMAIN_SURE_SCORE`, and are left out when it does not.
 
 `QM_DOMAIN_SURE_SCORE`
 : Optional, default `0`.
@@ -317,7 +320,8 @@ How the server compares them:
   `QM_DOMAIN_MIN_SCORE`.
   Raise it when agents get content for the wrong field.
   Lower it when they have to open kits that clearly belong to the work.
-  A value not above `QM_DOMAIN_MIN_SCORE` turns the step off.
+  A value not above `QM_DOMAIN_MIN_SCORE` turns the step off: every fit is then
+  clear, and domains beyond `QM_DOMAIN_MAX_GAP` are left out.
 
 The three values belong to the embedding model.
 Choose new ones when you change `QM_EMBEDDINGS_MODEL`;

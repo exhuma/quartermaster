@@ -77,7 +77,8 @@ again with a context that says so.
 
 Some contexts are close to a field without belonging to it, such as marketing
 for a software company.
-The kits of that field then stay, with three differences:
+Others belong to two fields, such as a program that makes models for 3D printers.
+The kits of the less certain field then stay, with three differences:
 
 - `unsure_by_context` names the field and tells the agent to judge.
 - Each of these kits names its field under `only_for`.

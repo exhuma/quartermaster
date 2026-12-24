@@ -13,7 +13,8 @@ cannot be judged (no embedding model, or it is not loaded yet) every kit
 stays, and what was left out is named in the response, for the agent to call
 again with a clearer context.
 
-A context may also fit a domain only just. The kits made for it stay, but the
+A context may also fit a domain only just, or much less than another domain.
+The kits made for it stay, but the
 caller knows the work better than a similarity does: such kits are marked as
 *unsure*, for the agent to judge.
 """
@@ -60,13 +61,16 @@ class ContextFilter:
     :param matched: The domains it fits, ``{id: score}``, best first.
     :param left_out: What was left out, by domain, sorted by id.
     :param unsure: The kits that stayed although none of their domains fits
-        clearly, with those that fit only just, ``{kit: ids}``.
+        clearly, with those that may fit, ``{kit: ids}``.
+    :param distant: Those of them for which another domain is much closer.
+        They rank behind the other kits that are offered.
     """
 
     state: FilterState = "none"
     matched: Mapping[str, float] = field(default_factory=dict)
     left_out: Mapping[str, LeftOut] = field(default_factory=dict)
     unsure: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    distant: frozenset[str] = frozenset()
 
 
 def filter_by_context(
@@ -103,7 +107,11 @@ def filter_by_context(
     matched = match_domains(
         context,
         [registry[domain_id] for domain_id in served],
-        rule=MatchRule(settings.domain_min_score, settings.domain_max_gap),
+        rule=MatchRule(
+            settings.domain_min_score,
+            settings.domain_max_gap,
+            settings.domain_sure_score,
+        ),
         embedder=embedder,
         cache_dir=Path(settings.embeddings_cache_dir),
     )
@@ -114,11 +122,7 @@ def filter_by_context(
         for kit, own in tags.items()
         if own and matched.keys().isdisjoint(own)
     }
-    clear = {
-        domain
-        for domain, score in matched.items()
-        if score >= settings.domain_sure_score
-    }
+    clear = {domain for domain, match in matched.items() if match.sure}
     unsure = {
         kit: tuple(tag for tag in own if tag in matched)
         for kit, own in tags.items()
@@ -126,7 +130,17 @@ def filter_by_context(
     }
     return (
         [doc for doc in docs if doc.name not in dropped],
-        ContextFilter("applied", matched, _count(docs, dropped), unsure),
+        ContextFilter(
+            "applied",
+            {domain: match.score for domain, match in matched.items()},
+            _count(docs, dropped),
+            unsure,
+            frozenset(
+                kit
+                for kit, fits in unsure.items()
+                if all(matched[domain].distant for domain in fits)
+            ),
+        ),
     )
 
 

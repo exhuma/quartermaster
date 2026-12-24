@@ -45,7 +45,7 @@ into, the front-end bundle and never read by the server's `Settings`.
 | `QM_DEV_AUTH_ENABLED` / `QM_DEV_SHARED_SECRET` / `QM_DEV_ROLES` | no | **Dev only** — local auth bypass and the roles of its tokens (unset: every configured role). Never set in production. |
 | `QM_SELECTION_CANDIDATES` / `QM_SELECTION_MIN_SCORE` | no | `resolve_kits` selects kits by their descriptions (BM25 + embeddings, reciprocal rank fusion), only over kits the caller may see; with `QM_LLM_*` set, the LLM reranks the top `QM_SELECTION_CANDIDATES` (default 25). `QM_SELECTION_MIN_SCORE` (default 0.55, for the default embedding model; 0 turns it off) is the cosine similarity the best kit must reach: below it the kits are listed with `confidence` `low` and none is inlined, unless the LLM rerank succeeded. The `engine` diagnostic is `hybrid`, `bm25` (no embeddings) or either with `+rerank`. Read per request. |
 | `QM_ELICITATION_ENABLED` | no | `true` (default) lets `resolve_kits` ask the user to clarify when the call is interactive and the client can be asked; `false` never asks. Open questions are returned as `needs_clarification` either way. |
-| `QM_DOMAIN_MIN_SCORE` / `QM_DOMAIN_MAX_GAP` / `QM_DOMAIN_SURE_SCORE` | no | When a caller's `context` fits a domain (see [Caller context](#caller-context)): how much closer it must be to the domain than to the closest everyday field (default -0.08), and how far below the closest domain another may lie (0.08, at least 0), and the score from which it fits clearly (0). They belong to the embedding model. Read per request. |
+| `QM_DOMAIN_MIN_SCORE` / `QM_DOMAIN_MAX_GAP` / `QM_DOMAIN_SURE_SCORE` | no | When a caller's `context` fits a domain (see [Caller context](#caller-context)): how much closer it must be to the domain than to the closest everyday field (default -0.08), how far below the closest domain another may lie to fit clearly (0.08, at least 0), and the score from which it fits clearly (0). They belong to the embedding model. Read per request. |
 | `QM_UNPINNED_POLICY` | no | `latest` (default) or `earliest`: how a multi-version kit no pin covers is served. |
 | `QM_PIN_PROFILES_FILE` | no | TOML file of server-side pin profiles matched by a token claim; invalid file fails startup. |
 | `QM_VERSION_POLICY_FILE` | no | Per-kit `min_version` / `deprecated` majors; `min_version` lifts unpinned picks. |
@@ -150,14 +150,17 @@ that the context does not fit is left out, mandatory kits included. Untagged
 kits always stay, and undeclared tags do not count. A context fits a domain when
 it is about as close to the domain's closest description phrase as to the
 closest of a fixed list of everyday fields (`QM_DOMAIN_MIN_SCORE`), and lies
-close enough to the closest domain (`QM_DOMAIN_MAX_GAP`). Without a ready
-embedding model nothing is left out.
+close enough to the closest domain (`QM_DOMAIN_MAX_GAP`). One further away fits
+unclearly from `QM_DOMAIN_SURE_SCORE` on, and not at all below it. Its kits rank
+behind the others, unless an LLM reranked them. Without a ready embedding model
+nothing is left out.
 
 `left_out_by_context` in the response has, per domain, the number of kits left
 out and of mandatory ones among them, plus a hint for the agent. It is absent
 when nothing was left out.
 
-A domain that fits with a score below `QM_DOMAIN_SURE_SCORE` is unclear. A kit
+A domain that fits with a score below `QM_DOMAIN_SURE_SCORE`, or that lies beyond
+`QM_DOMAIN_MAX_GAP`, is unclear. A kit
 that stays only because of unclear domains lists them under `only_for` and is
 never inlined, whatever its rank. `unsure_by_context` then has these `domains`
 and a hint: the agent judges, and skips these kits, mandatory ones included,

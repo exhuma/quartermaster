@@ -19,8 +19,8 @@ The file is YAML::
 A domain the active catalog does not declare is ignored, so one file serves
 several catalogs. The two errors are not equal: a context that *misses* its
 domain loses kits it needs, one that is *kept* for a domain it does not
-belong to only gets kits it can ignore. *Unsure* contexts fit a domain only
-just, so the agent is told to judge its kits.
+belong to only gets kits it can ignore. *Unsure* contexts fit no domain
+clearly, so the agent is told to judge all their kits.
 """
 
 from collections.abc import Sequence
@@ -36,7 +36,7 @@ from app.domains import load_registry
 from app.visibility import shared_view
 
 #: Lets every domain match, to read the scores.
-_ANY = MatchRule(min_score=-2.0, max_gap=2.0)
+_ANY = MatchRule(min_score=-2.0, max_gap=2.0, sure_score=-2.0)
 _CASE_KEYS = ("id", "kind", "split", "domains", "context")
 
 
@@ -50,14 +50,12 @@ class ContextCase:
     expected: tuple[str, ...]
     matched: tuple[str, ...]
     scores: dict[str, float]
-    sure_score: float
+    sure: tuple[str, ...]
 
     @property
     def unsure(self) -> bool:
         """Whether domains matched, but none clearly."""
-        return bool(self.matched) and all(
-            self.scores[d] < self.sure_score for d in self.matched
-        )
+        return bool(self.matched) and not self.sure
 
     @property
     def missed(self) -> bool:
@@ -94,7 +92,11 @@ def run_context_eval(cases_file: Path | str, settings: Any) -> dict[str, Any]:
     embedder = embeddings.get_embedder(settings)
     if not registry or embedder is None:
         raise ValueError("needs a catalog with domains and an embedding model")
-    rule = MatchRule(settings.domain_min_score, settings.domain_max_gap)
+    rule = MatchRule(
+        settings.domain_min_score,
+        settings.domain_max_gap,
+        settings.domain_sure_score,
+    )
     cases = []
     for raw in _read_cases(cases_file):
         found = [
@@ -117,8 +119,8 @@ def run_context_eval(cases_file: Path | str, settings: Any) -> dict[str, Any]:
                 context=raw["context"],
                 expected=tuple(d for d in raw["domains"] if d in registry),
                 matched=tuple(matched),
-                scores=dict(scores),
-                sure_score=settings.domain_sure_score,
+                scores={i: match.score for i, match in scores.items()},
+                sure=tuple(i for i, match in matched.items() if match.sure),
             )
         )
     groups = dict.fromkeys(case.group for case in cases)
@@ -133,6 +135,7 @@ def run_context_eval(cases_file: Path | str, settings: Any) -> dict[str, Any]:
                 "group": c.group,
                 "expected": list(c.expected),
                 "matched": list(c.matched),
+                "sure": list(c.sure),
                 "scores": c.scores,
                 "missed": c.missed,
                 "kept": c.kept,

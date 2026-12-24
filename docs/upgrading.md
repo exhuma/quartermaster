@@ -27,6 +27,11 @@ No step is required.
 - Agents mention kit versions only when a newer one exists, also for a pinned
   kit.
   Code that reads `version_note` finds none on a kit served at its newest major.
+- Contexts that fit two domains of your catalog keep the kits of both.
+  The kits of the more distant one are listed last, with `only_for`, and the
+  agent judges them.
+  Before, they were left out.
+  Catalogs with one domain are not affected.
 - If you set `QM_MCP_INSTRUCTIONS_FILE`, keep your text below 4,096 characters,
   because Claude Code cuts longer ones.
   Your text can point agents to `skill://using-quartermaster/SKILL.md` for the
