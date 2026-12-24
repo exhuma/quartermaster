@@ -58,8 +58,8 @@ says which major you follow. Without a pin you normally get the newest one.
 - They come from your system prompt or, in a repository, from a
   `.quartermaster.toml` file. `get_prompt("quartermaster_pin_file")` has its
   format. The operator of the server may have set some as well.
-- A kit with other majors carries a `version_note`. Do not interrupt the work
-  for it: do what `version_report` says when you finish.
+- A kit served below its newest major carries a `version_note`. Do not
+  interrupt the work for it: do what `version_report` says when you finish.
 - `compare_kit_versions` shows what changed between two majors.
 - A pin sets the version of a kit. It never decides which kits you get.
 

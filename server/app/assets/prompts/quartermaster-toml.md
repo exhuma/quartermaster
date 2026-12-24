@@ -34,7 +34,7 @@ module-auth-oidc = "v2"
    A pinned kit is served at that major.
 3. **Pin only when the user asks.** Without a pin you get the major the
    server's policy picks, normally the newest, so most kits need no entry.
-   When kits have other majors, the response's `version_report` says how to
+   When a kit has a newer major, the response's `version_report` says how to
    mention it once, after the work. When the user then names a version to use:
    - set `[kits].<name> = "v<N>"` and pass it from then on;
    - if it differs from the major you worked with, call

@@ -329,30 +329,29 @@ def _alpha(out: dict) -> dict:
     return next(k for k in out["kits"] if k["name"] == "kit-alpha")
 
 
-def test_unpinned_multi_version_kit_is_noted_and_reported(
-    kit_root: Path,
-) -> None:
-    """Ensure the newest major is served, with a note and how to report it."""
+def test_newest_major_is_served_without_note(kit_root: Path) -> None:
+    """Ensure older majors of a kit are no reason to report anything."""
     _add_kit_alpha_v2(kit_root)
     out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
     alpha = _alpha(out)
     assert alpha["version"] == "v2"
-    assert alpha["version_note"] == "v2 is the newest; v1 also available."
-    assert out["version_report"] == resolver.VERSION_REPORT
+    assert "version_note" not in alpha
+    assert out["version_report"] is None
 
 
-def test_pin_selects_that_version_without_note(kit_root: Path) -> None:
+def test_pin_below_newest_is_noted_and_reported(kit_root: Path) -> None:
+    """Ensure a pin holds the kit back and the newer major is reported."""
     _add_kit_alpha_v2(kit_root)
     out = resolver.resolve_kits(
         task="add a FastAPI REST endpoint",
-        pins={"kit-alpha": "v2"},
+        pins={"kit-alpha": "v1"},
     )
     alpha = _alpha(out)
-    assert alpha["version"] == "v2"
-    assert "version_note" not in alpha
-    assert out["version_report"] is None
-    # v2's always-load content is what gets inlined.
-    assert "v2" in alpha["always_load_markdown"]
+    assert alpha["version"] == "v1"
+    assert alpha["version_note"] == "v1 is not the newest; v2 is available."
+    assert out["version_report"] == resolver.VERSION_REPORT
+    # v1's always-load content is what gets inlined.
+    assert "v2" not in alpha["always_load_markdown"]
 
 
 def test_caller_pins_combine_with_profile_policy(
@@ -391,7 +390,6 @@ def test_caller_pins_combine_with_profile_policy(
     assert by_profile["version"] == "v2"
     # ...and the caller's own pin holds the kit back on v1.
     assert by_caller["version"] == "v1"
-    assert "version_note" not in by_caller
 
 
 def test_single_version_kit_has_no_note(kit_root: Path) -> None:

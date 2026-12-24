@@ -1437,8 +1437,8 @@ def compare_kit_versions(
 # it has a workspace). An operator can add server-side pin profiles matched by
 # a token claim. The agent-facing tools (``get_kit``, ``resolve_kits``)
 # resolve an *effective* version: an explicit version, then a caller pin, then
-# a profile pin, then the unpinned policy. An unpinned kit with several majors
-# gets a short *note* on the others, which the agent reports after its work.
+# a profile pin, then the unpinned policy. A kit served below its newest major
+# gets a short *note* on the newer one, which the agent reports after its work.
 
 
 def _version_policy_for(kit: VisibleKit) -> dict[str, Any]:
@@ -1480,29 +1480,25 @@ def _version_note(
     served: str, versions: list[str], policy: dict[str, Any]
 ) -> str | None:
     """
-    Say how the served major relates to the kit's other majors.
+    Say that a newer major than the served one exists.
 
-    :param served: The major being served without a pin.
+    Older majors are never mentioned: whoever gets the newest one has
+    nothing to do.
+
+    :param served: The major being served.
     :param versions: All available majors, oldest → newest.
-    :param policy: The operator's version policy for the kit; majors it
-        rules out are not offered.
-    :returns: One sentence, or ``None`` when there is nothing to switch to.
+    :param policy: The operator's version policy for the kit; deprecated
+        majors are not offered.
+    :returns: One sentence, or ``None`` when there is nothing newer.
     """
-    latest = versions[-1]
     deprecated = policy.get("deprecated", [])
-    if served != latest:
-        state = "deprecated" if served in deprecated else "not the newest"
-        return f"{served} is {state}; {latest} is available."
-    floor = policy.get("min_version")
-    older = [
-        v
-        for v in versions[:-1]
-        if v not in deprecated
-        and (floor not in versions or _version_key(v) >= _version_key(floor))
+    newer = [
+        v for v in versions[versions.index(served) + 1 :] if v not in deprecated
     ]
-    if not older:
+    if not newer:
         return None
-    return f"{served} is the newest; {', '.join(older)} also available."
+    state = "deprecated" if served in deprecated else "not the newest"
+    return f"{served} is {state}; {newer[-1]} is available."
 
 
 class EffectiveVersion(NamedTuple):
@@ -1543,7 +1539,8 @@ def resolve_effective_version(
     * the operator's ``min_version`` floor then lifts an unpinned pick.
       Pins are not lifted.
 
-    Only unpinned kits with several majors, or with a stale pin, get a note.
+    A kit served below its newest major gets a note, pinned or not, and so
+    does one with a stale pin.
 
     This deliberately does not touch :func:`_resolve_kit_version`'s
     latest-wins default; only the agent-facing tools call this helper and
@@ -1572,11 +1569,12 @@ def resolve_effective_version(
     if profile is not None:
         pin = pin if pin is not None else kit.lookup(profile.pins)
         unpinned = profile.unpinned or unpinned
+    policy = _version_policy_for(kit)
     if pin is not None and pin in versions:
-        return EffectiveVersion(pin, None, pinned=True)
+        note = _version_note(pin, versions, policy)
+        return EffectiveVersion(pin, note, pinned=True)
 
     served = versions[0] if unpinned == "earliest" else versions[-1]
-    policy = _version_policy_for(kit)
     floor = policy.get("min_version")
     if floor in versions:
         served = max(served, floor, key=_version_key)

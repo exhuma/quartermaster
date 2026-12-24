@@ -84,9 +84,9 @@ INLINE_KITS = 1
 VERSION_REPORT = (
     "Work with the served versions and do not ask the user about them. In "
     "your final message, once per conversation, add one short note naming "
-    "the kits you used that have a version_note, with the version used and "
-    "what else is available. If you work in a repository, end it with one "
-    "sentence on how to switch, e.g. 'To switch, say: use <kit> v1.' When the "
+    "the kits you used that have a version_note, with what it says. If you "
+    "work in a repository and a newer version is available, end it with one "
+    "sentence on how to switch, e.g. 'To switch, say: use <kit> v2.' When the "
     "user does, set the kit in the [kits] table of .quartermaster.toml in the "
     "repository root and pass that table as pins from then on."
 )
@@ -661,7 +661,7 @@ def resolve_kits(
         of a kit (``name`` or ``team/name``). A pinned kit is
         served at its pinned major; other kits follow
         :func:`~app.kits.resolve_effective_version` (profile pin, then the
-        unpinned policy, with a ``version_note`` when it has other majors).
+        unpinned policy), with a ``version_note`` when a newer major exists.
     :param project_id: Optional stable label grouping the caller's calls,
         recorded with adoption telemetry only.
     :param session_id: The conversation's id

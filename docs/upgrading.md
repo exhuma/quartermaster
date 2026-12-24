@@ -24,6 +24,9 @@ No step is required.
   says when a section helps.
 - `skills/list` always has one entry, the guide `using-quartermaster`.
   `QM_SKILLS_LISTING` decides about kits only.
+- Agents mention kit versions only when a newer one exists, also for a pinned
+  kit.
+  Code that reads `version_note` finds none on a kit served at its newest major.
 - If you set `QM_MCP_INSTRUCTIONS_FILE`, keep your text below 4,096 characters,
   because Claude Code cuts longer ones.
   Your text can point agents to `skill://using-quartermaster/SKILL.md` for the

@@ -929,13 +929,13 @@ def test_effective_version_single_version_no_note(
     assert note is None
 
 
-def test_effective_version_unpinned_multi_serves_latest_with_note(
+def test_effective_version_unpinned_multi_serves_latest_no_note(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _use_root(monkeypatch, kit_root)
     served, note, _pinned = resolve_effective_version("kit-alpha")
     assert served == "v2"
-    assert note == "v2 is the newest; v1 also available."
+    assert note is None
 
 
 def test_effective_version_valid_pin_no_note(

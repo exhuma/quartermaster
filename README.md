@@ -81,7 +81,7 @@ transport) and exposes these kit tools:
 
 | Tool | Description |
 |---|---|
-| `resolve_kits(task, context?, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Ranks the kits by their descriptions against the task and returns each with its description, skill URI and a `version_note` when the kit has other majors. Only the first kit carries its `always_load` sections inline and its other relevant sections under `fetch_on_demand`; the agent reads the other kits' skills when the work needs them. |
+| `resolve_kits(task, context?, limit?, max_sections_per_kit?, pins?, …)` | The discovery entry point. Ranks the kits by their descriptions against the task and returns each with its description, skill URI and a `version_note` when a newer major of the kit exists. Only the first kit carries its `always_load` sections inline and its other relevant sections under `fetch_on_demand`; the agent reads the other kits' skills when the work needs them. |
 | `get_kit(name, version?, sections?, pin?)` | Returns Markdown for the named kit, for clients that cannot read the skill files. Pass `sections` to load only specific sections; omit it for the full guide. Without `version` or `pin`, the served major follows the [pin rules](docs/user/version-pins.md). |
 | `search_kit_content(query, limit?)` | Free-text search over kit metadata and section text, for a literal phrase such as a config key or an error message. Each hit names its skill and the skill file of every matched section. |
 | `compare_kit_versions(name, from_version, to_version)` | Summarises changelog entries between two versions and warns when any change would affect end-users. |

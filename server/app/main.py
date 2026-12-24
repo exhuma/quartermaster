@@ -915,7 +915,7 @@ async def resolve_kits(
         may or may not belong to. The kits made for them carry ``only_for``
         (their fields) and are not inlined; you decide whether they apply.
         ``version_report`` is ``null`` unless a kit has a ``version_note``
-        (other majors exist), then how to report it to the user. ``gap`` is
+        (a newer major exists), then how to report it to the user. ``gap`` is
         ``null`` unless the catalog lacks a kit, then ``{detected, reason,
         suggested_title, suggested_summary, file_hint}``. Each kit carries
         ``name``, ``version``, ``description`` and ``skill`` (the

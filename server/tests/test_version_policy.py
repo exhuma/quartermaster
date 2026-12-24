@@ -63,13 +63,13 @@ def test_load_version_policy_missing_file_is_empty(tmp_path: Path) -> None:
             "latest",
             {"min_version": "v2", "deprecated": []},
             "v3",
-            "v3 is the newest; v2 also available.",
+            None,
         ),
         (
-            "latest",
-            {"min_version": None, "deprecated": ["v1", "v2"]},
-            "v3",
-            None,
+            "earliest",
+            {"min_version": None, "deprecated": ["v3"]},
+            "v1",
+            "v1 is not the newest; v2 is available.",
         ),
     ],
 )
@@ -81,7 +81,8 @@ def test_policy_shapes_unpinned_version_and_note(
     version: str,
     note: str | None,
 ) -> None:
-    """Ensure majors the operator ruled out are neither served nor offered."""
+    """Ensure majors the operator ruled out are not offered, nor served below
+    ``min_version``."""
 
     class _Settings:
         kits_root = multi_kit_root

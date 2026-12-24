@@ -233,12 +233,12 @@ def test_earliest_policy_serves_oldest(
 def test_latest_policy_serves_newest(
     kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ensure ``latest`` serves the newest major and names the others."""
+    """Ensure ``latest`` serves the newest major and says nothing."""
     _use_settings(monkeypatch, kit_root, unpinned_policy="latest")
     result = resolve_effective_version("kit-alpha")
     assert (result.version, result.note, result.pinned) == (
         "v3",
-        "v3 is the newest; v1, v2 also available.",
+        None,
         False,
     )
 
@@ -251,7 +251,7 @@ def test_caller_pin_without_any_file_or_profile(
     result = resolve_effective_version("kit-alpha", pin="v2")
     assert (result.version, result.note, result.pinned) == (
         "v2",
-        None,
+        "v2 is not the newest; v3 is available.",
         True,
     )
 
@@ -266,7 +266,7 @@ def test_profile_pin_applies_to_matching_caller(
     result = resolve_effective_version("kit-alpha")
     assert (result.version, result.note, result.pinned) == (
         "v2",
-        None,
+        "v2 is not the newest; v3 is available.",
         True,
     )
 
