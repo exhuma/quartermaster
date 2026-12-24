@@ -761,7 +761,7 @@ class Settings(BaseSettings):
         stops startup.
     :param skills_listing: Which kit skills ``skills/list`` (and
         ``resources/list``) advertise (``QM_SKILLS_LISTING``): ``none``
-        (default) lists nothing, ``all`` lists every major of every kit the
+        (default) lists no kit, ``all`` lists every major of every kit the
         caller can see. ``skills/get`` and ``resources/read`` serve every
         visible kit major either way. Read per request.
     :param private_prompts_root: Owner-scoped root for private prompts (never

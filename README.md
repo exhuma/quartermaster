@@ -125,10 +125,10 @@ OIDC kits into scope that were irrelevant when the task began.
 So for each new task an agent should:
 
 1. **Resolve** — call `resolve_kits(task="…", context="…")` with a plain
-   description of the work and what it is about (the `Context:` line of
-   `AGENTS.md`); the server matches the task against the kit descriptions and
-   returns the matching kits, best first, with the first kit's core sections
-   inlined. Kits made only for other fields than the context are left out.
+   description of the work and what it is about; the server matches the task
+   against the kit descriptions and returns the matching kits, best first, with
+   the first kit's core sections inlined. Kits made only for other fields than
+   the context are left out.
 2. **Load lean** — read another kit's skill (`SKILL.md`, or `get_kit(name)`)
    and pull the sections listed under `fetch_on_demand` only when the work
    reaches them, from the kit's skill files or with
@@ -137,8 +137,9 @@ So for each new task an agent should:
    mid-task.
 
 The server ships this workflow as MCP-level `instructions`, so compliant
-clients surface it automatically on connect. Hard-coding kits is acceptable
-only when a project's relevant kits are genuinely stable.
+clients surface it automatically on connect. Your repositories need no setup.
+Hard-coding kits is acceptable only when a project's relevant kits are
+genuinely stable.
 
 When a kit ships a **breaking change** it gains a new major (`v2`) alongside
 `v1`. Agents keep following the major they chose by passing **pins** on each
@@ -149,9 +150,10 @@ matched by a token claim. An unpinned multi-version kit is served per
 `QM_UNPINNED_POLICY` (by default its newest major).
 See [Kit version pins](docs/user/version-pins.md).
 
-To nudge agents toward this in **your own** repositories, add this short
-section to that repo's `AGENTS.md` (or `CLAUDE.md`) and fill in the context.
-The `integrate_project` prompt does it for an agent:
+Agents work out the context by themselves. To fix it for a repository, or for
+an agent that does not pass on server instructions, add this optional section
+to `AGENTS.md` (or `CLAUDE.md`). The `integrate_project` prompt does it for an
+agent:
 
 ```md
 ## Quartermaster
@@ -166,9 +168,8 @@ Context: <one to three sentences: what this project or team does, its
 field, who uses it, and its main stack>
 ```
 
-For the rationale behind each phrase, plus a more explicit step-by-step
-block, see
-[AGENTS_GUIDANCE.md](docs/user/downstream-agent-guidance.md).
+[How agents use Quartermaster in a repository](docs/user/downstream-agent-guidance.md)
+says when it helps.
 
 ### Architecture
 
@@ -543,8 +544,8 @@ to `.env`, but the table below is the authoritative reference.
 | `QM_UNPINNED_POLICY` | No | How a multi-version kit is served when no pin covers it: `latest` or `earliest`. A matching pin profile can override it. | `latest` |
 | `QM_PIN_PROFILES_FILE` | No | TOML file of server-side pin profiles: per-kit pins and an unpinned policy for callers whose token carries a given claim. Read at startup; a missing or malformed file aborts startup. See [Kit version pins](docs/user/version-pins.md). | unset (no profiles) |
 | `QM_KNOWN_TOOLS_FILE` | No | Plain text file of tool IDs the deployment knows, one per line (`#` comments allowed). When set, a kit whose `requires_tools` names an unlisted ID gets a catalog warning; the kit stays usable. A missing or unreadable file aborts startup. | unset (no check) |
-| `QM_SKILLS_LISTING` | No | What MCP `skills/list` (and `resources/list`) advertise of the kits served as skills: `none` lists nothing, `all` lists every major of every kit the caller can see. `skills/get` and reading a `skill://` URI work for every visible kit either way. See [Kits as MCP skills](docs/user/skills.md). | `none` |
-| `QM_MCP_INSTRUCTIONS_FILE` | No | Path to a Markdown file served verbatim as the MCP `instructions` instead of the bundled text. Read at startup; a missing, unreadable or empty file aborts startup. Bundled closing sentences (including the gap-tools hint) are not appended. | unset (bundled text) |
+| `QM_SKILLS_LISTING` | No | What MCP `skills/list` (and `resources/list`) advertise of the kits served as skills: `none` lists no kit, `all` lists every major of every kit the caller can see. `skills/get` and reading a `skill://` URI work for every visible kit either way. See [Kits as MCP skills](docs/user/skills.md). | `none` |
+| `QM_MCP_INSTRUCTIONS_FILE` | No | Path to a Markdown file served verbatim as the MCP `instructions` instead of the bundled text. Read at startup; a missing, unreadable or empty file aborts startup. The bundled hint about the gap tools is not appended. Keep it below 4,096 characters: Claude Code cuts longer ones. | unset (bundled text) |
 | `QM_LOG_LEVEL` | No | Console log level when `QM_LOG_CONFIG` is unset. | `INFO` |
 | `QM_LOG_CONFIG` | No | Path to a TOML `dictConfig` file for full logging control. | unset (colored console) |
 | `QM_METRICS_PROMETHEUS_ENABLED` | No | Mount a Prometheus `GET /metrics` pull endpoint (needs the `telemetry` extra). OTLP push uses the standard `OTEL_*` env vars. See [OBSERVABILITY.md](docs/operator/observability.md). | `false` |

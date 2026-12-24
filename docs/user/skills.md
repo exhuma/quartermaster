@@ -42,7 +42,7 @@ the files as plain resources:
 | --- | --- |
 | `skills/get {uri}` | The skill's frontmatter and every file with its `sha256:` digest and size. An unknown or hidden skill fails with `-32602`. |
 | `resources/read {uri}` | The file itself (`text/markdown`). Works on both protocol eras. |
-| `skills/list` | Empty unless the operator enabled listing (see below). |
+| `skills/list` | Only the [guide](#the-guide-on-using-quartermaster), unless the operator enabled listing (see below). |
 
 `skills/get` and `skills/list` exist only on the sessionless 2026-07-28
 protocol. Clients on the older, session-based protocol read the same URIs with
@@ -82,11 +82,20 @@ a `uri` (`SKILL.md` for an `always_load` section, else the section's own file).
 
 `QM_SKILLS_LISTING` sets what `skills/list` (and `resources/list`) advertise:
 
-- `none` (default): nothing. Agents reach skills through `resolve_kits` or a
+- `none` (default): no kits. Agents reach them through `resolve_kits` or a
   known URI, which keeps a large catalog out of a host's skill list.
 - `all`: every major of every kit the caller can see.
 
 Reading a skill works the same with either value.
+
+## The guide on using Quartermaster
+
+One skill is not a kit and is always listed:
+`skill://using-quartermaster/SKILL.md`.
+It has the details that the server instructions leave out, such as version pins,
+agents without a user and reminders for long sessions.
+Clients without skills get the same text with
+`get_prompt("using_quartermaster")`.
 
 ## Importing an existing skill
 

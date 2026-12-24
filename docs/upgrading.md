@@ -12,6 +12,23 @@ release. Each section stands on its own: read the one for your role.
 
 Every step ends with a **Check** that tells you whether it worked.
 
+## Upgrading from 2026.12.24-beta.1
+
+No step is required.
+
+- Agents work without a Quartermaster section in `AGENTS.md`.
+  Sections you have keep working.
+  Keep the `Context:` line where agents get the context wrong, and delete the
+  rest if you like.
+  [How agents use Quartermaster in a repository](user/downstream-agent-guidance.md)
+  says when a section helps.
+- `skills/list` always has one entry, the guide `using-quartermaster`.
+  `QM_SKILLS_LISTING` decides about kits only.
+- If you set `QM_MCP_INSTRUCTIONS_FILE`, keep your text below 4,096 characters,
+  because Claude Code cuts longer ones.
+  Your text can point agents to `skill://using-quartermaster/SKILL.md` for the
+  details.
+
 ## Upgrading from 2026.12.10
 
 This release takes roles from your identity provider, gives teams their own
@@ -246,18 +263,18 @@ finder in the web UI shows what a context leaves out.
 (upgrade-agents-context)=
 ### Repositories and agents
 
-#### Step 1: Add the context to `AGENTS.md`
+#### Step 1: Fix the context in `AGENTS.md` (optional)
 
-The server asks for a context once per conversation, and offers kits of all fields
-without one.
-Replace the old Quartermaster paragraph in `AGENTS.md` or `CLAUDE.md` with the
-current section from
-[Downstream agent guidance](user/downstream-agent-guidance.md#minimal-recommended)
-and fill in the `Context:` line.
+Agents say what the work is about, and work it out from the conversation and the
+project.
+If an agent gets it wrong in a repository, replace the old Quartermaster
+paragraph in `AGENTS.md` or `CLAUDE.md` with the
+[current section](user/downstream-agent-guidance.md#the-section) and fill in the
+`Context:` line.
 Or ask the agent to follow the `integrate_project` prompt: it writes the
 section after you agree.
 
-**Check:** run in the repository root:
+**Check:** if you added the section, run in the repository root:
 
 ```bash
 grep -n '^Context:' AGENTS.md CLAUDE.md 2>/dev/null

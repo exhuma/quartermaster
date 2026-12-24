@@ -242,10 +242,13 @@ the sessionless `2026-07-28` protocol only, `resources/read` on both eras.
   exist: `skills/get` fails with `-32602`, `resources/read` with "resource
   not found".
 - **Listing.** `QM_SKILLS_LISTING` (read per request): `none` (default) makes
-  `skills/list` and `resources/list` advertise no skill; `all` advertises
+  `skills/list` and `resources/list` advertise no kit; `all` advertises
   every visible kit major. `skills/get` and `resources/read` serve every
   visible kit major regardless. Results carry `ttlMs: 0` and
   `cacheScope: "private"`.
+- **The guide.** `skill://using-quartermaster/SKILL.md` is no kit: it is the
+  canned prompt `using_quartermaster`, the same for every caller and always
+  listed. The server instructions name both.
 - **`resolve_kits`.** Each returned kit carries `skill`, the `SKILL.md` URI
   of the major it selected
   ([Kit version resolution](#kit-version-resolution)); omitted when that

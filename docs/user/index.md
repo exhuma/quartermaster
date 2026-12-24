@@ -23,9 +23,9 @@ loads the right kits on its own.
 
 - **[Connect your agent](connecting-an-agent.md)** — point a coding agent at a
   Quartermaster instance over MCP.
-- **[Downstream agent guidance](downstream-agent-guidance.md)** — the short
-  `AGENTS.md` briefing to add to a Quartermaster-backed repo so agents discover
-  kits reliably.
+- **[How agents use Quartermaster in a repository](downstream-agent-guidance.md)**
+  — what agents are told, what the context is, and when a section in
+  `AGENTS.md` helps.
 - **[Kit version pins](version-pins.md)** — keep following the kit major you
   chose: pins in a system prompt, server-side pin profiles, and which version
   is served.
