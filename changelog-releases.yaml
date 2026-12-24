@@ -27,6 +27,11 @@ releases:
       effect any more. The *Upgrading* page ("Upgrading from 2026.12.10") lists
       every step for operators, catalog maintainers and downstream agents, each
       with a check.
+
+
+      The second beta needs no further steps. Quartermaster now works after
+      only connecting to it, without a section in `AGENTS.md`, and work that
+      belongs to two fields keeps the kits of both.
   "2026.12.10":
     date: 2026-12-10
     notes: >
