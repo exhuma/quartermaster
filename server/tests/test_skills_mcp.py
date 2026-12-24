@@ -32,6 +32,7 @@ from app.private_kits import private_root_for
 from app.skills import catalog as skills_catalog
 
 _FIXTURES = Path(__file__).parent / "fixtures"
+GUIDE_URI = "skill://using-quartermaster/SKILL.md"
 _SCHEMA_PATH = _FIXTURES / "ext-skills-beta-schema.json"
 
 
@@ -308,11 +309,12 @@ def test_others_cannot_read_a_private_kit_file(catalog) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_listing_is_empty_by_default(catalog) -> None:
+def test_listing_names_only_the_guide_by_default(catalog) -> None:
     """
-    Ensure skills/list advertises nothing unless the deployment opts in.
+    Ensure skills/list advertises the guide on using the server, and no kit
+    unless the deployment opts in.
     """
-    assert _as(None, _list())["skills"] == []
+    assert [s["uri"] for s in _as(None, _list())["skills"]] == [GUIDE_URI]
 
 
 def test_unlisted_skill_stays_gettable(catalog) -> None:
@@ -333,6 +335,7 @@ def test_listing_all_lists_every_visible_major(catalog) -> None:
     uris = [s["uri"] for s in _as("alice-sub", _list())["skills"]]
 
     assert uris == [
+        GUIDE_URI,
         "skill://v1/alice-kit/SKILL.md",
         "skill://v1/kit-alpha/SKILL.md",
         "skill://v2/kit-alpha/SKILL.md",

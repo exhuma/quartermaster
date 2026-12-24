@@ -101,15 +101,12 @@ def test_instructions_include_gap_tools_when_enabled() -> None:
     text = _build_mcp_instructions(gap_enabled=True)
     assert "check_existing_gap_issue" in text
     assert "request_clarification_or_addition" in text
-    assert "Hard-coding kits" in text
 
 
 def test_instructions_omit_gap_tools_when_disabled() -> None:
     text = _build_mcp_instructions(gap_enabled=False)
     assert "check_existing_gap_issue" not in text
     assert "request_clarification_or_addition" not in text
-    # The (backend-independent) closing guidance still survives.
-    assert "Hard-coding kits" in text
 
 
 def test_instructions_keep_core_loop_in_both_modes() -> None:
@@ -117,7 +114,7 @@ def test_instructions_keep_core_loop_in_both_modes() -> None:
         text = _build_mcp_instructions(gap_enabled=enabled)
         for tool in ("resolve_kits", "get_kit", "search_kit_content"):
             assert tool in text
-        assert "per task" in text.lower()
+        assert "per task" in text
 
 
 def test_build_instructions_default_uses_bundled_text() -> None:

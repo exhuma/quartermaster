@@ -9,4 +9,4 @@ How to load kits:
 
 Discover more: call `list_prompts` to see the guided workflows available (bootstrapping, legacy assessment, tech-debt modernization, and more).
 
-Integrate Quartermaster into this project: call `get_prompt('integrate_project')` and follow the returned steps to wire it into the project's agent-instruction files.
+Nothing needs to be set up in a project. Optional: `get_prompt('integrate_project')` records the project's context in its agent-instruction files. `get_prompt('using_quartermaster')` has the details, such as version pins and reminders for long sessions.

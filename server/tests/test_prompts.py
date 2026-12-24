@@ -13,6 +13,7 @@ def test_list_canned_prompts_has_expected_entries() -> None:
     names = {prompt["name"] for prompt in prompts}
     assert names == {
         "greet",
+        "using_quartermaster",
         "integrate_project",
         "legacy_assessment",
         "bootstrap_sequence",

@@ -31,9 +31,7 @@ NO_CONTEXT_QUESTION = (
     "offered every kit, also those for other work. Take it from the "
     "`Context:` line in AGENTS.md or your system prompt; if there is none, "
     "infer it from the conversation or the project, not from the user's job. "
-    "If this is a project and a person can answer, offer to record it by "
-    "following the prompt from `get_prompt('integrate_project')`. If no "
-    "person can answer, change no files."
+    "Do not ask the user for it, and change no files for it."
 )
 
 

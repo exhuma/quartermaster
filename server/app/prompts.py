@@ -40,11 +40,24 @@ _PROMPTS: list[dict[str, str]] = [
         "template_file": "greet.md",
     },
     {
+        # Also served as a skill, see app.skills.guide.
+        "name": "using_quartermaster",
+        "title": "Using Quartermaster",
+        "intent": (
+            "Details on working with Quartermaster's instruction kits that "
+            "the server instructions leave out: version pins, what the "
+            "server remembers, unattended agents, reminders for long "
+            "sessions, and writing or evaluating kits."
+        ),
+        "template_file": "using-quartermaster.md",
+    },
+    {
         "name": "integrate_project",
         "title": "Integrate Quartermaster Into This Project",
         "intent": (
-            "Wire Quartermaster into the host project's agent-instruction "
-            "files so future agents know to use it for kit discovery."
+            "Optional: record this project's context for Quartermaster in "
+            "its agent-instruction files, and upgrade an older Quartermaster "
+            "section."
         ),
         "template_file": "integrate-project.md",
     },
