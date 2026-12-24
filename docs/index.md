@@ -1,32 +1,29 @@
 # Quartermaster documentation
 
-**Quartermaster** is a self-hosted [MCP](https://modelcontextprotocol.io)
-server (FastAPI + FastMCP) plus a Vue/Vuetify web UI. It serves versioned **AI
-instruction kits** over an authenticated HTTP endpoint, so coding agents load
-guidance on demand without the kit files ever being copied into a target
-project.
+**Quartermaster** is a self-hosted [MCP](https://modelcontextprotocol.io) server
+for AI instruction kits, with a web UI.
+A kit is a set of versioned rules for one topic.
+Your coding agent describes its task, and the server returns the kits that
+apply.
+The files of a kit never become part of your project.
 
-This site collects the documentation for every audience. Pick the section that
-matches what you are doing:
+Select the section for your work:
 
-- **[Users](user/index.md)** — use a running instance: connect an agent to the
-  MCP and let it load kits, or author and evaluate the kits it serves.
-- **[Developers](developer/index.md)** — work on the server and web UI from
-  source: the architecture contract, local development, releasing
-  and the Python API reference.
-- **[Operators](operator/index.md)** — deploy and observe the hosted service
-  from the published container image.
+- **[Users](user/index.md)**: connect an agent to a server, or write kits and
+  prompts.
+- **[Operators](operator/index.md)**: run a server for your team or company.
+- **[Developers](developer/index.md)**: change the source code of Quartermaster.
 
-The full version history is in the [Changelog](changelog.md). Moving to a
-newer release? [Upgrading](upgrading.md) lists what to change, per role.
+The [Changelog](changelog.md) lists the changes in each release.
+[Upgrading](upgrading.md) tells you what to do when you install a newer release.
 
 ```{toctree}
 :hidden:
 :maxdepth: 2
 
 user/index
-developer/index
 operator/index
+developer/index
 upgrading
 changelog
 ```

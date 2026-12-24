@@ -1,56 +1,66 @@
-# `.quartermaster.toml` — kit pins in a repository
+# Pins in a repository (`.quartermaster.toml`)
 
-A coding agent that works in a repository can keep its
-[kit version pins](version-pins.md) in a small `.quartermaster.toml` file in the
-repo root. It is one way to supply pins, not a requirement: agents without a
-workspace get theirs from their system prompt, and the server never reads or
-writes this file. The agent reads it with its own file tools and passes the
-pins to the tools.
+An agent that works in a repository can keep its
+[kit version pins](version-pins.md) in the file `.quartermaster.toml`, in the
+root of the repository.
+The pins are then beside the code that they apply to, and everybody who works
+there gets them.
 
-The file suits repositories because the pins sit next to the code they apply
-to, travel with forks and remote moves, and need no identity on the server.
+The file is optional.
+The agent reads and writes it with its own file tools.
+The server never reads or writes it.
 
-A version pin is **not** the
-["don't hard-code a kit list in `AGENTS.md`"](downstream-agent-guidance.md)
-anti-pattern. A pin does not select kits; it only constrains which *version* a
-selected kit resolves to. It stays fully compatible with per-task `resolve_kits`.
+The file is not a list of kits to load.
+The task still decides which kits an agent gets.
 
-## Schema
+## File format
 
 ```toml
-# .quartermaster.toml — which major version of each kit this repo follows.
-# Managed by your coding agent via Quartermaster. The server never writes this.
+# .quartermaster.toml: the kit majors that this repository uses.
 schema = 1
-
-# Optional, generated once and then left alone. A stable label used only for
-# Quartermaster's version-adoption telemetry — NOT a lookup key, so losing it
-# costs only a grouping label, never a pin.
-project_id = "qm_<random>"
+project_id = "qm_4f9c2d1e"
 
 [kits]
-# Only kits with more than one major need an entry. Single-version kits: nothing.
 module-auth-oidc = "v2"
+"design/colours" = "v2"
 ```
 
 `schema`
-: File-format version (currently `1`).
+: The version of the file format.
+  The value is `1`.
 
 `project_id`
-: Optional stable telemetry label; generated once, never regenerated.
+: Optional.
+  A label for the usage figures of the server.
+  The agent creates it once and does not change it.
+  It has no effect on pins.
 
 `[kits]`
-: Per-kit major pin, `<kit-name> = "v<N>"`. A kit of a team has a slash in its
-  name and needs quotes: `"design/colours" = "v2"`.
+: One major for each pinned kit, in the form `"v<N>"`.
+  Only kits with more than one major need an entry.
+  Put the name of a team's kit in quotes, because it contains a slash.
 
-## How agents use it
+## Use the file
 
-1. **At task start**, read `.quartermaster.toml` and collect its `[kits]` map.
-2. **Pass it to the tools**: `resolve_kits(task="…", pins={…}, project_id="…")`,
-   or `get_kit(name, pin="…")`.
-3. **When you ask for a version** ("use module-auth-oidc v1"), write it to
-   `[kits]`. The agent mentions other versions once, after its work; see
-   [What the user sees](version-pins.md#what-the-user-sees).
+Add this line to your `AGENTS.md`, if your agent does not read the file by
+itself:
 
-The server ships this workflow as the `quartermaster_pin_file` prompt
-(`list_prompts` → `get_prompt`). See [Kit version pins](version-pins.md) for how
-these pins combine with the server's pin profiles and unpinned policy.
+```text
+Read `.quartermaster.toml` and pass its pins to Quartermaster.
+```
+
+The agent then does these steps:
+
+1. At the start of a task, it reads the `[kits]` table.
+2. It passes the table to the tools:
+   `resolve_kits(task="…", pins={…}, project_id="…")` or
+   `get_kit(name="…", pin="…")`.
+3. If you ask for a version, such as "use module-auth-oidc v1", it writes the
+   pin into the file.
+
+[What the user sees](version-pins.md#what-the-user-sees) tells you when the agent
+mentions another version.
+
+The prompt `quartermaster_pin_file` has these instructions for the agent.
+[Kit version pins](version-pins.md#which-version-the-server-gives) describes how
+pins work together with the settings of the server.

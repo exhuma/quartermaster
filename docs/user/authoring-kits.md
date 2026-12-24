@@ -1,112 +1,252 @@
 # Authoring kits
 
-A **kit** is a versioned, agent-facing guide plus the metadata Quartermaster
-uses to discover, rank, and serve it. Kits live in the **catalog** an instance
-serves — the directory its `QM_KITS_ROOT` points at — never inside a target
-project.
+A **kit** is a guide for agents, in one or more major versions.
+The server selects a kit by its descriptions and gives its text to agents.
+All kits together, in one folder on the server, are the **kit catalog**.
 
-You author against a running instance in one of these ways:
+This page tells you how to write a kit, how to check it and how to change it.
 
-- **Mount the catalog as a drive** over the instance's `/dav` endpoint (create
-  an app token under *App tokens* on the web UI's *Connect* page) and edit kits with your usual
-  tools or a coding agent; writes are visible to the server immediately.
-- **Use the web UI**: see [Kits and teams in the web UI](teams.md).
-- **Edit the kit-catalog repository** directly, if you have access to the
-  checkout the instance serves.
+## Choose where to write
 
-Either way Quartermaster validates every kit on load and on write, so a
-malformed kit is rejected rather than served (see [Validate before you
-ship](#validate-before-you-ship)).
+| Way | Use it for |
+| --- | --- |
+| [Web UI](#write-a-kit-in-the-web-ui) | Small kits, private kits, quick changes |
+| [WebDAV](#write-a-kit-over-webdav) | Work with your own editor or agent |
+| [Catalog repository](#write-a-kit-in-the-catalog-repository) | Catalogs that are kept in git |
 
-## Layout
+You need the right to change the catalog.
+Admins change company-wide kits, and editors change the kits of their teams.
+Everybody can have private kits.
+See [Roles and teams](../operator/teams.md#the-roles).
+
+Agents get your changes immediately, without a restart of the server.
+
+### Write a kit in the web UI
+
+1. Open *Kits* and select *New*.
+2. Enter the *Name*, in lowercase letters, digits and hyphens, such as
+   `event-catering`.
+3. Enter the *Summary*.
+   Agents find the kit by this text, so say when the kit applies.
+4. Under *Add it to*, select the place of the kit: a team, *Company-wide* or
+   *Only you*.
+5. Select *Create*.
+   The kit opens with one section, *Invariants*.
+6. Select *Edit section* and replace the text.
+   Write Markdown, then select *Save*.
+7. For each other subject, select *Add section*:
+   - *Id*: a short name that you cannot change later.
+   - *Title* and *One-line summary*: agents read these to decide whether they
+     need the section.
+   - *Always send this section with the kit*: only for text that every task
+     needs.
+8. If agents need tools for the kit, open *More → When agents get it* and enter
+   the [tool IDs](#applicability-json-optional).
+   Private kits do not have this menu item.
+9. Do [Try what an agent gets](teams.md#try-what-an-agent-gets) with a task that
+   the kit must match.
+
+:::{figure} /_static/img/new-kit-dialog.png
+:alt: The dialog New kit, with the fields Name and Summary and the choice Add it to, which offers Design team and Only you.
+:width: 100%
+
+The dialog for a new kit.
+It offers only the places that you can change.
+:::
+
+The web UI does not change the summary, the domains, the changelog or the major
+versions of an existing kit.
+Use WebDAV, the catalog repository or the [REST API](#check-on-write) for these.
+
+### Write a kit over WebDAV
+
+WebDAV shows the kit catalog as a drive on your computer.
+Private kits are not on this drive.
+
+1. Create an [app token](connecting-an-agent.md#app-token).
+2. Open *Connect → Mount kits as a drive* in the web UI and do the steps for
+   your system.
+   Enter any user name, and the app token as the password.
+   With `rclone`, the commands are:
+
+   ```bash
+   rclone config create kits webdav vendor=other url=https://qm.example.com/dav \
+     user=me pass=<app-token>
+   rclone mount kits: /mnt/kits --vfs-cache-mode writes
+   ```
+
+   If the server has teams or more than one layer, each layer has its own
+   address: `https://qm.example.com/dav/<layer>`.
+   `/dav` alone then answers 404.
+   Ask your operator for the names of the layers.
+3. Create the folder `<kit-name>/v1/instructions`.
+4. Write the section files into it, such as `invariant.md`.
+5. Write [`index.toml`](#index-toml) last.
+   The server ignores the folder until this file exists.
+6. Write `CHANGELOG.md` into the folder of the kit.
+7. Open the kit in the web UI.
+   If the list shows *Cannot be loaded*, correct the reason that it gives.
+
+### Write a kit in the catalog repository
+
+Use this way if your catalog is in git.
+The kit page in the web UI then says *Managed in git* and names the repository.
+
+1. Clone the catalog repository and create a branch.
+2. Create the files of the kit.
+   [Files of a kit](#files-of-a-kit) describes them.
+   To start from an Agent Skill, use the
+   [import](skills.md#importing-an-existing-skill).
+3. Do the [catalog check](#check-the-catalog).
+4. Do the [evaluation](evaluating-kits.md), if the catalog has more than a few
+   kits.
+5. Commit the files and merge the branch.
+
+The operator decides when the server gets the merged files.
+
+## Files of a kit
 
 ```text
-catalog.toml                # optional: mandatory kits, offers, domains
+catalog.toml                optional: domains, mandatory kits, offers
+eval-cases.yaml             optional: cases for the evaluation
 <kit-name>/
-  applicability.json        # optional: requires_tools
-  CHANGELOG.md              # version history (required)
-  v1/                       # one folder per MAJOR version
+  CHANGELOG.md              changes of each version
+  applicability.json        optional: tools that the kit needs
+  v1/                       one folder for each major version
     instructions/
-      index.toml            # section manifest (required)
-      invariant.md          # always-load core: invariants / prohibited patterns
-      <section>.md          # one file per section
-    README.md               # human doc / adopter template
-    workflows/ scripts/     # optional supporting files
-  v2/ ...                   # added only on a breaking change
+      index.toml            list of the sections
+      invariant.md          one file for each section
+      setup.md
+  v2/
+    instructions/
+      …
 ```
 
-A kit is discovered only when `<kit-name>/v<N>/instructions/index.toml`
-exists (`N` a positive integer). The kit name is the top-level folder.
+- The name of the folder is the name of the kit.
+  Use lowercase letters, digits and single hyphens, at most 64 characters.
+- The server finds a major version if `v<N>/instructions/index.toml` exists.
+  `N` is a whole number from 1.
+- `CHANGELOG.md` is not necessary to load the kit.
+  Without it, agents cannot compare versions.
+- The server does not give other files to agents.
+  You can add a `README.md` for people.
 
-## `instructions/index.toml` — the sections
+(index-toml)=
+### The sections, in `instructions/index.toml`
 
-Guides are **fragmented into sections** so an agent can load only what a task
-needs. Declare a one-sentence `summary` and an ordered `[[sections]]` array:
+A kit has sections, so that an agent loads only what a task needs.
+`index.toml` lists them in their order:
 
 ```toml
-summary = "Adds PostgreSQL + SQLAlchemy + Alembic with one session per request."
+summary = "Adds PostgreSQL with SQLAlchemy and Alembic, one session per request."
 
 [[sections]]
-file = "invariant.md"        # basename in this dir; must exist
-title = "Invariants"         # non-empty
-gloss = "Non-negotiables: Alembic owns schema, one session per request."
-always_load = true           # boolean (default false)
+file = "invariant.md"
+title = "Invariants"
+gloss = "Alembic owns the schema; one session per request."
+always_load = true
 
 [[sections]]
 file = "setup.md"
 title = "Setup"
-gloss = "Step-by-step: install deps, init Alembic, wire the session factory."
-always_load = false
+gloss = "Install the packages, start Alembic, connect the session factory."
 ```
 
-Rules:
-- The **section id** an agent passes to `get_kit(sections=[…])` is the file
-  **stem** (`invariant.md` → `invariant`). Ids must be unique.
-- `gloss` (≤ ~100 chars, one line) and `summary` (≤ ~150 chars, one sentence)
-  are **purpose-written descriptions, not a hard cut of the body** — no
-  trailing `…`, no mid-sentence fragments, no bare `Overview` placeholders.
-- Front-load invariants and prohibited patterns into `always_load = true`
-  sections; isolate heavy code templates into their own (skippable) sections.
+`summary`
+: Required.
+  One sentence that says what the kit is for.
+  Keep it below 150 characters.
 
-Optional per-section field:
-- `binding` (boolean, default `false`) — only meaningful when this catalog is
-  used as a **base layer** under overlays. A `binding = true` section carries
-  down the layer stack: an overlay that shadows the kit still inherits it and
-  cannot drop or replace it. Inert in single-root deployments. Reserve it for
-  genuinely non-negotiable sections (security policy, compliance rules). See
-  [Binding sections](../operator/kit-layers.md#binding-sections)
-  for the full semantics.
+`domains`
+: Optional.
+  The fields that the kit is made for.
+  See [Domains](#domains-kits-for-different-fields).
 
-`index.toml` and `applicability.json` may have at most 256 KB each, and the
-section files must be UTF-8 text.
-A kit that cannot be loaded is not given to agents.
-The web UI lists it as broken, with the reason, to those who may see its
-catalog.
-Other teams that subscribe to the kit do not see it until it is repaired.
+`file`
+: Required.
+  A file in the same folder, in UTF-8 and not empty.
+  Its name without `.md` is the id of the section, and each id is unique.
+  Do not use the name `SKILL.md`.
 
-## Descriptions are how a kit gets selected
+`title`
+: Required.
 
-`resolve_kits` selects kits by their descriptions only. Each kit major is
-indexed as one document: the kit name, the `summary` from its `index.toml`,
-and one `title: gloss` line per section. Nothing else steers selection, so:
+`gloss`
+: One line that says what is in the section.
+  Keep it below 100 characters.
 
-- Write the `summary` to say what the kit is for, in the words of the tasks it
-  should serve ("add login with OIDC to a FastAPI backend", not "auth module").
-- Make each section `title` and `gloss` specific; they are searched too.
-- Check the result with the self-probes of [Evaluating kits](evaluating-kits.md),
-  which write a task from each summary and expect that kit back.
+`always_load`
+: Optional, `false` by default.
+  `true` sends the section with the kit, also if the task does not need it.
+  Use it for rules that always apply.
+  Put long code examples into other sections.
+
+`binding`
+: Optional, `false` by default.
+  `true` keeps the section if a later layer replaces the kit.
+  It has no effect on a server with one catalog.
+  See [Binding sections](../operator/kit-layers.md#binding-sections).
+
+Write the summary and each gloss as full descriptions.
+Do not copy the first words of the text, and do not write only "Overview".
+
+(applicability-json-optional)=
+### Tools that a kit needs, in `applicability.json`
+
+If an agent needs tools for the kit, list their IDs:
+
+```json
+{
+  "requires_tools": ["mail.send", "files-server/read_file"]
+}
+```
+
+Without this file, the kit needs no tools.
+
+`resolve_kits` gives the IDs to the agent.
+The server does not know what they mean, and the kit is not hidden if a tool is
+missing.
+The platform of the agent decides what to do with them.
+
+- An ID has 1 to 200 characters: letters, digits and `.` `_` `-` `/` `:`.
+- Uppercase and lowercase letters are different.
+- Each ID occurs only once.
+
+An ID that breaks these rules makes the kit unusable.
+Other keys in the file have no effect, and the catalog warnings name them.
+If the operator set `QM_KNOWN_TOOLS_FILE`, the warnings also name IDs that are
+not in that list.
+
+### Limits
+
+- `catalog.toml`, `index.toml` and `applicability.json`: 256 KB each.
+- One major version of a kit: 512 files and 16 MiB.
+
+## How descriptions select a kit
+
+`resolve_kits` compares the task only with these texts: the name, the summary,
+and the title and the gloss of each section.
+The text of the sections does not count.
+
+- In the summary, use the words of the tasks that the kit is for.
+  Write "add login with OIDC to a FastAPI backend", not "auth module".
+- Give each section a clear title and gloss.
+  The server searches them too.
+- If two kits have similar summaries, say what is different.
+
+[Evaluating kits](evaluating-kits.md) tells you how to measure the result.
 
 ## Domains: kits for different fields
 
-One server may hold kits for several fields: writing software, planning events,
-running a network.
+One server can have kits for several fields, such as software, events and
+networks.
 An agent says what its work is about, the
 [context](downstream-agent-guidance.md#the-context).
-Kits that are made only for other fields are then left out.
-A catalog for a single audience can skip this section.
+The server then leaves out the kits that are only for other fields.
+If your catalog has one audience, you do not need domains.
 
-**Declare the fields** as domains in the file `catalog.toml`, next to the kit
-folders:
+**Declare the fields** as domains in `catalog.toml`, beside the folders of the
+kits:
 
 ```toml
 [domains.software-development]
@@ -116,10 +256,10 @@ description = "Building and running application software: web APIs and backend s
 description = "Planning events: venues and catering, guest lists and invitations, schedules, speakers and stage equipment."
 ```
 
-The name of a domain has lowercase letters, digits and single hyphens.
+The name of a domain has lowercase letters, digits and single hyphens, at most
+64 characters.
 
-**Tag a kit** with `domains`, next to the `summary` in the `index.toml` of a
-major version:
+**Tag a kit** with `domains`, beside the `summary` in `index.toml`:
 
 ```toml
 summary = "Plan the catering of an event: guest numbers, diets and offers."
@@ -127,48 +267,48 @@ domains = ["event-planning"]
 ```
 
 - **A kit without tags fits every context.**
-  Leave general kits untagged, for example a kit for writing style.
+  Do not tag general kits, such as a kit for writing style.
 - **A kit with several tags** stays if the context fits one of them.
 - **Tags belong to a major version.**
-  An agent that is pinned to `v1` is matched with the tags of `v1`.
+  For an agent with a pin to `v1`, the tags of `v1` count.
 - **Mandatory kits follow the same rule.**
-  A mandatory kit for software development does not reach an agent that plans a
-  holiday.
-- **Without a context, nothing is left out.**
+  A mandatory kit for software does not reach an agent that plans a holiday.
+- **Without a context, the server leaves out nothing.**
 
-The answer to the agent says how many kits of which domain were left out.
-The agent can call again if the task does belong to that field.
+The response tells the agent how many kits of which domain are missing.
+If the task does belong to that field, the agent can call again.
 
 ### Describe a domain
 
 The server compares the context with the description, one phrase at a time.
 Commas, colons and full stops separate the phrases.
 
-- Name the things people work with in this field, in their words: "venues and
-  catering", not "event excellence".
+- Name the things that people work with in this field, in their words.
+  Write "venues and catering", not "event excellence".
 - Give each activity its own phrase.
-  A context is short, and one close phrase is enough.
-- Leave out words that fit every field, such as "planning", "team" or
+  One near phrase is enough for a match.
+- Do not use a phrase that fits every field, such as "planning", "team" or
   "projects" alone.
 
-Several catalogs may declare the same domain.
-The description in the later layer counts, and a team's description counts only
-for people who see kits of that team.
+Several catalogs can declare the same domain.
+The description in the later layer applies.
+The description of a team applies only to people who see kits of that team.
 
-**Check:** try contexts with the kit finder in the web UI, or
+**Check:** try different contexts with
+[the kit finder](teams.md#try-what-an-agent-gets), or
 [measure them](evaluating-kits.md#cases-with-a-context).
-The catalog check (below) reports a tag that no `catalog.toml` declares.
-The server ignores such a tag.
+The server ignores a tag that no `catalog.toml` declares.
+The [catalog check](#check-the-catalog) finds such a tag.
 
 ## Mandatory kits and offers
 
-Three more parts of `catalog.toml` say who gets a kit:
+Three more parts of `catalog.toml` decide who gets a kit:
 
 ```toml
-# Kits that every agent is told about, whatever the task.
+# Kits that agents always get, for every task.
 mandatory = ["tone-of-voice", "brand-colours"]
 
-# Kits that other teams may subscribe to: kit = the day it was offered.
+# Kits that other teams can subscribe to: kit = the day of the offer.
 [offer]
 ux-principles = 2026-12-01
 
@@ -177,120 +317,173 @@ ux-principles = 2026-12-01
 "programming/accessibility" = "v1"
 ```
 
-- A mandatory kit is listed at the end of every answer, with its description.
-  In the catalog of a team it is mandatory for the team, in a company-wide
-  catalog for everybody.
-  Keep the list short: every entry takes space in every answer.
+- Agents get a mandatory kit with every response, as a description at the end.
+  In the catalog of a team, it is mandatory for the team.
+  In a company-wide catalog, it is mandatory for everybody.
+  Keep the list short, because each entry makes every response longer.
 - `[offer]` and `[subscribe]` work only in the catalog of a team.
-  An offer changes nothing for other teams until they subscribe.
-- A subscriber gets every change you make within a major version.
-  Add a new major version for a change they have to agree to.
+  Other teams get an offered kit only after they subscribe.
+- A subscriber gets every change that you make in the same major version.
+  If the other teams must agree to a change, add a new major version.
 
 You can edit all three on the [Teams page](teams.md#the-teams-page).
-The web UI keeps your comments in the file.
-[Roles and teams](../operator/teams.md#mandatory-kits-offers-and-domains) has the full rules.
+The web UI keeps the comments in the file.
+[Roles and teams](../operator/teams.md#mandatory-kits-offers-and-domains) has
+the full rules.
 
-## `applicability.json` — optional
+## Change a kit
 
-The file is optional; a kit without it gets the defaults. It has one key:
+Decide first whether the change breaks the work of people who use the kit:
 
-```json
-{
-  "requires_tools": ["mail.send", "files-server/read_file"]
-}
+| Change | What to do |
+| --- | --- |
+| People must change their code or their work | Add a new major version |
+| New or clearer guidance | Edit the major, add a changelog entry |
+| Correction of an error | Edit the major, add a changelog entry |
+
+To add a major version, over WebDAV or in the catalog repository:
+
+1. Copy the folder `v1` to `v2`.
+2. Change the files in `v2`.
+3. Add an entry at the top of `CHANGELOG.md`.
+
+Agents without a [pin](version-pins.md) then get `v2`.
+Teams that subscribe to the kit stay on `v1` until they switch.
+
+Each entry in `CHANGELOG.md` has a heading `## v<version>`:
+
+```markdown
+# Changelog
+
+## v2.0.0
+
+- The kit uses SQLAlchemy 2. Change your queries to `select()`.
+
+## v1.1.0
+
+- New section on database migrations.
 ```
 
-- `requires_tools` — optional list of opaque **tool IDs** the agent needs to
-  act on this kit, such as a capability tag (`mail.send`) or
-  `<mcp-server-label>/<tool-name>`. Quartermaster does not know where tools
-  live and never interprets the IDs: `resolve_kits` returns them (the sorted
-  union for all selected kits at the top level, and per kit when non-empty) and
-  the platform maps them onto its own tool registry. Absent means no tools.
-
-  Each ID is case-sensitive, 1 to 200 characters, made of letters, digits and
-  `.` `_` `-` `/` `:` only (no spaces), without surrounding whitespace, and
-  listed once. A manifest that breaks these rules is rejected with an error
-  naming the kit and the field. If the operator sets `QM_KNOWN_TOOLS_FILE`,
-  an ID missing from that list does not fail the kit; it adds an entry to the
-  catalog `warnings`, so a typo shows up without hiding the kit.
-
-Any other key has no effect. The kit still loads, and the catalog `warnings`
-name the keys to remove. Writing such a key over the REST API is rejected
-with a 422, and an empty `{}` manifest removes the file.
-
-## Versioning
-
-Semantic, encoded in the folder structure:
-
-| Change | Action |
-|---|---|
-| Breaking (large code-churn for adopters) | new `v<N>/` folder + `## v<N>.0.0` changelog entry |
-| New feature / clarification | changelog entry only (minor) |
-| Fix / typo / section reshuffle | changelog entry only (patch) |
-
-Always add a `CHANGELOG.md` entry. Headings **must** match `## v<version>`
-(e.g. `## v1.2.0`) so `compare_kit_versions` can parse them.
-
-## Validate before you ship
-
-Quartermaster enforces all of the above when it loads or writes a kit:
-- Editing files directly or over WebDAV (`/dav`): a bad kit simply fails to
-  load — watch the server logs.
-- Via the REST API (`PUT /api/kits/...`): writes are validated **before**
-  commit and rejected with `422` if invalid, so the catalog can't be left
-  unloadable.
+The heading must have this form.
+Otherwise the comparison of versions does not find the entry.
 
 ## Check the catalog
 
-Before you push, run the catalog check. It needs only the folder that holds
-the kit directories:
+The catalog check finds kits that the server cannot load, and descriptions that
+do not work well.
+It needs only the folder that contains the kits.
+From the root of the catalog repository, with the kits in `kits/`:
 
-```console
-$ docker run --rm -v "$PWD/kits:/data/kits:ro" \
-    ghcr.io/exhuma/quartermaster:<release> \
-    python -m app.catalog_check --kits-root /data/kits
+```bash
+docker run --rm -v "$PWD/kits:/data/kits:ro" \
+  ghcr.io/exhuma/quartermaster:alpha \
+  python -m app.catalog_check --kits-root /data/kits
 ```
 
-For the catalog of a team, add `--team <id>` with the name of the team's layer.
-Without it, the check reports `[offer]` and `[subscribe]` as having no effect.
+Use the version tag of your server instead of `alpha`, so that the check has the
+same rules.
 
-(From a checkout of the server: `uv run python -m app.catalog_check
---kits-root ../kits`.) `--json` prints the report as data, and `--strict`
-makes the quality findings fail the run.
+`--team <id>`
+: Checks the catalog of a team.
+  `<id>` is the name of the layer of the team.
+  Without this option, the check reports `[offer]` and `[subscribe]` as errors,
+  because they have no effect in a company-wide catalog.
 
-- **Errors** (exit status 1): a major whose `index.toml`, section files or
-  `applicability.json` do not load, and a major that is not served as a
-  skill (invalid kit name, a section named `SKILL`, over 512 files or 16 MiB),
-  a `domains` tag that no `catalog.toml` declares (`unknown-domain`), a part
-  of `catalog.toml` that is not valid (`catalog`), and an offered kit that the
-  folder does not hold (`offer-unknown-kit`).
-- **Warnings**: manifest keys with no effect, a `mandatory` kit that the
-  folder does not hold (another catalog may hold it), `requires_tools` missing from
-  the file named by `QM_KNOWN_TOOLS_FILE` (only checked when set), a
-  description under 20 characters or over 1024.
-- **Quality** (warnings, errors with `--strict`): the task derived from each
-  major's description must retrieve its kit in the top 3, and descriptions
-  of two kits must not overlap by 60 % or more of their keywords. The check
-  retrieves by keywords alone; the server also uses embeddings, so a pass
-  here is the stricter bar. A kit that fails reads too much like its
-  neighbours or says too little: rewrite its description.
+`--strict`
+: Makes the quality findings errors.
 
-To check every push of the catalog repository, add a step to its GitHub
-Actions workflow. The image is public, so no secret is needed:
+`--json`
+: Prints the report as JSON.
+
+The command ends with the status 1 if there is an error.
+
+Errors:
+
+`load`
+: The server cannot load `index.toml`, a section file or `applicability.json`.
+
+`skill`
+: The server cannot give the kit as a [skill](skills.md).
+  The name is not valid, a section has the name `SKILL`, or the kit is above a
+  [limit](#limits).
+
+`manifest`
+: `applicability.json` is not valid.
+
+`unknown-domain`
+: No `catalog.toml` declares a tag in `domains`.
+
+`catalog`
+: A part of `catalog.toml` is not valid and has no effect.
+
+`offer-unknown-kit`
+: `[offer]` names a kit that is not in the folder.
+
+`empty`
+: The folder contains no kit.
+
+Warnings:
+
+`manifest-keys`
+: `applicability.json` has keys without an effect.
+
+`unknown-tools`
+: `requires_tools` has an ID that is not in the file of `QM_KNOWN_TOOLS_FILE`.
+  The check does this only if the variable is set.
+
+`mandatory-unknown`
+: `mandatory` names a kit that is not in the folder.
+  Another catalog can have it.
+
+`description-short`, `description-truncated`
+: The summary has fewer than 20 or more than 1024 characters.
+
+Quality findings:
+
+`self-probe`
+: A task that the check makes from the summary does not find the kit in the
+  first three results.
+
+`near-duplicate`
+: The summaries of two kits have 60 % or more of their keywords in common.
+
+For a quality finding, make the summaries of the kits more different.
+The check searches only with keywords.
+The server also compares the meaning, so it can find kits that the check does
+not find.
+
+### Check every push
+
+Add a step to the GitHub Actions workflow of the catalog repository:
 
 ```yaml
 - uses: actions/checkout@v4
 - name: Check the catalog
   run: >
     docker run --rm -v "$PWD/kits:/data/kits:ro"
-    ghcr.io/exhuma/quartermaster:<release>
+    ghcr.io/exhuma/quartermaster:alpha
     python -m app.catalog_check --kits-root /data/kits --strict
 ```
 
-## Evaluate your kits
+The image is public, so the workflow needs no secret.
 
-Validation proves a kit *loads*; it does not prove it *resolves* — that the
-right tasks reach it and it does not shadow other kits. After authoring or
-changing a kit, run the resolution evaluation over your catalog folder to check
-coverage, false-exclusions, and cross-kit interference. See
+### Check on write
+
+What the server does with an error depends on how you write the kit:
+
+- **Web UI and REST API**: the server checks the change first.
+  If the kit would not load, it keeps the old files and shows the reason.
+- **WebDAV and files on the disk**: the server accepts every file.
+  If the kit does not load, agents do not get it.
+  The web UI shows it as *Cannot be loaded*, with the reason.
+  Teams that subscribe to the kit do not see it until you repair it.
+
+The REST API can also change what the web UI cannot, such as a new major
+version.
+The *REST API* topic on the *Connect* page tells you how to use it.
+
+## Evaluate the catalog
+
+A kit that loads can still be hard to find, or can hide another kit.
+Before you ship a new or changed kit, do the steps in
 [Evaluating kits](evaluating-kits.md).
