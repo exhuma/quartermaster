@@ -81,4 +81,12 @@ def test_instructions_cover_context() -> None:
     assert 'context="' in text
     assert "`Context:` line" in text
     assert "`no_context`" in text
-    assert "once per session" in text
+    assert "once per conversation" in text
+
+
+def test_instructions_name_the_conversation_early() -> None:
+    """Ensure clients that cut the text at 4096 characters keep what makes
+    agents open kits and pass their session_id."""
+    start = MCP_INSTRUCTIONS[:4096]
+    assert "`next_step`" in start
+    assert "`session_id`" in start

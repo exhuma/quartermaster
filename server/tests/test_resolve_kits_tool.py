@@ -417,36 +417,6 @@ def test_include_diagnostics_keeps_full_detail(monkeypatch) -> None:
     assert "_diagnostics" in result
 
 
-def test_ctx_without_session_id_inlines(monkeypatch) -> None:
-    # A context lacking a session_id attribute must not break threading and
-    # resolves with session_id=None (no dedup).
-    tool = _get_tool("resolve_kits")
-    captured: dict = {}
-
-    def _fake_resolve(**kwargs):
-        captured.update(kwargs)
-        return _full_result()
-
-    monkeypatch.setattr("app.main._resolve_kits", _fake_resolve)
-    _run(tool.fn(task="add JWT auth", ctx=_FakeCtx()))
-    assert captured["session_id"] is None
-
-
-def test_ctx_session_id_is_threaded(monkeypatch) -> None:
-    tool = _get_tool("resolve_kits")
-    captured: dict = {}
-
-    def _fake_resolve(**kwargs):
-        captured.update(kwargs)
-        return _full_result()
-
-    monkeypatch.setattr("app.main._resolve_kits", _fake_resolve)
-    ctx = _FakeCtx()
-    ctx.session_id = "mcp-session-abc"
-    _run(tool.fn(task="add JWT auth", ctx=ctx))
-    assert captured["session_id"] == "mcp-session-abc"
-
-
 def test_diagnostics_absent_by_default(monkeypatch) -> None:
     tool = _get_tool("resolve_kits")
     monkeypatch.setattr("app.main._resolve_kits", lambda **k: _full_result())

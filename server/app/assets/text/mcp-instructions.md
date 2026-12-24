@@ -21,6 +21,11 @@ collapsing the whole discovery sequence into one call while keeping the
 response small. Re-run it whenever the task's direction shifts or a new aspect
 comes into scope.
 
+**Follow `next_step` and pass `session_id`.** `next_step` in the response names
+the kits you have not loaded yet; load the mandatory ones right away. Pass the
+`session_id` of your first response to every later `resolve_kits` and `get_kit`
+call of the conversation. A subagent starts without one and gets its own.
+
 **Re-run triggers — this is a standing behavior, not one-time setup.** Call
 `resolve_kits` again whenever any of these occur, even mid-session:
 - the user asks you to make or plan a change;
@@ -63,16 +68,14 @@ the work needs it, and when it does, read its `SKILL.md` with
 `<section-id>.md`), or call `get_kit(name)` if your client does not support
 resources. Pull single sections with `get_kit(name, sections=[…])` or their
 skill files. A kit marked `mandatory` applies to every task within the context:
-read it once per conversation, unless its `only_for` rules it out. To preserve token space, the server dedups per MCP session:
-`always_load` sections it already inlined (or you read as skill files)
-earlier this session are omitted from `always_load_markdown` and their ids
-listed under `already_delivered` — you already hold them, so do not re-request
-them by default. A connection on the sessionless MCP protocol (2026-07-28)
-has no session, so the first kit's `always_load` comes inline on every call.
-Because this server cannot know whether an already delivered section was
-"compacted away" by any context-compression actions, re-fetch a section with
-`get_kit(name, sections=[…])` (or the kit's `SKILL.md`) if it is no longer in
-your context.
+read it once per conversation, unless its `only_for` rules it out.
+With your `session_id` the server knows what it sent you: `always_load`
+sections you already got from `resolve_kits` or `get_kit` are left out of
+`always_load_markdown`, and their ids are listed under `already_delivered`. It
+cannot know whether one was "compacted away" since: re-fetch a section with
+`get_kit(name, sections=[…])` if it is no longer in your context. It does not
+see which skill files you read, so `next_step` may name a kit you already have:
+do not load it again.
 
 **Open questions come back as data.** `resolve_kits` may ask the user to
 clarify an empty or vague task directly, when your client supports MCP
@@ -85,7 +88,7 @@ question (or route it to whoever can answer), then call `resolve_kits`
 again with the task plus the answer. `no_context` is different: the kits are
 still returned, the question is an instruction for you (find the context,
 offer to record it in the project's instructions or in your own) and it
-comes once per session, not on every call.
+comes once per conversation, not on every call.
 
 **When nothing matches, say more.** A task that matches no kit comes back
 with `confidence` `low`, no kits and a `gap`; describe it in more detail (the

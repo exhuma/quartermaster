@@ -56,8 +56,8 @@ from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
 
+from app import conversation, selection_metrics, telemetry
 from app import health as health_probes
-from app import selection_metrics, telemetry
 from app.auth import JWTAuthMiddleware, NoAuthMiddleware
 from app.authz import AccessDeniedError, PrivateKitAccessError
 from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
@@ -86,6 +86,7 @@ from app.kits import (
     TeamNotFoundError,
     find_kit,
     read_kit,
+    read_kit_outline,
     resolve_effective_version,
     search_catalog,
     visible_catalog,
@@ -800,6 +801,7 @@ async def resolve_kits(
     pins: dict[str, str] | None = None,
     project_id: str | None = None,
     interactive: bool = True,
+    session_id: str | None = None,
     ctx: Context | None = None,
 ) -> dict:
     """
@@ -813,6 +815,8 @@ async def resolve_kits(
     core sections and links the rest), or call ``get_kit(name)`` if your
     client cannot read resources. Read every kit marked ``mandatory``
     once per conversation: it applies to every task within the context.
+    ``next_step`` names the kits you have not loaded yet. Pass the
+    ``session_id`` you get to all later calls of this conversation.
 
     When ``confidence`` is ``"low"``, probably no kit applies: the kits are
     listed but none is inlined. Judge from the descriptions and load one only
@@ -843,7 +847,7 @@ async def resolve_kits(
         there is one), not from the user's job: a programmer may be asking
         about a holiday. Name the field even when it seems obvious. Kits made
         for other fields, mandatory ones included, are left out; leaving
-        *context* out offers every kit and, once per session, returns a
+        *context* out offers every kit and, once per conversation, returns a
         ``needs_clarification`` with reason ``"no_context"``.
     :param limit: Maximum number of retrieved kits to return. Mandatory
         kits (``mandatory`` in the ``catalog.toml`` of a company-wide layer
@@ -871,12 +875,20 @@ async def resolve_kits(
         the deployment allows it and the client can be asked (a session-based
         client that advertised elicitation); it cannot override a deployment
         that disabled asking.
+    :param session_id: The ``session_id`` an earlier response of this tool
+        gave you in this conversation. Leave it out on your first call; never
+        make one up, and do not hand yours to a subagent, which starts its
+        own. With it the server knows what you were already sent.
     :returns: A lean ``{confidence, kits, requires_tools, version_report,
-        needs_clarification, warnings, gap}``, plus ``left_out_by_context``
+        needs_clarification, warnings, gap, session_id, next_step}``, plus
+        ``left_out_by_context``
         when your *context* left kits out and ``unsure_by_context`` when it
         fits a field only just. *confidence* is ``"low"`` when
         the listed kits probably do not apply or no kit matched the task,
         else ``"medium"``.
+        *session_id* identifies this conversation; it is missing when the
+        deployment keeps no record of them. *next_step* names the kits you
+        have not loaded in it, those to load now first.
         ``requires_tools`` is the sorted union of the opaque tool IDs the
         selected kits need (the platform maps them to its own tools), and a
         kit that needs tools repeats its own under ``requires_tools``.
@@ -885,9 +897,9 @@ async def resolve_kits(
         ``"no_match"`` (no kit matched) or ``"no_context"``, *question* a
         suggested question for the user; answer it by calling again with the
         task plus the user's answer. ``"no_context"`` means you passed no
-        *context*: the kits are still returned, it comes once per session
-        (on every call without a session) and its *question* is an
-        instruction for you, not a question for the user.
+        *context*: the kits are still returned, it comes once per
+        conversation and its *question* is an instruction for you, not a
+        question for the user.
         ``left_out_by_context`` is ``{domains, hint}``: by field, how many
         ``kits`` your context left out and how many of them are
         ``mandatory``. Nothing is wrong when the work is not in one of those
@@ -909,24 +921,19 @@ async def resolve_kits(
         ``"low"`` or it has ``only_for``, the first kit also carries
         ``always_load_markdown`` and ``fetch_on_demand``
         (``[{id, title}]``; fetch with ``get_kit(name, sections=[id])`` or
-        the skill file ``<id>.md``). Reading a skill file in an MCP session
-        counts as delivering its sections there: ``always_load`` sections
-        already delivered earlier in the session are omitted from
-        ``always_load_markdown`` and their ids listed under
+        the skill file ``<id>.md``). ``always_load`` sections this
+        conversation already got from ``resolve_kits`` or ``get_kit`` are
+        omitted from ``always_load_markdown`` and their ids listed under
         ``already_delivered`` — re-fetch one with ``get_kit`` if it is no
-        longer in your context. There is no dedup when it is disabled or
-        the request belongs to no MCP session (the sessionless 2026-07-28
-        protocol). When *include_diagnostics* is set, the response also
-        carries ``_diagnostics`` and the diagnostic fields (``engine``,
+        longer in your context. When *include_diagnostics* is set, the response
+        also carries ``_diagnostics`` and the diagnostic fields (``engine``,
         ``candidates``, ``rerank``, ``coverage``, ``context_filter`` (whether
-        the context was judged; ``skipped`` without embeddings, when every
-        kit stays), the matched ``domains``, per-kit
+        the context was judged; ``skipped`` without embeddings, when every kit
+        stays), the matched ``domains``, per-kit
         ``score``/``confidence``/``reasons``).
     """
     can_elicit = _may_elicit(ctx, interactive=interactive)
-    # The MCP session id scopes per-conversation dedup. Sessionless requests
-    # (the modern protocol) have none, so everything is inlined.
-    session_id = mcp_session_id(ctx)
+    session_id = conversation.continue_or_start(session_id)
 
     # The context text selects and reranks only; like the task it is never
     # logged or stored.
@@ -975,6 +982,9 @@ async def resolve_kits(
         session_id=session_id,
         context=context,
     )
+    if session_id is not None:
+        result["session_id"] = session_id
+    result["next_step"] = conversation.next_step(result["kits"], session_id)
 
     # Full detail on request; otherwise strip the diagnostics-only fields so
     # the default payload stays lean (all values remain available under
@@ -993,7 +1003,8 @@ async def resolve_kits(
     selection_metrics.record_resolve(
         result,
         response_tokens=count_tokens(json.dumps(payload)),
-        session_id=session_id,
+        session_id=mcp_session_id(ctx),
+        conversation=session_id,
         context_source=context_source,
     )
     return payload
@@ -1006,6 +1017,7 @@ def get_kit(
     sections: list[str] | None = None,
     pin: str | None = None,
     project_id: str | None = None,
+    session_id: str | None = None,
     ctx: Context | None = None,
 ) -> str:
     """
@@ -1035,6 +1047,8 @@ def get_kit(
     :param pin: Your pin for this kit, if any, e.g. ``"v2"``.
     :param project_id: Optional stable label grouping your calls, used
         only for adoption telemetry.
+    :param session_id: The ``session_id`` that ``resolve_kits`` gave you in
+        this conversation.
     :returns: UTF-8 Markdown for the requested sections (or the whole
         kit when *sections* is omitted).
     :raises ValueError: If *name* does not match any known kit, if
@@ -1053,11 +1067,21 @@ def get_kit(
         raise ValueError(str(exc)) from exc
     except KitSectionNotFoundError as exc:
         raise ValueError(str(exc)) from exc
+    session_id = conversation.known(session_id)
+    if session_id is not None:
+        outline = read_kit_outline(name, served, subject=catalog)
+        conversation.record_opened(
+            session_id,
+            kit.key,
+            served,
+            sections or [s["id"] for s in outline["sections"]],
+        )
     selection_metrics.record_fetch(
         kit=kit.key,
         version=served,
         via="get_kit",
         session_id=mcp_session_id(ctx),
+        conversation=session_id,
         section_ids=sections or [],
     )
     local_store.record_kit_version_use(

@@ -248,7 +248,7 @@ finder in the web UI shows what a context leaves out.
 
 #### Step 1: Add the context to `AGENTS.md`
 
-The server asks for a context once per session, and offers kits of all fields
+The server asks for a context once per conversation, and offers kits of all fields
 without one.
 Replace the old Quartermaster paragraph in `AGENTS.md` or `CLAUDE.md` with the
 current section from
@@ -290,11 +290,16 @@ They include `context`.
 | `always_select: true` on a kit | `mandatory: true` |
 | — | `left_out_by_context`: kits left out, per domain |
 | — | `unsure_by_context`, and `only_for` on kits: the agent judges whether they apply |
+| — | `session_id`: pass it to later `resolve_kits` and `get_kit` calls of the same conversation |
+| — | `next_step`: which kits the agent has not loaded yet, for the agent |
 | reasons `empty_task`, `no_match` | also `no_context`, with kits |
 | `always-select` in `reasons` | `mandatory` |
 
 - A kit name may contain a slash: `team/name`.
   Pins and `get_kit` take the name as it is.
+- `already_delivered` depends on the `session_id` you pass, no longer on the MCP
+  session. Without it, every response is complete. Reading a skill file no
+  longer counts as delivered.
 - `gap` is `null` when the context fits no domain and kits were left out: the
   catalog has nothing for this work, and nothing is missing.
 - The skill address of a team's kit is `skill://v<N>/<team>/<kit>/SKILL.md`.

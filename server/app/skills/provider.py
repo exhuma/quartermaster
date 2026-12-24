@@ -13,11 +13,6 @@ as a resource. Three things differ from the stock provider:
   ``skills/list`` and ``resources/list`` advertise anything; ``skills/get``
   and ``resources/read`` serve every kit major the caller may see either
   way, as the extension requires for unlisted skills.
-- **Session dedup.** On a session-based (handshake-era) connection, reading
-  a skill file records the kit sections it carries in the session ledger
-  (:mod:`app.session_ledger`), so a later ``resolve_kits`` in the same
-  session lists them under ``already_delivered`` instead of inlining them
-  again. The read itself is always served in full.
 - **Fetch telemetry.** Reading a skill file and ``skills/get`` count as
   fetches of the kit (:mod:`app.selection_metrics`), linked to the
   ``resolve_kits`` offer that preceded them.
@@ -47,7 +42,7 @@ from fastmcp.utilities.versions import VersionSpec
 from mcp.server.context import ServerRequestContext
 from pydantic import AnyUrl, ValidationError
 
-from app import selection_metrics, session_ledger
+from app import selection_metrics
 from app.config import get_settings
 from app.mcp_protocol import mcp_session_id
 from app.skills.catalog import KitSkill, kit_skill, visible_kit_majors
@@ -80,26 +75,14 @@ def _session_id() -> str | None:
 
 
 def _record_read(skill: KitSkill, file: str) -> None:
-    """Record a skill file read: a fetch, and the sections it delivered."""
-    section_ids = list(skill.section_ids(file))
-    session_id = _session_id()
+    """Record a skill file read as a fetch of the kit."""
     selection_metrics.record_fetch(
         kit=skill.key,
         version=skill.version,
         via="resources/read",
-        session_id=session_id,
-        section_ids=section_ids,
+        session_id=_session_id(),
+        section_ids=list(skill.section_ids(file)),
     )
-    if not section_ids or session_id is None:
-        return
-    try:
-        ledger = session_ledger.get_ledger(get_settings())
-    except ValidationError:
-        return
-    if ledger is not None:
-        ledger.record_delivered(
-            session_id, skill.key, skill.version, section_ids
-        )
 
 
 class _Served(NamedTuple):

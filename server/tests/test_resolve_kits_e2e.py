@@ -14,16 +14,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastmcp import Client
 from fastmcp.client.elicitation import ElicitResult
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
-from app import resolver
+from app import resolver, session_ledger
 from app.main import mcp
-from app.session_ledger import SessionDeliveryLedger
+from tests.team_catalogs import signed_in, write_kit
 
 _VAGUE_TASK = "make it better somehow"
 
@@ -62,29 +64,15 @@ def _use_kit_root(kit_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(resolver, "_settings_or_none", lambda: None)
 
 
-@pytest.fixture()
-def session_ids(monkeypatch: pytest.MonkeyPatch) -> list[str | None]:
-    """
-    Enable dedup with a private ledger and record the session id of each
-    resolve, as the resolver sees it.
-    """
-    fresh = SessionDeliveryLedger(ttl_seconds=3600, max_sessions=16)
-    seen: list[str | None] = []
-
-    def _ledger(sid: str | None) -> SessionDeliveryLedger | None:
-        seen.append(sid)
-        return fresh if sid else None
-
-    monkeypatch.setattr(resolver, "_dedup_ledger", _ledger)
-    return seen
+@pytest.fixture(autouse=True)
+def _no_conversations_yet() -> Iterator[None]:
+    session_ledger.reset_for_tests()
+    yield
+    session_ledger.reset_for_tests()
 
 
-async def _resolve_twice(client: Client, task: str) -> tuple[dict, dict]:
-    """Call ``resolve_kits`` twice on one connection; return both payloads."""
-    async with client:
-        first = await client.call_tool("resolve_kits", {"task": task})
-        second = await client.call_tool("resolve_kits", {"task": task})
-    return first.data, second.data
+async def _call(client: Client, tool: str, **arguments) -> Any:
+    return (await client.call_tool(tool, arguments)).data
 
 
 def _alpha(payload: dict) -> dict:
@@ -282,58 +270,84 @@ def test_empty_task_on_modern_protocol_needs_clarification() -> None:
     )
 
 
-def test_dedup_omits_already_delivered_sections_on_legacy(
-    session_ids: list[str | None],
-) -> None:
+_ERAS = pytest.mark.parametrize("mode", ["legacy", "auto"])
+_TASK = "add a fastapi endpoint"
+
+
+@_ERAS
+def test_a_conversation_gets_a_section_once(mode: str) -> None:
     """
-    Ensure a repeat resolve in one legacy session skips delivered sections.
+    Ensure the returned session_id, passed back, leaves out what the
+    conversation got, whether from resolve_kits or get_kit, and that calls
+    without it, as those of a subagent, still get everything.
     """
-    client = Client(mcp, mode="legacy")
-    _first, second = _run(_resolve_twice(client, "add a fastapi endpoint"))
 
-    assert _alpha(second)["already_delivered"] == ["invariant"]
+    async def _go() -> list[dict]:
+        async with Client(mcp, mode=mode) as client:
+            first = await _call(client, "resolve_kits", task=_TASK)
+            known = {"session_id": first["session_id"]}
+            again = await _call(client, "resolve_kits", task=_TASK, **known)
+            other = await _call(client, "resolve_kits", task=_TASK)
+            opened = {"session_id": other["session_id"]}
+            await _call(client, "get_kit", name="kit-alpha", **opened)
+        return [first, again, other]
+
+    first, again, other = _run(_go())
+    assert again["session_id"] == first["session_id"] != other["session_id"]
+    assert _alpha(again)["already_delivered"] == ["invariant"]
+    for fresh in (first, other):
+        assert "Keep it layered." in _alpha(fresh)["always_load_markdown"]
 
 
-def test_dedup_is_scoped_to_one_legacy_session(
-    session_ids: list[str | None],
-) -> None:
+def test_only_the_callers_own_session_id_is_continued() -> None:
     """
-    Ensure a new legacy session gets the always-load content again.
+    Ensure an id the server does not know, or gave to somebody else, starts a
+    new conversation.
     """
-    _run(_resolve_twice(Client(mcp, mode="legacy"), "add a fastapi endpoint"))
-    fresh, _second = _run(
-        _resolve_twice(Client(mcp, mode="legacy"), "add a fastapi endpoint")
-    )
 
-    assert "Keep it layered." in _alpha(fresh)["always_load_markdown"]
+    async def _resolve(**known: str) -> dict:
+        async with Client(mcp) as client:
+            return await _call(client, "resolve_kits", task=_TASK, **known)
+
+    with signed_in(sub="alice"):
+        hers = _run(_resolve())["session_id"]
+    with signed_in(sub="bob"):
+        for foreign in (hers, "made-up"):
+            answer = _run(_resolve(session_id=foreign))
+            assert answer["session_id"] != foreign
+            assert "Keep it layered." in _alpha(answer)["always_load_markdown"]
 
 
-def test_modern_protocol_resolves_without_a_session_id(
-    session_ids: list[str | None],
-) -> None:
+def test_next_step_names_the_kits_not_loaded_yet(kit_root: Path) -> None:
     """
-    Ensure sessionless requests reach the resolver with no session id.
-
-    FastMCP mints a fresh id for every modern-era request; passing it on
-    would fill the dedup ledger with one-request "sessions".
+    Ensure next_step names the kits the agent has to open, mandatory ones
+    apart, and drops each once it is opened in this conversation.
     """
-    _run(_resolve_twice(Client(mcp), "add a fastapi endpoint"))
+    write_kit(kit_root, "kit-beta", "FastAPI endpoint naming.")
+    write_kit(kit_root, "kit-rules", "House rules.")
+    (kit_root / "catalog.toml").write_text('mandatory = ["kit-rules"]\n')
 
-    assert session_ids == [None, None]
+    async def _go() -> list[str]:
+        steps = []
+        async with Client(mcp) as client:
+            known: dict[str, str] = {}
+            for opened in (None, "kit-rules", "kit-alpha"):
+                if opened:
+                    await _call(client, "get_kit", name=opened, **known)
+                answer = await _call(
+                    client, "resolve_kits", task=_TASK, **known
+                )
+                known = {"session_id": answer["session_id"]}
+                steps.append(answer["next_step"])
+        return steps
 
-
-def test_modern_protocol_inlines_everything_on_every_call(
-    session_ids: list[str | None],
-) -> None:
-    """
-    Ensure sessionless requests are never deduplicated.
-
-    Without a session there is no conversation to dedup within, so every
-    resolve inlines the always-load content in full.
-    """
-    _first, second = _run(_resolve_twice(Client(mcp), "add a fastapi endpoint"))
-
-    assert "Keep it layered." in _alpha(second)["always_load_markdown"]
+    first, second, third = _run(_go())
+    assert "kit-rules (mandatory, load now). kit-alpha (load if" in first
+    assert "kit-beta" not in first  # came with its content
+    assert "kit-rules" not in second
+    assert "kit-alpha" in second
+    assert "Not loaded yet" not in third
+    assert "to every later resolve_kits and get_kit call" in third
 
 
 # ---------------------------------------------------------------------------
@@ -342,45 +356,27 @@ def test_modern_protocol_inlines_everything_on_every_call(
 
 
 async def _reasons(client: Client, *calls: dict) -> list[str | None]:
-    """Return the ``needs_clarification`` reason of each call."""
+    """Return the ``needs_clarification`` reason of each call of one
+    conversation."""
     reasons: list[str | None] = []
+    known: dict[str, str] = {}
     async with client:
         for args in calls:
-            data = (await client.call_tool("resolve_kits", args)).data
+            data = await _call(client, "resolve_kits", **args, **known)
+            known = {"session_id": data["session_id"]}
             hint = data["needs_clarification"]
             reasons.append(hint["reason"] if hint else None)
     return reasons
 
 
-def test_no_context_is_sent_once_per_legacy_session(
-    session_ids: list[str | None],
-) -> None:
-    """Ensure the hint comes once, and a context call never gets it."""
-    task = {"task": "add a fastapi endpoint"}
+@_ERAS
+def test_no_context_is_sent_once_per_conversation(mode: str) -> None:
+    """Ensure the hint comes once, a context call never gets it, and
+    empty_task wins without using it up."""
+    task = {"task": _TASK}
     with_context = {**task, "context": "A shop."}
-    assert _run(
-        _reasons(Client(mcp, mode="legacy"), task, task, with_context)
-    ) == ["no_context", None, None]
-    # A new session is told again.
-    assert _run(_reasons(Client(mcp, mode="legacy"), task)) == ["no_context"]
-
-
-def test_no_context_is_not_used_up_by_a_higher_precedence_reason(
-    session_ids: list[str | None],
-) -> None:
-    """Ensure empty_task wins and leaves the hint for the next call."""
-    assert _run(
-        _reasons(
-            Client(mcp, mode="legacy"),
-            {"task": ""},
-            {"task": "add a fastapi endpoint"},
-        )
-    ) == ["empty_task", "no_context"]
-
-
-def test_no_context_repeats_without_a_session() -> None:
-    """Ensure a sessionless caller is told on every call without context."""
-    task = {"task": "add a fastapi endpoint"}
-    assert _run(
-        _reasons(Client(mcp), task, task, {**task, "context": "A shop."})
-    ) == ["no_context", "no_context", None]
+    for calls, reasons in (
+        ([task, task, with_context], ["no_context", None, None]),
+        ([{"task": ""}, task], ["empty_task", "no_context"]),
+    ):
+        assert _run(_reasons(Client(mcp, mode=mode), *calls)) == reasons

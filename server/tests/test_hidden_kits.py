@@ -218,6 +218,7 @@ class Server:
         text = re.sub(
             r'"(token|content-length)(\\?)": ?\\?"[^"]*"', r'"\1"', text
         )
+        text = re.sub(r"(session_id\W+)[\w-]{22}(?![\w-])", r"\1<id>", text)
         # Figures that differ between any two moments.
         text = re.sub(
             r'(latency_ms|generated_at|quota-[\w-]+)([\\">: ]+)[\d.]+',

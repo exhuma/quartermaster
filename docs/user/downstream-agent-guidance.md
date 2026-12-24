@@ -62,7 +62,11 @@ Only the first kit comes inline. The other kits are pointers (a description
 and a skill URI), and `fetch_on_demand` lists the inlined kit's other relevant
 sections; reading them from the kit's skill files or with `get_kit` defers
 the largest payload until the agent is implementing that specific aspect.
-Each required section needs delivering only once per session.
+Each required section needs delivering only once per conversation.
+
+The response helps with that. `next_step` names the kits the agent has not
+loaded yet, and `session_id` tells the server which conversation a later call
+belongs to. The agent passes it back; you have nothing to configure.
 
 ## Recommended `AGENTS.md` block
 
@@ -190,8 +194,10 @@ capability:
 3. Read another listed kit's skill (`SKILL.md`, or `get_kit(name)`) when its
    description fits the work, and the first kit's `fetch_on_demand` sections
    from its skill files (or with section-scoped `get_kit`) when you reach
-   them, not full kits up front. Read every kit marked `mandatory` once. To preserve token space, deliver each required section's contents
-   only once per session/conversation. Keep optional section offerings minimal,
+   them, not full kits up front. Read every kit marked `mandatory` once.
+   `next_step` in the response lists what is not loaded yet.
+   Pass the `session_id` of the response to later `resolve_kits` and
+   `get_kit` calls, so that nothing is sent twice. Keep optional section offerings minimal,
    as they do not consume much context. If previous sections were cleared or
    "compacted away" from your context by environment policies, you are permitted
    to re-fetch and re-deliver them.
@@ -208,5 +214,5 @@ What each step is trying to achieve:
   attempt rather than a premature "no kit applies".
 - **Step 3 (load lean and deduplicate).** Defers the largest token cost until
   the agent is implementing that specific kit, enforces single delivery of
-  section contents per session to keep context concise, and explicitly permits
+  section contents per conversation to keep context concise, and explicitly permits
   re-delivery if context compression wipes them out.

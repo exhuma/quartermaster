@@ -694,13 +694,13 @@ class Settings(BaseSettings):
         response reports open questions in ``needs_clarification``.
     :param resolve_dedup_enabled: When true (default), ``resolve_kits`` avoids
         re-inlining ``always_load`` sections already delivered earlier in the
-        same MCP session (see ``app/session_ledger.py``), listing them under
+        same conversation (see ``app/conversation.py``), listing them under
         each kit's ``already_delivered`` instead. Reduces context-window
-        occupancy on repeat resolves. Requests on the sessionless 2026-07-28
-        protocol belong to no session and always inline in full. Set false to
-        always inline in full.
-    :param resolve_dedup_ttl_seconds: How long a session's delivery record is
-        retained before expiry; approximates a conversation lifetime.
+        occupancy on repeat resolves. Set false to always inline in full;
+        responses then carry no ``session_id`` and the metrics cannot tell
+        whether agents open the kits they are offered.
+    :param resolve_dedup_ttl_seconds: How long a conversation is remembered
+        after its last call.
     :param resolve_dedup_max_sessions: Upper bound on tracked sessions in the
         in-memory ledger; least-recently-used sessions are evicted past it.
     :param metrics_prometheus_enabled: When true, mount a ``GET /metrics``
@@ -882,12 +882,12 @@ class Settings(BaseSettings):
     # or when the client cannot be asked, open questions are returned as
     # ``needs_clarification`` instead. Read per call.
     elicitation_enabled: bool = True
-    # Session-scoped resolve dedup: on repeat ``resolve_kits`` within one MCP
-    # session (~ one conversation / context window), suppress re-inlining
-    # ``always_load`` sections already delivered this session. In-memory,
+    # Resolve dedup: on repeat ``resolve_kits`` within one conversation (~ one
+    # context window), suppress re-inlining ``always_load`` sections it
+    # already got. In-memory,
     # disposable, self-healing (see app/session_ledger.py).
     resolve_dedup_enabled: bool = True
-    resolve_dedup_ttl_seconds: int = 3600
+    resolve_dedup_ttl_seconds: int = 8 * 3600
     resolve_dedup_max_sessions: int = 2048
     # Observability (OpenTelemetry metrics + traces). OTLP push is driven by
     # the standard OTEL_* env vars read by the SDK directly; only the

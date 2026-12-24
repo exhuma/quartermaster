@@ -167,12 +167,36 @@ Mandatory kits that remain carry `mandatory: true`
 and are appended as pointers after the `limit` cut.
 
 When a call carries no context, the response still carries the kits and, once
-per MCP session (on every call without a session), `needs_clarification` with
+per conversation, `needs_clarification` with
 `reason` `no_context`: an instruction for the agent, never asked of the user
 through MCP elicitation. `include_diagnostics=true` reports `context_source`
 (`none`, `agent`), `context_filter` (`none`, `applied`, `skipped`) and the
 fitting `domains`. The context is never logged or stored; with an LLM
 configured, the rerank prompt contains it.
+
+## Conversations
+
+`resolve_kits` returns a `session_id`, and `resolve_kits` and `get_kit` take one
+(`app.conversation`). It stands for one agent's context window. An MCP session
+does not: the sessionless protocol has none, and subagents share the session of
+the agent that started them. The server continues an id only if this process
+gave it to the same subject and it was used within `QM_RESOLVE_DEDUP_TTL_SECONDS`.
+Any other id is no error: `resolve_kits` starts a new conversation and returns
+its id, `get_kit` answers as if none was passed.
+
+- **Dedup.** `always_load` sections the conversation got from `resolve_kits` or
+  `get_kit` are left out of `always_load_markdown`, and their ids listed under
+  `already_delivered`.
+- **`next_step`** (string or `null`) names the returned kits of which the
+  conversation got no text: mandatory ones, those to load if the description
+  fits, and those to judge by `only_for`. It asks the agent to pass the
+  `session_id` on. It never claims that an agent has a kit.
+- Skill files are read without an id. They count neither for the dedup nor for
+  `next_step`.
+
+With `QM_RESOLVE_DEDUP_ENABLED=false` there is no `session_id`, and every
+response is complete. Ids live in memory only and are never logged, exported or
+stored with the metrics.
 
 ## Kits as MCP skills
 
@@ -227,12 +251,9 @@ the sessionless `2026-07-28` protocol only, `resources/read` on both eras.
   ([Kit version resolution](#kit-version-resolution)); omitted when that
   major is not servable as a skill. Digests stay out of the response (it is
   model context); `skills/get` lists them.
-- **Dedup.** On a handshake-era session, a `resources/read` of a skill file
-  records the sections it carries (`SKILL.md`: every `always_load` section;
-  `<id>.md`: that section) in the session ledger, so a later `resolve_kits`
-  in the same session lists them under `already_delivered`. The read itself
-  is always served in full. Sessionless requests get no server-side dedup;
-  clients compare the digests `skills/get` lists instead.
+- **Dedup.** A read is always served in full and does not count as delivered
+  ([Conversations](#conversations)). Clients compare the digests `skills/get`
+  lists instead.
 
 ## REST API (`/api`)
 

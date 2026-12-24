@@ -24,12 +24,10 @@ When even the best kit is hardly similar to the task (``confidence`` is
 ``low``), the kits are listed but none is inlined: the agent judges from their
 descriptions whether one applies.
 
-Within one MCP session (passed as ``session_id``), ``always_load`` sections
-already inlined earlier are omitted from ``always_load_markdown`` and their
-ids listed under ``already_delivered`` instead (see
-:mod:`app.session_ledger`). Sections the session read as skill files
-(``resources/read`` on a ``skill://`` URI, see :mod:`app.skills.provider`)
-count as delivered too.
+Within one conversation (passed as ``session_id``, see
+:mod:`app.conversation`), ``always_load`` sections the agent already got from
+here or from ``get_kit`` are omitted from ``always_load_markdown`` and their
+ids listed under ``already_delivered`` instead (:mod:`app.session_ledger`).
 
 When retrieval finds no kit for the task, the response carries a ``gap``
 block, so the agent can file the missing capability with the gap tools.
@@ -203,7 +201,7 @@ def pending_clarification(
 
     :param result: The final resolve result.
     :param task_given: Whether the call ended up with a non-empty task.
-    :param session_id: The caller's MCP session id, or ``None``.
+    :param session_id: The conversation's id, or ``None``.
     :param context: The context the call selected with.
     :returns: ``None`` or ``{reason, question}``.
     """
@@ -666,10 +664,10 @@ def resolve_kits(
         unpinned policy, with a ``version_note`` when it has other majors).
     :param project_id: Optional stable label grouping the caller's calls,
         recorded with adoption telemetry only.
-    :param session_id: The caller's MCP session id. When present (and dedup is
-        enabled), ``always_load`` sections already inlined in this session are
-        omitted and listed under ``already_delivered`` instead. ``None`` (e.g.
-        a client without a session) inlines them every time.
+    :param session_id: The conversation's id
+        (:func:`app.conversation.continue_or_start`). When present,
+        ``always_load`` sections it already got are omitted and listed under
+        ``already_delivered`` instead. ``None`` inlines them every time.
     :param context: What the work is about (free text): kits made for other
         work are left out (:mod:`app.context_filter`). ``None`` or blank
         offers every kit the caller may see.

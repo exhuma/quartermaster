@@ -13,15 +13,17 @@ production proxy for selection recall without ever looking at the task:
 - a fetch that cannot be attributed to anyone says nothing and is
   ``unlinked``.
 
-**Linking heuristic.** Each response is remembered in memory, keyed by who
-asked: the MCP session id on a handshake-era connection, else the caller's
-authenticated subject. A fetch looks up the newest remembered response of
-the same key that offered the kit, within :data:`SESSION_WINDOW_SECONDS`
-for a session (sessions are long-lived and their id is unambiguous) or
-:data:`CALLER_WINDOW_SECONDS` for a caller (a sessionless caller may run
-several agents at once, so only a short window is meaningful). Without a
-session or subject the fetch is unlinked. The memory holds at most
-:data:`MAX_KEYS` keys and is lost on restart; keys are never persisted,
+**Linking.** Each response is remembered in memory under its conversation
+(:mod:`app.conversation`), and under who asked: the MCP session id on a
+handshake-era connection, else the caller's authenticated subject. A fetch that
+names a conversation links to that one's newest response that offered the kit.
+Skill files are read without a conversation, and an agent may leave it out:
+such a fetch looks under who asked instead, within
+:data:`SESSION_WINDOW_SECONDS` for a session or conversation (their ids are
+long-lived and unambiguous) or :data:`CALLER_WINDOW_SECONDS` for a caller (a
+sessionless caller may run several agents at once, so only a short window is
+meaningful). With none of the three the fetch is unlinked. The memory holds at
+most :data:`MAX_KEYS` keys and is lost on restart; keys are never persisted,
 exported or used as metric labels.
 
 Kits are recorded under their caller-independent key
@@ -66,7 +68,7 @@ ALWAYS = "always"
 TEAM_KIT = "(team)"
 PRIVATE_KIT = "(private)"
 
-# Who asked: a session with its caller, or a sessionless caller.
+# Who asked: a conversation or session with its caller, or a caller alone.
 _CallerKey = tuple[str, ...]
 
 
@@ -110,9 +112,9 @@ class OfferLedger:
     def find(self, key: _CallerKey, kit: str) -> _Offer | None:
         """Return the newest offer of *kit* to *key* within its window."""
         window = (
-            SESSION_WINDOW_SECONDS
-            if key[0] == "session"
-            else CALLER_WINDOW_SECONDS
+            CALLER_WINDOW_SECONDS
+            if key[0] == "caller"
+            else SESSION_WINDOW_SECONDS
         )
         horizon = time.monotonic() - window
         with self._lock:
@@ -132,12 +134,18 @@ class OfferLedger:
 _ledger = OfferLedger()
 
 
-def _key(session_id: str | None) -> _CallerKey | None:
-    """Return who asked: the session, else the caller, else ``None``."""
+def _keys(session_id: str | None, conversation: str | None) -> list[_CallerKey]:
+    """Return the keys of who asked, the most precise first: the
+    conversation, then the session or else the caller."""
     subject = current_sub()
+    keys: list[_CallerKey] = []
+    if conversation:
+        keys.append(("conversation", conversation, subject or ""))
     if session_id:
-        return ("session", session_id, subject or "")
-    return ("caller", subject) if subject else None
+        keys.append(("session", session_id, subject or ""))
+    elif subject:
+        keys.append(("caller", subject))
+    return keys
 
 
 def record_resolve(
@@ -145,6 +153,7 @@ def record_resolve(
     *,
     response_tokens: int,
     session_id: str | None,
+    conversation: str | None = None,
     context_source: ContextSource = "none",
 ) -> None:
     """
@@ -155,6 +164,7 @@ def record_resolve(
         each kit with ``name``, ``key`` and ``reasons``.
     :param response_tokens: Tokens of the payload returned to the client.
     :param session_id: The MCP session id, or ``None`` when sessionless.
+    :param conversation: The conversation's id, if it has one.
     :param context_source: ``agent`` when the agent passed a context, else
         ``none``; never the context text.
     """
@@ -167,9 +177,10 @@ def record_resolve(
             ranks[key_of_kit] = rank
             if kit.get("reasons") == [MANDATORY_REASON]:
                 forced.add(key_of_kit)
-        key = _key(session_id)
-        if key is not None and ranks:
-            _ledger.remember(key, _Offer(resolve_id, ranks, forced))
+        if ranks:
+            offer = _Offer(resolve_id, ranks, forced)
+            for key in _keys(session_id, conversation):
+                _ledger.remember(key, offer)
         needs_clarification = result.get("needs_clarification") is not None
         engine = result.get("engine") or "none"
         rerank = result.get("rerank")
@@ -206,6 +217,7 @@ def record_fetch(
     version: str | None,
     via: str,
     session_id: str | None,
+    conversation: str | None = None,
     section_ids: list[str] | None = None,
 ) -> None:
     """
@@ -215,13 +227,14 @@ def record_fetch(
     :param version: The major served, when known.
     :param via: ``get_kit``, ``resources/read`` or ``skills/get``.
     :param session_id: The MCP session id, or ``None`` when sessionless.
+    :param conversation: The conversation the agent named, if it is known.
     :param section_ids: Sections the fetch carried, for the opt-in
         section-level metric.
     """
     try:
-        key = _key(session_id)
-        offer = _ledger.find(key, kit) if key is not None else None
-        if key is None:
+        keys = _keys(session_id, conversation)[:1]
+        offer = _ledger.find(keys[0], kit) if keys else None
+        if not keys:
             label = "unlinked"
         elif offer is None:
             label = "none"
@@ -241,7 +254,7 @@ def record_fetch(
             kit=kit,
             version=version,
             via=via,
-            linked=key is not None,
+            linked=bool(keys),
             resolve_id=offer.resolve_id if offer else None,
             offered_rank=offer.ranks[kit] if offer else None,
         )

@@ -69,10 +69,10 @@ context: `skills/get` lists every file with its digest. A file's digest
 changes only when its content changes, so a client that keeps files it read
 earlier can compare digests and skip what it already holds.
 
-On the session-based protocol the server also remembers what a session read:
-after a client reads `SKILL.md`, the next `resolve_kits` in the same session
-lists that kit's `always_load` sections under `already_delivered` instead of
-inlining them again. A read always returns the full file.
+The server does not record which skill files an agent read.
+So `next_step` in a later `resolve_kits` response may name a kit the agent has
+already read; it says to skip a kit whose text is in the context.
+A read always returns the full file.
 
 `search_kit_content` links its hits the same way: each kit hit carries
 `skill` (the `SKILL.md` URI of the major it searched) and each matched section

@@ -1,12 +1,13 @@
-"""In-memory, per-session ledger of already-inlined ``always_load`` sections.
+"""In-memory record of what each conversation was already sent.
 
-``resolve_kits`` inlines each selected kit's ``always_load`` sections into the
+``resolve_kits`` inlines the best kit's ``always_load`` sections into the
 caller's context. Because kits are resolved *per task* (re-run whenever the work
-changes shape), the same sections would otherwise be re-inlined into the same
+changes shape), the same sections would otherwise be inlined into the same
 conversation repeatedly, permanently occupying the context window. This ledger
-records, per **MCP session** (~ one conversation / context window), which
-``(kit, version, section_id)`` triples were already inlined, so a repeat resolve
-can omit them and point back to them instead.
+records, per **conversation** (~ one context window), which
+``(kit, version, section_id)`` triples it got, so a repeat resolve can omit
+them and point back to them instead. :mod:`app.conversation` hands out the
+session ids and says why it is not the MCP session.
 
 The ledger is deliberately **in-memory, per-process, and disposable**: it must
 not persist across restarts (a restart harmlessly re-inlines once) and gates a
@@ -17,18 +18,16 @@ context window. The subject of the request is part of the key all the same, so
 one caller never reads what the ledger holds for another who presents the same
 session id. *kit* is always the kit's caller-independent key
 (:attr:`app.visibility.VisibleKit.key`), so two kits of one name stay apart.
-Only session-based (handshake-era) MCP connections have such an id; a request
-on the sessionless 2026-07-28 protocol reaches the resolver without one and is
-never deduplicated (see :func:`app.mcp_protocol.mcp_session_id`).
 
-Every operation is best-effort and never raises: on any error the ledger reports
-"nothing already delivered", which degrades to the previous inline-everything
-behaviour. Suppression can therefore only ever affect a section that was
-recorded as inlined at least once in the same session.
+Recording and filtering are best-effort and never raise: on any error the
+ledger reports "nothing already delivered", which degrades to inlining
+everything. Suppression can therefore only ever affect a section that was
+recorded as sent at least once in the same conversation.
 """
 
 from __future__ import annotations
 
+import secrets
 import threading
 import time
 from collections import OrderedDict
@@ -37,12 +36,14 @@ from typing import Any
 
 from app.identity import current_sub
 
-DEFAULT_TTL_SECONDS = 3600
+DEFAULT_TTL_SECONDS = 8 * 3600
 DEFAULT_MAX_SESSIONS = 2048
 
 # A delivered section is identified across kit majors by name + version + id.
 _SectionKey = tuple[str, str, str]
 
+# A kit major of which the conversation got at least one section.
+_KitKey = tuple[str, str]
 
 # Who holds the sections: the session id and the caller's subject.
 _SessionKey = tuple[str, str | None]
@@ -55,10 +56,11 @@ class _SessionEntry:
     last_seen: float
     delivered: set[_SectionKey] = field(default_factory=set)
     notices: set[str] = field(default_factory=set)
+    loaded: set[_KitKey] = field(default_factory=set)
 
 
 class SessionDeliveryLedger:
-    """Tracks which kit sections were already inlined per MCP session.
+    """Tracks which kit sections were already inlined per conversation.
 
     Access is guarded by a lock because the synchronous resolver runs in a
     worker thread (``asyncio.to_thread``) and concurrent resolves share this
@@ -76,6 +78,33 @@ class SessionDeliveryLedger:
         self._max_sessions = max(1, max_sessions)
         self._sessions: OrderedDict[_SessionKey, _SessionEntry] = OrderedDict()
         self._lock = threading.Lock()
+
+    def start(self, now: float | None = None) -> str:
+        """Start tracking a new session of the caller and return its id."""
+        session_id = secrets.token_urlsafe(16)
+        ts = time.time() if now is None else now
+        with self._lock:
+            self._evict_locked(ts)
+            self._sessions[session_id, current_sub()] = _SessionEntry(ts)
+            self._enforce_capacity_locked()
+        return session_id
+
+    def knows(self, session_id: str | None, now: float | None = None) -> bool:
+        """Return whether *session_id* is a live session of the caller."""
+        if not session_id:
+            return False
+        ts = time.time() if now is None else now
+        with self._lock:
+            self._evict_locked(ts)
+            return (session_id, current_sub()) in self._sessions
+
+    def loaded(self, session_id: str | None) -> set[_KitKey]:
+        """Return the ``(kit, version)`` pairs the session got text of."""
+        if not session_id:
+            return set()
+        with self._lock:
+            entry = self._sessions.get((session_id, current_sub()))
+            return set(entry.loaded) if entry else set()
 
     def filter_already_delivered(
         self,
@@ -141,6 +170,7 @@ class SessionDeliveryLedger:
                     self._sessions[key] = entry
                 self._sessions.move_to_end(key)
                 entry.last_seen = ts
+                entry.loaded.add((kit, version))
                 for sid in section_ids:
                     entry.delivered.add((kit, version, sid))
                 self._enforce_capacity_locked()
