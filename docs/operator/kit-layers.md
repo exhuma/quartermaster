@@ -4,7 +4,8 @@ Quartermaster can serve kits from several folders.
 Each folder is a **layer** with a name.
 Use layers when a company-wide catalog and the additions of a site live in
 different places, or when teams have [kits of their own](teams.md).
-For one folder, set `QM_KITS_ROOT` and skip this page.
+If you have one folder, you do not need this page.
+Mount the folder as [Operations](operations.md#prepare-the-folders) describes.
 
 The [prompts catalog](../user/prompts-catalog.md) uses the same file format,
 under `QM_PROMPT_LAYERS_FILE`.
@@ -57,15 +58,16 @@ path = "site-kits"
   They make the layer the catalog of a team.
   See [Declare a team](teams.md#declare-a-team).
 
-The file is read at startup, so restart after a change.
+The server reads the file at startup.
+Restart it after a change.
 Startup stops with a message when:
 
 - the file is invalid;
 - a name occurs twice;
 - every layer is `readonly`;
 - the folder of a team overlaps the folder of another layer;
-- the folder of a layer and `QM_PRIVATE_KITS_ROOT` overlap: whoever may open the
-  layer could read the private kits.
+- the folder of a layer and `QM_PRIVATE_KITS_ROOT` overlap.
+  Users of the layer could read the private kits of others.
 
 ```bash
 docker run -d --name quartermaster -p 8000:8000 \
@@ -73,11 +75,13 @@ docker run -d --name quartermaster -p 8000:8000 \
   -e QM_OIDC_AUDIENCE=quartermaster \
   -e QM_RESOURCE_BASE_URL=https://qm.example.com \
   -e QM_KIT_LAYERS_FILE=/data/layers.toml \
+  -e QM_PRIVATE_KITS_ROOT=/data/private-kits \
   -v qm-data:/data \
+  -v /srv/layers.toml:/data/layers.toml:ro \
   -v /srv/company-kits:/data/company-kits \
   -v /srv/synced-kits:/data/synced-kits \
   -v /srv/site-kits:/data/site-kits \
-  ghcr.io/exhuma/quartermaster:stable
+  ghcr.io/exhuma/quartermaster:alpha
 ```
 
 **Check:** the *Kits* page of the web UI lists the kits of all layers.
@@ -91,7 +95,7 @@ The kits of a team are never mixed with those of another layer.
 - A kit that exists in several layers is served from the last one, with all
   its versions.
   The copies below are hidden.
-- Sections of a hidden copy that are marked `binding = true` stay: see below.
+- [Binding sections](#binding-sections) of a hidden copy stay.
 
 ```mermaid
 flowchart TB
@@ -114,8 +118,8 @@ flowchart TB
   class served,servedA result
 ```
 
-A new kit that names no layer goes into the last company-wide layer that can
-be changed.
+If a user creates a kit without the name of a layer, it goes into the last
+company-wide layer that is not `readonly`.
 
 ### Binding sections
 
@@ -136,24 +140,26 @@ binding = true
 - Text, title and flags come from the layer that declares the section.
 
 The flag does not protect the file.
-Whoever may change the lower layer can still edit or remove the section.
+A user who may change the lower layer can still edit or remove the section.
 To forbid that, set the layer to `readonly`.
 With a single layer the flag has no effect.
 
-Use it for rules that must not be bypassed, such as security or compliance.
+Use it for rules that every site must follow, for example security rules.
 
 ## Addresses of a layer
 
 | Address | What it is |
 | --- | --- |
-| `/dav/<layer>/` | The layer as a network drive. |
-| `/api/kits/layers` | The layers the caller may see. |
-| `/api/kits/layers/<layer>` | The kits of one layer, unmerged. |
+| `/dav/<layer>/` | The layer as a network drive |
+| `/api/kits/layers` | The layers that the user may see |
+| `/api/kits/layers/<layer>` | The kits of this layer only |
 
 [Roles and teams](teams.md#webdav) describes who may open and change them.
 
 ## Going back to one folder
 
-Unset `QM_KIT_LAYERS_FILE`, set `QM_KITS_ROOT` and restart.
-No kit files are changed.
+1. Remove `QM_KIT_LAYERS_FILE` and set `QM_KITS_ROOT`.
+2. Create the container again.
+
+The server does not change any kit files.
 The network drive is at `/dav/` again.
