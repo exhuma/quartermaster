@@ -321,7 +321,7 @@ class LocalMetricsStore:
         :param pinned: Whether the served version came from a valid pin
             (the caller's or a server-side pin profile's).
         :param advisory_shown: Whether a ``version_note`` was attached
-            (the kit has other majors).
+            (a newer major exists).
         :param subject: The caller's stable IdP subject, when authenticated.
         :param project_id: Optional stable repo label (telemetry grouping).
         :param resolve_id: The owning ``resolve_events`` id, when this use

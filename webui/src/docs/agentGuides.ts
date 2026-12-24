@@ -28,11 +28,12 @@ export interface AgentGuide {
 // integrate_project prompt and docs/user/downstream-agent-guidance.md).
 function agentsMdStep(block: string): GuideStep {
   return {
-    title: 'Tell the agent to use it',
+    title: 'Fix the context of a repository (optional)',
     text:
-      'Add this to the AGENTS.md or CLAUDE.md of your repository and fill in ' +
-      'the Context line: kits for other fields than the context are left ' +
-      'out. Or ask the agent to run the integrate_project prompt.',
+      'The server tells the agent what to do, and the agent works out what ' +
+      'your project is about. If it gets that wrong, or never calls ' +
+      'resolve_kits, add this to your AGENTS.md or CLAUDE.md and fill in the ' +
+      'Context line. The integrate_project prompt does it for you.',
     snippets: [{ code: block.trimEnd() }],
   }
 }

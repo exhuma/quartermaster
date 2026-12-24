@@ -51,6 +51,7 @@ configure_logging()
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from fastmcp import Context, FastMCP
+from fastmcp.skills.provider import SkillCatalogProvider
 from mcp.types import ToolAnnotations
 from pydantic import ValidationError
 
@@ -161,6 +162,7 @@ from app.routers import (
 )
 from app.services import prompt_catalog_service as prompt_catalog_svc
 from app.skills.catalog import link_search_results
+from app.skills.guide import guide_skill
 from app.skills.provider import KitSkillProvider
 from app.storage import app_tokens as app_tokens_store
 from app.storage.kit_writes import KitPathError
@@ -176,6 +178,9 @@ from app.webui import mount_webui
 # MCP server
 # ---------------------------------------------------------------------------
 
+# Claude Code cuts the instructions of a server after 4096 characters, so the
+# whole string stays below that. Details belong in the using-quartermaster
+# guide (app/assets/prompts/using-quartermaster.md).
 _INSTRUCTIONS_BODY = load_asset("text", "mcp-instructions.md")
 
 # Appended only when the gap-request tools are registered (i.e. a maintainer
@@ -184,11 +189,7 @@ _INSTRUCTIONS_BODY = load_asset("text", "mcp-instructions.md")
 _INSTRUCTIONS_GAP_SENTENCE = (
     "If the task needs a capability no kit covers, call "
     "`check_existing_gap_issue` and then `request_clarification_or_addition` "
-    "to file a gap. "
-)
-_INSTRUCTIONS_HARDCODE_SENTENCE = (
-    "Hard-coding kits is acceptable only when a project's relevant kits are "
-    "genuinely stable; otherwise prefer per-task reflection."
+    "to file a gap."
 )
 
 
@@ -198,10 +199,9 @@ def _build_mcp_instructions(*, gap_enabled: bool) -> str:
     The gap-filing sentence is included only when *gap_enabled* is true, so
     the instructions never reference tools that are not registered.
     """
-    closing = _INSTRUCTIONS_HARDCODE_SENTENCE
-    if gap_enabled:
-        closing = _INSTRUCTIONS_GAP_SENTENCE + closing
-    return f"{_INSTRUCTIONS_BODY}\n{closing}\n"
+    if not gap_enabled:
+        return _INSTRUCTIONS_BODY
+    return f"{_INSTRUCTIONS_BODY}\n{_INSTRUCTIONS_GAP_SENTENCE}\n"
 
 
 class InstructionsFileError(RuntimeError):
@@ -214,7 +214,7 @@ def build_mcp_instructions(settings: Settings, *, gap_enabled: bool) -> str:
 
     When ``QM_MCP_INSTRUCTIONS_FILE`` is set its content is served verbatim
     as the whole string (the operator owns it, including any gap-tools
-    hint). Otherwise the bundled text plus the conditional closing sentences
+    hint). Otherwise the bundled text plus the conditional closing sentence
     is used.
 
     :raises InstructionsFileError: The file is missing, unreadable, not
@@ -438,6 +438,10 @@ mcp.add_provider(PromptsCatalogProvider())
 # from the catalog per caller. Registers the Skills extension (skills/list,
 # skills/get); the files are plain resources (see app.skills.provider).
 mcp.add_provider(KitSkillProvider())
+
+# The guide on using this server, at skill://using-quartermaster/. Unlike the
+# kits it is always listed, whatever QM_SKILLS_LISTING says.
+mcp.add_provider(SkillCatalogProvider([guide_skill()]))
 
 
 # Gap-filing tools. Defined unconditionally but only registered with the MCP
@@ -807,8 +811,10 @@ async def resolve_kits(
     """
     Resolve a free-text task to ranked kits, the best one inlined.
 
-    **Start here for kit discovery.** Describe the task and the server
-    selects the kits whose descriptions match it, best first. The first kit
+    **Call this before you start, plan or change anything**, in any field of
+    work: it returns the guidance (kits) that applies to the task. Describe
+    the task and the server selects the kits whose descriptions match it, best
+    first. The first kit
     comes with its ``always_load`` sections inlined and its other relevant
     sections listed under ``fetch_on_demand``. Every other kit is a pointer:
     when the work reaches it, read its ``skill`` (the ``SKILL.md`` holds its
@@ -909,7 +915,7 @@ async def resolve_kits(
         may or may not belong to. The kits made for them carry ``only_for``
         (their fields) and are not inlined; you decide whether they apply.
         ``version_report`` is ``null`` unless a kit has a ``version_note``
-        (other majors exist), then how to report it to the user. ``gap`` is
+        (a newer major exists), then how to report it to the user. ``gap`` is
         ``null`` unless the catalog lacks a kit, then ``{detected, reason,
         suggested_title, suggested_summary, file_hint}``. Each kit carries
         ``name``, ``version``, ``description`` and ``skill`` (the

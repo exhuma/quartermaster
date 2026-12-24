@@ -89,10 +89,9 @@ means the connection and credential are good.
 
 ## What happens next
 
-Once connected, kit discovery is meant to be transparent: the agent calls
-`resolve_kits` per task and loads the matching guidance without you managing it.
-To make that reliable inside a repository, add the short Quartermaster section
-(with a `Context:` line) from
-[Downstream agent guidance](downstream-agent-guidance.md). To confirm what the
-agent actually loaded for a given task, see
+The agent calls `resolve_kits` per task and loads the matching guidance.
+You need to add nothing to your repositories.
+[How agents use Quartermaster in a repository](downstream-agent-guidance.md) says
+when a section in `AGENTS.md` helps all the same.
+To confirm what the agent actually loaded for a given task, see
 [See what Quartermaster did](diagnostics.md).

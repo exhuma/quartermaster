@@ -51,17 +51,17 @@ least that major; pins are served as they are.
 
 ## What the user sees
 
-The agent works with the version it gets and does not ask about it. When it is
-done, it adds one short note, once per conversation, for the kits it used that
-exist in other versions. The wording follows the version served:
+Nothing, as long as the newest version is served.
 
-- Newest: "Used `module-auth-oidc` v2, the newest. To stay on the older one,
-  say: use `module-auth-oidc` v1."
-- Older: "Used `module-auth-oidc` v1; v2 is available. To switch, say: use
-  `module-auth-oidc` v2."
+When an agent used an older version and a newer one exists, it says so in one
+short note at the end of its work, once per conversation: "Used
+`module-auth-oidc` v1; v2 is available. To switch, say: use `module-auth-oidc`
+v2."
+It does not matter whether a pin or a setting of the operator held the kit back.
+The agent does not ask about it and works with the version it gets.
 
 In a repository, the agent saves the answer as a pin in
-[`.quartermaster.toml`](quartermaster-toml.md), and the note stops for that kit.
+[`.quartermaster.toml`](quartermaster-toml.md).
 An agent without a repository cannot save it, so it leaves out how to switch;
 its author sets the pin in the system prompt.
 
