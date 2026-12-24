@@ -19,6 +19,10 @@ The *Upgrading* page ("Upgrading from 2026.12.10") lists every step
 for operators, catalog maintainers and downstream agents, each with a 
 check.
 
+The second beta needs no further steps. Quartermaster now 
+works after only connecting to it, without a section in `AGENTS.md`, 
+and work that belongs to two fields keeps the kits of both.
+
 
 
 ### Added
@@ -39,6 +43,11 @@ check.
 - ☆ **[Ops] Teams have kits of their own** *@ 2026.12.24b1*
 
   A layer in the layers file with a `role` belongs to a team. Only members see its kits, in agents, the web UI, the API and WebDAV, and only editors in the team (`QM_EDITOR_ROLE`) change them. Two teams may have a kit of the same name: `team/name` tells them apart.
+
+- [MCP] A guide on using Quartermaster, as a skill and as a prompt *@
+  2026.12.24b2*
+
+  `skill://using-quartermaster/SKILL.md` and `get_prompt("using_quartermaster")` have the details, such as version pins, unattended agents and reminders for long sessions. The skill is always listed. `QM_SKILLS_LISTING` decides about kits only.
 
 - [Ops] Evaluations can check contexts and domains *@ 2026.12.24b1*
 
@@ -70,6 +79,11 @@ check.
 
 
 ### Changed
+- ☆ **[MCP] Quartermaster works without a section in `AGENTS.md`** *@
+  2026.12.24b2*
+
+  The server instructions now hold the whole routine and fit into the 4,096 characters that Claude Code passes on, which cut off half of them before. The description of `resolve_kits` says when to call it, for clients that show an agent only the tools. Sections you already have keep working. They are useful to fix the context of a repository.
+
 - ☆ **[Ops] `mandatory` in `catalog.toml` replaces `always_select`**
   *@ 2026.12.24b1*
 
@@ -88,6 +102,26 @@ check.
 - ☆ **[Ops] Roles come from the identity provider** *@ 2026.12.24b1*
 
   Who may change kits is decided by roles in the access token, not by a list in Quartermaster. Editors of 2026.12.10 need the new role `ai-skill-admin` (`QM_ADMIN_ROLE`): without it nobody can change company-wide kits and shared prompts. `QM_INITIAL_EDITORS` and `QM_ROLE_STORE_PATH` stop the startup, and the *Users* page is gone. `QM_ROLE_CLAIMS` says where the token lists roles. The *Upgrading* page has the steps.
+
+- [MCP] Work that belongs to two fields keeps the kits of both *@
+  2026.12.24b2*
+
+  When a context is much closer to one field than to another it also fits, such as a program that makes models for 3D printers, the kits of the other field are listed last for the agent to judge. Before, they were left out.
+
+- [MCP] Agents mention kit versions only when a newer one exists *@
+  2026.12.24b2*
+
+  A kit used at its newest version is no longer reported because older ones exist. A kit held at an older version now is, also when it is pinned. Before, a pin silenced the note.
+
+- [UI] The Connect page describes the `AGENTS.md` section as optional
+  *@ 2026.12.24b2*
+
+  The reminder hook for Claude Code asks for what the work is about, not for a line in `AGENTS.md`.
+
+- [MCP] A missing context no longer leads to a question about
+  `AGENTS.md` *@ 2026.12.24b2*
+
+  `needs_clarification` with the reason `no_context` tells the agent to work out the context by itself. Before, it also told the agent to offer a change to the project's instruction files.
 
 - [Ops] Metrics name only company-wide kits *@ 2026.12.24b1*
 
