@@ -14,6 +14,9 @@ as to the closest of those fields, or closer.
   is close to one of them where the whole list is not.
 * The everyday field most like the domain is left out of the comparison: a
   catalog with kits for planning events must not lose against "events".
+* Work can belong to two domains, such as a program that makes models for 3D
+  printers. The more distant one is then no clear fit, but it is not ruled
+  out as long as it beats the everyday fields clearly.
 
 ``tests/fixtures/eval/CONTEXT-RESULTS.md`` has the measurements behind this
 rule and the defaults of its settings.
@@ -73,11 +76,47 @@ class MatchRule:
     :param min_score: The score a matched domain reaches. Slightly negative
         values give a context the benefit of the doubt.
     :param max_gap: How far a matched domain's similarity may lie below that
-        of the most similar domain (``0``: the most similar one only).
+        of the most similar domain (``0``: the most similar one only). A
+        domain further away still matches from *sure_score* on, but is never
+        a clear match.
+    :param sure_score: The score from which a domain matches clearly. A value
+        not above *min_score* makes every match clear, and rules out every
+        domain beyond *max_gap*.
     """
 
     min_score: float
     max_gap: float
+    sure_score: float
+
+    def judge(self, score: float, gap: float) -> DomainMatch | None:
+        """
+        Return the match of a domain, ``None`` when it does not match.
+
+        :param score: Its score.
+        :param gap: How far it lies below the most similar domain.
+        """
+        distant = gap > self.max_gap
+        if self.sure_score <= self.min_score:
+            matches, sure = not distant and score >= self.min_score, True
+        else:
+            sure = not distant and score >= self.sure_score
+            matches = score >= (self.sure_score if distant else self.min_score)
+        return DomainMatch(round(score, 4), sure, distant) if matches else None
+
+
+@dataclass(frozen=True)
+class DomainMatch:
+    """
+    How a context fits a domain.
+
+    :param score: See :class:`MatchRule`.
+    :param sure: Whether it fits clearly. If not, the caller has to judge.
+    :param distant: Whether another domain is much closer.
+    """
+
+    score: float
+    sure: bool
+    distant: bool = False
 
 
 @dataclass(frozen=True)
@@ -110,7 +149,7 @@ def match_domains(
     rule: MatchRule,
     embedder: Any,
     cache_dir: Path,
-) -> Mapping[str, float] | None:
+) -> Mapping[str, DomainMatch] | None:
     """
     Return the domains a caller's *context* fits.
 
@@ -119,7 +158,7 @@ def match_domains(
     :param rule: When a domain matches.
     :param embedder: An :class:`app.embeddings.Embedder`.
     :param cache_dir: The embeddings cache directory.
-    :returns: ``{id: score}``, best first, empty when the context fits none;
+    :returns: ``{id: match}``, best first, empty when the context fits none;
         ``None`` when embedding failed, so nothing can be said.
     """
     if not domains:
@@ -147,13 +186,11 @@ def match_domains(
         other = float(np.delete(to_fields, alike).max())
         score[domain.id] = similarity[domain.id] - other
     closest = max(similarity.values())
-    matched = [
-        domain_id
+    judged = {
+        domain_id: rule.judge(score[domain_id], closest - similarity[domain_id])
         for domain_id in sorted(score, key=lambda i: (-score[i], i))
-        if score[domain_id] >= rule.min_score
-        and similarity[domain_id] >= closest - rule.max_gap
-    ]
-    return {domain_id: round(score[domain_id], 4) for domain_id in matched}
+    }
+    return {i: match for i, match in judged.items() if match is not None}
 
 
-__all__ = ["EVERYDAY_FIELDS", "MatchRule", "match_domains"]
+__all__ = ["EVERYDAY_FIELDS", "DomainMatch", "MatchRule", "match_domains"]

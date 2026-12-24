@@ -677,8 +677,9 @@ class Settings(BaseSettings):
         fit is left out. Lower values leave out less. The default suits the
         default ``embeddings_model``. Without embeddings nothing is left out.
     :param domain_max_gap: How far below the closest domain's cosine
-        similarity another domain may lie and still fit
-        (``QM_DOMAIN_MAX_GAP``). ``0`` fits the closest domain only.
+        similarity another domain may lie and still fit clearly
+        (``QM_DOMAIN_MAX_GAP``). One further away stays for the agent to
+        judge from *domain_sure_score* on, and is left out below it.
     :param domain_sure_score: The score, on the scale of *domain_min_score*,
         from which a domain fits clearly (``QM_DOMAIN_SURE_SCORE``). Kits of
         domains that fit less are listed for the agent to judge and not

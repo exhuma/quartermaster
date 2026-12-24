@@ -7,7 +7,7 @@ context can be matched with a domain description (`app.domain_matching`).
 This page has the measurements behind that rule and its defaults, and what
 the filter does to selection.
 
-- **Date:** 2026-12-23
+- **Date:** 2026-12-24
 - **Model:** `BAAI/bge-small-en-v1.5` (fastembed 0.8.0)
 - **Settings:** the defaults, `QM_DOMAIN_MIN_SCORE=-0.08`,
   `QM_DOMAIN_MAX_GAP=0.08` and `QM_DOMAIN_SURE_SCORE=0`
@@ -21,7 +21,7 @@ it does without the filter.
 
 ### The contexts
 
-[`context-cases.yaml`](context-cases.yaml) holds 192 contexts. 152 were
+[`context-cases.yaml`](context-cases.yaml) holds 220 contexts. 152 were
 written before any of them was scored:
 
 - 48 `coding`: applications, libraries, infrastructure as code, data and
@@ -39,7 +39,8 @@ the rule and its two settings. The `held-out` half was scored after that,
 and nothing was changed afterwards.
 
 40 more, the `later` ones, test the limit for
-[unsure contexts](#unsure-contexts).
+[unsure contexts](#unsure-contexts), and 28 `neighbours` ones test
+[work between two domains](#work-between-two-domains).
 
 ### The rule
 
@@ -47,7 +48,8 @@ The score of a domain is the cosine similarity of the context to the closest
 phrase of its description, minus that to the closest of 18 fixed everyday
 fields, the one most like the domain left out. A domain matches when its
 score reaches `QM_DOMAIN_MIN_SCORE` and its similarity lies at most
-`QM_DOMAIN_MAX_GAP` below that of the closest domain.
+`QM_DOMAIN_MAX_GAP` below that of the closest domain. One further away still
+matches when its score reaches `QM_DOMAIN_SURE_SCORE`, but never clearly.
 
 The simpler rule, the similarity to the whole description with a threshold,
 could not tell the two groups apart. With the public catalog's description:
@@ -81,7 +83,7 @@ How many contexts keep the software kits:
 | other | **held-out** | **11 of 22** | **7 of 22** | **5 of 22** |
 | four other fields | tuning | 6 of 16 | 3 of 16 | 3 of 16 |
 | four other fields | **held-out** | **6 of 16** | **4 of 16** | **4 of 16** |
-| network | both | 6 of 6 | 6 of 6 | 0 of 6 |
+| network | both | 6 of 6 | 6 of 6 | 3 of 6 |
 | transit | both | 3 of 4 | 3 of 4 | 0 of 4 |
 | ambiguous | – | 16 of 18 | 16 of 18 | 14 of 18 |
 
@@ -109,9 +111,10 @@ What this shows:
   to the side that loses no coding kits.
 - **A description says what a domain is for, in short phrases.** The one
   that also lists what it is not for attracts those very contexts.
-- **A domain of its own settles it.** Network and transit contexts keep the
-  software kits as long as software is the only domain, and lose them once
-  the catalog declares theirs.
+- **A domain of its own settles most of it.** Network and transit contexts
+  keep the software kits as long as software is the only domain. Once the
+  catalog declares theirs, seven of the ten lose them, and the other three
+  get them as unsure.
 
 In [`other-domains`](other-domains/catalog.toml), a catalog for the four other
 fields without a software domain, every one of their own 32 contexts keeps
@@ -155,6 +158,34 @@ With **software-only**:
 
 Whether agents follow the warning is not measured.
 
+### Work between two domains
+
+The first rule left out every domain beyond `QM_DOMAIN_MAX_GAP`. That is wrong
+for work that belongs to two domains: a program that makes models for 3D
+printers is far closer to making things than to software, and lost the software
+kits. So a distant domain now stays, as unsure, when it beats the everyday
+fields clearly.
+
+[**neighbouring-domains**](neighbouring-domains/catalog.toml) has three domains
+that overlap: software, system administration and making things. 28 contexts
+were written for it: 14 `sysadmin`, 5 `making`, 5 `mixed` ones that belong to
+two domains, and 4 `neighbour-other`. They were scored while the rule was being
+changed, so they are no held-out test.
+
+| contexts | lost a domain they belong to, before | now | got kits of another domain, before | now |
+|---|---:|---:|---:|---:|
+| coding | 4 of 68 | 1 of 68 | 57 of 68 | 64 of 68 |
+| sysadmin | 0 of 14 | 0 of 14 | 2 of 14 | 11 of 14 |
+| making | 0 of 5 | 0 of 5 | 0 of 5 | 2 of 5 |
+| mixed | 3 of 5 | 0 of 5 | 0 of 5 | 3 of 5 |
+
+- **Fewer contexts lose their own kits.** The one left is a hobby game
+  described without any word about programming (`lay-game`).
+- **The price is more kits to judge.** Every kit the new rule adds is unsure:
+  it comes without its content, names its field and ranks last.
+- Other values of the two settings lost more contexts or kept more kits, so the
+  defaults stayed.
+
 ### Commands
 
 From `server/`, for each catalog:
@@ -165,8 +196,8 @@ uv run python -m app.eval --kits-root tests/fixtures/eval/software-only \
 ```
 
 `missed` counts the contexts a domain they belong to did not match, `kept`
-those another one matched, `unsure` those that no domain fits clearly. `--json` has the matched domains and the scores
-of every context.
+those another one matched, `unsure` those that no domain fits clearly.
+`--json` has the matched domains and the scores of every context.
 
 ## Selection with the filter
 
@@ -184,7 +215,7 @@ ranks ahead of every forbidden one).
 | subset | context | recall@1 | recall@3 | MRR | forbid@1 | ordered |
 |---|---|---:|---:|---:|---:|---:|
 | paired | ignored | 0.317 | 0.783 | 0.585 | 0.533 | 0.400 |
-| paired | **filter** | 0.750 | 0.933 | 0.878 | 0.033 | 0.933 |
+| paired | **filter** | 0.717 | 0.933 | 0.861 | 0.033 | 0.933 |
 | cross | ignored | 0.700 | 1.000 | 0.900 | – | – |
 | cross | **filter** | 0.500 | 0.800 | 0.700 | – | – |
 | no-context | either | 0.800 | 1.000 | 0.900 | – | – |
@@ -194,6 +225,8 @@ ranks ahead of every forbidden one).
   others have the context of an application team (`roll-back-change-sw`,
   `major-incident-sw`), and a network kit is still ahead of the expected one,
   so `network-operations` matched as well.
+- **Kits of a distant domain rank last.** Without that, recall@1 of the
+  paired cases was 0.583 and `ordered` 0.733. Leaving them out altogether gives 0.750 instead of 0.717, one case.
 - **One cross case loses its kit**: in `rest-endpoint-for-network-team`, the
   network team asks for a REST endpoint and the software kits are left out.
   The response names the domain and the number of its kits, so the agent can

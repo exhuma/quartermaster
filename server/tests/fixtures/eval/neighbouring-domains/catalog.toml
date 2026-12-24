@@ -1,0 +1,11 @@
+# Three domains whose work overlaps: programs run on servers, and some make
+# models for 3D printers. For ../CONTEXT-RESULTS.md, "Work between two domains".
+
+[domains.software-development]
+description = "Building and maintaining software: web applications and websites, mobile apps, web APIs and backend services, libraries, front ends, scripts, application databases, CI pipelines and releases."
+
+[domains.system-administration]
+description = "Administering Linux servers: rented and home servers, Ansible playbooks for a server fleet, OpenTofu for cloud servers, firewall and SSH access of a server, backups of servers, monitoring of servers, mail servers, a server that is slow or full."
+
+[domains.making]
+description = "Designing and making physical objects: 3D printing, CAD models, board game inserts and storage boxes."

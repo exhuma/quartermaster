@@ -16,6 +16,7 @@ import pytest
 
 from app import resolver, retrieval_index
 from app.context_filter import ContextFilter, LeftOut
+from app.domain_matching import DomainMatch
 from app.rerank import _RERANK_CONTEXT, _RERANK_SYSTEM
 from app.retrieval import CallerScope, select_hybrid
 from tests.word_embedder import WordEmbedder, match_settings
@@ -352,8 +353,9 @@ def test_the_agent_judges_kits_the_context_fits_only_just(
     scores = {"software-development": software}
     if network is not None:
         scores["network-operations"] = network
+    matches = {i: DomainMatch(s, sure=s >= 0) for i, s in scores.items()}
     monkeypatch.setattr(
-        "app.context_filter.match_domains", lambda *_a, **_k: scores
+        "app.context_filter.match_domains", lambda *_a, **_k: matches
     )
     result = resolver.slim_response(
         resolver.resolve_kits(task="deploy a new service", context="Anything.")
@@ -381,7 +383,9 @@ def test_an_unsure_kit_is_never_inlined(
     fit it, and that the kit finder says the same."""
     monkeypatch.setattr(
         "app.context_filter.match_domains",
-        lambda *_a, **_k: {"software-development": score},
+        lambda *_a, **_k: {
+            "software-development": DomainMatch(score, sure=score >= 0)
+        },
     )
     task = "Deploy a new HTTP API service."
     result = resolver.resolve_kits(task=task, context="Anything.")
@@ -393,6 +397,39 @@ def test_an_unsure_kit_is_never_inlined(
     best = preview["kits"][0]
     assert best["delivery"] == ("inlined" if clear else "listed")
     assert best["only_for"] == ([] if clear else ["software-development"])
+
+
+def test_kits_of_a_more_distant_domain_come_last(
+    domain_catalog: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure a kit that fits the task best does not outrank the others when
+    its domain is much further from the context, also at the limit cut."""
+
+    def ranked(*, distant: bool, limit: int = 8) -> list[str]:
+        matches = {
+            "software-development": DomainMatch(0.1, sure=True),
+            "network-operations": DomainMatch(
+                0.05, sure=False, distant=distant
+            ),
+        }
+        monkeypatch.setattr(
+            "app.context_filter.match_domains", lambda *_a, **_k: matches
+        )
+        _, selection = select_hybrid(
+            "Deploy a new customer VPN service.",
+            limit=limit,
+            subject=None,
+            settings=SimpleNamespace(**match_settings(tmp_path / "cache")),
+            backend=None,
+            scope=CallerScope("Anything."),
+        )
+        return [
+            c["name"] for c in selection["candidates"] if "mandatory" not in c
+        ]
+
+    assert ranked(distant=False)[0] == "net-provisioning"
+    assert ranked(distant=True)[-1] == "net-provisioning"
+    assert "net-provisioning" not in ranked(distant=True, limit=1)
 
 
 def test_no_kit_for_the_context_is_no_gap(

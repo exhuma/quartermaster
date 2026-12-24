@@ -187,7 +187,7 @@ def test_a_context_fits_the_domains_it_is_closest_to(
     matched = match_domains(
         context,
         _DOMAINS,
-        rule=MatchRule(0.1, 0.05),
+        rule=MatchRule(0.1, 0.05, 0.1),
         embedder=WordEmbedder(),
         cache_dir=tmp_path,
     )
@@ -204,12 +204,12 @@ def test_the_best_phrase_of_a_description_counts(tmp_path: Path) -> None:
         matched = match_domains(
             "A web API.",
             [Domain("shop", description)],
-            rule=MatchRule(0.1, 0.0),
+            rule=MatchRule(0.1, 0.0, 0.1),
             embedder=WordEmbedder(),
             cache_dir=tmp_path,
         )
         assert matched is not None
-        return matched["shop"]
+        return matched["shop"].score
 
     assert score("Web APIs.") == score("Bus lines: web APIs, dinner, routers.")
 
@@ -230,20 +230,32 @@ class _Angles:
 
 
 @pytest.mark.parametrize(
-    ("rule", "expected"),
+    ("rule", "sure", "unsure"),
     [
-        (MatchRule(0.05, 0.25), ["near", "far"]),
-        (MatchRule(0.15, 0.25), ["near"]),
-        (MatchRule(0.05, 0.15), ["near"]),
-        (MatchRule(0.35, 0.25), []),
+        (MatchRule(0.0, 0.25, 0.05), ["near", "far"], []),
+        (MatchRule(0.0, 0.25, 0.15), ["near"], ["far"]),
+        (MatchRule(0.0, 0.15, 0.05), ["near"], ["far"]),
+        (MatchRule(0.0, 0.15, 0.15), ["near"], []),
+        (MatchRule(0.15, 0.25, 0.2), ["near"], []),
+        (MatchRule(0.35, 0.25, 0.4), [], []),
+        (MatchRule(0.05, 0.15, 0.05), ["near"], []),
     ],
-    ids=["both", "score", "gap", "none"],
+    ids=[
+        "both-clear",
+        "low-score",
+        "distant",
+        "distant-and-low-score",
+        "below-the-least-score",
+        "none",
+        "no-unsure-step",
+    ],
 )
 def test_the_settings_say_how_close_a_domain_must_be(
-    tmp_path: Path, rule: MatchRule, expected: list[str]
+    tmp_path: Path, rule: MatchRule, sure: list[str], unsure: list[str]
 ) -> None:
-    """Ensure the least lead over the everyday fields (here 0.3 and 0.1) and
-    the largest distance to the closest domain (0.2) both count."""
+    """Ensure the lead over the everyday fields (here 0.3 and 0.1) and the
+    distance to the closest domain (0.2) decide between a clear match, one
+    the agent has to judge, and none."""
     retrieval_index.clear_caches()
     matched = match_domains(
         "context",
@@ -253,4 +265,5 @@ def test_the_settings_say_how_close_a_domain_must_be(
         cache_dir=tmp_path,
     )
     assert matched is not None
-    assert list(matched) == expected
+    assert [i for i, match in matched.items() if match.sure] == sure
+    assert [i for i, match in matched.items() if not match.sure] == unsure

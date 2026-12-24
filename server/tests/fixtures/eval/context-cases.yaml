@@ -5,11 +5,14 @@
 # match rule and its settings, the "held-out" half only measured the result.
 # The "later" ones were written after the limit for unsure contexts was chosen,
 # to test it.
+# The "neighbours" ones test catalogs whose domains overlap; several belong to
+# two domains.
 # "ambiguous" contexts are reported apart: people may disagree about them.
 #
 # Domains by catalog: software-development, network-operations and
 # transit-operations in multi-domain/, software-development alone in
-# software-only/, the others in other-domains/.
+# software-only/, system-administration and making in neighbouring-domains/, the
+# others in other-domains/.
 
 cases:
   - id: shop-api
@@ -972,3 +975,143 @@ cases:
     split: later
     domains: []
     context: "Quality assurance in a bakery: hygiene checks and audits."
+  - id: sys-fleet
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "Ansible repository that sets up and maintains a small fleet of Ubuntu and Debian servers running Docker containers."
+  - id: sys-tofu
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "OpenTofu code for the cloud servers, volumes, firewalls and DNS records of a one-person hosting setup."
+  - id: sys-homelab
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "My home lab: a few mini PCs with Linux, storage and self-hosted services for the family."
+  - id: sys-mail
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "Running our own mail server on a rented VPS."
+  - id: sys-disk
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "A production server is running out of disk space and needs cleaning up."
+  - id: sys-ssh
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "Securing SSH access and the firewall of a public Linux server."
+  - id: sys-backup
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "Backups of servers and databases to object storage, for a small company."
+  - id: sys-short
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "Linux server administration."
+  - id: sys-lay
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "The machine our website runs on is slow and I have to find out why."
+  - id: sys-de
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "Betrieb und Wartung der Linux-Server eines kleinen Vereins, Debian mit Ansible."
+  - id: sys-monitor
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "Monitoring and alerting for our servers with Grafana, for the operations team."
+  - id: sys-desktop
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "My Ubuntu desktop: packages, drivers and dotfiles."
+  - id: sys-nas
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "Synology NAS at home that stores photos and runs some containers."
+  - id: sys-k8s
+    kind: sysadmin
+    split: neighbours
+    domains: [system-administration]
+    context: "Kubernetes cluster of an internal platform team: node upgrades, ingress and certificates."
+  - id: mak-insert
+    kind: making
+    split: neighbours
+    domains: [making]
+    context: "Designing a 3D-printed insert for a board game box, for my own use."
+  - id: mak-printer
+    kind: making
+    split: neighbours
+    domains: [making]
+    context: "3D printing: slicer settings and calibration of my printer."
+  - id: mak-cad
+    kind: making
+    split: neighbours
+    domains: [making]
+    context: "FreeCAD model of a bracket for a shelf, printed in PLA."
+  - id: mak-lid
+    kind: making
+    split: neighbours
+    domains: [making]
+    context: "Lid artwork and trays for a storage box I print at home."
+  - id: mak-short
+    kind: making
+    split: neighbours
+    domains: [making]
+    context: "3D printing project."
+  - id: mix-app-host
+    kind: mixed
+    split: neighbours
+    domains: [software-development, system-administration]
+    context: "Web application in Python that we also deploy and run on our own servers with Docker Compose."
+  - id: mix-devops
+    kind: mixed
+    split: neighbours
+    domains: [software-development, system-administration]
+    context: "DevOps for a small product: build pipeline, container images, and the servers they run on."
+  - id: mix-tool3d
+    kind: mixed
+    split: neighbours
+    domains: [software-development, making]
+    context: "Python tool that generates 3D-printable box inserts from a parts list."
+  - id: mix-collection
+    kind: mixed
+    split: neighbours
+    domains: [software-development, system-administration]
+    context: "Ansible collection published for customers who install our product on their own servers."
+  - id: mix-exporter
+    kind: mixed
+    split: neighbours
+    domains: [software-development, system-administration]
+    context: "Small Go program that exports server metrics, run by systemd on every host."
+  - id: oth-datacentre-hr
+    kind: neighbour-other
+    split: neighbours
+    domains: []
+    context: "Hiring a system administrator for our company."
+  - id: oth-vendor
+    kind: neighbour-other
+    split: neighbours
+    domains: []
+    context: "Marketing texts for a web hosting provider."
+  - id: oth-boardgame
+    kind: neighbour-other
+    split: neighbours
+    domains: []
+    context: "Planning a board game evening with friends."
+  - id: oth-craft
+    kind: neighbour-other
+    split: neighbours
+    domains: []
+    context: "Knitting patterns for children's clothes."

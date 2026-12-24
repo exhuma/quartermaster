@@ -292,6 +292,8 @@ def select_hybrid(
     mandatory kits are appended after the *limit* cut.
     The match is weak when no retrieved kit reaches the
     ``selection_min_score`` cosine similarity; the kits are still returned.
+    Kits of a domain much further from the context than another one rank last
+    and do not make a match strong.
     A successful rerank decides instead of the score.
 
     :param task: The task text.
@@ -344,7 +346,8 @@ def select_hybrid(
     engine = ENGINE_HYBRID if embedder is not None else ENGINE_BM25
     retrieved = len(hits)
     rerank_info: dict[str, Any] | None = None
-    weak = _is_weak(hits, getattr(settings, "selection_min_score", 0.0))
+    near = [h for h in hits if h.doc.name not in context_filter.distant]
+    weak = _is_weak(near or hits, getattr(settings, "selection_min_score", 0.0))
     if backend is not None and hits:
         reranked, rerank_info = _run_rerank(
             backend, task, hits, settings, context
@@ -353,9 +356,14 @@ def select_hybrid(
             engine += RERANK_SUFFIX
             hits, weak = reranked, False
     confidence = "low" if weak or not hits else "medium"
+    if not engine.endswith(RERANK_SUFFIX):
+        # An LLM has weighed the context, the fused ranking has not: kits of
+        # a domain much further away than another go last.
+        hits = sorted(hits, key=lambda h: h.doc.name in context_filter.distant)
+    hits = hits[: max(1, min(limit, 30))]
     selected = [
         _candidate(h, i if engine.endswith(RERANK_SUFFIX) else None, confidence)
-        for i, h in enumerate(hits[: max(1, min(limit, 30))], 1)
+        for i, h in enumerate(hits, 1)
     ]
     return engine, {
         "candidates": selected
