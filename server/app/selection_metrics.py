@@ -13,16 +13,27 @@ production proxy for selection recall without ever looking at the task:
 - a fetch that cannot be attributed to anyone says nothing and is
   ``unlinked``.
 
-**Linking heuristic.** Each response is remembered in memory, keyed by who
-asked: the MCP session id on a handshake-era connection, else the caller's
-authenticated subject. A fetch looks up the newest remembered response of
-the same key that offered the kit, within :data:`SESSION_WINDOW_SECONDS`
-for a session (sessions are long-lived and their id is unambiguous) or
-:data:`CALLER_WINDOW_SECONDS` for a caller (a sessionless caller may run
-several agents at once, so only a short window is meaningful). Without a
-session or subject the fetch is unlinked. The memory holds at most
-:data:`MAX_KEYS` keys and is lost on restart; keys are never persisted,
+**Linking.** Each response is remembered in memory under its conversation
+(:mod:`app.conversation`), and under who asked: the MCP session id on a
+handshake-era connection, else the caller's authenticated subject. A fetch that
+names a conversation links to that one's newest response that offered the kit.
+Skill files are read without a conversation, and an agent may leave it out:
+such a fetch looks under who asked instead, within
+:data:`SESSION_WINDOW_SECONDS` for a session or conversation (their ids are
+long-lived and unambiguous) or :data:`CALLER_WINDOW_SECONDS` for a caller (a
+sessionless caller may run several agents at once, so only a short window is
+meaningful). With none of the three the fetch is unlinked. The memory holds at
+most :data:`MAX_KEYS` keys and is lost on restart; keys are never persisted,
 exported or used as metric labels.
+
+Kits are recorded under their caller-independent key
+(:attr:`app.visibility.VisibleKit.key`). The local store keeps it; its readers
+name only the kits their viewer may see. The exported metrics go to people who
+are no callers of ours, so they carry the names of company-wide kits only and
+count the others as :data:`TEAM_KIT` or :data:`PRIVATE_KIT`.
+
+:mod:`app.followups` turns the same events around: of the kits offered, which
+were opened.
 
 Every recording is best-effort and never raises into a request.
 """
@@ -36,10 +47,10 @@ import uuid
 from collections import OrderedDict
 from typing import Any
 
-from app import telemetry
+from app import followups, telemetry
 from app.identity import current_sub
 from app.observability import local_store
-from app.retrieval import ALWAYS_SELECT_REASON
+from app.retrieval import MANDATORY_REASON
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +63,22 @@ MAX_KEYS = 2048
 #: Most responses remembered per session/caller.
 MAX_OFFERS_PER_KEY = 16
 
-#: Rank label of an ``always_select`` kit appended after the limit cut.
+#: Rank label of a mandatory kit appended after the limit cut.
 ALWAYS = "always"
+
+#: Exported label of every team's kit, and of every private one.
+TEAM_KIT = "(team)"
+PRIVATE_KIT = "(private)"
+
+# Who asked: a conversation or session with its caller, or a caller alone.
+_CallerKey = tuple[str, ...]
+
+
+def _exported(key: str) -> str:
+    """Return the metric label for the kit with *key*."""
+    if key.startswith("~"):
+        return PRIVATE_KIT
+    return TEAM_KIT if "/" in key else key
 
 
 class _Offer:
@@ -75,9 +100,9 @@ class OfferLedger:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._offers: OrderedDict[tuple[str, str], list[_Offer]] = OrderedDict()
+        self._offers: OrderedDict[_CallerKey, list[_Offer]] = OrderedDict()
 
-    def remember(self, key: tuple[str, str], offer: _Offer) -> None:
+    def remember(self, key: _CallerKey, offer: _Offer) -> None:
         """Remember *offer* as the newest response for *key*."""
         with self._lock:
             offers = self._offers.pop(key, [])
@@ -86,14 +111,9 @@ class OfferLedger:
             while len(self._offers) > MAX_KEYS:
                 self._offers.popitem(last=False)
 
-    def find(self, key: tuple[str, str], kit: str) -> _Offer | None:
+    def find(self, key: _CallerKey, kit: str) -> _Offer | None:
         """Return the newest offer of *kit* to *key* within its window."""
-        window = (
-            SESSION_WINDOW_SECONDS
-            if key[0] == "session"
-            else CALLER_WINDOW_SECONDS
-        )
-        horizon = time.monotonic() - window
+        horizon = time.monotonic() - _window(key)
         with self._lock:
             for offer in reversed(self._offers.get(key, [])):
                 if offer.ts < horizon:
@@ -111,12 +131,30 @@ class OfferLedger:
 _ledger = OfferLedger()
 
 
-def _key(session_id: str | None) -> tuple[str, str] | None:
-    """Return who asked: the session, else the caller, else ``None``."""
-    if session_id:
-        return ("session", session_id)
+def _window(key: _CallerKey) -> float:
+    """Return how long the offers to *key* stay linkable."""
+    if key[0] == "caller":
+        return CALLER_WINDOW_SECONDS
+    return SESSION_WINDOW_SECONDS
+
+
+def _keys(session_id: str | None, conversation: str | None) -> list[_CallerKey]:
+    """Return the keys of who asked, the most precise first: the
+    conversation, then the session or else the caller."""
     subject = current_sub()
-    return ("caller", subject) if subject else None
+    keys: list[_CallerKey] = []
+    if conversation:
+        keys.append(("conversation", conversation, subject or ""))
+    if session_id:
+        keys.append(("session", session_id, subject or ""))
+    elif subject:
+        keys.append(("caller", subject))
+    return keys
+
+
+def _who(session_id: str | None) -> _CallerKey | None:
+    """Return who asked, whichever conversation it was."""
+    return next(iter(_keys(session_id, None)), None)
 
 
 def record_resolve(
@@ -124,27 +162,35 @@ def record_resolve(
     *,
     response_tokens: int,
     session_id: str | None,
+    conversation: str | None = None,
+    context: str | None = None,
 ) -> None:
     """
     Record a ``resolve_kits`` response and remember what it offered.
 
     :param result: The full resolver result (diagnostic fields included):
         ``engine``, ``candidates``, ``rerank``, ``confidence`` and ``kits``,
-        each kit with ``name`` and ``reasons``.
+        each kit with ``name``, ``key`` and ``reasons``.
     :param response_tokens: Tokens of the payload returned to the client.
     :param session_id: The MCP session id, or ``None`` when sessionless.
+    :param conversation: The conversation's id, if it has one.
+    :param context: The context the agent passed. Its text is not recorded.
     """
     try:
         resolve_id = uuid.uuid4().hex
         ranks: dict[str, int] = {}
         forced: set[str] = set()
         for rank, kit in enumerate(result.get("kits", []), start=1):
-            ranks[kit["name"]] = rank
-            if kit.get("reasons") == [ALWAYS_SELECT_REASON]:
-                forced.add(kit["name"])
-        key = _key(session_id)
-        if key is not None and ranks:
-            _ledger.remember(key, _Offer(resolve_id, ranks, forced))
+            key_of_kit = kit.get("key", kit["name"])
+            ranks[key_of_kit] = rank
+            if kit.get("reasons") == [MANDATORY_REASON]:
+                forced.add(key_of_kit)
+        if ranks:
+            offer = _Offer(resolve_id, ranks, forced)
+            for key in _keys(session_id, conversation):
+                _ledger.remember(key, offer)
+        followups.record_offers(result, conversation, _who(session_id))
+        asked_again = followups.record_context(result, context, conversation)
         needs_clarification = result.get("needs_clarification") is not None
         engine = result.get("engine") or "none"
         rerank = result.get("rerank")
@@ -153,9 +199,14 @@ def record_resolve(
             engine=engine,
             confidence=result.get("confidence") or "none",
             needs_clarification=needs_clarification,
+            context={
+                "context_source": "agent" if context else "none",
+                "context_filter": result.get("context_filter", "none"),
+                "asked_again": asked_again,
+            },
             candidates=candidates,
             offers=[
-                (kit, ALWAYS if kit in forced else str(rank))
+                (_exported(kit), ALWAYS if kit in forced else str(rank))
                 for kit, rank in ranks.items()
             ],
             response_tokens=response_tokens,
@@ -180,22 +231,24 @@ def record_fetch(
     version: str | None,
     via: str,
     session_id: str | None,
+    conversation: str | None = None,
     section_ids: list[str] | None = None,
 ) -> None:
     """
     Record a fetch of kit content, linked to the offer that preceded it.
 
-    :param kit: Kit name.
+    :param kit: The kit's :attr:`app.visibility.VisibleKit.key`.
     :param version: The major served, when known.
     :param via: ``get_kit``, ``resources/read`` or ``skills/get``.
     :param session_id: The MCP session id, or ``None`` when sessionless.
+    :param conversation: The conversation the agent named, if it is known.
     :param section_ids: Sections the fetch carried, for the opt-in
         section-level metric.
     """
     try:
-        key = _key(session_id)
-        offer = _ledger.find(key, kit) if key is not None else None
-        if key is None:
+        keys = _keys(session_id, conversation)[:1]
+        offer = _ledger.find(keys[0], kit) if keys else None
+        if not keys:
             label = "unlinked"
         elif offer is None:
             label = "none"
@@ -203,17 +256,26 @@ def record_fetch(
             label = ALWAYS
         else:
             label = str(offer.ranks[kit])
+        exported = _exported(kit)
         telemetry.record_fetch(
-            kit=kit, via=via, offered_rank=label, section_ids=section_ids or []
+            kit=exported,
+            via=via,
+            offered_rank=label,
+            # Section ids of a kit nobody may be told about stay here too.
+            section_ids=(section_ids or []) if exported == kit else [],
         )
         local_store.record_fetch(
             kit=kit,
             version=version,
             via=via,
-            linked=key is not None,
+            linked=bool(keys),
             resolve_id=offer.resolve_id if offer else None,
             offered_rank=offer.ranks[kit] if offer else None,
         )
+        if via != "skills/get":  # lists the files, returns no text
+            who = _who(session_id)
+            window = _window(who) if who else 0
+            followups.record_opened(kit, conversation, who, window)
     except Exception:  # noqa: BLE001 - metrics must never break a fetch
         logger.debug("selection record_fetch failed", exc_info=True)
 
@@ -221,3 +283,4 @@ def record_fetch(
 def reset_for_tests() -> None:
     """Forget every remembered offer (test hook only)."""
     _ledger.clear()
+    followups.reset_for_tests()

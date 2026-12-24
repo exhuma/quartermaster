@@ -1,0 +1,20 @@
+summary = "Release a new version of an application: version numbers, changelog, CI pipeline, staged rollout and rollback of a bad deploy."
+domains = ["software-development"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Release rules that are never skipped"
+always_load = true
+
+[[sections]]
+file = "rollout.md"
+title = "Staged rollout"
+gloss = "Canary first, then the rest, watching error rates"
+always_load = false
+
+[[sections]]
+file = "rollback.md"
+title = "Rolling back"
+gloss = "Redeploy the previous image when a release misbehaves"
+always_load = false

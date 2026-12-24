@@ -24,12 +24,14 @@ def _kit(
     section: str = "invariant",
     always_load: bool = True,
     manifest: dict | None = None,
+    domains: str = "[]",
 ) -> None:
     instr = root / name / version / "instructions"
     instr.mkdir(parents=True)
     (instr / f"{section}.md").write_text("## Rules\n\nDo it.\n")
     (instr / "index.toml").write_text(
-        f"summary = {json.dumps(summary)}\n\n"
+        f"summary = {json.dumps(summary)}\n"
+        f"domains = {domains}\n\n"
         "[[sections]]\n"
         f'file = "{section}.md"\n'
         'title = "Rules"\n'
@@ -89,6 +91,57 @@ def test_broken_index_is_an_error(catalog, capsys) -> None:
     assert code == 1
     assert _codes(report, "errors") == [("broken", "load")]
     assert report["errors"][0]["message"]
+
+
+def test_domain_problems_are_errors(catalog, capsys) -> None:
+    """
+    Ensure a domain tag no catalog.toml declares and a malformed domains
+    value are errors, and a declared tag is not.
+    """
+    (catalog / "catalog.toml").write_text(
+        '[domains.networks]\ndescription = "Network operations."\n'
+    )
+    _kit(catalog, "infra", _ALPHA, domains='["networks"]')
+    _kit(catalog, "operators", _BETA, domains='["networks", "baking"]')
+    _kit(catalog, "malformed", "Release notes for desktop apps", domains="1")
+
+    code, report = _run(catalog, capsys)
+
+    assert code == 1
+    assert _codes(report, "errors") == [
+        ("malformed", "load"),
+        ("operators", "unknown-domain"),
+    ]
+    assert report["errors"][1]["message"].endswith(": baking")
+
+
+def test_rules_problems_are_reported(catalog, capsys) -> None:
+    """
+    Ensure the rules file is checked: a malformed part and offering a kit the
+    layer does not hold are errors; a mandatory name no kit here holds, and
+    always_select, are warnings.
+    """
+    _kit(catalog, "infra", _ALPHA, manifest={"always_select": True})
+    (catalog / "catalog.toml").write_text(
+        'mandatory = ["infra", "elsewhere", "other-team/kit"]\n'
+        "[offer]\nghost = 2026-12-01\n[domains.Bad]\n"
+    )
+
+    code, report = _run(catalog, capsys, "--team", "design")
+    _, company = _run(catalog, capsys)
+
+    assert code == 1
+    assert "ignores 'offer'" in company["errors"][1]["message"]
+    assert _codes(report, "errors") == [
+        ("*", "catalog"),
+        ("ghost", "offer-unknown-kit"),
+    ]
+    assert "ignores 'domains'" in report["errors"][0]["message"]
+    assert _codes(report, "warnings")[:2] == [
+        ("elsewhere", "mandatory-unknown"),
+        ("infra", "manifest-keys"),
+    ]
+    assert "'mandatory' in catalog.toml" in report["warnings"][1]["message"]
 
 
 def test_unservable_majors_are_errors(catalog, capsys) -> None:

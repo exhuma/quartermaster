@@ -97,7 +97,8 @@ module-auth-oidc = "v1"
   client the token was issued to). A list claim such as `groups` or `aud`
   matches when it contains `match.value`. Clients that sign in with the
   `X-Client-Id`/`X-Client-Secret` headers expose their client id as `azp`.
-- `pins` maps kit names to majors (`"v<N>"`).
+- `pins` maps kit names to majors (`"v<N>"`). A kit of a team may be named
+  `"team/name"`, in quotes.
 - The file is read at startup. A missing file, invalid TOML, an unknown key, a
   malformed pin or a duplicate profile name stops startup with an error that
   names the file.

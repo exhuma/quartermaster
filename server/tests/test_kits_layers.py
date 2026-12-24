@@ -13,12 +13,15 @@ Covers:
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.config import KitLayerConfig, Settings, load_layers_from_toml
+from app.identity import reset_identity, set_identity
 from app.kits import (
     KitLayerNotFoundError,
     KitLayerReadonlyError,
@@ -28,13 +31,17 @@ from app.kits import (
     read_kit_outline,
 )
 from app.services import kit_service as svc
-from app.services.kit_service import _layer_path, _layer_write_path
+from app.services.kit_access import (
+    default_write_root,
+    readable_layer,
+    writable_layer,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-_APPLICABILITY: dict = {"always_select": False}
+_APPLICABILITY: dict = {"requires_tools": []}
 
 
 def _make_kit(root: Path, name: str, binding: bool = False) -> None:
@@ -533,10 +540,10 @@ def test_binding_section_content_from_base_instr_dir(
 # ---------------------------------------------------------------------------
 
 
-def test_layer_path_resolves(
+def test_readable_layer_resolves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_layer_path returns the path for a named layer."""
+    """readable_layer returns the path for a named layer."""
     base = tmp_path / "base"
     base.mkdir()
     layers = [KitLayerConfig(name="base", path=base, readonly=True)]
@@ -551,13 +558,13 @@ def test_layer_path_resolves(
             },
         )(),
     )
-    assert _layer_path("base") == base
+    assert readable_layer("base") == base
 
 
-def test_layer_path_unknown_raises(
+def test_readable_layer_unknown_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_layer_path raises KitLayerNotFoundError for an unknown layer name."""
+    """readable_layer raises KitLayerNotFoundError for an unknown layer name."""
     layers = [KitLayerConfig(name="base", path=tmp_path, readonly=True)]
     monkeypatch.setattr(
         "app.kits.get_settings",
@@ -571,13 +578,21 @@ def test_layer_path_unknown_raises(
         )(),
     )
     with pytest.raises(KitLayerNotFoundError):
-        _layer_path("nonexistent")
+        readable_layer("nonexistent")
 
 
-def test_layer_write_path_blocks_readonly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.fixture()
+def admin() -> Iterator[None]:
+    """Bind a caller with the admin role."""
+    tokens = set_identity("ada", None, roles={"ai-skill-admin"})
+    yield
+    reset_identity(tokens)
+
+
+def test_writable_layer_blocks_readonly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin: None
 ) -> None:
-    """_layer_write_path raises KitLayerReadonlyError for readonly layers."""
+    """writable_layer raises KitLayerReadonlyError for readonly layers."""
     layers = [KitLayerConfig(name="company", path=tmp_path, readonly=True)]
     monkeypatch.setattr(
         "app.kits.get_settings",
@@ -591,7 +606,7 @@ def test_layer_write_path_blocks_readonly(
         )(),
     )
     with pytest.raises(KitLayerReadonlyError):
-        _layer_write_path("company")
+        writable_layer("company")
 
 
 def _settings_with_layers(
@@ -608,31 +623,31 @@ def _settings_with_layers(
     )
 
 
-def test_layer_write_path_blocks_rest_readonly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_writable_layer_blocks_rest_readonly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin: None
 ) -> None:
     """A rest-readonly layer is refused for REST writes."""
     layers = [KitLayerConfig(name="locked", path=tmp_path, readonly_rest=True)]
     _settings_with_layers(layers, monkeypatch)
     with pytest.raises(KitLayerReadonlyError):
-        _layer_write_path("locked")
+        writable_layer("locked")
 
 
-def test_layer_write_path_allows_webdav_only_readonly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_writable_layer_allows_webdav_only_readonly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin: None
 ) -> None:
     """A webdav-only readonly layer stays writable over REST."""
     layers = [
         KitLayerConfig(name="synced", path=tmp_path, readonly_webdav=True)
     ]
     _settings_with_layers(layers, monkeypatch)
-    assert _layer_write_path("synced") == tmp_path
+    assert writable_layer("synced") == tmp_path
 
 
 def test_list_kits_editable_reflects_rest_readonly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """svc.list_kits marks kits from a rest-readonly layer editable=False."""
+    """svc.list_kits marks kits of a rest-readonly layer editable_here=False."""
     writable = tmp_path / "writable"
     locked = tmp_path / "locked"
     writable.mkdir()
@@ -645,8 +660,8 @@ def test_list_kits_editable_reflects_rest_readonly(
     ]
     _settings_with_layers(layers, monkeypatch)
     by_name = {k["name"]: k for k in svc.list_kits()}
-    assert by_name["free-kit"]["editable"] is True
-    assert by_name["locked-kit"]["editable"] is False
+    assert by_name["free-kit"]["editable_here"] is True
+    assert by_name["locked-kit"]["editable_here"] is False
 
 
 def test_dav_resolve_layers_uses_webdav_surface_flag(
@@ -671,8 +686,7 @@ def test_dav_resolve_layers_uses_webdav_surface_flag(
     )
     monkeypatch.setenv("QM_KIT_LAYERS_FILE", str(toml_file))
     layers = _resolve_layers()
-    # Tuple shape is (name, path, readonly) where readonly is webdav-effective.
-    by_name = {name: readonly for name, _path, readonly in layers}
+    by_name = {layer.name: layer.webdav_readonly for layer in layers}
     assert by_name["synced"] is True
     assert by_name["team"] is False
 
@@ -763,9 +777,12 @@ def test_delete_kit_from_specific_layer(
 
 
 def test_write_default_root_uses_writable_layer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin: None
 ) -> None:
-    """Writes without explicit root go to the last non-readonly layer."""
+    """
+    Ensure a kit created without naming a layer goes to the last writable
+    company-wide layer, not to a team's that comes later.
+    """
     base = tmp_path / "base"
     overlay = tmp_path / "overlay"
     base.mkdir()
@@ -774,6 +791,7 @@ def test_write_default_root_uses_writable_layer(
     layers = [
         KitLayerConfig(name="base", path=base, readonly=True),
         KitLayerConfig(name="overlay", path=overlay, readonly=False),
+        KitLayerConfig(name="design", path=tmp_path / "design", role="design"),
     ]
     monkeypatch.setattr(
         "app.kits.get_settings",
@@ -800,6 +818,7 @@ def test_write_default_root_uses_writable_layer(
                 body="# Core\n\nBody.",
             )
         ],
+        root=default_write_root(),
     )
     # Should land in overlay (the last writable layer)
     assert (overlay / "auto-routed").is_dir()
@@ -861,8 +880,8 @@ def _make_client(
         lambda: mock_settings,
     )
     # These tests cover layer routing + status mapping, not authorization
-    # (see test_authz.py); act as an editor so the write-gate is satisfied.
-    monkeypatch.setattr("app.authz.is_editor", lambda _sub: True)
+    # (see test_authz.py); act as an admin so the write-gate is satisfied.
+    monkeypatch.setattr("app.authz.is_admin", lambda _roles: True)
 
     app = FastAPI()
     app.include_router(kits_layers.router)
@@ -917,6 +936,51 @@ def test_rest_list_kits_in_layer(
     names = [k["name"] for k in resp.json()]
     assert "base-kit" in names
     assert "overlay-kit" not in names
+
+
+def test_rest_layer_list_reports_broken_kit_and_lists_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure a layer with a broken kit lists the others and flags it."""
+    base = tmp_path / "base"
+    base.mkdir()
+    _make_kit(base, "good-kit")
+    _make_kit(base, "bad-kit")
+    (base / "bad-kit/v1/instructions/index.toml").write_text("not = [toml")
+
+    client = _make_client(
+        monkeypatch, tmp_path, [KitLayerConfig(name="base", path=base)]
+    )
+    resp = client.get("/api/kits/layers/base", headers={"Accept": _VENDOR})
+
+    assert resp.status_code == 200
+    kits = {k["name"]: k for k in resp.json()}
+    assert kits["good-kit"]["broken"] is False
+    assert kits["good-kit"]["description"] == "Summary for good-kit"
+    assert kits["bad-kit"]["broken"] is True
+    assert kits["bad-kit"]["error"]
+
+
+def test_rest_layer_list_does_not_show_server_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure the layer list names no file path of the server."""
+    base = tmp_path / "base"
+    base.mkdir()
+    client = _make_client(
+        monkeypatch, tmp_path, [KitLayerConfig(name="base", path=base)]
+    )
+    resp = client.get("/api/kits/layers", headers={"Accept": _VENDOR})
+
+    assert resp.json() == [
+        {
+            "name": "base",
+            "readonly": False,
+            "rest_readonly": False,
+            "webdav_readonly": False,
+        }
+    ]
+    assert str(tmp_path) not in resp.text
 
 
 def test_rest_create_kit_in_layer(
@@ -1115,12 +1179,12 @@ def test_webdav_resolves_from_layers_file(
     monkeypatch.setenv("QM_KITS_ROOT", str(tmp_path / "ignored"))
 
     resolved = _resolve_layers()
-    assert [(n, ro) for n, _p, ro in resolved] == [
+    assert [(x.name, x.webdav_readonly) for x in resolved] == [
         ("company", True),
         ("team", False),
     ]
     # Relative paths resolved against the TOML file's directory.
-    assert resolved[0][1] == (tmp_path / "company").resolve()
+    assert resolved[0].path == (tmp_path / "company").resolve()
 
 
 def test_webdav_single_root_backward_compat(
@@ -1133,4 +1197,138 @@ def test_webdav_single_root_backward_compat(
     monkeypatch.setenv("QM_KITS_ROOT", str(tmp_path))
 
     resolved = _resolve_layers()
-    assert resolved == [("default", tmp_path, False)]
+    assert [(x.name, x.path, x.webdav_readonly) for x in resolved] == [
+        ("default", tmp_path, False)
+    ]
+
+
+def _layers_file(tmp_path: Path, body: str) -> Path:
+    path = tmp_path / "layers.toml"
+    path.write_text(f'[[layer]]\nname = "design"\npath = "/abs/d"\n{body}')
+    return path
+
+
+def test_load_layers_reads_the_team_fields(tmp_path: Path) -> None:
+    """Ensure role, title and source_url make a layer a team's catalog."""
+    path = _layers_file(
+        tmp_path,
+        'role = "team-design"\ntitle = "Design"\n'
+        'source_url = "https://git.example.com/d"\n',
+    )
+    (layer,) = load_layers_from_toml(path)
+    assert (layer.role, layer.title, layer.source_url) == (
+        "team-design",
+        "Design",
+        "https://git.example.com/d",
+    )
+    assert not layer.company_wide
+    assert load_layers_from_toml(_layers_file(tmp_path, ""))[0].company_wide
+
+
+@pytest.mark.parametrize(
+    ("body", "name", "message"),
+    [
+        ('role = ""\n', "design", "non-empty"),
+        ('role = "r"\n', "Design Team", "team id"),
+        ('source_url = "ftp://x/y"\n', "design", "http"),
+    ],
+)
+def test_load_layers_rejects_bad_team_fields(
+    tmp_path: Path, body: str, name: str, message: str
+) -> None:
+    """Ensure malformed team fields fail at startup."""
+    path = _layers_file(tmp_path, body)
+    path.write_text(path.read_text().replace('"design"', f'"{name}"'))
+    with pytest.raises(ValueError, match=message):
+        load_layers_from_toml(path)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "clash"),
+    [
+        (("kits", None), ("kits/teams/a", "r"), True),
+        (("kits/teams/a", "r"), ("kits", None), True),
+        (("a", "r"), ("a", "s"), True),
+        (("a", "r"), ("link-to-a", "s"), True),
+        (("a", "r"), ("a-b", "s"), False),
+        (("kits", None), ("kits/site", None), False),
+        (("kits", None), ("kits", None), False),
+    ],
+)
+def test_a_teams_folder_overlaps_no_other(
+    tmp_path: Path,
+    first: tuple[str, str | None],
+    second: tuple[str, str | None],
+    clash: bool,
+) -> None:
+    """Ensure startup refuses folders through which one team's files would
+    be open to others, naming both layers, and only those."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "link-to-a").symlink_to("a")
+    body = "".join(
+        f'[[layer]]\nname = "{name}"\npath = "{path}"\n'
+        + (f'role = "{role}"\n' if role else "")
+        for name, (path, role) in (("one", first), ("two", second))
+    )
+    file = tmp_path / "layers.toml"
+    file.write_text(body)
+    if clash:
+        with pytest.raises(ValueError, match="'one' and 'two' overlap"):
+            load_layers_from_toml(file)
+    else:
+        assert len(load_layers_from_toml(file)) == 2
+
+
+@pytest.mark.parametrize(
+    ("kits", "private"), [("data", "data/private"), ("data/kits", "data")]
+)
+@pytest.mark.parametrize("layers_file", [True, False])
+def test_private_kits_lie_outside_the_layers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kits: str,
+    private: str,
+    layers_file: bool,
+) -> None:
+    """Ensure startup refuses a layer through which everybody could read the
+    private kits of all users."""
+    file = tmp_path / "layers.toml"
+    file.write_text(f'[[layer]]\nname = "default"\npath = "{kits}"\n')
+    monkeypatch.delenv("QM_KITS_ROOT", raising=False)
+    monkeypatch.delenv("QM_KIT_LAYERS_FILE", raising=False)
+    where = (
+        {"kit_layers_file": file}
+        if layers_file
+        else {"kits_root": tmp_path / kits}
+    )
+    with pytest.raises(ValueError, match="'default'.*QM_PRIVATE_KITS_ROOT"):
+        Settings(
+            auth_disabled=True,
+            private_kits_root=tmp_path / private,
+            **where,  # type: ignore[arg-type]
+        )
+
+
+def test_the_documented_layouts_load(tmp_path: Path) -> None:
+    """Ensure the layers files of the operator documentation are accepted."""
+    docs = Path(__file__).parents[2] / "docs" / "operator"
+    found = 0
+    for page in ("teams.md", "kit-layers.md"):
+        for block in re.findall(
+            r"```toml\n(.*?)```", (docs / page).read_text(), re.DOTALL
+        ):
+            if "[[layer]]" not in block:
+                continue
+            found += 1
+            file = tmp_path / "layers.toml"
+            file.write_text(block)
+            assert load_layers_from_toml(file)
+    assert found == 2
+
+
+def test_prompt_layers_may_not_be_teams(tmp_path: Path) -> None:
+    """Ensure prompt layers reject the team fields."""
+    with pytest.raises(ValueError, match="kit layers only"):
+        load_layers_from_toml(
+            _layers_file(tmp_path, 'role = "r"\n'), kits=False
+        )

@@ -1,33 +1,52 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { errorMessage } from '@/api'
-import AudienceField from '@/components/AudienceField.vue'
-import { useKits } from '@/composables/useKits'
+import KitPlaceField from '@/components/kits/KitPlaceField.vue'
+import { addressOf, useKits } from '@/composables/useKits'
+import { useKitPlaces } from '@/composables/useKitPlaces'
 import { nameRule } from '@/rules'
 
 const emit = defineEmits<{
-  /** The kit exists now. */
+  /** The kit exists now, under this address. */
   created: [kit: { name: string; private: boolean }]
 }>()
 const open = defineModel<boolean>({ required: true })
 
 const { createKit } = useKits()
+const { places, load } = useKitPlaces()
 const name = ref('')
 const summary = ref('')
-const isPrivate = ref(true)
+const chosen = ref('private')
 const error = ref('')
+
+// The first place that is not only the user's: someone who can add to their
+// team's catalog usually means to.
+watch(open, async (value) => {
+  if (!value) return
+  await load()
+  chosen.value = places.value[0].key
+})
+
+const place = computed(
+  () => places.value.find((p) => p.key === chosen.value) ?? places.value.at(-1)!
+)
 
 async function submit(): Promise<void> {
   error.value = ''
+  const { scope, team } = place.value
   try {
-    await createKit(name.value, summary.value, isPrivate.value)
+    await createKit(name.value, summary.value, { scope, team })
   } catch (err) {
     error.value = errorMessage(err)
     return
   }
   open.value = false
-  emit('created', { name: name.value, private: isPrivate.value })
+  emit('created', {
+    name:
+      scope === 'private' ? name.value : addressOf(name.value, team ?? null),
+    private: scope === 'private',
+  })
   name.value = summary.value = ''
 }
 </script>
@@ -52,7 +71,7 @@ async function submit(): Promise<void> {
           rows="2"
           auto-grow
         />
-        <AudienceField v-model="isPrivate" />
+        <KitPlaceField v-model="chosen" :places="places" />
       </v-card-text>
       <v-card-actions>
         <v-spacer />

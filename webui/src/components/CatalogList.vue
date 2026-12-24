@@ -3,6 +3,8 @@
 import { computed } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 
+import CatalogHead from '@/components/CatalogHead.vue'
+
 export interface CatalogEntry {
   name: string
   private: boolean
@@ -11,8 +13,6 @@ export interface CatalogEntry {
   description: string
   /** Why the entry cannot be loaded. */
   error?: string | null
-  /** Parts of the entry that match the search. */
-  hits?: { title: string; to: RouteLocationRaw }[]
 }
 
 const props = defineProps<{
@@ -39,19 +39,12 @@ const groups = computed(() => {
 </script>
 
 <template>
-  <div class="head">
-    <div class="d-flex align-center justify-space-between mb-1">
-      <span class="text-medium-emphasis">{{ entries.length }} {{ noun }}</span>
-      <v-btn color="primary" @click="emit('create')">New</v-btn>
-    </div>
-    <v-text-field
-      v-model="search"
-      :label="`Search ${noun}`"
-      type="search"
-      single-line
-      clearable
-    />
-  </div>
+  <CatalogHead
+    v-model:search="search"
+    :count="entries.length"
+    :noun="noun"
+    @create="emit('create')"
+  />
 
   <p v-if="loaded && !entries.length" class="px-4 text-medium-emphasis">
     {{ search ? 'Nothing matches your search.' : `There are no ${noun} yet.` }}
@@ -82,25 +75,7 @@ const groups = computed(() => {
           }"
           color="primary"
         />
-        <v-list-item
-          v-for="hit in entry.hits"
-          :key="hit.title"
-          :to="hit.to"
-          :title="hit.title"
-          :active="false"
-          class="pl-8 text-medium-emphasis"
-        />
       </template>
     </template>
   </v-list>
 </template>
-
-<style scoped>
-.head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  padding: 12px 12px 8px 16px;
-  background: rgb(var(--v-theme-background));
-}
-</style>

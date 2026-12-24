@@ -676,7 +676,7 @@ def test_catalog_entries_strict_raises(
 
 
 # ---------------------------------------------------------------------------
-# `always_select` manifest field and selection bypass
+# Manifest validation
 # ---------------------------------------------------------------------------
 
 
@@ -685,22 +685,12 @@ def _base_manifest_dict(**overrides: object) -> dict:
     return dict(overrides)
 
 
-def test_validate_manifest_always_select_defaults_false() -> None:
-    """A manifest with no ``always_select`` key parses unchanged."""
-    applicability = _validate_manifest(_base_manifest_dict(), "kit-x")
-    assert applicability.always_select is False
-
-
-def test_validate_manifest_always_select_true() -> None:
+def test_validate_manifest_always_select_has_no_effect() -> None:
+    """The removed key still loads but only counts as an ignored key."""
     applicability = _validate_manifest(
         _base_manifest_dict(always_select=True), "kit-x"
     )
-    assert applicability.always_select is True
-
-
-def test_validate_manifest_rejects_non_bool_always_select() -> None:
-    with pytest.raises(ValueError):
-        _validate_manifest(_base_manifest_dict(always_select="yes"), "kit-x")
+    assert applicability.ignored_keys == ("always_select",)
 
 
 def test_validate_manifest_requires_tools_defaults_empty() -> None:
@@ -811,11 +801,9 @@ def test_compare_kit_versions_no_false_positive_substring(
 ) -> None:
     """Words that merely contain a keyword as a substring must not trip
     the user-facing warning (the old `user.facing` wildcard did)."""
-    ai_dir = tmp_path / "my-kit" / "v1" / ".ai"
-    ai_dir.mkdir(parents=True)
-    (ai_dir / "instructions.md").write_text(
-        "# Agent instructions: my-kit\n\nDescription.", encoding="utf-8"
-    )
+    instructions = tmp_path / "my-kit" / "v1" / "instructions"
+    instructions.mkdir(parents=True)
+    (instructions / "index.toml").touch()
     (tmp_path / "my-kit" / "CHANGELOG.md").write_text(
         "# Changelog: my-kit\n\n"
         "## v1.1.0 — Docs\n\n"
@@ -834,11 +822,9 @@ def test_compare_kit_versions_no_false_positive_substring(
 def test_compare_kit_versions_routes_is_user_facing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ai_dir = tmp_path / "my-kit" / "v1" / ".ai"
-    ai_dir.mkdir(parents=True)
-    (ai_dir / "instructions.md").write_text(
-        "# Agent instructions: my-kit\n\nDescription.", encoding="utf-8"
-    )
+    instructions = tmp_path / "my-kit" / "v1" / "instructions"
+    instructions.mkdir(parents=True)
+    (instructions / "index.toml").touch()
     (tmp_path / "my-kit" / "CHANGELOG.md").write_text(
         "# Changelog: my-kit\n\n"
         "## v1.1.0 — Routing\n\n- Renamed several API routes.\n\n"

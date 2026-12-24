@@ -1,0 +1,20 @@
+summary = "Run a network change in a maintenance window: method of procedure, approval, customer notice, rollback plan and verification."
+domains = ["network-operations"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Rules for every change on the production network"
+always_load = true
+
+[[sections]]
+file = "mop.md"
+title = "Method of procedure"
+gloss = "Steps, pre-checks, post-checks and rollback steps"
+always_load = false
+
+[[sections]]
+file = "customer-notice.md"
+title = "Customer notice"
+gloss = "Notify affected customers five working days ahead"
+always_load = false

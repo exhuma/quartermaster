@@ -36,7 +36,7 @@ def _result(*kits: str, forced: tuple[str, ...] = ()) -> dict[str, Any]:
         "rerank": None,
         "needs_clarification": None,
         "kits": [{"name": k, "reasons": ["bm25:#1"]} for k in kits]
-        + [{"name": k, "reasons": ["always-select"]} for k in forced],
+        + [{"name": k, "reasons": ["mandatory"]} for k in forced],
     }
 
 
@@ -138,7 +138,7 @@ def test_newest_offer_wins(store) -> None:
 
 
 def test_forced_kits_are_offered_as_always(store) -> None:
-    """Ensure an appended always_select kit is marked as forced."""
+    """Ensure an appended mandatory kit is marked as forced."""
     sm.record_resolve(
         _result("kit-a", forced=("kit-v",)), response_tokens=1, session_id="s"
     )

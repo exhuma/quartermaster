@@ -31,6 +31,11 @@ PRIVATE_LAYER_NAME = "__private__"
 CTX_SUBJECT: Any = object()
 
 
+def private_layer(root: Path) -> KitLayerConfig:
+    """Return the private overlay at *root* as a layer."""
+    return KitLayerConfig(name=PRIVATE_LAYER_NAME, path=root, readonly=False)
+
+
 def resolve_subject(subject: Any) -> str | None:
     """Resolve a subject argument to a concrete subject or ``None``.
 
@@ -65,10 +70,5 @@ def caller_layers(
         ``None`` to force public-only.
     :returns: Ordered layers, base → overlay, private overlay last if any.
     """
-    layers = list(base_layers)
-    sub = resolve_subject(subject)
-    for root in private_roots_fn(sub):
-        layers.append(
-            KitLayerConfig(name=PRIVATE_LAYER_NAME, path=root, readonly=False)
-        )
-    return layers
+    roots = private_roots_fn(resolve_subject(subject))
+    return [*base_layers, *(private_layer(root) for root in roots)]

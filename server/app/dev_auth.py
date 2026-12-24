@@ -23,6 +23,7 @@ import time
 import jwt
 
 from app.config import Settings
+from app.roles import claims_with_roles, parse_claim_path
 
 ALGORITHM = "HS256"
 _DEFAULT_TTL_SECONDS = 12 * 60 * 60
@@ -39,7 +40,9 @@ def mint_dev_token(
     Mint an HS256 dev token signed with the dev shared secret.
 
     The token carries the same ``iss``, ``aud`` and user id claim as a real
-    provider token, so it satisfies the identical validation contract.
+    provider token, so it satisfies the identical validation contract. It
+    lists its roles (``QM_DEV_ROLES``, by default all) in the first of
+    ``QM_ROLE_CLAIMS``.
 
     :param settings: Application settings (must have ``dev_shared_secret``).
     :param sub: Subject claim for the dev identity.
@@ -51,8 +54,13 @@ def mint_dev_token(
     secret = settings.dev_shared_secret
     if not secret:
         raise RuntimeError("dev_shared_secret is not configured")
+    roles = settings.dev_roles
+    if roles is None:
+        roles = sorted(settings.all_roles)
+    path = parse_claim_path(settings.role_claims[0], settings.oidc_audience)
     now = int(time.time())
     payload: dict[str, object] = {
+        **claims_with_roles(path, roles),
         "iss": settings.oidc_issuer,
         "aud": settings.oidc_audience,
         "sub": sub,

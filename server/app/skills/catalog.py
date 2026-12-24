@@ -1,17 +1,23 @@
 """
 The kit majors a caller can see, generated as skills and cached.
 
-Visibility and content follow the kit read path exactly: the caller's layers
-come from :func:`app.kits._caller_layers` (public layers plus the caller's own
-private overlay, never anyone else's), and every byte is produced by
-:func:`app.kits.read_kit_outline` and :func:`app.kits.read_kit`, so binding
-sections and shadowing behave as they do for ``get_kit``. A kit whose index
-is broken, whose name is not a valid skill name, or whose generated files
-exceed the skill limits is not served as a skill.
+Visibility and content follow the kit read path exactly: which kit an
+address means for the caller comes from :mod:`app.visibility`, and every byte
+is produced by :func:`app.kits.read_kit_outline` and
+:func:`app.kits.read_kit`, so binding sections and shadowing behave as they do
+for ``get_kit``. A kit whose index is broken, whose name is not a valid skill
+name, or whose generated files exceed the skill limits is not served as a
+skill.
+
+A kit is a skill under each of its addresses: ``skill://v2/<kit>/...`` when
+it holds the bare name for the caller, and ``skill://v2/<team>/<kit>/...``.
+The skill's own name is the plain kit name either way.
 
 Generating a skill reads and hashes every section, so results are cached per
-kit major and caller layer set. The cache key carries a cheap **stat
-signature** of the source files: which majors each layer holds for the kit,
+kit major, address and set of layers it is read from, never per name alone,
+so callers with different kits behind one address do not meet. An entry
+carries a cheap **stat signature** of the source files: which majors each
+layer holds for the kit,
 the ``applicability.json`` stat and a listing (name, size, mtime, inode) of
 the major's ``instructions/`` directory in every layer. Each lookup
 recomputes only that signature (a few ``stat`` calls for one kit) and
@@ -24,14 +30,13 @@ import os
 import re
 import threading
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from app import kits as kits_mod
-from app.catalog.layering import CTX_SUBJECT, resolve_subject
-from app.config import KitLayerConfig
+from app.catalog.layering import CTX_SUBJECT
 from app.skills.generate import (
     SKILL_FILE,
     SkillSection,
@@ -44,6 +49,7 @@ from app.skills.generate import (
     render_skill_files,
     skill_path,
 )
+from app.visibility import VisibleKit, split_address
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +68,10 @@ class KitSkill:
     One kit major generated as a skill.
 
     :param name: Kit (and skill) name.
+    :param address: The kit address the skill is served under, ``name`` or
+        ``team/name``.
+    :param key: The kit's caller-independent identity
+        (:attr:`app.visibility.VisibleKit.key`).
     :param version: Major version label.
     :param files: Relative path → exact bytes served, ``SKILL.md`` first.
     :param digests: Relative path → ``sha256:`` digest of those bytes.
@@ -70,6 +80,8 @@ class KitSkill:
     """
 
     name: str
+    address: str
+    key: str
     version: str
     files: Mapping[str, bytes]
     digests: Mapping[str, str]
@@ -78,13 +90,13 @@ class KitSkill:
 
     @property
     def path(self) -> str:
-        """The skill path, ``v<N>/<kit>``."""
-        return skill_path(self.name, self.version)
+        """The skill path, ``v<N>/<kit>`` or ``v<N>/<team>/<kit>``."""
+        return skill_path(self.address, self.version)
 
     @property
     def uri(self) -> str:
         """The URI of the skill's ``SKILL.md``."""
-        return file_uri(self.name, self.version, SKILL_FILE)
+        return file_uri(self.address, self.version, SKILL_FILE)
 
     def section_ids(self, file: str) -> tuple[str, ...]:
         """
@@ -112,7 +124,7 @@ class KitSkill:
             return self.uri
         file = f"{section_id}.md"
         if file in self.files:
-            return file_uri(self.name, self.version, file)
+            return file_uri(self.address, self.version, file)
         return None
 
 
@@ -197,23 +209,13 @@ def _layer_majors(kit_dir: Path) -> tuple[str, ...]:
     )
 
 
-def _signature(
-    layers: Sequence[KitLayerConfig], name: str, version: str
-) -> _Signature | None:
-    """
-    Return the stat signature of one kit major, or ``None`` if not visible.
-
-    A kit major is visible when the highest-priority layer holding the kit
-    (whole-name shadowing, as in :func:`app.kits._kit_version_paths_layered`)
-    holds that major.
-    """
+def _signature(kit: VisibleKit, version: str) -> _Signature:
+    """Return the stat signature of one kit major over every layer it is
+    read from."""
     parts: list[tuple[Any, ...]] = []
-    owner_majors: tuple[str, ...] = ()
-    for layer in layers:
-        kit_dir = layer.path / name
+    for layer in kit.stack:
+        kit_dir = layer.path / kit.name
         majors = _layer_majors(kit_dir)
-        if majors:
-            owner_majors = majors
         listing = (
             _dir_listing(kit_dir / version / "instructions")
             if version in majors
@@ -228,29 +230,25 @@ def _signature(
                 listing,
             )
         )
-    if version not in owner_majors:
-        return None
     return tuple(parts)
 
 
-def _requires_tools(name: str, subject: str | None) -> list[str]:
+def _source(address: str, version: str, subject: Any) -> SkillSource:
     """
-    Return the kit's ``requires_tools`` from its validated manifest.
+    Collect the merged content of one kit major from the read path.
 
     A missing or invalid ``applicability.json`` raises, so the kit major is
     not served as a skill, just as it is left out of kit selection.
     """
-    root, _layer = kits_mod._resolve_kit_root(name, subject=subject)
-    return list(kits_mod._load_manifest(root, name).requires_tools)
-
-
-def _source(name: str, version: str, subject: str | None) -> SkillSource:
-    """Collect the merged content of one kit major from the read path."""
-    outline = kits_mod.read_kit_outline(name, version, subject=subject)
+    kit = kits_mod.find_kit(address, subject)
+    name, manifest = kit.name, kits_mod._load_manifest(kit.layer.path, kit.name)
+    outline = kits_mod.read_kit_outline(address, version, subject=subject)
     sections = outline["sections"]
     always_ids = [s["id"] for s in sections if s["always_load"]]
     always_md = (
-        kits_mod.read_kit(name, version, sections=always_ids, subject=subject)
+        kits_mod.read_kit(
+            address, version, sections=always_ids, subject=subject
+        )
         if always_ids
         else ""
     )
@@ -260,7 +258,7 @@ def _source(name: str, version: str, subject: str | None) -> SkillSource:
             title=s["title"],
             gloss=s["gloss"],
             body=kits_mod.read_kit(
-                name, version, sections=[s["id"]], subject=subject
+                address, version, sections=[s["id"]], subject=subject
             ),
         )
         for s in sections
@@ -270,7 +268,7 @@ def _source(name: str, version: str, subject: str | None) -> SkillSource:
         name=name,
         version=version,
         summary=outline["summary"],
-        requires_tools=_requires_tools(name, subject),
+        requires_tools=list(manifest.requires_tools),
         always_load_ids=always_ids,
         always_load_markdown=always_md,
         sections=others,
@@ -287,22 +285,26 @@ SKILL_ERRORS = (
 )
 
 
-def render_kit_skill(name: str, version: str, subject: str | None) -> KitSkill:
+def render_kit_skill(address: str, version: str, subject: Any) -> KitSkill:
     """
     Generate the skill for one kit major, uncached.
 
-    :param name: Kit name.
+    :param address: Kit address.
     :param version: Major version label.
-    :param subject: The caller's subject (``None`` = public only).
+    :param subject: Whose view (see :func:`app.kits.visible_catalog`).
     :returns: The skill.
     :raises SKILL_ERRORS: When the kit major cannot be served (unknown,
         missing or invalid ``applicability.json``, broken index, a section
         named ``SKILL``, or over the skill file/size limits).
     """
-    source = _source(name, version, subject)
+    catalog = kits_mod.visible_catalog(subject)
+    kit = kits_mod.find_kit(address, catalog)
+    source = _source(address, version, catalog)
     files = render_skill_files(source)
     return KitSkill(
-        name=name,
+        name=kit.name,
+        address=address,
+        key=kit.key,
         version=version,
         files=files,
         digests={path: file_digest(data) for path, data in files.items()},
@@ -312,55 +314,58 @@ def render_kit_skill(name: str, version: str, subject: str | None) -> KitSkill:
 
 
 def build_kit_skill(
-    name: str, version: str, subject: str | None
+    address: str, version: str, subject: Any
 ) -> KitSkill | None:
     """
     Generate the skill for one kit major, uncached.
 
-    :param name: Kit name.
+    :param address: Kit address.
     :param version: Major version label.
-    :param subject: The caller's subject (``None`` = public only).
+    :param subject: Whose view (see :func:`app.kits.visible_catalog`).
     :returns: The skill, or ``None`` when the kit major cannot be served
         (see :func:`render_kit_skill`); the reason is logged.
     """
     try:
-        return render_kit_skill(name, version, subject)
+        return render_kit_skill(address, version, subject)
     except SKILL_ERRORS as exc:
         logger.warning(
-            "kit %r %s is not served as a skill: %s", name, version, exc
+            "kit %r %s is not served as a skill: %s", address, version, exc
         )
         return None
 
 
 def kit_skill(
-    name: str, version: str, subject: Any = CTX_SUBJECT
+    address: str, version: str, subject: Any = CTX_SUBJECT
 ) -> KitSkill | None:
     """
     Return the skill for one kit major if the caller may see it.
 
-    :param name: Kit name.
+    :param address: ``name`` or ``team/name``; the skill is served under
+        this address.
     :param version: Major version label, e.g. ``"v2"``.
-    :param subject: ``CTX_SUBJECT`` (the request's caller), a subject, or
-        ``None`` for public only.
+    :param subject: Whose view (see :func:`app.kits.visible_catalog`).
     :returns: The (possibly cached) skill, or ``None`` when the caller
         cannot see that kit major or it cannot be served as a skill.
     """
-    if not is_skill_name(name) or not is_major_version(version):
+    parts = split_address(address)
+    if parts is None or not is_major_version(version):
         return None
-    sub = resolve_subject(subject)
-    layers = kits_mod._caller_layers(sub)
-    signature = _signature(layers, name, version)
-    if signature is None:
+    if not all(is_skill_name(part) for part in parts if part is not None):
         return None
+    catalog = kits_mod.visible_catalog(subject)
+    kit = catalog.find(address)
+    if kit is None or version not in kit.versions:
+        return None
+    signature = _signature(kit, version)
     key: _CacheKey = (
-        name,
+        address,
         version,
-        tuple((layer.name, str(layer.path)) for layer in layers),
+        tuple((layer.name, str(layer.path)) for layer in kit.stack),
     )
     hit, cached = _cache.get(key, signature)
     if hit:
         return cached
-    skill = build_kit_skill(name, version, sub)
+    skill = build_kit_skill(address, version, catalog)
     _cache.put(key, signature, skill)
     return skill
 
@@ -370,19 +375,17 @@ def visible_kit_majors(subject: Any = CTX_SUBJECT) -> list[tuple[str, str]]:
     Return every ``(kit, major)`` the caller can see, sorted.
 
     :param subject: As for :func:`kit_skill`.
-    :returns: Kit name and major pairs from the merged layer view.
+    :returns: The listed address and major of every visible kit.
     """
-    sub = resolve_subject(subject)
-    layered = kits_mod._kit_version_paths_layered(kits_mod._caller_layers(sub))
     return [
-        (name, version)
-        for name, versions in layered.items()
-        for version in versions
+        (kit.address, version)
+        for kit in kits_mod.visible_catalog(subject).kits
+        for version in kit.versions
     ]
 
 
 def kit_skill_uri(
-    name: str, version: str, subject: Any = CTX_SUBJECT
+    address: str, version: str, subject: Any = CTX_SUBJECT
 ) -> str | None:
     """
     Return the ``SKILL.md`` URI ``resolve_kits`` points a kit at.
@@ -391,12 +394,12 @@ def kit_skill_uri(
     tokens than the rest of a kit entry and serve client software, which
     gets them from ``skills/get`` or the skill's ``_manifest``.
 
-    :param name: Kit name.
+    :param address: Kit address.
     :param version: The major ``resolve_kits`` serves.
     :param subject: As for :func:`kit_skill`.
     :returns: The URI, or ``None`` when the kit major is not a skill.
     """
-    skill = kit_skill(name, version, subject)
+    skill = kit_skill(address, version, subject)
     return None if skill is None else skill.uri
 
 

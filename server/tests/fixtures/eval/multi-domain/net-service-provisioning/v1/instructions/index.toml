@@ -1,0 +1,20 @@
+summary = "Provision a new network service for a customer: internet access, VPN or VLAN, from order to activation and handover."
+domains = ["network-operations"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Provisioning rules for customer services"
+always_load = true
+
+[[sections]]
+file = "order-to-activation.md"
+title = "From order to activation"
+gloss = "Design, configure, test and activate a customer service"
+always_load = false
+
+[[sections]]
+file = "handover.md"
+title = "Customer handover"
+gloss = "Handover document, support contacts and billing start"
+always_load = false

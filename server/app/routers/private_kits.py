@@ -1,8 +1,8 @@
 """Private-kit CRUD API (owner-scoped).
 
 A private kit is a standalone kit visible only to its owner. These routes are
-gated by **ownership**, not the editor role: any authenticated user may manage
-their own private kits (consumers included). Every operation is confined to the
+gated by **ownership**, not a role: any authenticated user may manage
+their own private kits. Every operation is confined to the
 caller's private root (``private_root_for(sub)``) by passing ``root=`` to the
 shared :mod:`app.services.kit_service` functions — the same validate-before-
 commit logic as the public catalog, just rooted at the owner's subtree.
@@ -44,18 +44,7 @@ def _root(request: Request) -> Path:
 @router.get("")
 def list_private_kits(request: Request) -> list[dict[str, Any]]:
     """List the caller's own private kits (never anyone else's)."""
-    kits = kits_mod.list_private_kits(_subject(request))
-    return [
-        {
-            "name": k.name,
-            "description": k.description,
-            "versions": k.versions,
-            "latest_version": k.latest_version,
-            "broken": k.broken,
-            "error": k.error,
-        }
-        for k in kits
-    ]
+    return svc.list_own_private_kits(_subject(request))
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

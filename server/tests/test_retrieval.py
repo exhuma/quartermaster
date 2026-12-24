@@ -15,11 +15,13 @@ from typing import Any
 
 import pytest
 
-from app import resolver, retrieval, session_ledger
+from app import resolver, retrieval, retrieval_index, session_ledger
 from app.clarification import needs_clarification
 from app.llm import LLMError
 from app.private_kits import private_root_for
-from app.retrieval import build_documents, rerank, retrieve, select_hybrid
+from app.rerank import rerank
+from app.retrieval import retrieve, select_hybrid
+from app.retrieval_documents import build_documents
 
 _VOCAB = ("python", "vue", "database", "release", "docker", "oidc")
 
@@ -92,12 +94,8 @@ def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         "Database migrations for services.",
         gloss="Docker compose for the database",
     )
-    _write_kit(
-        public,
-        "kit-style",
-        "General code style.",
-        manifest={"always_select": True},
-    )
+    _write_kit(public, "kit-style", "General code style.")
+    (public / "catalog.toml").write_text('mandatory = ["kit-style"]\n')
     _write_kit(
         public,
         "kit-release",
@@ -109,7 +107,7 @@ def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     )
     monkeypatch.setattr("app.kits.get_settings", lambda: fake)
     monkeypatch.setattr("app.private_kits.get_settings", lambda: fake)
-    retrieval.clear_caches()
+    retrieval_index.clear_caches()
     session_ledger.reset_for_tests()
     return SimpleNamespace(public=public, cache=tmp_path / "cache")
 
@@ -160,16 +158,16 @@ def test_editing_one_kit_reembeds_only_that_document(catalog) -> None:
     """Ensure the per-document cache re-embeds exactly the edited kit."""
     embedder = _StubEmbedder()
     docs, _ = build_documents(None)
-    retrieval.document_vectors(embedder, docs, catalog.cache)
+    retrieval_index.document_vectors(embedder, docs, catalog.cache)
     assert len(embedder.encoded) == 5
     assert len(list((catalog.cache / "documents").glob("*.json"))) == 5
 
     index = catalog.public / "kit-vue" / "v1" / "instructions" / "index.toml"
     index.write_text(index.read_text().replace("frontend", "browser"))
-    retrieval.clear_caches()  # a new process: only the disk cache is left
+    retrieval_index.clear_caches()  # a new process: only the disk cache is left
     embedder.encoded.clear()
     docs, _ = build_documents(None)
-    retrieval.document_vectors(embedder, docs, catalog.cache)
+    retrieval_index.document_vectors(embedder, docs, catalog.cache)
     assert len(embedder.encoded) == 1
     assert "browser" in embedder.encoded[0]
 
@@ -194,7 +192,7 @@ def test_private_kits_are_visible_to_their_owner_only(catalog) -> None:
     docs, _ = build_documents("alice")
     private = next(d for d in docs if d.name == "alice-docker")
     assert private.private
-    assert retrieval._vector_key("stub-model", private.text) not in stored
+    assert retrieval_index._vector_key("stub-model", private.text) not in stored
 
 
 def test_rerank_reorders_and_filters_to_candidate_names(catalog) -> None:
@@ -252,17 +250,17 @@ def hybrid_runtime(catalog, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return settings
 
 
-def test_select_hybrid_appends_always_select_after_limit(
+def test_select_hybrid_appends_mandatory_after_limit(
     hybrid_runtime,
 ) -> None:
-    """Ensure the limit cuts retrieval and always_select kits come on top."""
+    """Ensure the limit cuts retrieval and mandatory kits come on top."""
     engine, selection = select_hybrid(
         "python", limit=1, subject=None, settings=hybrid_runtime
     )
     assert engine == "hybrid"
     names = [c["name"] for c in selection["candidates"]]
     assert names == ["kit-python", "kit-style"]
-    assert selection["candidates"][1]["reasons"] == ["always-select"]
+    assert selection["candidates"][1]["reasons"] == ["mandatory"]
 
 
 def test_select_hybrid_falls_back_to_fused_order_on_llm_failure(
@@ -292,7 +290,10 @@ def test_select_hybrid_falls_back_to_fused_order_on_llm_failure(
 def test_select_hybrid_reports_the_rerank_outcome(
     hybrid_runtime, reply: Any, outcome: str
 ) -> None:
-    """Ensure the selection says whether the rerank changed the order."""
+    """
+    Ensure the selection says whether the rerank changed the order, and
+    gives each kit its place in the reranked order.
+    """
     _engine, fused = select_hybrid(
         "tag a release", limit=5, subject=None, settings=hybrid_runtime
     )
@@ -308,6 +309,13 @@ def test_select_hybrid_reports_the_rerank_outcome(
         backend=backend,
     )
     assert selection["rerank"]["outcome"] == outcome
+    ranks = [
+        reason
+        for candidate in selection["candidates"]
+        for reason in candidate["reasons"]
+        if reason.startswith("rerank:")
+    ]
+    assert ranks[:2] == ["rerank:#1", "rerank:#2"]
 
 
 def test_resolve_kits_hybrid_returns_retrieved_kits(
@@ -318,7 +326,7 @@ def test_resolve_kits_hybrid_returns_retrieved_kits(
     assert result["engine"] == "hybrid"
     names = [k["name"] for k in result["kits"]]
     assert names[0] == "kit-release"
-    assert names[-1] == "kit-style"  # always_select, after the limit
+    assert names[-1] == "kit-style"  # mandatory, after the limit
     assert len(names) == 3
     release = result["kits"][0]
     assert release["requires_tools"] == ["git.tag"]
@@ -343,18 +351,18 @@ def test_resolve_kits_inlines_only_the_top_kit(hybrid_runtime) -> None:
             "version",
             "description",
             "skill",
-            "always_select",
+            "mandatory",
             "requires_tools",
             "version_note",
         }
         assert kit["skill"] == f"skill://v1/{kit['name']}/SKILL.md"
 
 
-def test_always_select_kits_are_flagged_pointers(hybrid_runtime) -> None:
-    """Ensure an appended always_select kit is named, flagged, not inlined."""
+def test_mandatory_kits_are_flagged_pointers(hybrid_runtime) -> None:
+    """Ensure an appended mandatory kit is named, flagged, not inlined."""
     result = resolver.resolve_kits(task="tag a release", limit=1)
     style = result["kits"][-1]
-    assert (style["name"], style["always_select"]) == ("kit-style", True)
+    assert (style["name"], style["mandatory"]) == ("kit-style", True)
     assert "always_load_markdown" not in style
     assert style["description"] == "General code style."
 
@@ -459,7 +467,7 @@ def test_rerank_rejecting_every_kit_is_a_gap(
     hybrid_runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ensure no kit at all is a gap with an open question, and the
-    always_select kit is still listed."""
+    mandatory kit is still listed."""
     backend = _Backend({"kits": []})
     monkeypatch.setattr("app.llm.get_llm_backend", lambda _s: backend)
     result = resolver.resolve_kits(task="bake sourdough bread", limit=3)

@@ -39,7 +39,8 @@ module-auth-oidc = "v2"
 : Optional stable telemetry label; generated once, never regenerated.
 
 `[kits]`
-: Per-kit major pin, `<kit-name> = "v<N>"`.
+: Per-kit major pin, `<kit-name> = "v<N>"`. A kit of a team has a slash in its
+  name and needs quotes: `"design/colours" = "v2"`.
 
 ## How agents use it
 

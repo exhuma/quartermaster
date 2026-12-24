@@ -6,7 +6,8 @@ Read-only endpoint that aggregates the always-on local event store
 ECharts graphs. It answers: does selection offer the kits agents go on to
 fetch (the production recall proxy, per-kit offers and fetches, kits never
 offered), how many tokens a resolve costs, and how distinct kits are
-(description overlap + behavioural co-occurrence), plus selection health, tool
+(description overlap + behavioural co-occurrence), plus whether agents open the
+kits they are offered, what their contexts leave out, selection health, tool
 latency, and catalog growth.
 
 This path is deliberately independent of OpenTelemetry: it reads the local
@@ -18,14 +19,19 @@ export state so the UI can badge it without depending on it.
 from __future__ import annotations
 
 import time
-from typing import Any
+from collections.abc import Iterable
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 
+from app import domains as domains_mod
 from app import telemetry
-from app.kits import list_all_kits
+from app.kits import find_kit, visible_catalog
 from app.media_types import VendorJSONResponse, require_vendor_accept
-from app.observability import local_store
+from app.observability import followup_tables, local_store
+from app.services.kit_access import KitPlace, readable_kit
+from app.services.kit_service import list_versions
+from app.visibility import VisibleKit, shared_view
 
 router = APIRouter(
     prefix="/api",
@@ -33,6 +39,15 @@ router = APIRouter(
     default_response_class=VendorJSONResponse,
     dependencies=[Depends(require_vendor_accept)],
     responses={406: {"description": "Vendor media type not requested."}},
+)
+
+_WINDOW = Query(
+    default=local_store.DEFAULT_WINDOW,
+    description="Time window: 24h, 7d, or 30d (capped to retention).",
+)
+_GRANULARITY = Query(
+    default=local_store.DEFAULT_GRANULARITY,
+    description="Time-series bucket size: 1h or 1d.",
 )
 
 
@@ -78,22 +93,42 @@ _EMPTY_HEALTH: dict[str, Any] = {
 }
 
 
-def _with_catalog_kits(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Add every public catalog kit the window never named, with zeros.
+def _visible_names() -> dict[str, str]:
+    """
+    Return what the caller calls each shared kit they may see, by the key
+    it is recorded under (:attr:`app.visibility.VisibleKit.key`).
+
+    Events of any other kit must not be named to them: hidden ones, private
+    ones and those that no longer exist, which cannot be told apart.
+    """
+    try:
+        catalog = visible_catalog(shared_view())
+        return {key: kit.address for key, kit in catalog.by_key.items()}
+    except Exception:  # noqa: BLE001 - the dashboard never fails on this
+        return {}
+
+
+def _visible_domains() -> set[str]:
+    """Return the ids of the domains the caller's shared kits may have."""
+    try:
+        registry, _problems = domains_mod.load_registry(shared_view())
+        return set(registry)
+    except Exception:  # noqa: BLE001 - the dashboard never fails on this
+        return set()
+
+
+def _with_catalog_kits(
+    rows: list[dict[str, Any]], names: Iterable[str]
+) -> list[dict[str, Any]]:
+    """Add every kit among *names* the window never named, with zeros.
 
     So a kit no resolve offered shows up as ``offered: 0`` (never offered)
     instead of being missing.
     """
     seen = {row["kit"] for row in rows}
-    try:
-        names = sorted(
-            k.name for k in list_all_kits(subject=None) if k.name not in seen
-        )
-    except Exception:  # noqa: BLE001 - the dashboard never fails on this
-        names = []
     return rows + [
         {"kit": n, "offered": 0, "fetched": 0, "fetched_unoffered": 0}
-        for n in names
+        for n in sorted(set(names) - seen)
     ]
 
 
@@ -106,7 +141,8 @@ def build_overview(
     (``1h``/``1d``) sets the bucket size of the time-series (tokens + catalog
     growth). When the local store is disabled/unavailable the event-derived
     series are empty, but the static structural-overlap matrix is still
-    computed from the catalog.
+    computed from the catalog. Kits are named as the request's caller
+    addresses them, and only those the caller may see.
     """
     window_seconds = local_store._WINDOWS.get(
         window, local_store._WINDOWS[local_store.DEFAULT_WINDOW]
@@ -117,15 +153,20 @@ def build_overview(
     now = time.time()
     cutoff = now - window_seconds
 
+    names = _visible_names()
     store = local_store.get_store()
     if store is not None:
-        kit_selection = store.kit_selection(cutoff)
+        kit_selection = store.kit_selection(cutoff, names)
         selection_quality = store.selection_quality(cutoff)
         tokens_timeseries = store.tokens_timeseries(cutoff, granularity)
         resolve_health = store.resolve_health(cutoff)
         tool_latency = store.tool_latency(cutoff)
-        co_occurrence = store.co_occurrence(cutoff)
+        co_occurrence = store.co_occurrence(cutoff, names)
         catalog_growth = store.catalog_growth(cutoff, granularity)
+        followups = followup_tables.kit_followups(store, cutoff)
+        context_use = followup_tables.context_use(
+            store, cutoff, _visible_domains()
+        )
     else:
         kit_selection = []
         selection_quality = _EMPTY_QUALITY
@@ -134,6 +175,8 @@ def build_overview(
         tool_latency = []
         co_occurrence = {"kits": [], "cells": []}
         catalog_growth = {"catalog": [], "delivered": []}
+        followups = followup_tables.empty_followups()
+        context_use = followup_tables.empty_context_use()
 
     return {
         "meta": {
@@ -144,27 +187,23 @@ def build_overview(
             "store_enabled": store is not None,
             "otel_status": _otel_status(),
         },
-        "kit_selection": _with_catalog_kits(kit_selection),
+        "kit_selection": _with_catalog_kits(kit_selection, names.values()),
         "selection_quality": selection_quality,
+        "kit_followups": followups,
+        "context_use": context_use,
         "tokens_timeseries": tokens_timeseries,
         "resolve_health": resolve_health,
         "tool_latency": tool_latency,
         "co_occurrence": co_occurrence,
-        "structural_overlap": local_store.structural_overlap(),
+        "structural_overlap": local_store.structural_overlap(shared_view()),
         "catalog_growth": catalog_growth,
     }
 
 
 @router.get("/metrics/overview")
 def metrics_overview(
-    window: str = Query(
-        default=local_store.DEFAULT_WINDOW,
-        description="Time window: 24h, 7d, or 30d (capped to retention).",
-    ),
-    granularity: str = Query(
-        default=local_store.DEFAULT_GRANULARITY,
-        description="Time-series bucket size: 1h or 1d.",
-    ),
+    window: str = _WINDOW,
+    granularity: str = _GRANULARITY,
 ) -> dict[str, Any]:
     """Return the aggregated metrics bundle for the Metrics dashboard."""
     if window not in local_store._WINDOWS:
@@ -177,26 +216,44 @@ def metrics_overview(
 @router.get("/kits/{name}/version-adoption")
 def kit_version_adoption(
     name: str,
-    window: str = Query(
-        default=local_store.DEFAULT_WINDOW,
-        description="Time window: 24h, 7d, or 30d (capped to retention).",
-    ),
-    granularity: str = Query(
-        default=local_store.DEFAULT_GRANULARITY,
-        description="Time-series bucket size: 1h or 1d.",
-    ),
+    window: str = _WINDOW,
+    granularity: str = _GRANULARITY,
 ) -> dict[str, Any]:
-    """Return per-bucket version-adoption for one kit.
+    """Return per-bucket version-adoption for one kit (404 if not visible).
 
     Powers the per-kit chart on the kit detail page. Reads the isolated
     ``kit_version_uses`` telemetry, so it only reflects usage recorded
     since version pinning shipped (empty until data accrues).
     """
-    known = {k.name: k for k in list_all_kits()}
-    if name not in known:
-        raise HTTPException(status_code=404, detail=f"Kit not found: {name!r}")
-    available = known[name].versions
+    return build_version_adoption(
+        find_kit(name, shared_view()), window, granularity
+    )
 
+
+@router.get("/kits/layers/{layer_id}/{name}/version-adoption")
+def kit_version_adoption_in_layer(
+    layer_id: str,
+    name: str,
+    place: Annotated[KitPlace, Depends(readable_kit)],
+    window: str = _WINDOW,
+    granularity: str = _GRANULARITY,
+) -> dict[str, Any]:
+    """Return version-adoption for a kit addressed by its layer.
+
+    Uses of a company-wide kit are recorded by name, whichever layer owns it
+    at the time.
+    """
+    list_versions(*place)  # 404 when the layer does not hold the kit
+    catalog = visible_catalog(shared_view())
+    kit = catalog.find(f"{layer_id}/{name}") or find_kit(name, catalog)
+    return build_version_adoption(kit, window, granularity)
+
+
+def build_version_adoption(
+    kit: VisibleKit, window: str, granularity: str
+) -> dict[str, Any]:
+    """Assemble the version-adoption chart of *kit*; an unknown *window* or
+    *granularity* falls back to the default."""
     if window not in local_store._WINDOWS:
         window = local_store.DEFAULT_WINDOW
     if granularity not in local_store._GRANULARITY_FORMATS:
@@ -211,7 +268,7 @@ def kit_version_adoption(
 
     store = local_store.get_store()
     if store is not None:
-        adoption = store.version_adoption(name, cutoff, granularity)
+        adoption = store.version_adoption(kit.key, cutoff, granularity)
     else:
         adoption = {
             "granularity": granularity,
@@ -221,13 +278,13 @@ def kit_version_adoption(
 
     return {
         "meta": {
-            "kit": name,
+            "kit": kit.address,
             "window": window,
             "granularity": granularity,
             "generated_at": now,
             "retention_days": retention,
             "store_enabled": store is not None,
-            "available_versions": available,
+            "available_versions": list(kit.versions),
         },
         **adoption,
     }

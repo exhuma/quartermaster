@@ -8,8 +8,6 @@ Working on the Quartermaster server and web UI.
   SPA; consult it before making changes.
 - **[Releasing](releasing.md)** — the CalVer-tag-driven release process and
   cascading channel pointers.
-- **[Migrations](migrations/authorization.md)** — upgrade guides for
-  authorization/roles and layered kit catalogs.
 - **[Python API reference](api/index.md)** — autodoc for the backend modules.
 
 Authoring and evaluating the kits Quartermaster serves — and authoring the
@@ -25,7 +23,5 @@ separate prompts catalog — are user tasks, not server-development ones; see
 development
 contract
 releasing
-migrations/authorization
-migrations/kit-layers
 api/index
 ```

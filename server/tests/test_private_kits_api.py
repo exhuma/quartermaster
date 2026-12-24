@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.media_types import VENDOR_MEDIA_TYPE
+from app.private_kits import private_root_for
 
 
 @pytest.fixture()
@@ -44,7 +45,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 def _payload(name: str = "my-notes") -> dict:
     return {
         "name": name,
-        "applicability": {"always_select": False},
+        "applicability": {"requires_tools": []},
         "summary": "Private notes.",
         "sections": [
             {
@@ -101,6 +102,35 @@ def test_owner_reads_a_section(client: TestClient) -> None:
     assert section.status_code == 200
     assert "Secret." in section.json()["body"]
     assert client.get(url, headers=_as("bob")).status_code == 404
+
+
+def test_owner_edits_sections_of_a_kit_tagged_with_a_private_domain(
+    client: TestClient,
+) -> None:
+    """
+    Ensure the owner can add and delete a section of a private kit tagged
+    with a domain that only their own private catalog.toml declares.
+    """
+    client.post("/api/private-kits", headers=_as("alice"), json=_payload())
+    root = private_root_for("alice")
+    (root / "catalog.toml").write_text(
+        '[domains.my-team]\ndescription = "What my team does."\n'
+    )
+    index = root / "my-notes" / "v1" / "instructions" / "index.toml"
+    index.write_text(
+        index.read_text().replace(
+            'summary = "Private notes."',
+            'summary = "Private notes."\ndomains = ["my-team"]',
+        )
+    )
+    url = "/api/private-kits/my-notes/versions/v1/sections/extra"
+    section = {"title": "Extra", "gloss": "More", "body": "# Extra\n"}
+
+    added = client.put(url, headers=_as("alice"), json=section)
+    deleted = client.delete(url, headers=_as("alice"))
+
+    assert (added.status_code, deleted.status_code) == (200, 204)
+    assert 'domains = ["my-team"]' in index.read_text()
 
 
 def test_requires_authentication(client: TestClient) -> None:

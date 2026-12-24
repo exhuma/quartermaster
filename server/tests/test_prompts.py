@@ -48,8 +48,14 @@ def test_render_asset_loads_bundled_prompt() -> None:
 
 
 def test_no_prompt_mentions_traits() -> None:
-    """Ensure no canned prompt still teaches the removed trait vocabulary."""
+    """Ensure no canned prompt still teaches the removed trait vocabulary.
+
+    ``integrate_project`` is exempt: it names the old vocabulary only to
+    recognise and replace past versions of the Quartermaster section.
+    """
     for prompt in list_canned_prompts():
+        if prompt["name"] == "integrate_project":
+            continue
         assert "trait" not in prompt["prompt_template"].lower(), prompt["name"]
 
 

@@ -19,11 +19,23 @@ Corpus sources (`corpus.py`):
 - **catalog-derived** — one self-probe per kit major, a task written from the
   major's summary (`corpus.self_probe_text`), expecting that kit.
 - **authored** — an optional `eval-cases.yaml` at the catalog root, written by
-  the domain owner: tasks with `kits_include` / `kits_forbid`.
+  the domain owner: tasks with `kits_include` / `kits_forbid`, and an
+  optional `context`. The context says what the work is about, who it is for
+  and its field, in one or two sentences; the runner passes it to the
+  selection with the task. Self-probes have no context.
+
+```yaml
+cases:
+  - id: deploy-network
+    task: Deploy a new user-service to handle incoming requests.
+    context: Network team of a regional internet service provider.
+    kits_include: [net-service-provisioning]
+    kits_forbid: [web-api-service]
+```
 
 The runner (`runner.py`) runs each task through `app.retrieval.select_hybrid`
 with `resolve_kits`' default `limit` and the configured rerank, over the
-public catalog, but bypasses the `resolve_kits` wrapper, so a caller-less
+shared kits its caller sees, but bypasses the `resolve_kits` wrapper, so a
 batch run never fires metrics attribution. `report.py` (pure) scores records
 into per-case verdicts (`missing-kit`, `forbidden-kit`, `engine-drift`) and
 cross-kit interference; `diff_reports` compares two reports.
@@ -32,10 +44,12 @@ cross-kit interference; `diff_reports` compares two reports.
 
 A second mode scores *selection pipelines* ("task -> ranked kits") on
 retrieval quality: recall@1/3/5 and over everything delivered, precision@k,
-MRR, the share of cases with no expected kit in the top 5, and the token
-size of the default `resolve_kits` response for those kits, assembled by
+MRR, the share of cases with no expected kit in the top 5, for cases with
+`kits_forbid` how often a forbidden kit comes first (`forbid@1`) and how
+often every expected kit ranks ahead of every forbidden one (`ordered`),
+and the token size of the default `resolve_kits` response for those kits, assembled by
 the resolver itself (tiktoken, `app/tokens.py`). A pipeline implements `selection.SelectionPipeline`
-(`name` + `rank(task) -> Ranking`) and registers in `runner.PIPELINES`;
+(`name` + `rank(task, context) -> Ranking`) and registers in `runner.PIPELINES`;
 `hybrid` is the production selection (`app/retrieval.py`, public kits, no
 rerank) and `hybrid+rerank` runs the same through the rerank step with a
 stub LLM that keeps the order (it checks the wiring; its numbers equal
@@ -46,6 +60,17 @@ replaced the trait vocabulary with this selection live in
 
     uv run python -m app.eval --kits-root ./my-kits \
         --selection tests/fixtures/eval/description-selection-cases.yaml
+
+
+## Contexts
+
+`python -m app.eval --contexts FILE` runs a list of contexts, each with the
+domains it belongs to, through the context filter's domain match and counts
+the contexts that miss their domain and those kept for another one
+(`contexts.py`). It needs the domains of a catalog only, no kits. The
+contexts of this repository are in
+`server/tests/fixtures/eval/context-cases.yaml`, the results in
+`CONTEXT-RESULTS.md` beside it.
 
 ## Surfaces
 

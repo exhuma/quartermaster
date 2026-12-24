@@ -28,7 +28,7 @@ const figures = computed(() => {
       help: 'Searches without a matching kit. If this grows, kits or better summaries are missing.',
     },
     {
-      label: 'Opened kits that were suggested',
+      label: 'Opened kits found by search',
       value: opened.linked ? percent(opened.recall_proxy) : '–',
       help: 'Of the kits agents opened, how many their search had suggested. The rest were missed by the search.',
     },

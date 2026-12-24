@@ -1,0 +1,20 @@
+summary = "Router and switch configuration standards: templates, naming, routing policy, ACLs and configuration backups."
+domains = ["network-operations"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Configuration rules for every network device"
+always_load = true
+
+[[sections]]
+file = "routing-policy.md"
+title = "Routing policy"
+gloss = "Static routes, BGP policy and route filters"
+always_load = false
+
+[[sections]]
+file = "acls.md"
+title = "Access lists"
+gloss = "Management and customer ACL conventions"
+always_load = false

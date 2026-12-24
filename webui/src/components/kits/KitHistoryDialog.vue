@@ -12,10 +12,15 @@ import { useKitMetrics } from '@/composables/useKitMetrics'
 import type { KitDetail, VersionCompare } from '@/types/kit'
 import { versionAdoptionOption } from '@/views/metricsCharts'
 
-const props = defineProps<{ detail: KitDetail }>()
+const props = defineProps<{
+  /** The address of the kit: its name, or `team/name`. */
+  name: string
+  detail: KitDetail
+}>()
 const open = defineModel<boolean>({ required: true })
 
-const { versions, name } = props.detail
+const { versions } = props.detail
+const { name } = props
 const api = useKitEditor(name)
 const { adoption, fetchAdoption } = useKitMetrics()
 const theme = useTheme()

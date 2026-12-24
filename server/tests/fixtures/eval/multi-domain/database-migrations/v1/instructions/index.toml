@@ -1,0 +1,20 @@
+summary = "Change application database schemas safely: migration scripts, backfills, zero-downtime deploys and rollback."
+domains = ["software-development"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Schema changes go through migrations only"
+always_load = true
+
+[[sections]]
+file = "expand-contract.md"
+title = "Expand and contract"
+gloss = "Add, backfill, switch, then remove in separate deploys"
+always_load = false
+
+[[sections]]
+file = "backfills.md"
+title = "Backfills"
+gloss = "Batch large data updates to keep the database responsive"
+always_load = false

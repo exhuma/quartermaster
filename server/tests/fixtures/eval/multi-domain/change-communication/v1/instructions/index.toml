@@ -1,0 +1,19 @@
+summary = "Announce a planned change to the people it affects: who to tell, when, through which channel, with a message template."
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Rules for announcing a change"
+always_load = true
+
+[[sections]]
+file = "audiences.md"
+title = "Audiences and channels"
+gloss = "Pick the audience and the channel that reaches it"
+always_load = false
+
+[[sections]]
+file = "template.md"
+title = "Announcement template"
+gloss = "A short template for change announcements"
+always_load = false

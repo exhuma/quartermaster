@@ -151,13 +151,14 @@ def test_uri_round_trip(uri: str) -> None:
     [
         "skill://module-demo/SKILL.md",
         "skill://v2/Module_Demo/SKILL.md",
-        "skill://v2/module-demo/sub/file.md",
+        "skill://v2/team/module-demo/sub/file.md",
         "skill://latest/module-demo/SKILL.md",
         "file://v2/module-demo/SKILL.md",
     ],
 )
 def test_foreign_uris_are_not_kit_skills(uri: str) -> None:
     """
-    Ensure URIs outside the skill://v<N>/<kit>/<file> scheme are rejected.
+    Ensure URIs that are not skill://v<N>/[<team>/]<kit>/<file> are
+    rejected.
     """
     assert parse_file_uri(uri) is None

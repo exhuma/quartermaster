@@ -3,13 +3,329 @@
 This page lists what you must change when you move to a newer Quartermaster
 release. Each section stands on its own: read the one for your role.
 
-- **[Operators](#deployment)** run the container.
-- **[Catalog maintainers](#kit-catalog)** own a kit catalog repository.
-- **[Downstream repositories and agents](#repositories-and-agents)** call
+- **[Operators](#upgrade-operators-context)** run the container.
+- **[Catalog maintainers](#upgrade-catalog-context)** own a kit catalog
+  repository.
+- **[Downstream repositories and agents](#upgrade-agents-context)** call
   Quartermaster from an `AGENTS.md`-guided coding agent, a hook, or their own
   MCP client.
 
 Every step ends with a **Check** that tells you whether it worked.
+
+## Upgrading from 2026.12.10
+
+This release takes roles from your identity provider, gives teams their own
+kits, and leaves out kits that do not fit what the work is about.
+**It needs one step before the upgrade**: create the admin role at the identity
+provider.
+In short:
+
+| Area | What changes |
+| --- | --- |
+| Roles | They come from the access token. The stored role list and the *Users* page are gone. |
+| Editors | Whoever edits company-wide kits or shared prompts needs the admin role. |
+| Settings | `QM_INITIAL_EDITORS` and `QM_ROLE_STORE_PATH` stop the startup. |
+| Kits | `always_select` has no effect. `mandatory` in `catalog.toml` replaces it. |
+| Agents | They say what the work is about, and get no kits for other fields. |
+| API | `/api/roles` is gone, and some answers have another shape. |
+| WebDAV | Changing files needs the admin role. |
+
+(upgrade-operators-context)=
+### Operators
+
+#### Step 1: Create the admin role (before the upgrade)
+
+1. Create the role `ai-skill-admin` at your identity provider, as a realm or
+   client role in Keycloak or as an app role in Entra.
+   [Roles and teams](operator/teams.md#create-the-roles-in-keycloak) has the
+   steps.
+2. Give it to everybody who was an editor.
+   They are listed on the *Users* page of the running release, and in
+   `QM_INITIAL_EDITORS`.
+3. If you use another name or another claim, prepare `QM_ADMIN_ROLE` or
+   `QM_ROLE_CLAIMS`.
+
+The running release ignores the role, so you can do this at any time.
+
+**Check:** the *access* token of such a user for Quartermaster lists the role.
+In Keycloak: *Clients → quartermaster-webui → Client scopes → Evaluate →
+Generated access token*.
+
+:::{warning}
+Without this step, nobody can change company-wide kits or shared prompts after
+the upgrade.
+Agents still get their kits.
+You need no rollback to repair it: create and assign the role, then sign out
+and in.
+If you cannot change the identity provider quickly, set `QM_ADMIN_ROLE` to a
+role that these people already have in their token, and restart.
+Everybody with that role is then an admin.
+:::
+
+#### Step 2: Remove the old settings
+
+The server does not start while one of these is set, in the container's
+environment or in `.env`:
+
+| Setting | Replacement |
+| --- | --- |
+| `QM_INITIAL_EDITORS` | The admin role from step 1. |
+| `QM_ROLE_STORE_PATH` | None. Roles are not stored. |
+| `QM_KEYCLOAK_URL`, `QM_KEYCLOAK_REALM` | `QM_OIDC_ISSUER` |
+| `QM_KEYCLOAK_AUDIENCE` | `QM_OIDC_AUDIENCE` |
+| `QM_WEBUI_KEYCLOAK_CLIENT_ID` | `QM_WEBUI_OIDC_CLIENT_ID` |
+
+The `QM_KEYCLOAK_*` settings were replaced in an earlier release.
+2026.12.10 ignored them in the container's environment, so look for leftovers.
+
+Keep the stored role file (`roles.toml`) and the old values until you are sure
+that you will not go back.
+Then delete them.
+
+**Check:**
+
+```bash
+docker inspect quartermaster --format '{{join .Config.Env "\n"}}' \
+  | grep -E 'QM_INITIAL_EDITORS|QM_ROLE_STORE_PATH|QM_.*KEYCLOAK'
+```
+
+prints nothing for the new container.
+
+#### Step 2b: Keep private kits outside the kit folders
+
+The server does not start if a folder of kits (`QM_KITS_ROOT`, or a layer in
+`QM_KIT_LAYERS_FILE`) lies inside the one of the private kits
+(`QM_PRIVATE_KITS_ROOT`) or contains it.
+2026.12.10 accepted that, and everybody with an app token could then read the
+private kits of all users over WebDAV.
+Move one of the folders and adjust its setting.
+
+**Check:** the two paths, such as `/data/kits` and `/data/private-kits`, do not
+start with each other.
+
+(upgrade-mandatory-kits)=
+#### Step 3: List mandatory kits
+
+`"always_select": true` in the `applicability.json` of a kit has no effect.
+List these kits in a file `catalog.toml` at the root of the catalog, next to the
+kit folders:
+
+```toml
+mandatory = ["tone-of-voice", "version-control"]
+```
+
+Find them with, in the root of the catalog:
+
+```bash
+grep -l '"always_select": *true' */applicability.json
+```
+
+With several kit layers, put each kit into the file of its own layer.
+2026.12.10 ignores the file, so you can add it before the upgrade.
+Leave `always_select` in place until you are sure that you will not go back.
+The server lists it as a catalog warning until then.
+
+**Check:** after the upgrade, call `resolve_kits` for any task.
+The kits come with `"mandatory": true`.
+
+#### Step 4: Start and sign in
+
+Start the new release.
+Then let everybody who uses an app token open the web UI or sign in with an
+agent once.
+App tokens from before the upgrade have no roles until their owner signs in:
+they read company-wide kits but cannot change anything over WebDAV.
+
+**Check:**
+
+- `GET /readyz` answers 200.
+- An admin sees *App tokens* in the menu and an edit button on a company-wide
+  kit.
+- An admin's network drive accepts a changed file.
+
+#### Step 5: Check who can do what
+
+- **Editors without the admin role** can change nothing until there are teams.
+- **App tokens of everybody** are on the page *App tokens*, for admins.
+- **A role that you take away** stays in the owner's app tokens until the next
+  sign-in.
+  See [When a role is taken away](operator/teams.md#when-a-role-is-taken-away).
+- **Scripts** that called `/api/roles` must change the role at the identity
+  provider instead.
+
+**Check:** a user without a role opens a company-wide kit and sees no edit
+button.
+
+#### Step 6 (optional): Teams and domains
+
+- To give teams their own kits, add `role` to their layers and create one role
+  per team: [Roles and teams](operator/teams.md#declare-a-team).
+  A layer with a `role` is hidden from everybody else.
+- To leave out kits by the context of the work, the catalog declares domains:
+  see [Catalog maintainers](#upgrade-catalog-context).
+  `QM_DOMAIN_MIN_SCORE`, `QM_DOMAIN_MAX_GAP` and `QM_DOMAIN_SURE_SCORE` tune it, and the defaults suit
+  the default embedding model.
+
+**Check:** a member of the team sees its kits in the web UI, and a user outside
+the team does not.
+
+#### Dashboards
+
+- `qm.resolve.calls` has a new label `context_source`: `agent` when the call had
+  a context, else `none`.
+  Sums over the other labels are unchanged.
+- The label `kit` names company-wide kits only.
+  Kits of teams count as `(team)`, and private kits as `(private)`.
+- `qm.section.fetches` counts sections of company-wide kits only.
+
+**Check:** `context_source` appears on `qm.resolve.calls` after the first call of
+an agent.
+
+#### Going back to 2026.12.10
+
+:::{danger}
+2026.12.10 ignores `role` in the layers file and treats every layer as
+company-wide: **everybody then sees the kits of all teams.**
+Take the team layers out of the layers file before you start it.
+:::
+
+1. Remove the team layers from the layers file.
+2. Set `QM_INITIAL_EDITORS` and `QM_ROLE_STORE_PATH` again.
+3. Remove the settings that are new, such as `QM_ADMIN_ROLE`.
+   2026.12.10 does not start if they are in a `.env` file.
+4. Start the old release.
+
+It ignores `catalog.toml`: mandatory kits work only if `always_select` is still
+in place.
+App tokens keep working.
+
+**Check:** an editor can change a kit, and the kits with `always_select` come
+with every answer.
+
+(upgrade-catalog-context)=
+### Catalog maintainers
+
+#### Step 1: Replace `always_select`
+
+Move it to `mandatory` in `catalog.toml`, as in
+[step 3 for operators](#upgrade-mandatory-kits).
+
+**Check:** in the root of the catalog,
+
+```bash
+docker run --rm -v "$PWD:/data/kits:ro" \
+  ghcr.io/exhuma/quartermaster:<release> \
+  python -m app.catalog_check --kits-root /data/kits
+```
+
+reports no error and no `mandatory-unknown` warning.
+A `manifest-keys` warning names the kits that still have `always_select`.
+A `load` error names a kit that agents no longer get: 2026.12.10 still offered
+a kit with a section file that is no UTF-8 text.
+
+#### Step 2 (optional): Declare domains
+
+Do this if one server has kits for several fields, or if people use it for more
+than the field of your kits.
+Without domains, every kit stays.
+
+1. Add one `[domains.<id>]` with a `description` per field to `catalog.toml`.
+2. Tag each kit that is made for some fields only with
+   `domains = ["<id>"]` in its `instructions/index.toml`.
+   Leave general kits untagged.
+3. Measure the descriptions with contexts from your users.
+
+2026.12.10 ignores the tags and the file, so you can prepare them.
+[Authoring kits](user/authoring-kits.md#domains-kits-for-different-fields) and
+[Evaluating kits](user/evaluating-kits.md#cases-with-a-context) have the
+details.
+
+**Check:** the catalog check reports no `unknown-domain` error, and the kit
+finder in the web UI shows what a context leaves out.
+
+(upgrade-agents-context)=
+### Repositories and agents
+
+#### Step 1: Add the context to `AGENTS.md`
+
+The server asks for a context once per conversation, and offers kits of all fields
+without one.
+Replace the old Quartermaster paragraph in `AGENTS.md` or `CLAUDE.md` with the
+current section from
+[Downstream agent guidance](user/downstream-agent-guidance.md#minimal-recommended)
+and fill in the `Context:` line.
+Or ask the agent to follow the `integrate_project` prompt: it writes the
+section after you agree.
+
+**Check:** run in the repository root:
+
+```bash
+grep -n '^Context:' AGENTS.md CLAUDE.md 2>/dev/null
+```
+
+prints the line you filled in.
+
+#### Step 2: Update the Claude Code prompt hook
+
+If you installed the hooks from the *Connect* page, replace
+`.claude/hooks/qm-prompt-reminder.sh` with the current script. It reminds the
+agent to pass `context`.
+
+**Check:** `grep -c 'context=' .claude/hooks/qm-prompt-reminder.sh` prints `1`.
+
+#### Step 3: Agents without a repository
+
+- A scheduled job or a bot: put the context into its system prompt and have it
+  pass the text as `context`.
+- Claude chat: add the instructions from
+  [Connect your agent](user/connecting-an-agent.md#claude-chat).
+
+**Check:** ask the agent to show the arguments of its last `resolve_kits` call.
+They include `context`.
+
+#### Step 4: Code that reads `resolve_kits`
+
+| Before | After |
+| --- | --- |
+| `always_select: true` on a kit | `mandatory: true` |
+| — | `left_out_by_context`: kits left out, per domain |
+| — | `unsure_by_context`, and `only_for` on kits: the agent judges whether they apply |
+| — | `session_id`: pass it to later `resolve_kits` and `get_kit` calls of the same conversation |
+| — | `next_step`: which kits the agent has not loaded yet, for the agent |
+| reasons `empty_task`, `no_match` | also `no_context`, with kits |
+| `always-select` in `reasons` | `mandatory` |
+
+- A kit name may contain a slash: `team/name`.
+  Pins and `get_kit` take the name as it is.
+- `already_delivered` depends on the `session_id` you pass, no longer on the MCP
+  session. Without it, every response is complete. Reading a skill file no
+  longer counts as delivered.
+- `gap` is `null` when the context fits no domain and kits were left out: the
+  catalog has nothing for this work, and nothing is missing.
+- The skill address of a team's kit is `skill://v<N>/<team>/<kit>/SKILL.md`.
+
+**Check:** `grep -rnE 'always[-_]select'` finds nothing in your code and prompts.
+
+#### Step 5: Code that calls the REST API
+
+| Route | Change |
+| --- | --- |
+| `/api/roles` | Gone. |
+| `GET /api/me` | `{sub, label, admin, editor}` instead of `role`. |
+| `GET /api/kits` | `editable` depends on the caller. |
+| `GET /api/kits/layers` | No `path`; only layers the caller may see. |
+| `GET /api/prompts/layers` | No `path`. |
+| `GET /api/kit-suggestions` | `delivery` is `mandatory` instead of `always`. |
+| `GET /api/admin/app-tokens` | Needs the admin role. |
+
+- `editable` says whether the caller may change the kit.
+  `editable_here` has the old meaning: the server accepts changes to this layer.
+- `POST /api/kit-suggestions` takes `{task, context}`.
+- Changing a company-wide kit or shared prompt needs the admin role, else the
+  answer is 403.
+
+**Check:** `grep -rnE 'api/roles|\.role\b'` finds no use of the old routes and
+fields in your code.
 
 ## Upgrading from 2026.10.29
 

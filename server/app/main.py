@@ -56,16 +56,15 @@ from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
 
+from app import conversation, selection_metrics, telemetry
 from app import health as health_probes
-from app import selection_metrics, telemetry
 from app.auth import JWTAuthMiddleware, NoAuthMiddleware
-from app.authz import EditorRequiredError, PrivateKitAccessError
+from app.authz import AccessDeniedError, PrivateKitAccessError
 from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
 from app.changelog import load_changelog_json
 from app.clarification import (
     EMPTY_TASK_QUESTION,
     NO_MATCH_QUESTION,
-    needs_clarification,
     no_kit_matched,
 )
 from app.config import Settings, get_settings
@@ -73,7 +72,10 @@ from app.dav.webdav_app import mount_dav
 from app.docs_site import mount_docs
 from app.eval.jobs import EvalJobNotFoundError
 from app.identity import current_sub
+from app.identity_middleware import IdentityMiddleware
 from app.kits import (
+    BrokenKitError,
+    CatalogRulesWriteError,
     KitConflictError,
     KitLayerNotFoundError,
     KitLayerReadonlyError,
@@ -81,14 +83,17 @@ from app.kits import (
     KitSectionNotFoundError,
     KitValidationError,
     KitVersionNotFoundError,
+    TeamNotFoundError,
+    find_kit,
     read_kit,
+    read_kit_outline,
     resolve_effective_version,
     search_catalog,
+    visible_catalog,
 )
 from app.kits import (
     compare_kit_versions as _compare_kit_versions,
 )
-from app.mcp_identity import MCPIdentityASGI
 from app.mcp_logging import ToolCallAuditMiddleware
 from app.mcp_protocol import client_supports_elicitation, mcp_session_id
 from app.middleware import (
@@ -115,7 +120,11 @@ from app.prompt_catalog import list_all_prompts as list_all_catalog_prompts
 from app.prompt_catalog import read_prompt as read_catalog_prompt
 from app.prompts import get_canned_prompt as _get_canned_prompt
 from app.prompts import list_canned_prompts as _list_canned_prompts
-from app.resolver import empty_task_result, slim_response
+from app.resolver import (
+    empty_task_result,
+    pending_clarification,
+    slim_response,
+)
 from app.resolver import resolve_kits as _resolve_kits
 from app.routers import (
     app_tokens,
@@ -136,16 +145,19 @@ from app.routers import (
     metrics as metrics_router,
 )
 from app.routers import (
+    offers as offers_router,
+)
+from app.routers import (
     private_kits as private_kits_router,
 )
 from app.routers import (
     private_prompts as private_prompts_router,
 )
 from app.routers import (
-    roles as roles_router,
+    search as search_router,
 )
 from app.routers import (
-    search as search_router,
+    teams as teams_router,
 )
 from app.services import prompt_catalog_service as prompt_catalog_svc
 from app.skills.catalog import link_search_results
@@ -153,6 +165,7 @@ from app.skills.provider import KitSkillProvider
 from app.storage import app_tokens as app_tokens_store
 from app.storage.kit_writes import KitPathError
 from app.storage.prompt_writes import PromptPathError
+from app.telemetry import ContextSource
 from app.templating import load_asset
 from app.tokens import count_tokens
 from app.user_agent import UserAgentMiddleware
@@ -654,6 +667,7 @@ async def _resolve_once(
     pins: dict[str, str] | None = None,
     project_id: str | None = None,
     session_id: str | None = None,
+    context: str | None = None,
 ) -> dict:
     """
     Run one resolution in a worker thread.
@@ -669,6 +683,7 @@ async def _resolve_once(
         pins=pins,
         project_id=project_id,
         session_id=session_id,
+        context=context,
     )
 
 
@@ -722,7 +737,9 @@ _REPORT_INSTRUCTION = (
 )
 
 
-def _build_diagnostics(result: dict, *, clarification_used: bool) -> dict:
+def _build_diagnostics(
+    result: dict, *, clarification_used: bool, context_source: ContextSource
+) -> dict:
     """
     Assemble the ``_diagnostics`` metadata block from a resolve *result*.
 
@@ -731,11 +748,16 @@ def _build_diagnostics(result: dict, *, clarification_used: bool) -> dict:
 
     :param result: The finalised resolve result (post-elicitation).
     :param clarification_used: Whether an elicitation round refined the task.
+    :param context_source: ``agent`` when the agent passed a context, else
+        ``none``.
     :returns: The diagnostics block to attach under ``result["_diagnostics"]``.
     """
     return {
         "engine": result.get("engine"),
         "clarification_used": clarification_used,
+        "context_source": context_source,
+        "context_filter": result.get("context_filter", "none"),
+        "domains": result.get("domains", []),
         "kit_scores": [
             {
                 "name": kit["name"],
@@ -772,12 +794,14 @@ def _may_elicit(ctx: Context | None, *, interactive: bool) -> bool:
 @mcp.tool(annotations=_READ_ONLY)
 async def resolve_kits(
     task: str,
+    context: str | None = None,
     limit: int = 8,
     max_sections_per_kit: int = 8,
     include_diagnostics: bool = False,
     pins: dict[str, str] | None = None,
     project_id: str | None = None,
     interactive: bool = True,
+    session_id: str | None = None,
     ctx: Context | None = None,
 ) -> dict:
     """
@@ -789,12 +813,19 @@ async def resolve_kits(
     sections listed under ``fetch_on_demand``. Every other kit is a pointer:
     when the work reaches it, read its ``skill`` (the ``SKILL.md`` holds its
     core sections and links the rest), or call ``get_kit(name)`` if your
-    client cannot read resources. Read every kit marked ``always_select``
-    once per conversation: it applies to any task.
+    client cannot read resources. Read every kit marked ``mandatory``
+    once per conversation: it applies to every task within the context.
+    ``next_step`` names the kits you have not loaded yet. Pass the
+    ``session_id`` you get to all later calls of this conversation.
 
     When ``confidence`` is ``"low"``, probably no kit applies: the kits are
     listed but none is inlined. Judge from the descriptions and load one only
     if it fits the task; otherwise carry on without a kit.
+
+    Pass *context* with every call: it leaves out the kits made for other
+    work than this one. When the response has ``unsure_by_context``, the
+    server could not tell: skip the kits with ``only_for``, mandatory ones
+    too, if your work is in none of the fields they name.
 
     Re-call this whenever the work changes shape — a new change/plan request, a
     new subsystem or aspect, a direction shift, or right after a context
@@ -808,9 +839,21 @@ async def resolve_kits(
     :param task: Natural-language description of the work to be done. An
         empty task is not an error: the response carries no kits and a
         ``needs_clarification`` with reason ``"empty_task"``.
-    :param limit: Maximum number of retrieved kits to return. Kits marked
-        ``always_select`` in their manifest are appended after this cut, so
-        the response may contain more than *limit* kits.
+    :param context: One or two sentences on the work this task belongs to:
+        what it is about, who it is for and its field, e.g. "Web shop of a
+        small bakery, Python backend, for its customers." or "Planning meals
+        for a private household." Take it from the conversation or the
+        project (a ``Context:`` line in AGENTS.md or your system prompt, if
+        there is one), not from the user's job: a programmer may be asking
+        about a holiday. Name the field even when it seems obvious. Kits made
+        for other fields, mandatory ones included, are left out; leaving
+        *context* out offers every kit and, once per conversation, returns a
+        ``needs_clarification`` with reason ``"no_context"``.
+    :param limit: Maximum number of retrieved kits to return. Mandatory
+        kits (``mandatory`` in the ``catalog.toml`` of a company-wide layer
+        or of one of the user's teams) are appended after this cut and
+        flagged ``mandatory``, so the response may
+        contain more than *limit* kits.
     :param max_sections_per_kit: Cap on non-``always_load`` sections offered
         for on-demand fetching from the inlined kit.
     :param include_diagnostics: When true, attach a ``_diagnostics`` block
@@ -832,47 +875,70 @@ async def resolve_kits(
         the deployment allows it and the client can be asked (a session-based
         client that advertised elicitation); it cannot override a deployment
         that disabled asking.
+    :param session_id: The ``session_id`` an earlier response of this tool
+        gave you in this conversation. Leave it out on your first call; never
+        make one up, and do not hand yours to a subagent, which starts its
+        own. With it the server knows what you were already sent.
     :returns: A lean ``{confidence, kits, requires_tools, version_report,
-        needs_clarification, warnings, gap}``. *confidence* is ``"low"`` when
+        needs_clarification, warnings, gap, session_id, next_step}``, plus
+        ``left_out_by_context``
+        when your *context* left kits out and ``unsure_by_context`` when it
+        fits a field only just. *confidence* is ``"low"`` when
         the listed kits probably do not apply or no kit matched the task,
         else ``"medium"``.
+        *session_id* identifies this conversation; it is missing when the
+        deployment keeps no record of them. *next_step* names the kits you
+        have not loaded in it, those to load now first.
         ``requires_tools`` is the sorted union of the opaque tool IDs the
         selected kits need (the platform maps them to its own tools), and a
         kit that needs tools repeats its own under ``requires_tools``.
         ``needs_clarification`` is ``null`` when nothing is open, else
-        ``{reason, question}``: *reason* is ``"empty_task"`` or
-        ``"no_match"`` (no kit matched), *question* a suggested
-        question for the user; answer it by calling again with the task plus
-        the user's answer.
+        ``{reason, question}``: *reason* is ``"empty_task"``,
+        ``"no_match"`` (no kit matched) or ``"no_context"``, *question* a
+        suggested question for the user; answer it by calling again with the
+        task plus the user's answer. ``"no_context"`` means you passed no
+        *context*: the kits are still returned, it comes once per
+        conversation and its *question* is an instruction for you, not a
+        question for the user.
+        ``left_out_by_context`` is ``{domains, hint}``: by field, how many
+        ``kits`` your context left out and how many of them are
+        ``mandatory``. Nothing is wrong when the work is not in one of those
+        fields, also when no kit is left; otherwise call again with a
+        context that names the field.
+        ``unsure_by_context`` is ``{domains, hint}``: the fields your context
+        may or may not belong to. The kits made for them carry ``only_for``
+        (their fields) and are not inlined; you decide whether they apply.
         ``version_report`` is ``null`` unless a kit has a ``version_note``
         (other majors exist), then how to report it to the user. ``gap`` is
-        ``null`` unless no kit matched, then ``{detected, reason,
+        ``null`` unless the catalog lacks a kit, then ``{detected, reason,
         suggested_title, suggested_summary, file_hint}``. Each kit carries
         ``name``, ``version``, ``description`` and ``skill`` (the
         ``skill://`` URI of the served major's ``SKILL.md``, readable with
         ``resources/read``;
         ``skills/get`` lists its files with digests), plus
-        ``always_select: true``, ``requires_tools`` and
+        ``mandatory: true``, ``only_for``, ``requires_tools`` and
         ``version_note`` when they apply. Unless *confidence* is
-        ``"low"``, the first kit also carries
+        ``"low"`` or it has ``only_for``, the first kit also carries
         ``always_load_markdown`` and ``fetch_on_demand``
         (``[{id, title}]``; fetch with ``get_kit(name, sections=[id])`` or
-        the skill file ``<id>.md``). Reading a skill file in an MCP session
-        counts as delivering its sections there: ``always_load`` sections
-        already delivered earlier in the session are omitted from
-        ``always_load_markdown`` and their ids listed under
+        the skill file ``<id>.md``). ``always_load`` sections this
+        conversation already got from ``resolve_kits`` or ``get_kit`` are
+        omitted from ``always_load_markdown`` and their ids listed under
         ``already_delivered`` — re-fetch one with ``get_kit`` if it is no
-        longer in your context. There is no dedup when it is disabled or
-        the request belongs to no MCP session (the sessionless 2026-07-28
-        protocol). When *include_diagnostics* is set, the response also
-        carries ``_diagnostics`` and the diagnostic fields (``engine``,
-        ``candidates``, ``rerank``, ``coverage``, per-kit
+        longer in your context. When *include_diagnostics* is set, the response
+        also carries ``_diagnostics`` and the diagnostic fields (``engine``,
+        ``candidates``, ``rerank``, ``coverage``, ``context_filter`` (whether
+        the context was judged; ``skipped`` without embeddings, when every kit
+        stays), the matched ``domains``, per-kit
         ``score``/``confidence``/``reasons``).
     """
     can_elicit = _may_elicit(ctx, interactive=interactive)
-    # The MCP session id scopes per-conversation dedup. Sessionless requests
-    # (the modern protocol) have none, so everything is inlined.
-    session_id = mcp_session_id(ctx)
+    session_id = conversation.continue_or_start(session_id)
+
+    # The context text selects and reranks only; like the task it is never
+    # logged or stored.
+    context = (context or "").strip() or None
+    context_source: ContextSource = "agent" if context else "none"
 
     task = (task or "").strip()
     if not task and can_elicit:
@@ -889,6 +955,7 @@ async def resolve_kits(
             pins=pins,
             project_id=project_id,
             session_id=session_id,
+            context=context,
         )
         # One clarification round when nothing matched: ask for detail, then
         # re-resolve with the enriched task. Declining keeps the first
@@ -904,13 +971,20 @@ async def resolve_kits(
                     pins=pins,
                     project_id=project_id,
                     session_id=session_id,
+                    context=context,
                 )
 
     # Whatever is still open is returned as data, so a caller that could not
     # be asked (or declined) can act on it or route it to a human.
-    result["needs_clarification"] = needs_clarification(
-        result, task_given=bool(task)
+    result["needs_clarification"] = pending_clarification(
+        result,
+        task_given=bool(task),
+        session_id=session_id,
+        context=context,
     )
+    if session_id is not None:
+        result["session_id"] = session_id
+    result["next_step"] = conversation.next_step(result["kits"], session_id)
 
     # Full detail on request; otherwise strip the diagnostics-only fields so
     # the default payload stays lean (all values remain available under
@@ -919,7 +993,9 @@ async def resolve_kits(
         payload = {
             **result,
             "_diagnostics": _build_diagnostics(
-                result, clarification_used=clarification_used
+                result,
+                clarification_used=clarification_used,
+                context_source=context_source,
             ),
         }
     else:
@@ -927,7 +1003,9 @@ async def resolve_kits(
     selection_metrics.record_resolve(
         result,
         response_tokens=count_tokens(json.dumps(payload)),
-        session_id=session_id,
+        session_id=mcp_session_id(ctx),
+        conversation=session_id,
+        context=context,
     )
     return payload
 
@@ -939,6 +1017,7 @@ def get_kit(
     sections: list[str] | None = None,
     pin: str | None = None,
     project_id: str | None = None,
+    session_id: str | None = None,
     ctx: Context | None = None,
 ) -> str:
     """
@@ -961,38 +1040,52 @@ def get_kit(
     default its newest major).
 
     :param name: Kit name, e.g. ``stack-fastapi-vuetify`` or
-        ``module-auth-local``.
+        ``module-auth-local``, or ``team/name`` for a team's kit.
     :param version: Explicit major version override, e.g. ``"v1"``.
     :param sections: Optional section ids (see above). When omitted, the
         full instructions are returned.
     :param pin: Your pin for this kit, if any, e.g. ``"v2"``.
     :param project_id: Optional stable label grouping your calls, used
         only for adoption telemetry.
+    :param session_id: The ``session_id`` that ``resolve_kits`` gave you in
+        this conversation.
     :returns: UTF-8 Markdown for the requested sections (or the whole
         kit when *sections* is omitted).
     :raises ValueError: If *name* does not match any known kit, if
         *version* is not available, or if a section id is unknown.
     """
     try:
+        catalog = visible_catalog()
+        kit = find_kit(name, catalog)
         served, _note, pinned = resolve_effective_version(
-            name, version=version, pin=pin
+            name, version=version, pin=pin, subject=catalog
         )
-        markdown = read_kit(name, served, sections)
+        markdown = read_kit(name, served, sections, subject=catalog)
     except KitNotFoundError as exc:
         raise ValueError(str(exc)) from exc
     except KitVersionNotFoundError as exc:
         raise ValueError(str(exc)) from exc
     except KitSectionNotFoundError as exc:
         raise ValueError(str(exc)) from exc
+    session_id = conversation.known(session_id)
+    if session_id is not None:
+        outline = read_kit_outline(name, served, subject=catalog)
+        conversation.record_opened(
+            session_id,
+            kit.key,
+            served,
+            sections or [s["id"] for s in outline["sections"]],
+        )
     selection_metrics.record_fetch(
-        kit=name,
+        kit=kit.key,
         version=served,
         via="get_kit",
         session_id=mcp_session_id(ctx),
+        conversation=session_id,
         section_ids=sections or [],
     )
     local_store.record_kit_version_use(
-        kit=name,
+        kit=kit.key,
         version=served,
         pinned=pinned,
         advisory_shown=False,
@@ -1026,7 +1119,7 @@ def compare_kit_versions(
         flows, API shapes, URL routes, passwords, tokens, sessions, or
         database schemas).  Review carefully before upgrading.
 
-    :param name: Kit name, e.g. ``module-auth-oidc``.
+    :param name: Kit name, e.g. ``module-auth-oidc``, or ``team/name``.
     :param from_version: One end of the version range (exclusive),
         e.g. ``"v1.0.0"`` or ``"v1"``.
     :param to_version: Other end of the version range (inclusive),
@@ -1222,14 +1315,17 @@ def oauth_authorization_server_metadata() -> JSONResponse:
 # (HTTPException would couple the service layer to FastAPI; instead the
 # thin routers let domain exceptions propagate and we translate here.)
 _EXCEPTION_STATUS: dict[type[Exception], int] = {
-    EditorRequiredError: 403,
+    AccessDeniedError: 403,
     PrivateKitAccessError: 404,
     KitNotFoundError: 404,
     KitVersionNotFoundError: 404,
     KitSectionNotFoundError: 404,
     KitLayerNotFoundError: 404,
     KitConflictError: 409,
+    BrokenKitError: 409,
     KitValidationError: 422,
+    CatalogRulesWriteError: 500,
+    TeamNotFoundError: 404,
     KitPathError: 400,
     KitLayerReadonlyError: 403,
     EvalJobNotFoundError: 404,
@@ -1391,10 +1487,11 @@ def create_app() -> FastAPI:
     application.include_router(app_tokens.router)
     application.include_router(metrics_router.router)
     application.include_router(me_router.router)
-    application.include_router(roles_router.router)
     application.include_router(private_kits_router.router)
     application.include_router(private_prompts_router.router)
     application.include_router(search_router.router)
+    application.include_router(teams_router.router)
+    application.include_router(offers_router.router)
 
     # Dev-only auth bypass: the token-minting router is imported and mounted
     # ONLY when explicitly enabled, so /auth/dev/* is a plain 404 in
@@ -1415,11 +1512,7 @@ def create_app() -> FastAPI:
 
     _register_exception_handlers(application)
 
-    # Wrap the MCP mount so the authenticated caller's identity (stashed on
-    # scope["state"] by JWTAuthMiddleware) is bound to context variables in the
-    # same task the tool runs in — the only reliable way to make identity
-    # visible inside @mcp.tool functions (see app.mcp_identity).
-    application.mount("/kits", MCPIdentityASGI(mcp_app))
+    application.mount("/kits", mcp_app)
 
     # WebDAV authoring endpoint over the kit catalog (Basic + app token,
     # enforced by JWTAuthMiddleware). Writes land on kits_root and are
@@ -1453,16 +1546,21 @@ def create_app() -> FastAPI:
     #                      even 401/403 responses carry them.
     #   UserAgent        - rejects unregistered non-browser clients before any
     #                      token work (clear pointer to the registration route).
-    #   JWTAuth          - validates the bearer token (innermost).
+    #   JWTAuth          - validates the bearer token.
+    #   Identity         - innermost: binds the caller JWTAuth found to context
+    #                      variables, in the task that runs the application
+    #                      (see app.identity_middleware).
     #
-    # Auth-less mode (QM_AUTH_DISABLED) swaps the innermost JWT middleware for
-    # NoAuthMiddleware (which stamps a synthetic local editor and does no token
-    # work) and drops the User-Agent gate entirely — the two auth/auth surfaces
-    # a trusted environment wants off. Everything outside stays identical.
+    # Auth-less mode (QM_AUTH_DISABLED) swaps the JWT middleware for
+    # NoAuthMiddleware (which stamps a synthetic local operator holding every
+    # role and does no token work) and drops the User-Agent gate entirely —
+    # the two auth/auth surfaces a trusted environment wants off. Everything
+    # outside stays identical.
+    application.add_middleware(IdentityMiddleware)
     if auth_disabled:
         logger.warning(
             "AUTH DISABLED: all authentication and authorization are OFF "
-            "(QM_AUTH_DISABLED). Every caller is a synthetic local editor. "
+            "(QM_AUTH_DISABLED). Every caller has full access. "
             "For trusted environments only — never set QM_AUTH_DISABLED in "
             "production."
         )

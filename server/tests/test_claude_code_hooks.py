@@ -97,6 +97,7 @@ def test_prompt_reminder_mentions_resolve_kits(tmp_path: Path) -> None:
     result = _run(_PROMPT, "", tmp_path)
     assert result.stdout.strip()
     assert "resolve_kits" in result.stdout
+    assert "context=" in result.stdout
 
 
 def test_settings_json_is_valid_and_wires_three_hooks() -> None:

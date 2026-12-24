@@ -9,22 +9,33 @@ domain exceptions propagate to the handlers registered in
 URL design follows the module-api-design kit: nouns only (no verbs in
 paths), no version segment in the URL — API versioning, when needed, is by
 media type. PUT/DELETE are idempotent.
+
+These routes take a bare kit name and mean the kit that holds it for the
+caller, private kits left out. A kit listed as ``team/name`` is reached under
+``/api/kits/layers/{team}/{name}`` (:mod:`app.routers.kits_layers`).
 """
 
 from __future__ import annotations
 
-from typing import Any
+from pathlib import Path
+from typing import Annotated, Any
 
 from fastapi import Depends, Query, Response, status
 
 from app import kits as kits_mod
-from app.authz import require_editor
 from app.catalog.router_base import new_api_router
 from app.routers.kit_schemas import KitCreate, SectionUpsert, VersionCreate
 from app.routers.kit_schemas import section_inputs as _inputs
+from app.services import kit_access as access
 from app.services import kit_service as svc
+from app.visibility import browsing_view
 
 router = new_api_router(prefix="/api", tags=["kits"])
+
+# Where a write goes, once the caller's right to it is established.
+NewKitRoot = Annotated[Path, Depends(access.default_write_root)]
+KitRoot = Annotated[Path, Depends(access.writable_kit)]
+KitContentRoot = Annotated[Path, Depends(access.writable_kit_content)]
 
 
 # ---------------------------------------------------------------------------
@@ -41,10 +52,11 @@ def list_kits() -> list[dict[str, Any]]:
 @router.post(
     "/kits",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
 )
-def create_kit(payload: KitCreate, response: Response) -> dict[str, Any]:
-    """Create a kit with its initial version."""
+def create_kit(
+    payload: KitCreate, response: Response, root: NewKitRoot
+) -> dict[str, Any]:
+    """Create a company-wide kit with its initial version."""
     detail = svc.create_kit(
         name=payload.name,
         applicability=payload.applicability,
@@ -52,6 +64,7 @@ def create_kit(payload: KitCreate, response: Response) -> dict[str, Any]:
         sections=_inputs(payload.sections),
         changelog=payload.changelog,
         version=payload.version,
+        root=root,
     )
     response.headers["Location"] = f"/api/kits/{payload.name}"
     return detail
@@ -66,11 +79,10 @@ def get_kit(name: str) -> dict[str, Any]:
 @router.delete(
     "/kits/{name}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
 )
-def delete_kit(name: str) -> Response:
+def delete_kit(name: str, root: KitRoot) -> Response:
     """Delete a kit and all its versions (idempotent)."""
-    svc.delete_kit(name)
+    svc.delete_kit(name, root)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -85,15 +97,12 @@ def get_applicability(name: str) -> dict[str, Any]:
     return svc.get_applicability(name)
 
 
-@router.put(
-    "/kits/{name}/applicability",
-    dependencies=[Depends(require_editor)],
-)
+@router.put("/kits/{name}/applicability")
 def replace_applicability(
-    name: str, applicability: dict[str, Any]
+    name: str, applicability: dict[str, Any], root: KitRoot
 ) -> dict[str, Any]:
     """Replace a kit's applicability manifest (idempotent)."""
-    return svc.replace_applicability(name, applicability)
+    return svc.replace_applicability(name, applicability, root)
 
 
 # ---------------------------------------------------------------------------
@@ -110,10 +119,9 @@ def list_versions(name: str) -> list[str]:
 @router.post(
     "/kits/{name}/versions",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
 )
 def create_version(
-    name: str, payload: VersionCreate, response: Response
+    name: str, payload: VersionCreate, response: Response, root: KitRoot
 ) -> list[str]:
     """Add a new major version to a kit."""
     versions = svc.create_version(
@@ -121,6 +129,7 @@ def create_version(
         payload.version,
         summary=payload.summary,
         sections=_inputs(payload.sections),
+        root=root,
     )
     response.headers["Location"] = (
         f"/api/kits/{name}/versions/{payload.version}"
@@ -131,18 +140,17 @@ def create_version(
 @router.delete(
     "/kits/{name}/versions/{version}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
 )
-def delete_version(name: str, version: str) -> Response:
+def delete_version(name: str, version: str, root: KitRoot) -> Response:
     """Delete one major version of a kit (idempotent, 204 no body)."""
-    svc.delete_version(name, version)
+    svc.delete_version(name, version, root)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/kits/{name}/versions/{version}/outline")
 def get_outline(name: str, version: str) -> dict[str, Any]:
     """Return the cheap section map for a kit version."""
-    return kits_mod.read_kit_outline(name, version)
+    return kits_mod.read_kit_outline(name, version, subject=browsing_view())
 
 
 # ---------------------------------------------------------------------------
@@ -156,15 +164,13 @@ def get_section(name: str, version: str, section_id: str) -> dict[str, Any]:
     return svc.get_section(name, version, section_id)
 
 
-@router.put(
-    "/kits/{name}/versions/{version}/sections/{section_id}",
-    dependencies=[Depends(require_editor)],
-)
+@router.put("/kits/{name}/versions/{version}/sections/{section_id}")
 def put_section(
     name: str,
     version: str,
     section_id: str,
     payload: SectionUpsert,
+    root: KitContentRoot,
 ) -> dict[str, Any]:
     """Create or replace a section (idempotent)."""
     return svc.put_section(
@@ -175,17 +181,19 @@ def put_section(
         gloss=payload.gloss,
         always_load=payload.always_load,
         body=payload.body,
+        root=root,
     )
 
 
 @router.delete(
     "/kits/{name}/versions/{version}/sections/{section_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
 )
-def delete_section(name: str, version: str, section_id: str) -> Response:
+def delete_section(
+    name: str, version: str, section_id: str, root: KitContentRoot
+) -> Response:
     """Delete a section from a version (idempotent, 204 no body)."""
-    svc.delete_section(name, version, section_id)
+    svc.delete_section(name, version, section_id, root)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -207,4 +215,6 @@ def compare_versions(
     to_version: str = Query(alias="to"),
 ) -> dict[str, Any]:
     """Summarise changes between two versions from the changelog."""
-    return kits_mod.compare_kit_versions(name, from_version, to_version)
+    return kits_mod.compare_kit_versions(
+        name, from_version, to_version, subject=browsing_view()
+    )

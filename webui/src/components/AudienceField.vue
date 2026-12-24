@@ -1,21 +1,21 @@
 <script setup lang="ts">
-// Who will see a new kit or prompt. Only editors can add to the shared ones.
+// Who will see a new kit or prompt. Only admins can add to the shared ones.
 import { watchEffect } from 'vue'
 
 import { useMe } from '@/composables/useMe'
 
 const isPrivate = defineModel<boolean>({ required: true })
-const { isEditor } = useMe()
+const { isAdmin } = useMe()
 
-watchEffect(() => (isPrivate.value = !isEditor.value))
+watchEffect(() => (isPrivate.value = !isAdmin.value))
 </script>
 
 <template>
   <v-radio-group
     v-model="isPrivate"
     label="Visible to"
-    :messages="isEditor ? '' : 'Only editors can share with everyone.'"
-    :disabled="!isEditor"
+    :messages="isAdmin ? '' : 'Only admins can share with everyone.'"
+    :disabled="!isAdmin"
     inline
   >
     <v-radio label="Everyone" :value="false" />

@@ -7,7 +7,7 @@ answers within a small token budget:
 
 - every kit carries ``name``, ``version``, ``description`` and ``skill``
   (the ``skill://`` URI of the served major's ``SKILL.md``), plus
-  ``requires_tools``, ``version_note`` and ``always_select`` when they
+  ``requires_tools``, ``version_note`` and ``mandatory`` when they
   apply. That is all the agent needs to fetch the kit when the work reaches
   it: the ``SKILL.md`` holds the ``always_load`` sections and links the rest,
   and ``get_kit`` serves the same text to clients without resources.
@@ -16,23 +16,31 @@ answers within a small token budget:
   titles of their other sections relevant to the task (``fetch_on_demand``,
   ranked by :func:`app.sections.rank_sections`).
 
-``always_select`` kits come after the ``limit`` cut as plain entries: they
-are named in every response but never inlined, unless retrieval ranks them
-first.
+Mandatory kits (flagged ``mandatory``) come after the ``limit`` cut as
+plain entries: they are named in every response but never inlined, unless
+retrieval ranks them first.
 
 When even the best kit is hardly similar to the task (``confidence`` is
 ``low``), the kits are listed but none is inlined: the agent judges from their
 descriptions whether one applies.
 
-Within one MCP session (passed as ``session_id``), ``always_load`` sections
-already inlined earlier are omitted from ``always_load_markdown`` and their
-ids listed under ``already_delivered`` instead (see
-:mod:`app.session_ledger`). Sections the session read as skill files
-(``resources/read`` on a ``skill://`` URI, see :mod:`app.skills.provider`)
-count as delivered too.
+Within one conversation (passed as ``session_id``, see
+:mod:`app.conversation`), ``always_load`` sections the agent already got from
+here or from ``get_kit`` are omitted from ``always_load_markdown`` and their
+ids listed under ``already_delivered`` instead (:mod:`app.session_ledger`).
 
 When retrieval finds no kit for the task, the response carries a ``gap``
 block, so the agent can file the missing capability with the gap tools.
+
+A context leaves out the kits made for other work
+(:mod:`app.context_filter`). The response then says, under
+``left_out_by_context``, how many of the caller's kits that were, by domain,
+so the agent can call again when its context was too vague. Having no kit
+for work outside every domain is the right answer and no gap.
+
+Kits made for a field the context fits only just are never inlined. They name
+their fields under ``only_for``, and ``unsure_by_context`` tells the agent to
+skip them, mandatory ones included, when its work is something else.
 """
 
 from __future__ import annotations
@@ -42,14 +50,25 @@ from dataclasses import dataclass
 from typing import Any
 
 from app import embeddings, session_ledger, telemetry
+from app.catalog.layering import CTX_SUBJECT
+from app.clarification import NO_CONTEXT, needs_clarification
 from app.config import get_settings
+from app.context_filter import ContextFilter
 from app.identity import current_sub
-from app.kits import read_kit, read_kit_outline, resolve_effective_version
+from app.kits import (
+    BrokenKitError,
+    find_kit,
+    read_kit,
+    read_kit_outline,
+    resolve_effective_version,
+    visible_catalog,
+)
 from app.notifications import gap_tools_enabled
 from app.observability import local_store
-from app.retrieval import ALWAYS_SELECT_REASON, select_hybrid
+from app.retrieval import MANDATORY_REASON, CallerScope, select_hybrid
 from app.sections import SectionRef, rank_sections, refs_from_outline
 from app.skills.catalog import kit_skill_uri
+from app.visibility import VisibleKit
 
 logger = logging.getLogger(__name__)
 
@@ -72,9 +91,31 @@ VERSION_REPORT = (
     "repository root and pass that table as pins from then on."
 )
 
+#: What the agent does with ``left_out_by_context``.
+LEFT_OUT_HINT = (
+    "Kits for these fields were left out: your context is about other work. "
+    "If the task does belong to one of them, call again with a context that "
+    "says so."
+)
+
+#: What the agent does with ``unsure_by_context``.
+UNSURE_HINT = (
+    "Your context does not say clearly whether the work is in these fields. "
+    "Judge it yourself: if it is not, skip every kit whose only_for names "
+    "them, also the mandatory ones. If it is, use these kits as usual; none "
+    "of them is inlined, so read the ones you need."
+)
+
 # Fields returned only under ``include_diagnostics``; see slim_response.
-_DIAGNOSTIC_TOP_KEYS = ("engine", "candidates", "rerank", "coverage")
-_DIAGNOSTIC_KIT_KEYS = ("score", "confidence", "reasons")
+_DIAGNOSTIC_TOP_KEYS = (
+    "engine",
+    "candidates",
+    "rerank",
+    "coverage",
+    "context_filter",
+    "domains",
+)
+_DIAGNOSTIC_KIT_KEYS = ("score", "confidence", "reasons", "key")
 
 
 def _settings_or_none() -> Any:
@@ -141,6 +182,41 @@ def _dedup_ledger(
         return None
 
 
+def pending_clarification(
+    result: dict[str, Any],
+    *,
+    task_given: bool,
+    session_id: str | None,
+    context: str | None,
+) -> dict[str, Any] | None:
+    """
+    Return what a response still needs from the caller, if anything.
+
+    Wraps :func:`app.clarification.needs_clarification` with the
+    once-per-session gate of the ``no_context`` hint: it is due when the
+    call has no context and the
+    session was not told yet, and is recorded in the session ledger only
+    when it is returned. Without a session or with the ledger off it
+    repeats on every such call.
+
+    :param result: The final resolve result.
+    :param task_given: Whether the call ended up with a non-empty task.
+    :param session_id: The conversation's id, or ``None``.
+    :param context: The context the call selected with.
+    :returns: ``None`` or ``{reason, question}``.
+    """
+    ledger = _dedup_ledger(session_id) if session_id else None
+    due = not (context or "").strip() and not (
+        ledger is not None and ledger.notice_sent(session_id, NO_CONTEXT)
+    )
+    pending = needs_clarification(
+        result, task_given=task_given, context_due=due
+    )
+    if ledger is not None and pending and pending["reason"] == NO_CONTEXT:
+        ledger.record_notice(session_id, NO_CONTEXT)
+    return pending
+
+
 def _split_always(
     ledger: session_ledger.SessionDeliveryLedger | None,
     session_id: str | None,
@@ -182,11 +258,14 @@ def _record_delivered(
 def _gap_block(task: str, selection: dict[str, Any]) -> dict[str, Any] | None:
     """Return the public ``gap`` field, or ``None`` when a kit was found.
 
-    A gap is a task for which selection returned no kit (``always_select``
+    A gap is a task for which selection returned no kit (mandatory
     kits do not count). With embeddings, every kit has some similarity to
     any task, so a gap is only reported when the LLM rerank rejects them all.
+    A context that left kits out because it fits no domain is about work this
+    catalog is not for, so nothing is missing from it.
     """
-    if selection["coverage"] > 0:
+    context = _context_filter(selection)
+    if selection["coverage"] > 0 or (context.left_out and not context.matched):
         return None
     return {
         "detected": True,
@@ -199,6 +278,36 @@ def _gap_block(task: str, selection: dict[str, Any]) -> dict[str, Any] | None:
             else "No issue backend configured."
         ),
     }
+
+
+def _context_filter(selection: dict[str, Any]) -> ContextFilter:
+    return selection.get("context_filter") or ContextFilter()
+
+
+def _left_out(context: ContextFilter) -> dict[str, Any]:
+    """
+    Return the ``left_out_by_context`` field, nothing when all kits fit.
+
+    Only kits the caller may see are counted. A kit made for several of the
+    domains counts under each (:class:`app.context_filter.LeftOut`).
+    """
+    if not context.left_out:
+        return {}
+    domains = {}
+    for domain_id, count in context.left_out.items():
+        domains[domain_id] = {"kits": count.kits}
+        if count.mandatory:
+            domains[domain_id]["mandatory"] = count.mandatory
+    return {"left_out_by_context": {"domains": domains, "hint": LEFT_OUT_HINT}}
+
+
+def _unsure(kits: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return the ``unsure_by_context`` field, nothing when no kit in the
+    response is unsure."""
+    fields = sorted({f for kit in kits for f in kit.get("only_for", [])})
+    if not fields:
+        return {}
+    return {"unsure_by_context": {"domains": fields, "hint": UNSURE_HINT}}
 
 
 def _version_report(kits: list[dict[str, Any]]) -> str | None:
@@ -225,6 +334,8 @@ def empty_task_result() -> dict[str, Any]:
         "rerank": None,
         "confidence": "low",
         "coverage": 0.0,
+        "context_filter": "none",
+        "domains": [],
         "kits": [],
         "requires_tools": [],
         "version_report": None,
@@ -253,11 +364,13 @@ class _Inliner:
         self._min_score = getattr(settings, "embeddings_min_score", 0.30)
         self._ledger = _dedup_ledger(request.session_id)
 
-    def content(self, name: str, version: str, outline: Any) -> dict[str, Any]:
+    def content(
+        self, kit: VisibleKit, version: str, outline: Any
+    ) -> dict[str, Any]:
         """Return ``always_load_markdown``, ``fetch_on_demand`` and, when
         the session already holds some sections, ``already_delivered``."""
         request = self._request
-        refs = refs_from_outline(name, outline)
+        refs = refs_from_outline(kit.address, outline)
         always_ids = [r.section_id for r in refs if r.always_load]
         relevant = _rank_offered(
             request.task,
@@ -269,15 +382,17 @@ class _Inliner:
         # Inline only the always_load sections not already delivered this
         # session; the rest are listed as already delivered.
         fresh_ids, already_ids = _split_always(
-            self._ledger, request.session_id, name, version, always_ids
+            self._ledger, request.session_id, kit.key, version, always_ids
         )
         markdown = (
-            read_kit(name, version, sections=fresh_ids) if fresh_ids else ""
+            read_kit(kit.address, version, sections=fresh_ids)
+            if fresh_ids
+            else ""
         )
         # Record only what was actually inlined, so a section can be
         # suppressed later only if it was delivered at least once here.
         _record_delivered(
-            self._ledger, request.session_id, name, version, fresh_ids
+            self._ledger, request.session_id, kit.key, version, fresh_ids
         )
         out: dict[str, Any] = {
             "always_load_markdown": markdown,
@@ -289,37 +404,54 @@ class _Inliner:
 
 
 def _kit_entry(
-    candidate: dict[str, Any], *, inline: _Inliner | None, request: _Request
+    candidate: dict[str, Any],
+    *,
+    inline: _Inliner | None,
+    request: _Request,
+    only_for: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Assemble one kit of the response, inlined when *inline* is given."""
+    """
+    Assemble one kit of the response.
+
+    :param candidate: The selected kit.
+    :param inline: Adds its content, when given.
+    :param request: What the caller asked for.
+    :param only_for: The domains the context may or may not fit, when the
+        kit depends on them.
+    """
     name = candidate["name"]
+    catalog = visible_catalog()
+    kit = find_kit(name, catalog)
     # Serve the pinned major (or the unpinned policy's pick for a
     # multi-version kit) and describe that version.
     version, note, pinned = resolve_effective_version(
-        name, pin=request.pins.get(name)
+        name, pins=request.pins, subject=catalog
     )
-    outline = read_kit_outline(name, version)
+    outline = read_kit_outline(name, version, subject=catalog)
     entry: dict[str, Any] = {
         "name": name,
+        "key": kit.key,
         "version": version,
         "score": candidate["score"],
         "confidence": candidate["confidence"],
         "reasons": candidate["reasons"],
         "description": outline["summary"],
     }
-    skill = kit_skill_uri(name, version)
+    skill = kit_skill_uri(name, version, catalog)
     if skill is not None:
         entry["skill"] = skill
     if inline is not None:
-        entry.update(inline.content(name, version, outline))
-    if candidate.get("always_select"):
-        entry["always_select"] = True
+        entry.update(inline.content(kit, version, outline))
+    if candidate.get("mandatory"):
+        entry["mandatory"] = True
+    if only_for:
+        entry["only_for"] = list(only_for)
     if candidate.get("requires_tools"):
         entry["requires_tools"] = candidate["requires_tools"]
     if note is not None:
         entry["version_note"] = note
     local_store.record_kit_version_use(
-        kit=name,
+        kit=kit.key,
         version=version,
         pinned=pinned,
         advisory_shown=note is not None,
@@ -330,48 +462,81 @@ def _kit_entry(
 
 
 def _is_inlined(
-    rank: int, candidate: dict[str, Any], confidence: str, inline_kits: int
+    rank: int,
+    candidate: dict[str, Any],
+    selection: dict[str, Any],
+    inline_kits: int,
 ) -> bool:
     """Return whether the kit at *rank* (from 1) is sent with its content."""
     return (
-        confidence != "low"
+        selection["confidence"] != "low"
         and rank <= inline_kits
-        and candidate["reasons"] != [ALWAYS_SELECT_REASON]
+        and candidate["name"] not in _context_filter(selection).unsure
+        and candidate["reasons"] != [MANDATORY_REASON]
     )
 
 
-def preview_kits(task: str, subject: str | None) -> dict[str, Any]:
+def preview_kits(
+    task: str, subject: Any = CTX_SUBJECT, context: str | None = None
+) -> dict[str, Any]:
     """
     Return which kits an agent would get for *task*, without recording it.
 
     :param task: Natural-language description of the work to be done.
-    :param subject: The user whose private kits take part, or ``None``.
-    :returns: ``{confidence, kits}`` as :func:`resolve_kits` selects them.
-        Each kit is ``{name, description, delivery}`` with the *delivery*
+    :param subject: Whose kits (see :func:`app.kits.visible_catalog`).
+    :param context: What the work is about, as an agent would pass it to
+        :func:`resolve_kits`; it can leave kits out.
+    :returns: ``{confidence, kits, context}``. Each kit is ``{name,
+        description, delivery, task_match, mandatory, only_for}``: *delivery* is
         ``inlined`` (sent with its content), ``listed`` (the agent can open
-        it) or ``always`` (listed for every task).
+        it) or ``mandatory`` (listed whatever the task); *task_match*
+        whether the task selected it (false for a kit that is only there
+        because it is mandatory); *only_for* the domains the context
+        may or may not fit, when the kit depends on them. *context* is
+        ``{state, matched, left_out}``: ``state`` is ``none`` (no context, or
+        nothing to filter by),
+        ``applied`` or ``skipped`` (it could not be judged, so nothing was
+        left out); *matched* ``[{id, score}]``, best first; *left_out*
+        ``[{id, kits, mandatory}]`` per domain.
     """
     _, selection = select_hybrid(
-        task, subject=subject, settings=_settings_or_none()
+        task,
+        subject=subject,
+        settings=_settings_or_none(),
+        scope=CallerScope(context=context),
     )
-    confidence = selection["confidence"]
 
     def delivery(rank: int, candidate: dict[str, Any]) -> str:
-        if _is_inlined(rank, candidate, confidence, INLINE_KITS):
+        if _is_inlined(rank, candidate, selection, INLINE_KITS):
             return "inlined"
-        always = candidate["reasons"] == [ALWAYS_SELECT_REASON]
-        return "always" if always else "listed"
+        mandatory = candidate["reasons"] == [MANDATORY_REASON]
+        return "mandatory" if mandatory else "listed"
 
+    filtered = _context_filter(selection)
     return {
-        "confidence": confidence,
+        "confidence": selection["confidence"],
         "kits": [
             {
                 "name": candidate["name"],
                 "description": candidate["summary"],
                 "delivery": delivery(rank, candidate),
+                "task_match": candidate["reasons"] != [MANDATORY_REASON],
+                "mandatory": bool(candidate.get("mandatory")),
+                "only_for": list(filtered.unsure.get(candidate["name"], ())),
             }
             for rank, candidate in enumerate(selection["candidates"], start=1)
         ],
+        "context": {
+            "state": filtered.state,
+            "matched": [
+                {"id": domain, "score": score}
+                for domain, score in filtered.matched.items()
+            ],
+            "left_out": [
+                {"id": domain, "kits": n.kits, "mandatory": n.mandatory}
+                for domain, n in filtered.left_out.items()
+            ],
+        },
     }
 
 
@@ -414,27 +579,33 @@ def assemble(
         project_id=project_id,
     )
     inliner = _Inliner(request, settings)
-    kits_out = [
-        _kit_entry(
-            candidate,
-            inline=(
-                inliner
-                if _is_inlined(
-                    rank, candidate, selection["confidence"], inline_kits
-                )
-                else None
-            ),
-            request=request,
-        )
-        for rank, candidate in enumerate(selection["candidates"], start=1)
-    ]
+    context = _context_filter(selection)
+    kits_out = []
+    for rank, candidate in enumerate(selection["candidates"], start=1):
+        inlined = _is_inlined(rank, candidate, selection, inline_kits)
+        try:
+            entry = _kit_entry(
+                candidate,
+                inline=inliner if inlined else None,
+                request=request,
+                only_for=context.unsure.get(candidate["name"], ()),
+            )
+        except BrokenKitError as exc:
+            # A pinned major, say, when only the latest one can be loaded.
+            logger.warning("kit %r left out: %s", candidate["name"], exc)
+            continue
+        kits_out.append(entry)
     return {
         "engine": engine,
         "candidates": selection["retrieved"],
         "rerank": selection["rerank"],
         "confidence": selection["confidence"],
         "coverage": selection["coverage"],
+        "context_filter": context.state,
+        "domains": [{"id": i, "score": s} for i, s in context.matched.items()],
         "kits": kits_out,
+        **_left_out(context),
+        **_unsure(kits_out),
         "requires_tools": sorted(
             {t for kit in kits_out for t in kit.get("requires_tools", [])}
         ),
@@ -448,10 +619,11 @@ def slim_response(result: dict[str, Any]) -> dict[str, Any]:
     """
     Return *result* without its diagnostics-only fields.
 
-    The default ``resolve_kits`` payload keeps what changes a coding agent's
-    decisions; ``engine``, ``candidates``, ``rerank``, ``coverage`` and each
-    kit's ``score``, ``confidence`` and ``reasons`` are returned only under
-    ``include_diagnostics``.
+    The default ``resolve_kits`` payload keeps what changes an agent's
+    decisions; ``engine``, ``candidates``, ``rerank``, ``coverage``, the state
+    of the ``context_filter``, the matched ``domains`` and each kit's
+    ``score``, ``confidence``, ``reasons`` and ``key`` (what the metrics
+    record it as) are returned only under ``include_diagnostics``.
 
     :param result: A full resolve result; not modified.
     :returns: A copy without the diagnostic fields.
@@ -472,27 +644,33 @@ def resolve_kits(
     pins: dict[str, str] | None = None,
     project_id: str | None = None,
     session_id: str | None = None,
+    context: str | None = None,
 ) -> dict[str, Any]:
     """
     Resolve a natural-language task to recommended kits and content.
 
     :param task: Natural-language description of the work to be done. It
         selects the kits and ranks the inlined kits' on-demand sections.
-    :param limit: Maximum number of retrieved kits to return. Kits marked
-        ``always_select`` in their manifest are appended after this cut, so
-        the response may contain more than *limit* kits.
+    :param limit: Maximum number of retrieved kits to return. Mandatory
+        kits (:mod:`app.mandatory`) are appended after this cut and
+        flagged ``mandatory``, so the response may
+        contain more than *limit* kits.
     :param max_sections_per_kit: Cap on non-``always_load`` sections offered
         for on-demand fetch per inlined kit.
-    :param pins: The caller's per-kit major-version pins. A pinned kit is
+    :param pins: The caller's per-kit major-version pins, by either address
+        of a kit (``name`` or ``team/name``). A pinned kit is
         served at its pinned major; other kits follow
         :func:`~app.kits.resolve_effective_version` (profile pin, then the
         unpinned policy, with a ``version_note`` when it has other majors).
     :param project_id: Optional stable label grouping the caller's calls,
         recorded with adoption telemetry only.
-    :param session_id: The caller's MCP session id. When present (and dedup is
-        enabled), ``always_load`` sections already inlined in this session are
-        omitted and listed under ``already_delivered`` instead. ``None`` (e.g.
-        a client without a session) inlines them every time.
+    :param session_id: The conversation's id
+        (:func:`app.conversation.continue_or_start`). When present,
+        ``always_load`` sections it already got are omitted and listed under
+        ``already_delivered`` instead. ``None`` inlines them every time.
+    :param context: What the work is about (free text): kits made for other
+        work are left out (:mod:`app.context_filter`). ``None`` or blank
+        offers every kit the caller may see.
     :returns: The response described in this module's docstring, with the
         diagnostic fields :func:`slim_response` removes.
     :raises ValueError: If *task* is empty.
@@ -503,7 +681,12 @@ def resolve_kits(
 
     settings = _settings_or_none()
     with telemetry.span("resolve.select") as select_span:
-        engine, selection = select_hybrid(task, limit=limit, settings=settings)
+        engine, selection = select_hybrid(
+            task,
+            limit=limit,
+            settings=settings,
+            scope=CallerScope(context, pins or {}),
+        )
         telemetry.set_attrs(
             select_span,
             {

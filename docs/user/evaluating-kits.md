@@ -76,7 +76,7 @@ evaluation against your kit folder and interpret the report.
   user phrasing resolves.
 
 Each case runs through the real selection with the same default `limit` as
-`resolve_kits` (8, plus `always_select` kits).
+`resolve_kits` (8, plus mandatory kits).
 
 ## What the report tells you
 
@@ -116,9 +116,77 @@ cases:
     kits_include: [kit-cakes]
 ```
 
-Every field except `task` is optional (`id` defaults to a generated one). Run
+Every field except `task` is optional (`id` defaults to a generated one).
+A case may also set `context`: what the work is about, passed to the
+selection with the task, as an agent passes `context` to `resolve_kits`. Run
 authored cases alone with `--cases authored`, or together with the per-kit
 probes using `--cases all`.
+
+### Cases with a context
+
+A catalog with [domains](authoring-kits.md#domains-kits-for-different-fields)
+needs the same task asked from several contexts. Write a **paired case**: one
+task, one case per context, each expecting the kit of its own domain and
+forbidding the kits of the others:
+
+```yaml
+cases:
+  - id: deploy-service-app-team
+    task: Deploy a new user-service to handle incoming requests
+    context: We build and run the web shop of an online bookstore, a FastAPI backend with a PostgreSQL database.
+    kits_include: [web-api-service]
+    kits_forbid: [service-provisioning]
+
+  - id: deploy-service-network-team
+    task: Deploy a new user-service to handle incoming requests
+    context: Network team of an internet provider. We provision customer internet access and VPNs.
+    kits_include: [service-provisioning]
+    kits_forbid: [web-api-service]
+```
+
+Add cases where a context is given but the needed kit is untagged (the context
+must not remove it), and cases without a
+context. The selection comparison (`--selection`, see
+[Comparing selection pipelines](#comparing-selection-pipelines)) reports two
+more figures over the cases that forbid kits:
+
+- `forbid@1`: the share of cases whose first kit, the one `resolve_kits`
+  inlines, is a forbidden kit. Lower is better.
+- `ordered`: the share of cases where every expected kit ranks ahead of every
+  forbidden kit. Higher is better. A paired case passes when it is ordered.
+
+The default run of `python -m app.eval` is stricter: it fails a case when a
+forbidden kit is delivered at all. A context leaves out the kits of other
+domains, so paired cases can pass there too, unless the context fits both
+domains.
+
+To measure the domains alone, list contexts with the domains they belong to and
+run `python -m app.eval --kits-root . --contexts contexts.yaml`:
+
+```yaml
+cases:
+  - id: shop-api
+    kind: coding
+    split: tuning
+    domains: [software-development]
+    context: Building a Python web API for a small shop.
+  - id: dinner
+    kind: household
+    split: tuning
+    domains: []
+    context: Planning meals and shopping for a private household.
+```
+
+`kind` and `split` are labels of your choice; every case needs both. The report
+groups by them and counts the contexts that missed their domain and those that
+matched another one. A missed domain is the worse error: the agent loses
+kits it needs. If it happens, add a phrase to the domain's description that is
+close to these contexts. `unsure` counts the contexts that no domain fits
+clearly: their agents are told to judge. The run always exits 0.
+
+A fixture catalog
+with three domains and these cases is in the repository under
+`server/tests/fixtures/eval/multi-domain/`.
 
 ## How authors use it
 
@@ -189,6 +257,9 @@ for health monitoring:
 - **`POST /api/eval/resolution`** starts an asynchronous job;
   `GET /api/eval/resolution/{job_id}` polls it for the report. Suited to
   dashboards and CI against a running service.
+
+Every signed-in user can start an evaluation. It covers the kits this user may
+see, and only this user can read the result.
 
 Use those for a *deployed* catalog's health. For kits you are still authoring,
 use the local run above — only it sees the not-yet-deployed kits.

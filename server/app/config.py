@@ -5,9 +5,11 @@ Application settings loaded from environment variables via pydantic-settings.
 from __future__ import annotations
 
 import json
+import os
 import tomllib
 from collections.abc import Mapping
 from functools import lru_cache
+from itertools import combinations
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
@@ -24,6 +26,9 @@ from pydantic import (
     model_validator,
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+from app.catalog_rules import validate_team_id
+from app.roles import parse_claim_path
 
 
 class KitLayerConfig(BaseModel):
@@ -49,6 +54,12 @@ class KitLayerConfig(BaseModel):
     :param readonly_webdav: Override for the WebDAV authoring surface. When
         ``None`` it falls back to :attr:`readonly`. Lets an externally-synced
         (e.g. rsync'd) layer lock one surface while leaving the other writable.
+    :param role: Token role that makes a caller a member of the team this
+        layer belongs to. ``None``: the layer is company-wide. A layer with
+        a role is a team's catalog and its name is the team id.
+    :param title: Display name of the team (default: the layer name).
+    :param source_url: Link to the git repository a read-only team catalog
+        comes from.
     """
 
     name: str
@@ -56,6 +67,14 @@ class KitLayerConfig(BaseModel):
     readonly: bool = False
     readonly_rest: bool | None = None
     readonly_webdav: bool | None = None
+    role: str | None = None
+    title: str | None = None
+    source_url: str | None = None
+
+    @property
+    def company_wide(self) -> bool:
+        """Whether the layer belongs to no team (it has no role)."""
+        return self.role is None
 
     @property
     def rest_readonly(self) -> bool:
@@ -74,7 +93,9 @@ class KitLayerConfig(BaseModel):
         )
 
 
-def load_layers_from_toml(file_path: Path) -> list[KitLayerConfig]:
+def load_layers_from_toml(
+    file_path: Path, *, kits: bool = True
+) -> list[KitLayerConfig]:
     """
     Parse an ordered list of kit layers from a TOML config file.
 
@@ -92,8 +113,15 @@ def load_layers_from_toml(file_path: Path) -> list[KitLayerConfig]:
         readonly_webdav = true  # rsync'd layer: block WebDAV, allow REST
 
         [[layer]]
-        name = "team"
-        path = "/data/team-kits"
+        name = "design"          # a team's catalog: the name is the team id
+        path = "/data/design-kits"
+        role = "team-design"     # token role of the team's members
+        title = "Design team"    # optional display name
+        source_url = "https://git.example.com/design/kits"  # optional
+
+    ``role``, ``title`` and ``source_url`` are for kit layers only
+    (*kits* false, for prompt layers, rejects them). A layer with a role
+    has a lowercase kebab-case name; a layer without one is company-wide.
 
     Relative ``path`` values are resolved against the **directory of the
     TOML file** (not the process CWD), so a self-contained
@@ -104,9 +132,11 @@ def load_layers_from_toml(file_path: Path) -> list[KitLayerConfig]:
     WebDAV mount, so the file schema lives in exactly one place.
 
     :param file_path: Path to the layers TOML file.
+    :param kits: Whether the file lists kit layers (teams allowed).
     :returns: Ordered, non-empty list of :class:`KitLayerConfig`.
     :raises FileNotFoundError: If *file_path* does not exist.
-    :raises ValueError: If the document is malformed or defines no layers.
+    :raises ValueError: If the document is malformed or defines no layers, or
+        a team's folder overlaps another layer's.
     """
     if not file_path.exists():
         raise FileNotFoundError(
@@ -155,6 +185,7 @@ def load_layers_from_toml(file_path: Path) -> list[KitLayerConfig]:
                 f"Kit layers file {file_path}: duplicate layer name {name!r}"
             )
         seen_names.add(name)
+        team = _team_fields(entry, name, kits, f"{file_path}: [[layer]] #{pos}")
         layer_path = Path(path_str)
         if not layer_path.is_absolute():
             layer_path = (base_dir / layer_path).resolve()
@@ -165,9 +196,60 @@ def load_layers_from_toml(file_path: Path) -> list[KitLayerConfig]:
                 readonly=readonly,
                 readonly_rest=readonly_rest,
                 readonly_webdav=readonly_webdav,
+                **team,
             )
         )
+    _require_teams_apart(layers, file_path)
     return layers
+
+
+def _overlap(one: Path, other: Path) -> bool:
+    """Return whether two folders are the same or one lies in the other,
+    symbolic links followed."""
+    one, other = one.resolve(), other.resolve()
+    return one.is_relative_to(other) or other.is_relative_to(one)
+
+
+def _require_teams_apart(layers: list[KitLayerConfig], file_path: Path) -> None:
+    """
+    Check that no folder of a team overlaps the folder of another layer.
+
+    Who may see a file is decided by the layer it is reached through, so in
+    overlapping folders one team's files would be open to others. Company-wide
+    layers may overlap: everybody sees them all.
+
+    :raises ValueError: Naming the first two layers that do.
+    """
+    for a, b in combinations(layers, 2):
+        if not (a.company_wide and b.company_wide) and _overlap(a.path, b.path):
+            raise ValueError(
+                f"Kit layers file {file_path}: the folders of the layers "
+                f"{a.name!r} and {b.name!r} overlap ({a.path} and {b.path}). "
+                f"A layer with a 'role' needs a folder of its own, neither "
+                f"inside another layer's nor around it."
+            )
+
+
+def _team_fields(
+    entry: dict[str, Any], name: str, kits: bool, where: str
+) -> dict[str, str]:
+    """Validate and return the team keys of a ``[[layer]]`` entry."""
+    given = {k: entry[k] for k in ("role", "title", "source_url") if k in entry}
+    if not given:
+        return {}
+    if not kits:
+        raise ValueError(
+            f"Layers file {where}: {', '.join(given)} are for kit layers only"
+        )
+    for key, value in given.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{where}: {key!r} must be a non-empty string")
+    if "role" in given:
+        validate_team_id(name, f"{where}: layer name (a team id)")
+    url = given.get("source_url")
+    if url is not None and urlparse(url).scheme not in ("http", "https"):
+        raise ValueError(f"{where}: 'source_url' must be an http(s) URL")
+    return {k: v.strip() for k, v in given.items()}
 
 
 def load_version_policy_from_toml(
@@ -239,6 +321,18 @@ class PinProfileMatch(BaseModel):
 
     claim: str = Field(min_length=1)
     value: str = Field(min_length=1)
+
+    def matches(self, claims: Mapping[str, Any]) -> bool:
+        """
+        Return whether *claims* carry the configured claim value.
+
+        :param claims: The caller's validated token claims.
+        :returns: True when the claim has the value (or contains it).
+        """
+        actual = claims.get(self.claim)
+        if isinstance(actual, list):
+            return self.value in actual
+        return bool(actual == self.value)
 
 
 class PinProfile(BaseModel):
@@ -370,16 +464,22 @@ _WEBUI_DIST_DEFAULT = _SERVER_ROOT / "webui_dist"
 _DOCS_DIST_DEFAULT = _SERVER_ROOT / "docs_dist"
 _EMBEDDINGS_CACHE_DEFAULT = _SERVER_ROOT / "var" / "embeddings"
 _METRICS_LOCAL_DB_DEFAULT = _SERVER_ROOT / "var" / "metrics.db"
-_ROLE_STORE_DEFAULT = _SERVER_ROOT / "var" / "roles.toml"
 _PRIVATE_KITS_DEFAULT = _SERVER_ROOT / "var" / "private-kits"
 _PRIVATE_PROMPTS_DEFAULT = _SERVER_ROOT / "var" / "private-prompts"
 
-# Settings of releases that only supported Keycloak, and what replaces them.
+# Settings of older releases, and what replaces them. The first four belong to
+# releases that only supported Keycloak.
 _REPLACED_SETTINGS = {
     "QM_KEYCLOAK_URL": "QM_OIDC_ISSUER",
     "QM_KEYCLOAK_REALM": "QM_OIDC_ISSUER",
     "QM_KEYCLOAK_AUDIENCE": "QM_OIDC_AUDIENCE",
     "QM_WEBUI_KEYCLOAK_CLIENT_ID": "QM_WEBUI_OIDC_CLIENT_ID",
+    "QM_INITIAL_EDITORS": (
+        "QM_ADMIN_ROLE, a role that the identity provider grants"
+    ),
+    "QM_ROLE_STORE_PATH": (
+        "QM_ROLE_CLAIMS: roles now come from the identity provider's tokens"
+    ),
 }
 
 
@@ -394,7 +494,8 @@ class Settings(BaseSettings):
     :param auth_disabled: When true, run fully auth-less (all authentication
         and authorization off) for trusted environments — the JWT middleware
         and User-Agent gate are not installed, every caller is a single
-        synthetic local editor, and the OIDC well-known routes are not served.
+        synthetic local operator with full access, and the OIDC well-known
+        routes are not served.
         Makes ``oidc_issuer``/``oidc_audience`` optional. **Never enable in
         production.** Defaults false; logs a loud startup warning when on.
     :param oidc_issuer: Issuer URL of the OpenID Connect provider
@@ -406,9 +507,20 @@ class Settings(BaseSettings):
         contain (``QM_OIDC_AUDIENCE``), so that tokens issued for other
         applications are rejected.  Required unless ``auth_disabled`` is true.
     :param oidc_user_id_claim: Token claim that identifies a user for good
-        (``QM_OIDC_USER_ID_CLAIM``, default ``sub``). Roles, private kits, app
+        (``QM_OIDC_USER_ID_CLAIM``, default ``sub``). Private kits, app
         tokens and metrics are keyed on its value, so changing it on a running
         deployment detaches users from what they own.
+    :param role_claims: Where an access token lists the caller's roles
+        (``QM_ROLE_CLAIMS``), as claim paths whose values are merged; the
+        syntax is described in :mod:`app.roles`. A claim holds a list of role
+        names or a single one. The default covers Keycloak (realm roles, and
+        roles of this server's own client) and Entra ID (``roles``). Give a
+        comma-separated list or a JSON array.
+    :param editor_role: Role that lets a member of a team change that team's
+        catalog (``QM_EDITOR_ROLE``, default ``ai-skill-editor``).
+    :param admin_role: Role that lets a caller change the company-wide
+        catalogs and manage everybody's app tokens (``QM_ADMIN_ROLE``, default
+        ``ai-skill-admin``).
     :param tls_ca_bundle: Optional path to a PEM CA bundle used to verify
         the identity provider's TLS certificate on outbound calls.  Set this
         when the provider is served by a private/internal CA that is not in
@@ -488,6 +600,9 @@ class Settings(BaseSettings):
         same ``iss``/``aud`` as real tokens); when unset, HS256 tokens are
         rejected outright — which is the safe default. **Never commit a
         value and never set it in production.**
+    :param dev_roles: Dev-only. Roles that dev tokens carry
+        (``QM_DEV_ROLES``, comma-separated or a JSON array). Unset: every
+        configured role; empty: none.
     :param copilot_auth_enabled: When true, allow fixed-header
         authentication for clients that cannot present a bearer token.
         Header credentials are validated against the IDP token
@@ -554,6 +669,20 @@ class Settings(BaseSettings):
         kit must reach (``QM_SELECTION_MIN_SCORE``). Below it the kits are
         listed with ``low`` confidence and none is inlined. The default suits
         the default ``embeddings_model``; ``0`` turns the check off.
+    :param domain_min_score: When a caller's context fits a catalog domain
+        (``QM_DOMAIN_MIN_SCORE``; see :mod:`app.domain_matching`): how much
+        closer the context must be to the domain's description than to the
+        closest of a fixed list of everyday fields, as a difference of
+        cosine similarities. A kit made only for domains the context does not
+        fit is left out. Lower values leave out less. The default suits the
+        default ``embeddings_model``. Without embeddings nothing is left out.
+    :param domain_max_gap: How far below the closest domain's cosine
+        similarity another domain may lie and still fit
+        (``QM_DOMAIN_MAX_GAP``). ``0`` fits the closest domain only.
+    :param domain_sure_score: The score, on the scale of *domain_min_score*,
+        from which a domain fits clearly (``QM_DOMAIN_SURE_SCORE``). Kits of
+        domains that fit less are listed for the agent to judge and not
+        inlined. A value not above *domain_min_score* turns this off.
     :param elicitation_enabled: When true (default), ``resolve_kits`` may ask
         the user (via MCP elicitation) to clarify an empty task or one no kit
         matched, if the call is interactive (its ``interactive`` argument, true
@@ -565,13 +694,13 @@ class Settings(BaseSettings):
         response reports open questions in ``needs_clarification``.
     :param resolve_dedup_enabled: When true (default), ``resolve_kits`` avoids
         re-inlining ``always_load`` sections already delivered earlier in the
-        same MCP session (see ``app/session_ledger.py``), listing them under
+        same conversation (see ``app/conversation.py``), listing them under
         each kit's ``already_delivered`` instead. Reduces context-window
-        occupancy on repeat resolves. Requests on the sessionless 2026-07-28
-        protocol belong to no session and always inline in full. Set false to
-        always inline in full.
-    :param resolve_dedup_ttl_seconds: How long a session's delivery record is
-        retained before expiry; approximates a conversation lifetime.
+        occupancy on repeat resolves. Set false to always inline in full;
+        responses then carry no ``session_id`` and the metrics cannot tell
+        whether agents open the kits they are offered.
+    :param resolve_dedup_ttl_seconds: How long a conversation is remembered
+        after its last call.
     :param resolve_dedup_max_sessions: Upper bound on tracked sessions in the
         in-memory ledger; least-recently-used sessions are evicted past it.
     :param metrics_prometheus_enabled: When true, mount a ``GET /metrics``
@@ -669,13 +798,18 @@ class Settings(BaseSettings):
     client_registry_path: Path = _CLIENT_REGISTRY_DEFAULT
     app_tokens_path: Path = _APP_TOKENS_DEFAULT
     app_token_max_absence_days: int = Field(default=30, ge=1)
-    # Authorization (module-authz). Roles map a user id (``oidc_user_id_claim``)
-    # to ``editor``/``consumer``; the store defaults to consumer for unknown
-    # users. ``initial_editors`` seeds bootstrap editors that can never be
-    # locked out (they always resolve to editor and cannot be revoked via the
-    # store). Accepts a JSON array or a comma-separated list of subjects.
-    role_store_path: Path = _ROLE_STORE_DEFAULT
-    initial_editors: Annotated[list[str], NoDecode] = []
+    # Authorization: which token claims list roles, and which roles matter
+    # (see app.roles and app.authz).
+    role_claims: Annotated[list[str], NoDecode] = Field(
+        default=[
+            "realm_access.roles",
+            "resource_access.{audience}.roles",
+            "roles",
+        ],
+        min_length=1,
+    )
+    editor_role: str = Field(default="ai-skill-editor", min_length=1)
+    admin_role: str = Field(default="ai-skill-admin", min_length=1)
     # Owner-only private kits live under a per-owner subtree of this root
     # (never the public catalog), so a missed enumeration path cannot leak
     # them. In production, point this at a writable data volume.
@@ -692,7 +826,7 @@ class Settings(BaseSettings):
     # Fully auth-less mode for trusted environments. When true, ALL
     # authentication and authorization are turned off: the JWT middleware and
     # the User-Agent gate are not installed, every caller is treated as a
-    # single synthetic local editor, and the OIDC well-known routes are not
+    # single synthetic local operator, and the OIDC well-known routes are not
     # served. The OIDC config becomes optional (see the validator). Defaults
     # off; the app logs a loud warning at startup when it is on. **For trusted
     # environments only — never enable in production.**
@@ -702,6 +836,7 @@ class Settings(BaseSettings):
     # is what makes HS256 rejection the safe default.
     dev_auth_enabled: bool = False
     dev_shared_secret: str | None = None
+    dev_roles: Annotated[list[str] | None, NoDecode] = None
     oauth_scopes: Annotated[list[str], NoDecode] = [
         "openid",
         "profile",
@@ -738,17 +873,21 @@ class Settings(BaseSettings):
     # descriptions (app/retrieval.py). Read per request.
     selection_candidates: int = Field(default=25, ge=1, le=100)
     selection_min_score: float = 0.55
+    # Caller context: when it fits a domain (app/domain_matching.py).
+    domain_min_score: float = -0.08
+    domain_max_gap: float = Field(default=0.08, ge=0.0)
+    domain_sure_score: float = 0.0
     # MCP elicitation for the one-shot ``resolve_kits`` tool: the deployment
     # switch for asking the user to clarify empty or unmatched tasks. Off,
     # or when the client cannot be asked, open questions are returned as
     # ``needs_clarification`` instead. Read per call.
     elicitation_enabled: bool = True
-    # Session-scoped resolve dedup: on repeat ``resolve_kits`` within one MCP
-    # session (~ one conversation / context window), suppress re-inlining
-    # ``always_load`` sections already delivered this session. In-memory,
+    # Resolve dedup: on repeat ``resolve_kits`` within one conversation (~ one
+    # context window), suppress re-inlining ``always_load`` sections it
+    # already got. In-memory,
     # disposable, self-healing (see app/session_ledger.py).
     resolve_dedup_enabled: bool = True
-    resolve_dedup_ttl_seconds: int = 3600
+    resolve_dedup_ttl_seconds: int = 8 * 3600
     resolve_dedup_max_sessions: int = 2048
     # Observability (OpenTelemetry metrics + traces). OTLP push is driven by
     # the standard OTEL_* env vars read by the SDK directly; only the
@@ -815,26 +954,26 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("initial_editors", mode="before")
+    @field_validator("role_claims", "dev_roles", mode="before")
     @classmethod
-    def _split_initial_editors(cls, value: object) -> object:
-        """Accept a comma-separated ``QM_INITIAL_EDITORS`` in addition to JSON.
-
-        User ids are comma-free, so a plain ``sub-a,sub-b`` string is
-        the friendliest ops input; a JSON array still works too.
-        """
+    def _split_comma_separated(cls, value: object) -> object:
+        """Accept a comma-separated list in addition to a JSON array."""
         if isinstance(value, str):
             stripped = value.strip()
             if not stripped:
                 return []
             if stripped.startswith("["):
-                # JSON array. NoDecode skips pydantic's own JSON pass, so parse
-                # it here; fall back to comma-splitting on malformed JSON.
-                try:
-                    return json.loads(stripped)
-                except json.JSONDecodeError:
-                    pass
+                # NoDecode skips pydantic's own JSON pass, so parse it here.
+                return json.loads(stripped)
             return [s.strip() for s in stripped.split(",") if s.strip()]
+        return value
+
+    @field_validator("role_claims")
+    @classmethod
+    def _check_claim_paths(cls, value: list[str]) -> list[str]:
+        """Refuse a malformed claim path at startup."""
+        for path in value:
+            parse_claim_path(path, audience="audience")
         return value
 
     @field_validator("oauth_scopes", mode="before")
@@ -850,9 +989,14 @@ class Settings(BaseSettings):
     @model_validator(mode="before")
     @classmethod
     def _reject_replaced_settings(cls, data: dict[str, Any]) -> dict[str, Any]:
-        """Name the new setting for a replaced one left in a ``.env`` file."""
+        """Name the new setting for a replaced one that is still set.
+
+        *data* holds unknown settings of a ``.env`` file only, so the
+        environment is checked too.
+        """
+        names = {name.lower() for name in (*data, *os.environ)}
         for old, new in _REPLACED_SETTINGS.items():
-            if old.lower() in data:
+            if old.lower() in names:
                 raise ValueError(f"{old} was replaced by {new}.")
         return data
 
@@ -893,6 +1037,15 @@ class Settings(BaseSettings):
                 "At least one kit layer must be writable "
                 "(not all layers can have readonly=true)."
             )
+        for layer in self.effective_layers:
+            if _overlap(layer.path, self.private_kits_root):
+                raise ValueError(
+                    f"The folder of the kit layer {layer.name!r} "
+                    f"({layer.path}) and the one of the users' private kits, "
+                    f"QM_PRIVATE_KITS_ROOT ({self.private_kits_root}), "
+                    f"overlap. Neither may lie inside the other: whoever may "
+                    f"open the layer could read the private kits."
+                )
         return self
 
     @model_validator(mode="after")
@@ -908,7 +1061,7 @@ class Settings(BaseSettings):
         """
         if self.prompt_layers_file is not None:
             self._prompt_file_layers = load_layers_from_toml(
-                self.prompt_layers_file
+                self.prompt_layers_file, kits=False
             )
             if all(layer.readonly for layer in self._prompt_file_layers):
                 raise ValueError(
@@ -969,6 +1122,19 @@ class Settings(BaseSettings):
             return self._file_layers
         # kits_root is guaranteed non-None here by the model validator
         return [KitLayerConfig(name="default", path=self.kits_root)]  # type: ignore[arg-type]
+
+    @property
+    def all_roles(self) -> frozenset[str]:
+        """
+        Return every role this deployment gives a meaning to.
+
+        The local operator of an auth-less server holds them all, as do dev
+        tokens by default.
+
+        :returns: The editor and admin role and the roles of all teams.
+        """
+        teams = {layer.role for layer in self.effective_layers if layer.role}
+        return frozenset({self.editor_role, self.admin_role, *teams})
 
     @property
     def effective_prompt_layers(self) -> list[KitLayerConfig]:

@@ -73,6 +73,32 @@ def test_old_setting_in_env_file_names_the_new_one(tmp_path: Path) -> None:
         _settings(_env_file=env_file)
 
 
+@pytest.mark.parametrize("source", ["environment", "env file"])
+@pytest.mark.parametrize(
+    ("removed", "replacement"),
+    [
+        ("QM_INITIAL_EDITORS", "QM_ADMIN_ROLE"),
+        ("QM_ROLE_STORE_PATH", "QM_ROLE_CLAIMS"),
+    ],
+)
+def test_removed_role_setting_names_the_new_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    removed: str,
+    replacement: str,
+) -> None:
+    """Ensure editors named the old way are not silently locked out."""
+    env_file = tmp_path / ".env"
+    env_file.touch()
+    if source == "environment":
+        monkeypatch.setenv(removed, "x")
+    else:
+        env_file.write_text(f"{removed}=x\n", encoding="utf-8")
+    with pytest.raises(ValidationError, match=replacement):
+        _settings(auth_disabled=True, _env_file=env_file)
+
+
 @pytest.mark.parametrize(
     "value", ["openid api://qm/use", '["openid", "api://qm/use"]']
 )

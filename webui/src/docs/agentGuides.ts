@@ -11,7 +11,8 @@ import claudeSettings from './claude-code/settings.json?raw'
 export const MCP_SERVER_NAME = 'quartermaster'
 
 export interface GuideStep {
-  title: string
+  /** The heading; a step without one continues the step before. */
+  title?: string
   text?: string
   /** Copyable snippets, each with the file it belongs to, if any. */
   snippets: { code: string; file?: string }[]
@@ -23,19 +24,17 @@ export interface AgentGuide {
   steps: GuideStep[]
 }
 
-// Also in docs/user/downstream-agent-guidance.md, which explains the wording.
-const AGENTS_MD_STEP: GuideStep = {
-  title: 'Tell the agent to use it',
-  text: 'Add this to the AGENTS.md or CLAUDE.md of your repository.',
-  snippets: [
-    {
-      code:
-        'When Quartermaster is available, call its `resolve_kits` tool with ' +
-        'a plain-language description of each task as the source of truth ' +
-        'for kit discovery; when it matches nothing, add detail to the ' +
-        'description and retry.',
-    },
-  ],
+// The block comes from the server (the canonical asset, also embedded in the
+// integrate_project prompt and docs/user/downstream-agent-guidance.md).
+function agentsMdStep(block: string): GuideStep {
+  return {
+    title: 'Tell the agent to use it',
+    text:
+      'Add this to the AGENTS.md or CLAUDE.md of your repository and fill in ' +
+      'the Context line: kits for other fields than the context are left ' +
+      'out. Or ask the agent to run the integrate_project prompt.',
+    snippets: [{ code: block.trimEnd() }],
+  }
 }
 
 const HOOKS_STEP: GuideStep = {
@@ -68,6 +67,59 @@ function claudeCode(url: string, clientId: string | null): GuideStep {
       },
     ],
   }
+}
+
+const CLAUDE_CHAT_INSTRUCTIONS =
+  'When a Quartermaster connector is available, call its resolve_kits tool ' +
+  'before you start a task. Describe the task, and pass as context one or ' +
+  'two sentences on what this chat is about, who it is for and the field it ' +
+  'belongs to. Judge the context from the chat, not from my job. Examples: ' +
+  '"Planning meals and shopping for a private household." or "Building a ' +
+  'Python web API for a small shop."'
+
+function claudeChat(url: string, clientId: string | null): GuideStep[] {
+  const login = clientId
+    ? ' If your identity provider needs a fixed client id, open the advanced ' +
+      'settings of the connector and enter the one below. The client must ' +
+      'allow the redirect address Claude uses for connectors.'
+    : ''
+  return [
+    {
+      title: 'Add the server',
+      text:
+        'In Claude, open Customize > Connectors, choose “+ Add”, then “Add ' +
+        'custom connector”. Enter this address and sign in. In a Team or ' +
+        'Enterprise plan, an owner adds it first under Organization ' +
+        'settings > Connectors. Claude connects from Anthropic’s cloud, so ' +
+        'this server must be reachable from the internet on port 443.' +
+        login,
+      snippets: [
+        { code: url },
+        ...(clientId ? [{ file: 'Client id', code: clientId }] : []),
+      ],
+    },
+    {
+      title: 'Tell Claude what each chat is about',
+      text:
+        'Quartermaster leaves out kits that do not fit the context. Without ' +
+        'one, a chat about dinner plans also gets the kits for coding. Add ' +
+        'this to your instructions in Claude (Settings > Your Claude, under ' +
+        'Instructions):',
+      snippets: [{ code: CLAUDE_CHAT_INSTRUCTIONS }],
+    },
+    {
+      text:
+        'For a Claude project with one topic, put a fixed context in the ' +
+        'project instructions instead.',
+      snippets: [
+        {
+          code:
+            'Context for Quartermaster: Planning meals and shopping for a ' +
+            'private household.',
+        },
+      ],
+    },
+  ]
 }
 
 function vsCode(url: string, clientId: string | null): GuideStep {
@@ -125,15 +177,21 @@ function opencode(url: string, clientId: string | null): GuideStep[] {
 export function agentGuides(
   info: Pick<
     IntegrationInfo,
-    'mcp_url' | 'mcp_client_id' | 'copilot_auth_enabled'
+    'mcp_url' | 'mcp_client_id' | 'copilot_auth_enabled' | 'agents_md_block'
   >
 ): AgentGuide[] {
   const { mcp_url: url, mcp_client_id: clientId } = info
+  const AGENTS_MD_STEP = agentsMdStep(info.agents_md_block)
   const guides: AgentGuide[] = [
     {
       id: 'claude-code',
       title: 'Claude Code',
       steps: [claudeCode(url, clientId), AGENTS_MD_STEP, HOOKS_STEP],
+    },
+    {
+      id: 'claude-chat',
+      title: 'Claude chat',
+      steps: claudeChat(url, clientId),
     },
     {
       id: 'vs-code',

@@ -42,7 +42,8 @@ small, **always-on local store** that feeds a **Metrics** page in the web UI.
   window persists across container restarts.
 - **Same privacy rules.** Resolve, offer and fetch rows hold kit names, ranks,
   engine labels, token counts and durations — never task text, and never the
-  caller or session (those only key the in-memory offer linking below).
+  caller, session or conversation (those only key the in-memory linking
+  below), and never the text of a context.
 
 The page shows, for the last 24 hours, 7 days or 30 days:
 
@@ -50,12 +51,17 @@ The page shows, for the last 24 hours, 7 days or 30 days:
 |---|---|
 | **Searches**, per period and over time | How often agents called `resolve_kits`. |
 | **Found no kit** | Share of searches without a match. If it grows, kits are missing or their summaries don't fit. |
-| **Opened kits that were suggested** | The production recall proxy: share of linked fetches whose kit was offered. |
+| **Opened kits found by search** | The production recall proxy: share of linked fetches whose kit was offered. |
 | **Tokens per answer** | What a typical response costs an agent. |
+| **Suggested kits that agents opened** | Of the kits a search only pointed at, how many the agent then opened. See [below](#reading-the-share-of-opened-kits). |
+| **What the context left out** | How often agents gave a context, how often that left kits out, how often the agent then asked again with another context, and the outcome per domain. |
 | **Most suggested kits** | How often each kit was offered and fetched. |
 | **Never used** | Catalog kits that were neither offered nor fetched. |
 | **Missed by search** | Kits fetched without having been offered. |
 | **Tool calls** | Calls, failures and latency (p50, p95) per tool. |
+
+The totals cover all users. Kits and domains are named only if the viewer may
+see them, so the lists differ between users.
 
 Kit overlap, catalog growth and the figures of the selection engine are in the
 response of `GET /api/metrics/overview`.
@@ -63,25 +69,59 @@ response of `GET /api/metrics/overview`.
 ### Linking fetches to offers
 
 A *fetch* is a `get_kit` call, a `resources/read` of a skill file or a
-`skills/get`. Each `resolve_kits` response is remembered in memory, keyed by
-who asked: the MCP session on a session-based (handshake-era) connection, else
-the caller's authenticated subject. A fetch links to the newest remembered
-response of the same session or caller that offered the kit:
+`skills/get`. Each `resolve_kits` response carries a `session_id` that agents
+pass to later calls of the same conversation. A `get_kit` call with that id
+links to the newest response of the conversation that offered the kit.
 
-- a session's offers stay linkable for 8 hours, a sessionless caller's for
-  30 minutes (one caller may run several agents at once, so only a short
-  window is meaningful);
+Some fetches name no conversation: skill files are read without an id, and an
+agent may leave it out. They link by who asked: the MCP session on a
+session-based (handshake-era) connection, else the caller's authenticated
+subject.
+
+- Offers to a conversation or session stay linkable for 8 hours, those to a
+  sessionless caller for 30 minutes (one caller may run several agents at once,
+  so only a short window is meaningful);
 - a linked fetch of an offered kit records the rank it was offered at
-  (`always` for an `always_select` kit appended after the limit);
+  (`always` for a mandatory kit appended after the limit);
 - a linked fetch of a kit no such response offered is a **selection miss**;
 - a fetch with neither a session nor an authenticated caller is **unlinked**
   and left out of the recall proxy.
 
-The memory is bounded (2048 sessions or callers, 16 responses each) and lost
-on restart; sessions and subjects are never written to the database, exported
+The memory is bounded (2048 conversations, sessions or callers, 16 responses
+each) and lost on restart; conversations, sessions and subjects are never written to the database, exported
 or used as metric labels. An agent that already holds a kit from an earlier
 conversation, or follows a link in another kit, can fetch it without
 an offer: the proxy is a lower bound on recall, best compared over time.
+
+### Reading the share of opened kits
+
+`resolve_kits` sends the text of one kit and points at the others. The figures
+follow each kit once per conversation, however often it was suggested, because
+an agent that has read a kit is right not to read it again.
+
+- **Mandatory kits** are meant to be read in every conversation. A high share
+  is the goal.
+- **Matching kits** are suggestions. Agents are told to skip those that do not
+  fit, so no share is right or wrong. Watch how it changes, for instance after
+  you reword summaries.
+- **Kits for a field the context left open** are for the agent to judge.
+
+Not opened does not mean overlooked. The agent may have decided that the kit
+does not fit, or know its text from elsewhere, such as a skill file on its
+disk. These are not counted at all:
+
+- kits sent with their text, which leave nothing to open;
+- kits the agent had opened before they were suggested;
+- kits of a response with `confidence` `low`, unless mandatory.
+
+A range such as "15 to 17 of 42" means that two kits were opened by calls that
+did not say which conversation they belong to, soon after the same caller was
+offered them.
+A restart of the server ends all conversations. Kits an agent opens after that
+count as not opened in the old one.
+
+With `QM_RESOLVE_DEDUP_ENABLED=false` there are no conversations, so this
+figure stays empty.
 
 | Variable | Default | Effect |
 |---|---|---|
@@ -177,7 +217,7 @@ writes to Prometheus also appends `_ratio` to gauges without a unit (e.g.
 | `qm.catalog.total_tokens` | gauge | token | — | Total kit tokens. |
 | `qm.catalog.always_load_tokens` | gauge | token | — | Always-load (force-delivered) tokens. |
 
-Gauges are computed
+The gauges count the company-wide kits. They are computed
 lazily from the catalog and cached by catalog fingerprint, so a scrape recomputes
 token counts only when the catalog changes.
 
@@ -185,9 +225,10 @@ token counts only when the catalog changes.
 
 | Metric | Type | Unit | Labels | Meaning |
 |---|---|---|---|---|
-| `qm.resolve.calls` | counter | 1 | `engine`, `confidence`, `needs_clarification` | `resolve_kits` calls. `confidence` is `low` when no kit matches the task well. `engine` is `hybrid` or `bm25`, each optionally `+rerank`, or `none` for an empty task. |
+| `qm.resolve.calls` | counter | 1 | `engine`, `confidence`, `needs_clarification`, `context_source`, `context_filter`, `asked_again` | `resolve_kits` calls. `confidence` is `low` when no kit matches the task well. `engine` is `hybrid` or `bm25`, each optionally `+rerank`, or `none` for an empty task. `context_source` is `none` (no context) or `agent` (the call passed one). `context_filter` is `none` (nothing to filter by), `applied` or `skipped` (the context could not be judged, so nothing was left out). `asked_again` is true for a call with another context right after one that left kits out. |
+| `qm.context.domains` | counter | 1 | `domain`, `outcome` | Domains the contexts were compared with. `outcome` is `fits`, `unclear` or `left_out`. `domain` is the id of a company-wide domain, `(other)` for every other one. |
 | `qm.resolve.response_tokens` | histogram | token | — | Tokens of the response the client received. |
-| `qm.resolve.kits` | histogram | 1 | — | Kits offered per response (including appended `always_select` kits). |
+| `qm.resolve.kits` | histogram | 1 | — | Kits offered per response (including mandatory kits appended after the limit). |
 | `qm.resolve.candidates` | histogram | 1 | — | Retrieval candidates before the rerank and the `limit` cut. |
 | `qm.rerank.duration` | histogram | ms | `outcome` | LLM rerank latency. `outcome` is `changed` (the order or set changed), `unchanged`, or `failed` (the fused order was kept). |
 | `qm.gap.detected` | counter | 1 | — | Resolves that found no kit (a `gap` block). |
@@ -197,9 +238,10 @@ token counts only when the catalog changes.
 
 | Metric | Type | Unit | Labels | Meaning |
 |---|---|---|---|---|
-| `qm.kit.offers` | counter | 1 | `kit`, `rank` | Kits offered by `resolve_kits`. `rank` is the 1-based position, or `always` for an `always_select` kit appended after the limit. |
+| `qm.kit.offers` | counter | 1 | `kit`, `rank` | Kits offered by `resolve_kits`. `rank` is the 1-based position, or `always` for a mandatory kit appended after the limit. `kit` is the name of a company-wide kit, `(team)` for every kit of a team and `(private)` for every private kit. |
 | `qm.kit.fetches` | counter | 1 | `kit`, `via`, `offered_rank` | Kit fetches. `via` is `get_kit`, `resources/read` or `skills/get`; `offered_rank` is the rank the kit was offered at (see [Linking fetches to offers](#linking-fetches-to-offers)), `none` for a selection miss, `unlinked` when the fetch cannot be attributed. |
-| `qm.section.fetches` | counter | 1 | `kit`, `section_id`, `via` | Fetches per section (opt-in via `QM_METRICS_SECTION_LEVEL`). |
+| `qm.kit.followups` | counter | 1 | `kind`, `event` | What became of the offered kits, once per conversation and kit ([how to read it](#reading-the-share-of-opened-kits)). `kind` is `mandatory`, `matching` or `unsure`. `event` is `sent` (came with its text) or `listed` (came as a pointer) at the first offer. A listed kit can later count as `opened`, `maybe_opened` (by a call that names no conversation) or `sent_later`. |
+| `qm.section.fetches` | counter | 1 | `kit`, `section_id`, `via` | Fetches per section of company-wide kits (opt-in via `QM_METRICS_SECTION_LEVEL`). |
 
 Cardinality stays bounded: kit names come from the catalog, ranks from the
 `limit` (at most 30), and the other labels are fixed sets.
@@ -240,6 +282,30 @@ share whose kit a recent resolve offered:
 ```promql
 sum(increase(qm_kit_fetches_total{offered_rank!~"none|unlinked"}[7d]))
   / sum(increase(qm_kit_fetches_total{offered_rank!="unlinked"}[7d]))
+```
+
+**Do agents open the kits they are pointed at?** — by `kind`; aim high for
+`mandatory`, and only watch the trend for the others:
+
+```promql
+sum by (kind) (increase(qm_kit_followups_total{event="opened"}[7d]))
+  / (sum by (kind) (increase(qm_kit_followups_total{event="listed"}[7d]))
+     - (sum by (kind) (increase(qm_kit_followups_total{event="sent_later"}[7d]))
+        or 0 * sum by (kind) (increase(qm_kit_followups_total{event="listed"}[7d]))))
+```
+
+Use `event=~"opened|maybe_opened"` for the upper end of the range. A kit that
+counts as `maybe_opened` first and as `opened` later is in both, so this end
+can be slightly too high; the *Metrics* page counts it once.
+Show the number of `listed` kits next to the share: a share of five kits says
+little.
+
+**Contexts** — how many calls have one, and what it does per domain:
+
+```promql
+sum(increase(qm_resolve_calls_total{context_source="agent"}[7d]))
+  / sum(increase(qm_resolve_calls_total[7d]))
+sum by (domain, outcome) (increase(qm_context_domains_total[7d]))
 ```
 
 **At which rank are fetched kits offered?** — mass at rank 1 means the
@@ -296,7 +362,7 @@ rate(qm_gap_requested_total[1d])
 
 ## 4. Suggested Grafana dashboard
 
-One board, five rows:
+One board, six rows:
 
 1. **Selection quality** — the recall proxy as a single stat and over time,
    fetches by `offered_rank`, and selection misses by kit.
@@ -308,7 +374,10 @@ One board, five rows:
    story.*
 4. **Selection health** — engine mix, weak-match and clarification rate, candidates and kits
    per resolve, rerank outcomes and p95 latency, gap-request rate.
-5. **Tool latency** — `qm.tool.duration` p50/p95 by `tool`, and an error rate
+5. **Opened kits and contexts** — the share of `qm.kit.followups` opened, by
+   `kind` and with the number of listed kits, and `qm.context.domains` by
+   `outcome`.
+6. **Tool latency** — `qm.tool.duration` p50/p95 by `tool`, and an error rate
    from `qm.tool.calls{ok="false"}`.
 
 A starter dashboard JSON can be committed here as a follow-up.

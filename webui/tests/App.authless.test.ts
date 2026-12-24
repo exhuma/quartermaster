@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createRouter, createMemoryHistory } from 'vue-router'
 
 // Auth-less mode: the config module reports authDisabled=true. Preserve the
@@ -12,6 +12,7 @@ vi.mock('@/config', async () => {
 
 vi.mock('@/composables/useAuth')
 vi.mock('@/composables/useMe')
+vi.mock('@/composables/useTeams', () => ({ useTeams: vi.fn() }))
 vi.mock('@/composables/useLoading')
 vi.mock('@/auth/reauthGuard', () => ({
   authError: ref(null),
@@ -24,6 +25,7 @@ vi.mock('@/components/BuildMeta.vue', () => ({
 import App from '@/App.vue'
 import { useAuth } from '@/composables/useAuth'
 import { useMe } from '@/composables/useMe'
+import { useTeams } from '@/composables/useTeams'
 import { useLoading } from '@/composables/useLoading'
 
 const stub = { template: '<div />' }
@@ -31,10 +33,11 @@ const router = createRouter({
   history: createMemoryHistory(),
   routes: [
     'kits',
+    'company-catalog',
     'prompts',
     'metrics',
     'connect',
-    'admin-users',
+    'admin-app-tokens',
     'changelog',
   ].map((name) => ({ path: `/${name}`, name, component: stub })),
 })
@@ -49,9 +52,13 @@ beforeEach(() => {
     logout: vi.fn(),
   } as unknown as ReturnType<typeof useAuth>)
   vi.mocked(useMe).mockReturnValue({
-    isEditor: ref(true),
+    isAdmin: ref(true),
     fetchMe: vi.fn(),
   } as unknown as ReturnType<typeof useMe>)
+  vi.mocked(useTeams).mockReturnValue({
+    teams: ref([]),
+    fetchTeams: vi.fn(),
+  } as unknown as ReturnType<typeof useTeams>)
   vi.mocked(useLoading).mockReturnValue({
     isLoading: ref(false),
   } as unknown as ReturnType<typeof useLoading>)
@@ -60,18 +67,20 @@ beforeEach(() => {
 async function mountApp() {
   router.push('/kits')
   await router.isReady()
-  return mount(App, {
+  const wrapper = mount(App, {
     global: { plugins: [router] },
     attachTo: document.body,
   })
+  await flushPromises()
+  return wrapper
 }
 
 describe('App shell in auth-less mode', () => {
   it('renders the full nav but no Sign in / Sign out chrome', async () => {
     const wrapper = await mountApp()
-    // Full nav (incl. Users, since the synthetic caller is an editor).
+    // Full nav (incl. App tokens, since the synthetic caller is an admin).
     expect(wrapper.find('.app-nav').exists()).toBe(true)
-    expect(wrapper.find('.app-nav').text()).toContain('Users')
+    expect(wrapper.find('.app-nav').text()).toContain('App tokens')
     // The synthetic label shows, but neither auth button is offered.
     expect(wrapper.text()).toContain('local')
     expect(wrapper.text()).not.toContain('Sign in')

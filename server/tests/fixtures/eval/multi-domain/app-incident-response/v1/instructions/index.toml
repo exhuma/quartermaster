@@ -1,0 +1,20 @@
+summary = "Respond to a production incident in a software service: triage, roll back or hotfix, status updates and the postmortem."
+domains = ["software-development"]
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Incident rules for application teams"
+always_load = true
+
+[[sections]]
+file = "triage.md"
+title = "Triage"
+gloss = "Find the failing component and the last change"
+always_load = false
+
+[[sections]]
+file = "status-updates.md"
+title = "Status updates"
+gloss = "Status page updates every 30 minutes"
+always_load = false

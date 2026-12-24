@@ -6,11 +6,17 @@ Meant for catalog authors and their CI, with no Quartermaster environment
 
     uv run python -m app.catalog_check --kits-root ./kits
     uv run python -m app.catalog_check --kits-root ./kits --json --strict
+    uv run python -m app.catalog_check --kits-root ./design --team design
 
 Errors (exit status 1) are kit majors the server cannot load or cannot serve
-as a skill. Warnings are things worth fixing: manifest keys with no effect,
-``requires_tools`` unknown to ``QM_KNOWN_TOOLS_FILE`` (the only setting
-read), descriptions that are very short or cut at 1024 characters. The
+as a skill, a malformed ``catalog.toml``, ``offer`` entries for kits the
+layer does not hold and domain tags no ``catalog.toml`` declares (the server
+ignores them). Warnings are things worth fixing:
+``mandatory`` names no kit of the checked catalog holds (another layer may),
+manifest keys with no effect (``always_select`` among them: use
+``mandatory``), ``requires_tools`` unknown to
+``QM_KNOWN_TOOLS_FILE`` (the only setting read), descriptions that are very
+short or cut at 1024 characters. The
 quality gate adds two warnings, errors with ``--strict``:
 
 * **self-probe**: the task derived from a major's description
@@ -33,17 +39,26 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from app import domains as domains_mod
 from app import kits as kits_mod
 from app import private_kits
-from app.config import load_known_tools
+from app.catalog_rules import (
+    CATALOG_FILENAME,
+    read_rules,
+    validate_team_id,
+)
+from app.config import KitLayerConfig, load_known_tools
 from app.eval.corpus import derive_self_probes
-from app.retrieval import build_documents, retrieve, tokenize
+from app.retrieval import retrieve
+from app.retrieval_documents import build_documents
+from app.retrieval_index import tokenize
 from app.skills.catalog import SKILL_ERRORS, render_kit_skill
 from app.skills.generate import (
     DESCRIPTION_LIMIT,
     is_major_version,
     is_skill_name,
 )
+from app.visibility import Caller
 
 #: A self-probe must retrieve its kit within this many kits.
 PROBE_RANK = 3
@@ -51,6 +66,11 @@ PROBE_RANK = 3
 DUPLICATE_JACCARD = 0.6
 #: Descriptions shorter than this (characters) say too little to select by.
 MIN_DESCRIPTION = 20
+
+#: The role of the checked team's layer, and the viewer that holds it: the
+#: check sees everything the checked layer has.
+_CHECKED_ROLE = "checked"
+_VIEWER = Caller(None, frozenset({_CHECKED_ROLE}))
 
 ERROR = "error"
 WARNING = "warning"
@@ -83,7 +103,7 @@ def _load_problems(name: str, version: str, error: str | None) -> list[Finding]:
             )
         ]
     try:
-        render_kit_skill(name, version, None)
+        render_kit_skill(name, version, _VIEWER)
     except SKILL_ERRORS as exc:
         return [
             Finding(
@@ -126,8 +146,8 @@ def _manifest_findings(
     name: str, known_tools: frozenset[str] | None
 ) -> list[Finding]:
     try:
-        root, _layer = kits_mod._resolve_kit_root(name, subject=None)
-        manifest = kits_mod._load_manifest(root, name)
+        kit = kits_mod.find_kit(name, _VIEWER)
+        manifest = kits_mod._load_manifest(kit.layer.path, kit.name)
     except (ValueError, OSError, kits_mod.KitNotFoundError) as exc:
         return [Finding(ERROR, name, None, "manifest", str(exc))]
     out = []
@@ -139,7 +159,13 @@ def _manifest_findings(
                 name,
                 None,
                 "manifest-keys",
-                f"applicability.json keys have no effect, remove them: {keys}",
+                f"applicability.json keys have no effect, remove them: {keys}"
+                + (
+                    "; 'always_select' is replaced by 'mandatory' in "
+                    f"{CATALOG_FILENAME}"
+                    if "always_select" in manifest.ignored_keys
+                    else ""
+                ),
             )
         )
     unknown = [
@@ -161,9 +187,65 @@ def _manifest_findings(
     return out
 
 
+def _domain_findings(
+    name: str, version: str, tags: list[str], declared: set[str]
+) -> list[Finding]:
+    """Return the error for a major's tags no ``catalog.toml`` declares."""
+    unknown = [tag for tag in tags if tag not in declared]
+    if not unknown:
+        return []
+    return [
+        Finding(
+            ERROR,
+            name,
+            version,
+            "unknown-domain",
+            f"names domains no {CATALOG_FILENAME} declares, "
+            f"ignored by the server: {', '.join(unknown)}",
+        )
+    ]
+
+
+def _rules_findings(known_kits: set[str]) -> list[Finding]:
+    """Return the findings about the ``catalog.toml`` of every layer."""
+    out: list[Finding] = []
+    for layer in kits_mod.visible_catalog(_VIEWER).layers:
+        where = f"layer {layer.name!r}"
+        rules, problems = read_rules(
+            layer.path, layer=layer.name, company_wide=layer.company_wide
+        )
+        out += [Finding(ERROR, "*", None, "catalog", p) for p in problems]
+        own = set(kits_mod._kit_version_paths(layer.path))
+        out += [
+            Finding(
+                ERROR,
+                kit,
+                None,
+                "offer-unknown-kit",
+                f"{CATALOG_FILENAME} of {where} offers a kit it does not "
+                f"hold: only a layer's own kits can be offered",
+            )
+            for kit in sorted(set(rules.offer) - own)
+        ]
+        out += [
+            Finding(
+                WARNING,
+                address,
+                None,
+                "mandatory-unknown",
+                f"{CATALOG_FILENAME} of {where} makes {address!r} mandatory "
+                f"but no kit of this catalog has that name (it may be a "
+                f"company-wide kit of another layer)",
+            )
+            for address in rules.mandatory
+            if "/" not in address and address not in known_kits
+        ]
+    return out
+
+
 def _quality_findings(severity: str) -> list[Finding]:
     """Return the self-probe and near-duplicate findings."""
-    docs, _warnings = build_documents(subject=None)
+    docs, _warnings = build_documents(_VIEWER)
     out = []
     majors = [(d.name, d.version, d.summary) for d in docs]
     for case in derive_self_probes(majors):
@@ -213,26 +295,30 @@ def check_catalog(
     :returns: ``{kits, majors, errors, warnings}``; the last two are lists of
         :class:`Finding` as dicts.
     """
-    infos = kits_mod.list_all_kits(subject=None)
-    findings: list[Finding] = []
+    infos = kits_mod.list_all_kits(_VIEWER)
+    registry, _problems = domains_mod.load_registry(_VIEWER)
+    findings = _rules_findings({info.name for info in infos})
     majors = 0
     for info in infos:
         findings += _manifest_findings(info.name, known_tools)
         for version in info.versions:
             majors += 1
             try:
-                summary = str(
-                    kits_mod.read_kit_outline(info.name, version, subject=None)[
-                        "summary"
-                    ]
+                outline = kits_mod.read_kit_outline(
+                    info.name, version, subject=_VIEWER
                 )
                 error = None
             except (*SKILL_ERRORS, kits_mod.CatalogValidationError) as exc:
-                summary, error = "", str(exc)
+                outline, error = {"summary": "", "domains": []}, str(exc)
             problems = _load_problems(info.name, version, error)
             findings += problems
             if not problems:
-                findings += _description_warnings(info.name, version, summary)
+                findings += _description_warnings(
+                    info.name, version, str(outline["summary"])
+                )
+                findings += _domain_findings(
+                    info.name, version, outline["domains"], set(registry)
+                )
     if not infos:
         findings.append(Finding(ERROR, "*", None, "empty", "no kits found"))
     findings += _quality_findings(ERROR if strict else WARNING)
@@ -274,6 +360,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--kits-root", type=Path, required=True, help="the kit catalog"
     )
+    parser.add_argument(
+        "--team",
+        metavar="ID",
+        help="check the catalog as the one of team ID (a kit layer with a "
+        "role) instead of a company-wide one: only then may it offer kits",
+    )
     parser.add_argument("--json", action="store_true", help="print JSON")
     parser.add_argument(
         "--strict",
@@ -284,6 +376,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.kits_root.is_dir():
         print(f"error: {args.kits_root} is not a directory", file=sys.stderr)
         return 1
+    try:
+        if args.team:
+            validate_team_id(args.team, "--team")
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     tools_file = os.environ.get("QM_KNOWN_TOOLS_FILE")
     try:
         known = load_known_tools(Path(tools_file)) if tools_file else None
@@ -293,7 +391,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     # The findings carry the loader's messages; its log lines would repeat them.
     logging.getLogger("app").setLevel(logging.ERROR)
     # Point the kit read path at the catalog without a full Settings.
+    layer = KitLayerConfig(
+        name=args.team or "default",
+        path=args.kits_root,
+        role=_CHECKED_ROLE if args.team else None,
+    )
     settings = SimpleNamespace(
+        effective_layers=[layer],
         kits_root=args.kits_root,
         private_kits_root=args.kits_root / ".no-private-kits",
     )

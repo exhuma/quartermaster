@@ -11,6 +11,8 @@ import { useKits } from '@/composables/useKits'
 import type { KitDetail } from '@/types/kit'
 
 const props = defineProps<{
+  /** The address of the kit: its name, or `team/name`. */
+  name: string
   detail: KitDetail
   isPrivate: boolean
   canEdit: boolean
@@ -25,7 +27,7 @@ const error = ref('')
 
 async function remove(): Promise<void> {
   try {
-    await deleteKit(props.detail.name, props.isPrivate)
+    await deleteKit(props.name, props.isPrivate)
     await router.push({ name: 'kits' })
   } catch (err) {
     error.value = errorMessage(err)
@@ -52,17 +54,22 @@ async function remove(): Promise<void> {
     </v-list>
   </v-menu>
 
-  <KitHistoryDialog v-if="history" v-model="history" :detail="detail" />
+  <KitHistoryDialog
+    v-if="history"
+    v-model="history"
+    :name="name"
+    :detail="detail"
+  />
   <KitSelectionDialog
     v-if="selection"
     v-model="selection"
-    :name="detail.name"
+    :name="name"
     :can-edit="canEdit"
   />
   <ConfirmDialog
     v-model="deleting"
     title="Delete this kit?"
-    :text="`${detail.name} and all its versions will be removed. This cannot be undone.`"
+    :text="`${name} and all its versions will be removed. This cannot be undone.`"
     action="Delete"
     @confirm="remove"
   />

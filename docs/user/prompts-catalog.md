@@ -10,7 +10,7 @@ project instead of being copy-pasted into each repo's `AGENTS.md`/`CLAUDE.md`.
 ## Catalog prompts vs. canned prompts
 
 Quartermaster ships a small set of **canned prompts** — static templates
-such as `greet`, and `integrate_project`,
+such as `greet` and `integrate_project`,
 fetched via `list_prompts` → `get_prompt`. Those are built into the server,
 not user-editable, and unrelated to the catalog described on this page.
 
@@ -43,20 +43,22 @@ Three tools manage your own prompts:
 - `delete_catalog_prompt(name)` (idempotent)
 
 The one rule to know: writes from these tools **always** land in your own
-private overlay — never a shared or team layer, regardless of what an
+private overlay — never a shared layer, regardless of what an
 operator has configured. This means a personal prompt library works with
 *zero* operator setup, even on an instance with no shared prompts catalog
 configured at all. Every one of these calls requires you to be
 authenticated; an unauthenticated call is rejected.
 
-## Authoring shared/team prompts (web UI, REST or WebDAV)
+## Authoring shared prompts (web UI, REST or WebDAV)
 
-To publish a prompt the whole team should see, use the **Prompts** page of
+Everybody sees the shared prompts, and only
+[admins](../operator/teams.md#the-roles) can change them. Teams have no prompts
+of their own. To publish a shared prompt, use the **Prompts** page of
 the web UI, the REST API or WebDAV instead of the MCP tools:
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET`/`POST` | `/api/prompts` | Merged view; creating requires the editor role. |
+| `GET`/`POST` | `/api/prompts` | Merged view; creating requires the admin role. |
 | `GET`/`PUT`/`DELETE` | `/api/prompts/{name}` | Read, replace, or delete in the merged view. |
 | `GET` | `/api/prompts/layers` | List configured prompt layers. |
 | `GET`/`POST` | `/api/prompts/layers/{layer_id}` | List or create within one layer. |
@@ -82,14 +84,16 @@ valid. Only `title` and `description` are recognized keys — any other key,
 or a frontmatter block that never closes with a second `---`, is rejected
 before anything is written.
 
-## Layering (shared/team prompts)
+## Layering (shared prompts)
 
 A shared prompts catalog can be composed as ordered base → overlay layers,
 using the same merge engine and `[[layer]]` TOML shape as
-[kit layers](../developer/migrations/kit-layers.md) — see that page for the
-full layer-file format and shadowing rules. Two things are different for
+[kit layers](../operator/kit-layers.md) — see that page for the
+full layer-file format and shadowing rules. Three things are different for
 prompts:
 
+- A prompt layer cannot belong to a team: `role`, `title` and `source_url` are
+  rejected.
 - There is no "binding sections" concept — a prompt has no sections to bind,
   so a shadowed prompt name is simply replaced in full by the overlay.
 - Unlike kits, a deployment with **zero** configured prompt layers is a

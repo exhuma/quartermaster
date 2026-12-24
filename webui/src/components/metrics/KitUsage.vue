@@ -22,7 +22,7 @@ const shown = computed(() =>
 <template>
   <ChartCard
     title="Most suggested kits"
-    help="Suggested: how often a search returned the kit. Opened: how often an agent then read more of it."
+    help="Suggested: how often a search returned the kit. Opened: how often an agent read it. A conversation searches many times and opens a kit once, so the two are not a success rate."
     :empty="!used.length"
   >
     <v-table>

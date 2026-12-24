@@ -16,7 +16,7 @@ import type { PromptDetail } from '@/types/prompt'
 const props = defineProps<{ name: string; isPrivate: boolean }>()
 
 const router = useRouter()
-const { isEditor } = useMe()
+const { isAdmin } = useMe()
 const { fetchPrompt, deletePrompt } = usePrompts()
 
 const prompt = ref<PromptDetail | null>(null)
@@ -30,7 +30,7 @@ const readOnlyReason = computed(() => {
   if (!prompt.value.editable) {
     return `This prompt comes from "${prompt.value.source_layer}", which cannot be changed here.`
   }
-  return isEditor.value ? '' : 'Only editors can change shared prompts.'
+  return isAdmin.value ? '' : 'Only admins can change shared prompts.'
 })
 
 async function attempt(work: () => Promise<void>): Promise<void> {

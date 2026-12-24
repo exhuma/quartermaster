@@ -21,6 +21,11 @@ collapsing the whole discovery sequence into one call while keeping the
 response small. Re-run it whenever the task's direction shifts or a new aspect
 comes into scope.
 
+**Follow `next_step` and pass `session_id`.** `next_step` in the response names
+the kits you have not loaded yet; load the mandatory ones right away. Pass the
+`session_id` of your first response to every later `resolve_kits` and `get_kit`
+call of the conversation. A subagent starts without one and gets its own.
+
 **Re-run triggers — this is a standing behavior, not one-time setup.** Call
 `resolve_kits` again whenever any of these occur, even mid-session:
 - the user asks you to make or plan a change;
@@ -36,6 +41,22 @@ integration, wire that enforcement — see the **Connect** page in the
 Quartermaster web UI for copy-pasteable Claude Code hooks and equivalents for
 other agents.
 
+**Pass `context` — what the work is about.** Add `context="…"` to
+`resolve_kits`: one or two sentences on what the work is about, who it is for
+and its field ("Web shop of a small bakery, Python backend, for its
+customers."). Take it from the `Context:` line of the Quartermaster section in
+the repository's AGENTS.md or from your system prompt; without either, from
+the conversation or the project. It describes the work, not the user's job: a
+programmer may be planning a holiday. Kits made for other fields are left out,
+mandatory ones included; without a context you are offered every kit. When
+kits were left out, `left_out_by_context` says how many per field. That is the
+normal answer when the work is not in those fields, even with no kit at all:
+carry on without one, do not report a gap. If the work does belong to one of
+them, call again with a context that says so.
+`unsure_by_context` means the server could not tell whether your work is in the
+fields it names. You decide: if it is not, skip the kits whose `only_for` names
+them, mandatory ones too; if it is, read the ones you need.
+
 **Load lean and handle session state.** Every kit in a `resolve_kits`
 response carries `name`, `version`, `description` and `skill`: the URI of the
 kit major's `SKILL.md`, served as an MCP skill. Only the first kit also
@@ -46,31 +67,33 @@ the work needs it, and when it does, read its `SKILL.md` with
 `resources/read` (it holds the kit's core sections and links the others as
 `<section-id>.md`), or call `get_kit(name)` if your client does not support
 resources. Pull single sections with `get_kit(name, sections=[…])` or their
-skill files. A kit marked `always_select` applies to any task: read it once
-per conversation. To preserve token space, the server dedups per MCP session:
-`always_load` sections it already inlined (or you read as skill files)
-earlier this session are omitted from `always_load_markdown` and their ids
-listed under `already_delivered` — you already hold them, so do not re-request
-them by default. A connection on the sessionless MCP protocol (2026-07-28)
-has no session, so the first kit's `always_load` comes inline on every call.
-Because this server cannot know whether an already delivered section was
-"compacted away" by any context-compression actions, re-fetch a section with
-`get_kit(name, sections=[…])` (or the kit's `SKILL.md`) if it is no longer in
-your context.
+skill files. A kit marked `mandatory` applies to every task within the context:
+read it once per conversation, unless its `only_for` rules it out.
+With your `session_id` the server knows what it sent you: `always_load`
+sections you already got from `resolve_kits` or `get_kit` are left out of
+`always_load_markdown`, and their ids are listed under `already_delivered`. It
+cannot know whether one was "compacted away" since: re-fetch a section with
+`get_kit(name, sections=[…])` if it is no longer in your context. It does not
+see which skill files you read, so `next_step` may name a kit you already have:
+do not load it again.
 
 **Open questions come back as data.** `resolve_kits` may ask the user to
 clarify an empty or vague task directly, when your client supports MCP
 elicitation on a session. Pass `interactive=false` when no human can answer
 (an unattended agent): the server then never asks. Either way, every response
 carries `needs_clarification` — `null` when nothing is open, else
-`{reason, question}` with `reason` `empty_task` or `no_match` (no kit
-matched) and a suggested `question`. Ask the user that question (or route it to whoever can answer), then call
-`resolve_kits` again with the task plus the answer.
+`{reason, question}` with `reason` `empty_task`, `no_match` (no kit
+matched) or `no_context` and a suggested `question`. Ask the user that
+question (or route it to whoever can answer), then call `resolve_kits`
+again with the task plus the answer. `no_context` is different: the kits are
+still returned, the question is an instruction for you (find the context,
+offer to record it in the project's instructions or in your own) and it
+comes once per conversation, not on every call.
 
 **When nothing matches, say more.** A task that matches no kit comes back
-with `confidence` `low` and no kits; describe it in more detail (the stack,
-the capability, the kind of change) and call again before concluding that no
-kit applies.
+with `confidence` `low`, no kits and a `gap`; describe it in more detail (the
+stack, the capability, the kind of change) and call again before concluding
+that no kit applies.
 
 **Low confidence with kits listed: probably no kit applies.** `resolve_kits`
 then inlines nothing. Judge from the descriptions and load a kit only if it

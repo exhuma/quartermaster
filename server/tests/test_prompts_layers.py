@@ -41,7 +41,7 @@ def two_layers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 @pytest.fixture()
 def client(two_layers, monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    monkeypatch.setattr("app.authz.is_editor", lambda _sub: True)
+    monkeypatch.setattr("app.authz.is_admin", lambda _roles: True)
     app = FastAPI()
     # Registration order matters: prompts_layers before prompts_admin, so
     # /api/prompts/layers is not swallowed by /api/prompts/{name}.

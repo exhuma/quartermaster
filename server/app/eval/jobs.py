@@ -33,10 +33,11 @@ def _now() -> str:
 
 @dataclass
 class EvalJob:
-    """One evaluation run and its lifecycle state."""
+    """One evaluation run, whose it is (a subject) and its lifecycle state."""
 
     id: str
     params: dict[str, Any]
+    owner: str | None = None
     status: str = "pending"
     result: dict[str, Any] | None = None
     error: str | None = None
@@ -66,16 +67,19 @@ class EvalJobStore:
         self._jobs: dict[str, EvalJob] = {}
         self._lock = threading.Lock()
 
-    def create(self, params: dict[str, Any]) -> EvalJob:
-        job = EvalJob(id=uuid.uuid4().hex, params=dict(params))
+    def create(
+        self, params: dict[str, Any], owner: str | None = None
+    ) -> EvalJob:
+        job = EvalJob(id=uuid.uuid4().hex, params=dict(params), owner=owner)
         with self._lock:
             self._jobs[job.id] = job
         return job
 
-    def get(self, job_id: str) -> EvalJob:
+    def get(self, job_id: str, owner: str | None = None) -> EvalJob:
+        """Return the job of *owner*; somebody else's is unknown."""
         with self._lock:
             job = self._jobs.get(job_id)
-        if job is None:
+        if job is None or job.owner != owner:
             raise EvalJobNotFoundError(job_id)
         return job
 

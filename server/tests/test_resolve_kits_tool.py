@@ -65,6 +65,21 @@ def test_resolve_kits_without_ctx_delegates_to_resolver(
     assert captured["limit"] == 3
 
 
+@pytest.mark.parametrize(
+    ("passed", "used"), [(" Pays bills. ", "Pays bills."), ("  ", None)]
+)
+def test_context_reaches_the_resolver(monkeypatch, passed, used) -> None:
+    """Ensure the agent's context arrives trimmed, and a blank one as none."""
+    tool = _get_tool("resolve_kits")
+    captured: list = []
+    monkeypatch.setattr(
+        "app.main._resolve_kits",
+        lambda **kw: captured.append(kw["context"]) or {"kits": []},
+    )
+    _run(tool.fn(task="add an endpoint", context=passed))
+    assert captured == [used]
+
+
 def test_resolve_kits_wrapper_maps_value_error(monkeypatch) -> None:
     tool = _get_tool("resolve_kits")
 
@@ -217,7 +232,7 @@ def test_confident_result_needs_no_clarification(monkeypatch) -> None:
     tool = _get_tool("resolve_kits")
     monkeypatch.setattr("app.main._resolve_kits", lambda **k: _full_result())
 
-    result = _run(tool.fn(task="add JWT auth"))
+    result = _run(tool.fn(task="add JWT auth", context="A shop."))
     assert result["needs_clarification"] is None
 
 
@@ -245,7 +260,11 @@ def test_no_match_elicits_and_reresolves(monkeypatch) -> None:
 
     monkeypatch.setattr("app.main._resolve_once", _fake_resolve_once)
     monkeypatch.setattr("app.main._elicit_text", _fake_elicit)
-    result = _run(tool.fn(task="do stuff", ctx=_FakeCtx(elicitation=True)))
+    result = _run(
+        tool.fn(
+            task="do stuff", context="A shop.", ctx=_FakeCtx(elicitation=True)
+        )
+    )
     # Re-resolved once with the enriched task.
     assert len(calls) == 2
     assert "do stuff" in calls[1]
@@ -338,6 +357,26 @@ def test_include_diagnostics_attaches_diagnostics_block(monkeypatch) -> None:
     assert "Quartermaster Insights" in diag["report_instruction"]
 
 
+def test_diagnostics_report_context_source_and_domains_only_there(
+    monkeypatch,
+) -> None:
+    """Ensure the matched domains and source stay out of the lean reply."""
+    tool = _get_tool("resolve_kits")
+    domains = [{"id": "finance", "score": 0.7}]
+    monkeypatch.setattr(
+        "app.main._resolve_kits",
+        lambda **k: {**_full_result(), "domains": domains},
+    )
+
+    full = _run(tool.fn(task="x", context="A bank.", include_diagnostics=True))
+    assert full["_diagnostics"]["context_source"] == "agent"
+    assert full["_diagnostics"]["domains"] == domains
+
+    lean = _run(tool.fn(task="x", context="A bank."))
+    assert "domains" not in lean
+    assert "context_source" not in lean
+
+
 # ---------------------------------------------------------------------------
 # Payload slimming
 # ---------------------------------------------------------------------------
@@ -376,36 +415,6 @@ def test_include_diagnostics_keeps_full_detail(monkeypatch) -> None:
     assert result["coverage"] == 1.0
     assert result["kits"][0]["score"] == 92
     assert "_diagnostics" in result
-
-
-def test_ctx_without_session_id_inlines(monkeypatch) -> None:
-    # A context lacking a session_id attribute must not break threading and
-    # resolves with session_id=None (no dedup).
-    tool = _get_tool("resolve_kits")
-    captured: dict = {}
-
-    def _fake_resolve(**kwargs):
-        captured.update(kwargs)
-        return _full_result()
-
-    monkeypatch.setattr("app.main._resolve_kits", _fake_resolve)
-    _run(tool.fn(task="add JWT auth", ctx=_FakeCtx()))
-    assert captured["session_id"] is None
-
-
-def test_ctx_session_id_is_threaded(monkeypatch) -> None:
-    tool = _get_tool("resolve_kits")
-    captured: dict = {}
-
-    def _fake_resolve(**kwargs):
-        captured.update(kwargs)
-        return _full_result()
-
-    monkeypatch.setattr("app.main._resolve_kits", _fake_resolve)
-    ctx = _FakeCtx()
-    ctx.session_id = "mcp-session-abc"
-    _run(tool.fn(task="add JWT auth", ctx=ctx))
-    assert captured["session_id"] == "mcp-session-abc"
 
 
 def test_diagnostics_absent_by_default(monkeypatch) -> None:

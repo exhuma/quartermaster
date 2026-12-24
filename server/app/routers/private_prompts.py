@@ -1,8 +1,8 @@
 """Private-prompt CRUD API (owner-scoped).
 
 A private prompt is a Markdown file visible only to its owner. These routes
-are gated by **ownership**, not the editor role: any authenticated user may
-manage their own private prompts (consumers included). Every operation is
+are gated by **ownership**, not a role: any authenticated user may
+manage their own private prompts. Every operation is
 confined to the caller's private root (``private_root_for(sub)``) by passing
 ``root=`` to the shared :mod:`app.services.prompt_catalog_service` functions
 — the same validate-before-commit logic as the shared catalog, just rooted

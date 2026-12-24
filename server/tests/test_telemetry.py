@@ -104,7 +104,11 @@ def _resolve_and_record(task: str) -> dict[str, Any]:
     result = resolver.resolve_kits(task=task)
     result["needs_clarification"] = None
     selection_metrics.record_resolve(
-        result, response_tokens=321, session_id="s-1"
+        result,
+        response_tokens=321,
+        session_id="s-1",
+        conversation="c-1",
+        context="A shop.",
     )
     return result
 
@@ -121,6 +125,9 @@ def test_resolve_emits_core_metrics(harness: Any) -> None:
         "engine": "bm25",
         "confidence": result["confidence"],
         "needs_clarification": False,
+        "context_source": "agent",
+        "context_filter": "none",
+        "asked_again": False,
     }
     [tokens] = points["qm.resolve.response_tokens"]
     assert (tokens.count, tokens.sum) == (1, 321)
@@ -156,6 +163,50 @@ def test_offers_and_linked_fetches_carry_the_rank(harness: Any) -> None:
     # Section-level metrics are on in this harness.
     [section] = points["qm.section.fetches"]
     assert section.attributes["section_id"] == "endpoints"
+
+
+def test_followups_and_domains_are_exported_without_names(
+    harness: Any,
+) -> None:
+    """Ensure the exported figures say what became of the offered kits, once
+    each, and what the context did, and name no domain that is not
+    company-wide."""
+    reader, _exporter = harness
+    kits = [
+        {"name": name, "reasons": [], "mandatory": True}
+        for name in ("team/kit", "other")
+    ]
+    selection_metrics.record_resolve(
+        {"kits": kits, "domains": [{"id": "team-secret", "score": 0.5}]},
+        response_tokens=1,
+        session_id="s-1",
+        conversation="c-1",
+        context="A shop.",
+    )
+    for kit, conversation in (
+        ("team/kit", "c-1"),
+        ("other", None),
+        ("other", None),
+    ):
+        selection_metrics.record_fetch(
+            kit=kit,
+            version="v1",
+            via="get_kit",
+            session_id="s-1",
+            conversation=conversation,
+        )
+    points = _points(reader)
+
+    assert {
+        (p.attributes["kind"], p.attributes["event"]): p.value
+        for p in points["qm.kit.followups"]
+    } == {
+        ("mandatory", "listed"): 2,
+        ("mandatory", "opened"): 1,
+        ("mandatory", "maybe_opened"): 1,
+    }
+    [domain] = points["qm.context.domains"]
+    assert dict(domain.attributes) == {"domain": "(other)", "outcome": "fits"}
 
 
 def test_catalog_gauges_report_the_catalog(harness: Any) -> None:
@@ -335,6 +386,7 @@ def test_records_are_noop_before_init() -> None:
         offers=[],
         response_tokens=0,
         rerank=None,
+        context={},
     )
     with telemetry.span("noop") as active:
         active.set_attribute("k", "v")

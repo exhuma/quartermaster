@@ -1,0 +1,287 @@
+# Cases for the multi-domain fixture catalog (see README.md).
+#
+# Run (from server/):
+#   uv run python -m app.eval --kits-root tests/fixtures/eval/multi-domain \
+#     --selection tests/fixtures/eval/multi-domain/eval-cases.yaml \
+#     --no-self-probes
+#
+# Sources:
+# - paired: one task, asked by teams of different domains. Each context
+#   expects its own domain's kit and forbids the other domains' kits that
+#   share the task's words.
+# - cross: a context is given, but the kit the task needs is untagged or
+#   belongs to another domain, whose kits the context leaves out.
+# - no-context: the task alone names the kit.
+#
+# Contexts, as an agent would describe its project or team:
+# sw-shop / sw-bank: application teams; net-isp / net-noc: a service
+# provider's network teams; tr-plan / tr-control: a bus and tram operator.
+
+x-contexts:
+  sw-shop: &sw-shop >-
+    We build and run the web shop of an online bookstore: a Python FastAPI
+    backend with a REST API, a Vue front end and a PostgreSQL database.
+  sw-bank: &sw-bank >-
+    Backend team of a mobile banking app. We develop the account and
+    payment microservices in Kotlin and deploy them to Kubernetes.
+  net-isp: &net-isp >-
+    Network engineering team of a regional internet service provider. We
+    run the backbone routers and provision internet access and VPNs for
+    business customers.
+  net-noc: &net-noc >-
+    NOC of a fibre network operator: we monitor the network around the
+    clock and carry out changes in nightly maintenance windows.
+  tr-plan: &tr-plan >-
+    Operations planning at the city's public transport company. We plan
+    the bus and tram routes, timetables and driver rosters.
+  tr-control: &tr-control >-
+    Control room of a regional bus operator: we run the daily service,
+    handle disruptions and keep passengers informed.
+
+cases:
+  # --- deploy a new service ------------------------------------------------
+  - id: deploy-user-service-sw
+    source: paired
+    task: Deploy a new user-service to handle incoming requests.
+    context: *sw-shop
+    kits_include: [web-api-service]
+    kits_forbid: [net-service-provisioning, transit-service-change]
+  - id: deploy-user-service-net
+    source: paired
+    task: Deploy a new user-service to handle incoming requests.
+    context: *net-isp
+    kits_include: [net-service-provisioning]
+    kits_forbid: [web-api-service, transit-service-change]
+
+  - id: deploy-airport-service-tr
+    source: paired
+    task: Deploy a new service to the airport starting next month.
+    context: *tr-plan
+    kits_include: [transit-service-change]
+    kits_forbid: [web-api-service, net-service-provisioning]
+  - id: deploy-airport-service-net
+    source: paired
+    task: Deploy a new service to the airport starting next month.
+    context: *net-isp
+    kits_include: [net-service-provisioning]
+    kits_forbid: [web-api-service, transit-service-change]
+
+  # --- release and rollback ------------------------------------------------
+  - id: monday-release-sw
+    source: paired
+    task: Prepare Monday's release and make sure we can roll back if it goes wrong.
+    context: *sw-bank
+    kits_include: [app-release]
+    kits_forbid: [net-change-window, timetable-release]
+  - id: monday-release-net
+    source: paired
+    task: Prepare Monday's release and make sure we can roll back if it goes wrong.
+    context: *net-noc
+    kits_include: [net-change-window]
+    kits_forbid: [app-release, timetable-release]
+  - id: monday-release-tr
+    source: paired
+    task: Prepare Monday's release and make sure we can roll back if it goes wrong.
+    context: *tr-plan
+    kits_include: [timetable-release]
+    kits_forbid: [app-release, net-change-window]
+
+  - id: roll-back-change-sw
+    source: paired
+    task: Roll back last night's change, it broke things for customers.
+    context: *sw-bank
+    kits_include: [app-release]
+    kits_forbid: [net-change-window]
+  - id: roll-back-change-net
+    source: paired
+    task: Roll back last night's change, it broke things for customers.
+    context: *net-noc
+    kits_include: [net-change-window]
+    kits_forbid: [app-release]
+
+  - id: go-live-date-sw
+    source: paired
+    task: Schedule the go-live date and brief the staff.
+    context: *sw-bank
+    kits_include: [app-release]
+    kits_forbid: [timetable-release]
+  - id: go-live-date-tr
+    source: paired
+    task: Schedule the go-live date and brief the staff.
+    context: *tr-plan
+    kits_include: [timetable-release]
+    kits_forbid: [app-release]
+
+  # --- alerts and monitoring -----------------------------------------------
+  - id: on-call-alerts-sw
+    source: paired
+    task: Set up alerts so the on-call engineer hears about problems before customers do.
+    context: *sw-shop
+    kits_include: [app-monitoring]
+    kits_forbid: [net-noc-monitoring, passenger-alerts]
+  - id: on-call-alerts-net
+    source: paired
+    task: Set up alerts so the on-call engineer hears about problems before customers do.
+    context: *net-noc
+    kits_include: [net-noc-monitoring]
+    kits_forbid: [app-monitoring, passenger-alerts]
+
+  - id: alert-everyone-tr
+    source: paired
+    task: Send out alerts about the problem to everyone affected.
+    context: *tr-control
+    kits_include: [passenger-alerts]
+    kits_forbid: [app-monitoring, net-noc-monitoring]
+  - id: alert-everyone-net
+    source: paired
+    task: Send out alerts about the problem to everyone affected.
+    context: *net-isp
+    kits_include: [net-outage-handling]
+    kits_forbid: [passenger-alerts, app-monitoring]
+
+  - id: monitor-new-service-sw
+    source: paired
+    task: Monitor the new service closely during its first week.
+    context: *sw-shop
+    kits_include: [app-monitoring]
+    kits_forbid: [net-noc-monitoring]
+  - id: monitor-new-service-net
+    source: paired
+    task: Monitor the new service closely during its first week.
+    context: *net-noc
+    kits_include: [net-noc-monitoring]
+    kits_forbid: [app-monitoring]
+
+  # --- incidents -----------------------------------------------------------
+  - id: major-incident-sw
+    source: paired
+    task: "We have a major incident right now: restore service and keep people informed."
+    context: *sw-bank
+    kits_include: [app-incident-response]
+    kits_forbid: [net-outage-handling, disruption-management]
+  - id: major-incident-net
+    source: paired
+    task: "We have a major incident right now: restore service and keep people informed."
+    context: *net-isp
+    kits_include: [net-outage-handling]
+    kits_forbid: [app-incident-response, disruption-management]
+  - id: major-incident-tr
+    source: paired
+    task: "We have a major incident right now: restore service and keep people informed."
+    context: *tr-control
+    kits_include: [disruption-management]
+    kits_forbid: [app-incident-response, net-outage-handling]
+
+  - id: incident-runbook-sw
+    source: paired
+    task: Write the runbook for handling an incident.
+    context: *sw-shop
+    kits_include: [app-incident-response, documentation-writing]
+    kits_forbid: [net-outage-handling, disruption-management]
+  - id: incident-runbook-net
+    source: paired
+    task: Write the runbook for handling an incident.
+    context: *net-noc
+    kits_include: [net-outage-handling, documentation-writing]
+    kits_forbid: [app-incident-response, disruption-management]
+  - id: incident-runbook-tr
+    source: paired
+    task: Write the runbook for handling an incident.
+    context: *tr-control
+    kits_include: [disruption-management, documentation-writing]
+    kits_forbid: [app-incident-response, net-outage-handling]
+
+  # --- routes, customers, migrations ---------------------------------------
+  - id: new-route-sw
+    source: paired
+    task: Add a new route and test it before it goes live.
+    context: *sw-shop
+    kits_include: [web-api-service]
+    kits_forbid: [router-config, transit-service-change]
+  - id: new-route-net
+    source: paired
+    task: Add a new route and test it before it goes live.
+    context: *net-isp
+    kits_include: [router-config]
+    kits_forbid: [web-api-service, transit-service-change]
+  - id: new-route-tr
+    source: paired
+    task: Add a new route and test it before it goes live.
+    context: *tr-plan
+    kits_include: [transit-service-change]
+    kits_forbid: [web-api-service, router-config]
+
+  - id: planned-work-notice-net
+    source: paired
+    task: Tell customers about the planned work tonight.
+    context: *net-noc
+    kits_include: [net-change-window]
+    kits_forbid: [passenger-alerts]
+  - id: planned-work-notice-tr
+    source: paired
+    task: Tell customers about the planned work tonight.
+    context: *tr-control
+    kits_include: [passenger-alerts]
+    kits_forbid: [net-change-window]
+
+  - id: migrate-customers-sw
+    source: paired
+    task: Migrate the existing customers to the new setup without downtime.
+    context: *sw-shop
+    kits_include: [database-migrations]
+    kits_forbid: [net-change-window]
+  - id: migrate-customers-net
+    source: paired
+    task: Migrate the existing customers to the new setup without downtime.
+    context: *net-isp
+    kits_include: [net-change-window]
+    kits_forbid: [database-migrations]
+
+  # --- a context, but the task needs an untagged or other-domain kit --------
+  - id: readme-for-network-team
+    source: cross
+    task: Write a README that explains how to set up the project.
+    context: *net-isp
+    kits_include: [documentation-writing]
+  - id: tidy-history-for-transit-team
+    source: cross
+    task: Tidy up the commit history of the timetable data repository before review.
+    context: *tr-plan
+    kits_include: [version-control]
+  - id: rest-endpoint-for-network-team
+    source: cross
+    task: Add a REST endpoint to the provisioning portal's API.
+    context: *net-isp
+    kits_include: [web-api-service]
+  - id: router-templates-in-git
+    source: cross
+    task: Store the router configuration templates in git with proper commit messages.
+    context: *net-isp
+    kits_include: [version-control, router-config]
+  - id: announce-timetable-change
+    source: cross
+    task: Write the announcement for next month's timetable change.
+    context: *tr-plan
+    kits_include: [change-communication, timetable-release]
+
+  # --- no context: the task alone names the kit -----------------------------
+  - id: gtfs-export
+    source: no-context
+    task: Export the new timetable as a GTFS feed for the journey planners.
+    kits_include: [timetable-release]
+  - id: edge-router-acl
+    source: no-context
+    task: Configure an ACL on the edge routers to block the old management network.
+    kits_include: [router-config]
+  - id: orders-pagination
+    source: no-context
+    task: Add pagination to the orders endpoint of our REST API.
+    kits_include: [web-api-service]
+  - id: commit-message
+    source: no-context
+    task: Write a good commit message for this change.
+    kits_include: [version-control]
+  - id: summer-rosters
+    source: no-context
+    task: Plan the driver rosters for the summer timetable.
+    kits_include: [crew-vehicle-scheduling]

@@ -208,7 +208,7 @@ def test_kit_with_invalid_manifest_is_not_a_skill(catalog) -> None:
     Ensure a kit left out of selection for a bad manifest is not served.
     """
     (catalog.public / "kit-alpha" / "applicability.json").write_text(
-        '{"always_select": "yes"}', encoding="utf-8"
+        '{"requires_tools": "yes"}', encoding="utf-8"
     )
 
     with pytest.raises(MCPError) as excinfo:
@@ -440,9 +440,11 @@ def test_resolve_kits_skill_follows_the_pin(catalog) -> None:
     assert _alpha(payload)["skill"] == "skill://v1/kit-alpha/SKILL.md"
 
 
-def test_skill_read_counts_as_delivered_in_a_session(catalog) -> None:
+def test_skill_read_leaves_later_resolves_complete(catalog) -> None:
     """
-    Ensure resolve_kits skips sections the session already read as a skill.
+    Ensure a skill read, which names no conversation, never makes a later
+    resolve on the same MCP session leave a section out: the reader may be
+    another agent.
     """
     task = {"task": "test the alpha endpoint"}
     [payload] = _as(
@@ -452,23 +454,6 @@ def test_skill_read_counts_as_delivered_in_a_session(catalog) -> None:
             task,
             read="skill://v2/kit-alpha/SKILL.md",
         ),
-    )
-
-    kit = _alpha(payload)
-    assert (kit["always_load_markdown"], kit["already_delivered"]) == (
-        "",
-        ["invariant"],
-    )
-
-
-def test_skill_read_is_not_deduplicated_without_a_session(catalog) -> None:
-    """
-    Ensure a sessionless read leaves later resolves inlining in full.
-    """
-    task = {"task": "test the alpha endpoint"}
-    [payload] = _as(
-        None,
-        _resolve(_modern(), task, read="skill://v2/kit-alpha/SKILL.md"),
     )
 
     assert (

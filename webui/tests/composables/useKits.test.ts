@@ -7,7 +7,7 @@ vi.mock('@/api', () => ({
 }))
 
 import { api } from '@/api'
-import { useKits } from '@/composables/useKits'
+import { teamKitRoute, useKits } from '@/composables/useKits'
 
 const mockApi = api as unknown as {
   get: ReturnType<typeof vi.fn>
@@ -43,9 +43,18 @@ describe('useKits', () => {
     mockApi.post.mockResolvedValue({})
     mockApi.get.mockResolvedValue([])
     const { createKit } = useKits()
-    await createKit('module-new', 'A summary', false)
-    const [path, body] = mockApi.post.mock.calls[0]
-    expect(path).toBe('/api/kits')
+    await createKit('module-new', 'A summary', { scope: 'company-wide' })
+    await createKit('module-new', 'A summary', {
+      scope: 'team',
+      team: 'design',
+    })
+    await createKit('module-new', 'A summary', { scope: 'private' })
+    const [, body] = mockApi.post.mock.calls[0]
+    expect(mockApi.post.mock.calls.map((call) => call[0])).toEqual([
+      '/api/kits',
+      '/api/kits/layers/design',
+      '/api/private-kits',
+    ])
     expect(body.name).toBe('module-new')
     expect(body.sections[0].always_load).toBe(true)
     expect(body.applicability).toBeUndefined()
@@ -63,5 +72,21 @@ describe('useKits', () => {
       ['/api/private-kits/old'],
     ])
     expect(mockApi.get).toHaveBeenCalled()
+  })
+
+  it('opens the kit of the named team when the user sees two of a name', async () => {
+    const kit = (name: string, team: string) => ({ name, source: { team } })
+    mockApi.get.mockImplementation(async (path: string) =>
+      path === '/api/private-kits'
+        ? []
+        : [kit('brand', 'design'), kit('events/brand', 'events')]
+    )
+    await useKits().fetchKits()
+    const nameOf = (team: string) =>
+      (teamKitRoute('brand', { team }) as { params: { name: string } }).params
+        .name
+    expect(nameOf('design')).toBe('brand')
+    expect(nameOf('events')).toBe('events/brand')
+    expect(nameOf('legal')).toBe('legal/brand')
   })
 })

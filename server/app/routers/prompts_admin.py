@@ -18,7 +18,7 @@ from typing import Any
 from fastapi import Depends, Response, status
 from pydantic import BaseModel
 
-from app.authz import require_editor
+from app.authz import require_admin
 from app.catalog.router_base import new_api_router
 from app.services import prompt_catalog_service as svc
 
@@ -51,7 +51,7 @@ def list_prompts() -> list[dict[str, Any]]:
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def create_prompt(payload: PromptCreate, response: Response) -> dict[str, Any]:
     """Create a prompt in the shared catalog's default writable layer."""
@@ -73,7 +73,7 @@ def get_prompt(name: str) -> dict[str, Any]:
 
 @router.put(
     "/{name}",
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def put_prompt(name: str, payload: PromptUpdate) -> dict[str, Any]:
     """Create or replace a prompt in the shared catalog (idempotent)."""
@@ -89,7 +89,7 @@ def put_prompt(name: str, payload: PromptUpdate) -> dict[str, Any]:
 @router.delete(
     "/{name}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def delete_prompt(name: str) -> Response:
     """Delete a prompt from the shared catalog (idempotent, 204 no body)."""

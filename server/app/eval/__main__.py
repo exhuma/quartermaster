@@ -23,7 +23,13 @@ MRR, response tokens) over one probe per kit major plus a cases file:
     uv run python -m app.eval --kits-root ./my-kits \
         --selection tests/fixtures/eval/description-selection-cases.yaml
 
-``--selection`` always exits 0: it is a measurement, not a gate.
+Measure which domains a list of contexts fits (see :mod:`app.eval.contexts`):
+
+    uv run python -m app.eval --kits-root ./my-kits \
+        --contexts tests/fixtures/eval/context-cases.yaml
+
+``--selection`` and ``--contexts`` always exit 0: they measure, they are no
+gate.
 """
 
 from __future__ import annotations
@@ -82,6 +88,12 @@ def main(argv: list[str] | None = None) -> int:
         help="run the selection-pipeline comparison with this cases file",
     )
     p.add_argument(
+        "--contexts",
+        metavar="CASES",
+        default=None,
+        help="measure which domains the contexts in this file fit",
+    )
+    p.add_argument(
         "--pipeline",
         action="append",
         default=None,
@@ -98,6 +110,8 @@ def main(argv: list[str] | None = None) -> int:
     _warm_embeddings()
     if args.selection:
         return _run_selection(args)
+    if args.contexts:
+        return _run_contexts(args)
 
     # Import after env is prepared (runner reads settings lazily per call).
     from rich.console import Console
@@ -175,6 +189,20 @@ def _run_selection(args: argparse.Namespace) -> int:
         print(json.dumps(report, indent=2))
     else:
         print(format_selection_text(report))
+    return 0
+
+
+def _run_contexts(args: argparse.Namespace) -> int:
+    """Measure the contexts and print the result (text or JSON)."""
+    from app.config import get_settings
+
+    from .contexts import format_context_text, run_context_eval
+
+    report = run_context_eval(args.contexts, get_settings())
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_context_text(report))
     return 0
 
 

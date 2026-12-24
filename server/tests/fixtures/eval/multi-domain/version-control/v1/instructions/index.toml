@@ -1,0 +1,19 @@
+summary = "Keep code and configuration in version control: commit messages, branches, reviews and tags."
+
+[[sections]]
+file = "invariant.md"
+title = "Invariants"
+gloss = "Rules for every repository"
+always_load = true
+
+[[sections]]
+file = "commit-messages.md"
+title = "Commit messages"
+gloss = "Imperative subject of 50 characters, body explaining why"
+always_load = false
+
+[[sections]]
+file = "reviews.md"
+title = "Reviews and history"
+gloss = "Small reviews, tidy history before merging"
+always_load = false

@@ -13,18 +13,13 @@ as a resource. Three things differ from the stock provider:
   ``skills/list`` and ``resources/list`` advertise anything; ``skills/get``
   and ``resources/read`` serve every kit major the caller may see either
   way, as the extension requires for unlisted skills.
-- **Session dedup.** On a session-based (handshake-era) connection, reading
-  a skill file records the kit sections it carries in the session ledger
-  (:mod:`app.session_ledger`), so a later ``resolve_kits`` in the same
-  session lists them under ``already_delivered`` instead of inlining them
-  again. The read itself is always served in full.
 - **Fetch telemetry.** Reading a skill file and ``skills/get`` count as
   fetches of the kit (:mod:`app.selection_metrics`), linked to the
   ``resolve_kits`` offer that preceded them.
 
-The caller is the request's identity (:func:`app.identity.current_sub`), so a
-private kit is a skill for its owner only; for anyone else its URIs are
-unknown (``-32602`` on ``skills/get``, not found on ``resources/read``).
+What the request's caller may see is decided in :mod:`app.visibility`; the URIs
+of any other kit are unknown to them (``-32602`` on ``skills/get``, not found
+on ``resources/read``), like those of a kit that does not exist.
 """
 
 import logging
@@ -47,9 +42,8 @@ from fastmcp.utilities.versions import VersionSpec
 from mcp.server.context import ServerRequestContext
 from pydantic import AnyUrl, ValidationError
 
-from app import selection_metrics, session_ledger
+from app import selection_metrics
 from app.config import get_settings
-from app.identity import current_sub
 from app.mcp_protocol import mcp_session_id
 from app.skills.catalog import KitSkill, kit_skill, visible_kit_majors
 from app.skills.generate import (
@@ -81,26 +75,14 @@ def _session_id() -> str | None:
 
 
 def _record_read(skill: KitSkill, file: str) -> None:
-    """Record a skill file read: a fetch, and the sections it delivered."""
-    section_ids = list(skill.section_ids(file))
-    session_id = _session_id()
+    """Record a skill file read as a fetch of the kit."""
     selection_metrics.record_fetch(
-        kit=skill.name,
+        kit=skill.key,
         version=skill.version,
         via="resources/read",
-        session_id=session_id,
-        section_ids=section_ids,
+        session_id=_session_id(),
+        section_ids=list(skill.section_ids(file)),
     )
-    if not section_ids or session_id is None:
-        return
-    try:
-        ledger = session_ledger.get_ledger(get_settings())
-    except ValidationError:
-        return
-    if ledger is not None:
-        ledger.record_delivered(
-            session_id, skill.name, skill.version, section_ids
-        )
 
 
 class _Served(NamedTuple):
@@ -135,36 +117,34 @@ def _served(skill: KitSkill | None) -> _Served | None:
 class KitSkillProvider(SkillManifestProvider):
     """Serve every kit major the caller can see as a skill."""
 
-    async def _skill(self, name: str, version: str) -> _Served | None:
+    async def _skill(self, address: str, version: str) -> _Served | None:
         """Look one kit major up once per request, off the event loop."""
-        subject = current_sub()
 
         async def load() -> _Served | None:
-            skill = await anyio.to_thread.run_sync(
-                kit_skill, name, version, subject
-            )
+            # The worker thread runs in a copy of this context, so it sees
+            # the request's caller.
+            skill = await anyio.to_thread.run_sync(kit_skill, address, version)
             return _served(skill)
 
-        return await _once_per_request(self, f"kit:{version}/{name}", load)
+        return await _once_per_request(self, f"kit:{version}/{address}", load)
 
     async def _skill_for_uri(self, uri: str) -> tuple[_Served, str] | None:
         """Return the skill and file a kit skill URI names, if visible."""
         parsed = parse_file_uri(uri)
         if parsed is None:
             return None
-        name, version, file = parsed
-        served = await self._skill(name, version)
+        address, version, file = parsed
+        served = await self._skill(address, version)
         if served is None:
             return None
         return served, file
 
     async def load_manifests(self) -> Mapping[str, SkillManifest]:
         """Return the manifest of every kit major the caller can see."""
-        subject = current_sub()
-        majors = await anyio.to_thread.run_sync(visible_kit_majors, subject)
+        majors = await anyio.to_thread.run_sync(visible_kit_majors)
         manifests: dict[str, SkillManifest] = {}
-        for name, version in majors:
-            served = await self._skill(name, version)
+        for address, version in majors:
+            served = await self._skill(address, version)
             if served is not None:
                 manifests[served.skill.path] = served.manifest
         return manifests
@@ -237,7 +217,10 @@ class KitSkillProvider(SkillManifestProvider):
         if uri is None:
             if not _listing_enabled():
                 return []
-            return await super()._skill_uris()
+            return [
+                f"{SKILL_SCHEME}{path}/{SKILL_FILE}"
+                for path in await self.load_manifests()
+            ]
         found = await self._skill_for_uri(uri)
         if found is None or found[1] != SKILL_FILE:
             return []
@@ -248,7 +231,14 @@ class KitSkillProvider(SkillManifestProvider):
     ) -> Sequence[MCPSkill]:
         if not _listing_enabled():
             return []
-        return await super()._list_skill_entries(context)
+        # Not FastMCP's listing: it rejects the whole catalog when one skill
+        # path is the parent of another, as for a company-wide kit named like
+        # a team. Their files stay distinct (see parse_file_uri).
+        return [
+            manifest.to_mcp_skill(path)
+            for path, manifest in (await self.load_manifests()).items()
+            if await self._is_served(path, manifest)
+        ]
 
     async def _get_skill_entry(
         self, uri: str, context: ServerRequestContext[Any, Any]
@@ -258,14 +248,14 @@ class KitSkillProvider(SkillManifestProvider):
             return None
         (skill, manifest), file = found
         if file != SKILL_FILE or uri != file_uri(
-            skill.name, skill.version, SKILL_FILE
+            skill.address, skill.version, SKILL_FILE
         ):
             return None
         if not await self._is_served(skill.path, manifest):
             return None
         # skills/get is bound on the sessionless protocol only.
         selection_metrics.record_fetch(
-            kit=skill.name,
+            kit=skill.key,
             version=skill.version,
             via="skills/get",
             session_id=None,

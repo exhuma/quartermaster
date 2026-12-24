@@ -77,6 +77,7 @@ export default createVuetify({
   defaults: {
     global: { density: 'compact', ripple: false },
     VAlert: { variant: 'tonal' },
+    VAutocomplete: { variant: 'outlined', hideDetails: 'auto' },
     VAppBar: { density: 'default' },
     VBtn: { variant: 'text', elevation: 0, height: 32 },
     VCard: { rounded: 'sm', elevation: 0 },

@@ -133,7 +133,7 @@ def test_import_adds_a_major_to_an_existing_kit(kits_root: Path) -> None:
     _import(kits_root)
 
     assert _import(kits_root, "--major", "v2") == 0
-    assert kits_mod._available_versions("release-notes") == ["v1", "v2"]
+    assert kits_mod.find_kit("release-notes").versions.keys() == {"v1", "v2"}
 
 
 def test_folder_name_must_match_the_skill_name(

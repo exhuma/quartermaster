@@ -10,7 +10,7 @@ expects, so callers are unaffected by where the body text lives.
 
 from __future__ import annotations
 
-from app.templating import render_asset
+from app.templating import load_asset, render_asset
 from app.version import app_channel
 
 # Prompt bodies reference the published container image at its default channel;
@@ -130,6 +130,18 @@ _PROMPTS: list[dict[str, str]] = [
 ]
 
 
+# Placeholder in a prompt body, replaced by the canonical AGENTS.md block
+# (``assets/text/agents-md-block.md``), the single source of that text.
+_AGENTS_MD_BLOCK_TOKEN = "{{AGENTS_MD_BLOCK}}"
+
+
+def _embed_agents_md_block(body: str) -> str:
+    if _AGENTS_MD_BLOCK_TOKEN not in body:
+        return body
+    block = load_asset("text", "agents-md-block.md").rstrip("\n")
+    return body.replace(_AGENTS_MD_BLOCK_TOKEN, block)
+
+
 def _materialize(entry: dict[str, str]) -> dict[str, str]:
     """Return a public prompt dict with its markdown body loaded."""
     body = render_asset("prompts", entry["template_file"])
@@ -137,7 +149,7 @@ def _materialize(entry: dict[str, str]) -> dict[str, str]:
         "name": entry["name"],
         "title": entry["title"],
         "intent": entry["intent"],
-        "prompt_template": _bake_image_channel(body),
+        "prompt_template": _bake_image_channel(_embed_agents_md_block(body)),
     }
 
 

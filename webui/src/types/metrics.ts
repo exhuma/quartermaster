@@ -26,6 +26,36 @@ export interface KitSelection {
   fetched_unoffered: number
 }
 
+/** What became of suggested kits, each counted once per conversation. */
+export interface FollowUp {
+  /** Came with their text. */
+  sent: number
+  /** Came as a pointer, for the agent to open. */
+  listed: number
+  /** How many of those the agent opened. */
+  opened: number
+  /** How many more it may have opened: the call named no conversation. */
+  maybe_opened: number
+}
+
+/** What the contexts of agents did, in searches. */
+export interface ContextUse {
+  calls: number
+  given: number
+  /** With a context the server could not judge. */
+  skipped: number
+  left_out: number
+  /** Repeated with another context after kits were left out. */
+  asked_again: number
+  /** Only fields the viewer may know of. */
+  domains: {
+    domain: string
+    fits: number
+    unclear: number
+    left_out: number
+  }[]
+}
+
 export interface ToolLatency {
   tool: string
   calls: number
@@ -43,6 +73,8 @@ export interface MetricsOverview {
     /** Share of those the search had suggested, 0 to 1. */
     recall_proxy: number
   }
+  kit_followups: Record<'mandatory' | 'matching' | 'unsure', FollowUp>
+  context_use: ContextUse
   /** Searches per time bucket; buckets without searches are left out. */
   tokens_timeseries: { day: string; resolves: number }[]
   resolve_health: {

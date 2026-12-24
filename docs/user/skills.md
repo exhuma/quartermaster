@@ -13,6 +13,7 @@ Each major version of a kit is its own skill:
 ```text
 skill://v2/module-fastapi/SKILL.md      the skill entry point
 skill://v2/module-fastapi/testing.md    one section of the kit
+skill://v2/design/colours/SKILL.md      a kit of the team "design"
 ```
 
 The skill's `name` is the kit name and its path starts with the major, so
@@ -28,7 +29,8 @@ skill holds:
 
 `always_load` sections appear only in `SKILL.md`, never as separate files.
 
-Your private kits are skills for you only; for anyone else their URIs do not
+A skill exists only for those who may see its kit.
+For anyone else, the URIs of private kits and of other teams' kits do not
 exist.
 
 ## Reading skills
@@ -67,10 +69,10 @@ context: `skills/get` lists every file with its digest. A file's digest
 changes only when its content changes, so a client that keeps files it read
 earlier can compare digests and skip what it already holds.
 
-On the session-based protocol the server also remembers what a session read:
-after a client reads `SKILL.md`, the next `resolve_kits` in the same session
-lists that kit's `always_load` sections under `already_delivered` instead of
-inlining them again. A read always returns the full file.
+The server does not record which skill files an agent read.
+So `next_step` in a later `resolve_kits` response may name a kit the agent has
+already read; it says to skip a kit whose text is in the context.
+A read always returns the full file.
 
 `search_kit_content` links its hits the same way: each kit hit carries
 `skill` (the `SKILL.md` URI of the major it searched) and each matched section

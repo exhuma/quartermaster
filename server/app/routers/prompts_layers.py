@@ -22,7 +22,7 @@ from typing import Any
 from fastapi import Depends, Response, status
 
 from app import prompt_catalog as prompts_mod
-from app.authz import require_editor
+from app.authz import require_admin
 from app.catalog.router_base import new_api_router
 from app.routers.prompts_admin import PromptCreate, PromptUpdate
 from app.services import prompt_catalog_service as svc
@@ -58,7 +58,7 @@ def list_prompts_in_layer(layer_id: str) -> list[dict[str, Any]]:
 @router.post(
     "/{layer_id}",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def create_prompt_in_layer(
     layer_id: str, payload: PromptCreate, response: Response
@@ -87,7 +87,7 @@ def get_prompt_in_layer(layer_id: str, name: str) -> dict[str, Any]:
 
 @router.put(
     "/{layer_id}/{name}",
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def put_prompt_in_layer(
     layer_id: str, name: str, payload: PromptUpdate
@@ -107,7 +107,7 @@ def put_prompt_in_layer(
 @router.delete(
     "/{layer_id}/{name}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(require_admin)],
 )
 def delete_prompt_from_layer(layer_id: str, name: str) -> Response:
     """Delete a prompt from a specific layer (idempotent, 403 if readonly)."""

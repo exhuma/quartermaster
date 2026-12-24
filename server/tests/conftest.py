@@ -8,12 +8,14 @@ import tempfile
 import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 from typing import Any
 
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import FastAPI
 
 # The kit catalog is external and QM_KITS_ROOT is required (no in-repo
 # fallback). app.main builds the app — including the /dav mount, which
@@ -145,3 +147,31 @@ def provider() -> Iterator[FakeProvider]:
     yield idp
     server.shutdown()
     server.server_close()
+
+
+@pytest.fixture()
+def full_app(
+    tmp_path: Path, provider: Any, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[FastAPI]:
+    """The production application over empty catalogs."""
+    (tmp_path / "kits").mkdir()
+    for key, value in {
+        "OIDC_ISSUER": provider.keycloak,
+        "OIDC_AUDIENCE": "quartermaster",
+        "KITS_ROOT": str(tmp_path / "kits"),
+        "PRIVATE_KITS_ROOT": str(tmp_path / "private-kits"),
+        "PROMPTS_ROOT": str(tmp_path / "prompts"),
+        "PRIVATE_PROMPTS_ROOT": str(tmp_path / "private-prompts"),
+        "APP_TOKENS_PATH": str(tmp_path / "tokens.json"),
+        "METRICS_LOCAL_DB_PATH": str(tmp_path / "metrics.db"),
+        "EMBEDDINGS_ENABLED": "false",
+        "DAV_REQUIRE_TLS": "false",
+        "WEBUI_DIST": "/nonexistent",
+    }.items():
+        monkeypatch.setenv(f"QM_{key}", value)
+    from app.config import get_settings
+    from app.main import create_app
+
+    get_settings.cache_clear()
+    yield create_app()
+    get_settings.cache_clear()

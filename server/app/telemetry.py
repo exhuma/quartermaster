@@ -48,12 +48,15 @@ import time
 import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from app.tokens import count_tokens, estimate_tokens_from_bytes
 from app.version import app_version
 
 logger = logging.getLogger(__name__)
+
+#: Whether the agent passed a context with a ``resolve_kits`` call.
+ContextSource = Literal["none", "agent"]
 
 try:
     from opentelemetry import metrics, trace
@@ -120,6 +123,8 @@ _rerank_duration: Any = None
 _kit_offers: Any = None
 _kit_fetches: Any = None
 _section_fetches: Any = None
+_kit_followups: Any = None
+_context_domains: Any = None
 _gap_requested: Any = None
 _gap_detected: Any = None
 
@@ -504,6 +509,7 @@ def _create_instruments(meter: Any) -> None:
     global _resolve_response_tokens, _rerank_duration
     global _kit_offers, _kit_fetches, _section_fetches
     global _gap_requested, _gap_detected
+    global _kit_followups, _context_domains
     if _instr_meter is meter:
         return
     _instr_meter = meter
@@ -518,8 +524,8 @@ def _create_instruments(meter: Any) -> None:
         "qm.resolve.calls",
         unit="1",
         description=(
-            "resolve_kits calls by engine, confidence and pending "
-            "clarification."
+            "resolve_kits calls by engine, confidence, pending "
+            "clarification and what the context did."
         ),
     )
     _resolve_candidates = meter.create_histogram(
@@ -553,6 +559,18 @@ def _create_instruments(meter: Any) -> None:
         description=(
             "Kit fetches by kit, channel and the rank the kit was offered at."
         ),
+    )
+    _kit_followups = meter.create_counter(
+        "qm.kit.followups",
+        unit="1",
+        description=(
+            "What became of the offered kits, once per conversation and kit."
+        ),
+    )
+    _context_domains = meter.create_counter(
+        "qm.context.domains",
+        unit="1",
+        description="Domains a context was compared with, by outcome.",
     )
     _section_fetches = meter.create_counter(
         "qm.section.fetches",
@@ -710,7 +728,7 @@ def _embeddings_niceness_observer(_options: Any) -> list[Any]:
 
 
 def _catalog_fingerprint() -> str:
-    """Return a hash of the public catalog's manifests and outlines.
+    """Return a hash of the company-wide kits' manifests and outlines.
 
     Editing any manifest or section (title, gloss or size) changes it, so it
     keys the catalog-stats cache.
@@ -752,17 +770,19 @@ def _catalog_stats() -> _CatalogStats:
 
 
 def _compute_catalog_stats() -> _CatalogStats:
-    """Walk the public catalog and tally kit/section/token counts."""
+    """Walk the company-wide kits and tally kit/section/token counts."""
     from app.kits import iter_catalog, read_kit, read_kit_outline
 
     stats = _CatalogStats()
     for info, _applicability in iter_catalog():
         stats.kits += 1
-        outline = read_kit_outline(info.name)
+        outline = read_kit_outline(info.name, subject=None)
         version = outline["version"]
         for section in outline["sections"]:
             try:
-                body = read_kit(info.name, version, [section["id"]])
+                body = read_kit(
+                    info.name, version, [section["id"]], subject=None
+                )
                 toks = count_tokens(body)
             except Exception:  # noqa: BLE001 - estimate if a body won't read
                 toks = estimate_tokens_from_bytes(section["bytes"])
@@ -776,6 +796,11 @@ def _compute_catalog_stats() -> _CatalogStats:
 # ---------------------------------------------------------------------------
 # Recording helpers (all defensive — never raise into the request path)
 # ---------------------------------------------------------------------------
+
+
+def is_enabled() -> bool:
+    """Return whether anything recorded here can be exported."""
+    return _initialized
 
 
 def record_tool_call(tool: str | None, ok: bool, duration_ms: float) -> None:
@@ -799,9 +824,10 @@ def record_resolve(
     offers: list[tuple[str, str]],
     response_tokens: int,
     rerank: dict[str, Any] | None,
+    context: dict[str, str | bool],
 ) -> None:
     """
-    Record one ``resolve_kits`` response (no task text).
+    Record one ``resolve_kits`` response (no task or context text).
 
     :param engine: The selection engine that ran.
     :param confidence: How well the best kit matches (``low`` is a weak
@@ -809,9 +835,11 @@ def record_resolve(
     :param needs_clarification: Whether the response asks for clarification.
     :param candidates: Retrieval candidates before the limit cut.
     :param offers: ``(kit, rank)`` per offered kit; *rank* is the 1-based
-        position, or ``always`` for an appended ``always_select`` kit.
+        position, or ``always`` for an appended mandatory kit.
     :param response_tokens: Tokens of the response.
     :param rerank: ``{ms, outcome}`` when an LLM reranked, else ``None``.
+    :param context: The labels about the context: ``context_source``,
+        ``context_filter`` and ``asked_again``.
     """
     if not _initialized:
         return
@@ -822,6 +850,7 @@ def record_resolve(
                 "engine": engine,
                 "confidence": confidence,
                 "needs_clarification": needs_clarification,
+                **context,
             },
         )
         _resolve_candidates.record(candidates)
@@ -864,6 +893,34 @@ def record_fetch(
                 )
     except Exception:  # noqa: BLE001
         logger.debug("record_fetch failed", exc_info=True)
+
+
+def record_followup(kind: str, event: str) -> None:
+    """
+    Record what became of a kit in a conversation (:mod:`app.followups`).
+
+    :param kind: ``mandatory``, ``matching`` or ``unsure``.
+    :param event: ``sent`` or ``listed`` when the conversation is first offered
+        the kit; for a listed one later ``opened``, ``maybe_opened`` or
+        ``sent_later``.
+    """
+    if not _initialized:
+        return
+    try:
+        _kit_followups.add(1, {"kind": kind, "event": event})
+    except Exception:  # noqa: BLE001
+        logger.debug("record_followup failed", exc_info=True)
+
+
+def record_context_domain(domain: str, outcome: str) -> None:
+    """Record that a context ``fits`` a *domain*, is ``unclear`` about it or
+    ``left_out`` its kits."""
+    if not _initialized:
+        return
+    try:
+        _context_domains.add(1, {"domain": domain, "outcome": outcome})
+    except Exception:  # noqa: BLE001
+        logger.debug("record_context_domain failed", exc_info=True)
 
 
 def record_gap_request() -> None:
