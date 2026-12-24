@@ -6,7 +6,8 @@ Read-only endpoint that aggregates the always-on local event store
 ECharts graphs. It answers: does selection offer the kits agents go on to
 fetch (the production recall proxy, per-kit offers and fetches, kits never
 offered), how many tokens a resolve costs, and how distinct kits are
-(description overlap + behavioural co-occurrence), plus selection health, tool
+(description overlap + behavioural co-occurrence), plus whether agents open the
+kits they are offered, what their contexts leave out, selection health, tool
 latency, and catalog growth.
 
 This path is deliberately independent of OpenTelemetry: it reads the local
@@ -23,10 +24,11 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
 
+from app import domains as domains_mod
 from app import telemetry
 from app.kits import find_kit, visible_catalog
 from app.media_types import VendorJSONResponse, require_vendor_accept
-from app.observability import local_store
+from app.observability import followup_tables, local_store
 from app.services.kit_access import KitPlace, readable_kit
 from app.services.kit_service import list_versions
 from app.visibility import VisibleKit, shared_view
@@ -106,6 +108,15 @@ def _visible_names() -> dict[str, str]:
         return {}
 
 
+def _visible_domains() -> set[str]:
+    """Return the ids of the domains the caller's shared kits may have."""
+    try:
+        registry, _problems = domains_mod.load_registry(shared_view())
+        return set(registry)
+    except Exception:  # noqa: BLE001 - the dashboard never fails on this
+        return set()
+
+
 def _with_catalog_kits(
     rows: list[dict[str, Any]], names: Iterable[str]
 ) -> list[dict[str, Any]]:
@@ -152,6 +163,10 @@ def build_overview(
         tool_latency = store.tool_latency(cutoff)
         co_occurrence = store.co_occurrence(cutoff, names)
         catalog_growth = store.catalog_growth(cutoff, granularity)
+        followups = followup_tables.kit_followups(store, cutoff)
+        context_use = followup_tables.context_use(
+            store, cutoff, _visible_domains()
+        )
     else:
         kit_selection = []
         selection_quality = _EMPTY_QUALITY
@@ -160,6 +175,8 @@ def build_overview(
         tool_latency = []
         co_occurrence = {"kits": [], "cells": []}
         catalog_growth = {"catalog": [], "delivered": []}
+        followups = followup_tables.empty_followups()
+        context_use = followup_tables.empty_context_use()
 
     return {
         "meta": {
@@ -172,6 +189,8 @@ def build_overview(
         },
         "kit_selection": _with_catalog_kits(kit_selection, names.values()),
         "selection_quality": selection_quality,
+        "kit_followups": followups,
+        "context_use": context_use,
         "tokens_timeseries": tokens_timeseries,
         "resolve_health": resolve_health,
         "tool_latency": tool_latency,

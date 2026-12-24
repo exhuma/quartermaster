@@ -37,6 +37,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from app.observability import followup_tables
+
 logger = logging.getLogger("app.observability")
 
 # Prune at most once every this-many writes (plus once on init), so a hot path
@@ -177,7 +179,7 @@ class LocalMetricsStore:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
             self._migrate_locked()
-            self._conn.executescript(_SCHEMA)
+            self._conn.executescript(_SCHEMA + followup_tables.SCHEMA)
             self._conn.commit()
             self._prune_locked()
         # Snapshot outside the lock (it reads the catalog, which can be slow)
@@ -380,6 +382,22 @@ class LocalMetricsStore:
         except Exception:  # noqa: BLE001
             logger.debug("record_tool_call failed", exc_info=True)
 
+    def write(self, sql: str, params: tuple[Any, ...]) -> int | None:
+        """Run one INSERT or UPDATE; return the id of an inserted row, or
+        ``None`` when nothing was written."""
+        try:
+            with self._lock:
+                conn = self._conn
+                if conn is None:
+                    return None
+                cursor = conn.execute(sql, params)
+                conn.commit()
+                self._after_write_locked()
+                return cursor.lastrowid
+        except Exception:  # noqa: BLE001
+            logger.debug("write failed", exc_info=True)
+            return None
+
     def maybe_snapshot_catalog(self) -> None:
         """Write today's catalog snapshot if not already present.
 
@@ -435,7 +453,13 @@ class LocalMetricsStore:
         if conn is None:
             return
         cutoff = time.time() - self._retention_seconds
-        for table in ("resolve_events", "offers", "fetches", "tool_calls"):
+        for table in (
+            "resolve_events",
+            "offers",
+            "fetches",
+            "tool_calls",
+            *followup_tables.TABLES,
+        ):
             conn.execute(f"DELETE FROM {table} WHERE ts < ?", (cutoff,))
         conn.execute("DELETE FROM kit_version_uses WHERE ts < ?", (cutoff,))
         day_cutoff = time.strftime("%Y-%m-%d", time.gmtime(cutoff - 86_400))
@@ -463,7 +487,8 @@ class LocalMetricsStore:
 
     # -- read/aggregate path (used by the /api/metrics endpoint) -----------
 
-    def _query(self, sql: str, params: tuple[Any, ...] = ()) -> list[Any]:
+    def query(self, sql: str, params: tuple[Any, ...] = ()) -> list[Any]:
+        """Return the rows of a SELECT; none when the store is closed."""
         with self._lock:
             conn = self._conn
             if conn is None:
@@ -483,11 +508,11 @@ class LocalMetricsStore:
         catalog holds but no row names are added by the caller (the router),
         which knows the catalog.
         """
-        offered = self._query(
+        offered = self.query(
             "SELECT kit, COUNT(*) AS n FROM offers WHERE ts >= ? GROUP BY kit",
             (cutoff,),
         )
-        fetched = self._query(
+        fetched = self.query(
             "SELECT kit, COUNT(*) AS n, "
             "SUM(CASE WHEN linked = 1 AND offered_rank IS NULL "
             "    THEN 1 ELSE 0 END) AS missed "
@@ -521,7 +546,7 @@ class LocalMetricsStore:
         the kit was offered at (``always`` for appended mandatory
         kits).
         """
-        rows = self._query(
+        rows = self.query(
             "SELECT f.linked, f.offered_rank, o.forced FROM fetches f "
             "LEFT JOIN offers o ON o.resolve_id = f.resolve_id "
             "AND o.kit = f.kit WHERE f.ts >= ?",
@@ -552,7 +577,7 @@ class LocalMetricsStore:
         ``YYYY-MM-DD HH:00`` hourly).
         """
         fmt = _GRANULARITY_FORMATS.get(granularity, _GRANULARITY_FORMATS["1d"])
-        rows = self._query(
+        rows = self.query(
             f"SELECT strftime('{fmt}', ts, 'unixepoch') AS day, "
             "COUNT(*) AS resolves, AVG(response_tokens) AS mean, "
             "MAX(response_tokens) AS max FROM resolve_events WHERE ts >= ? "
@@ -587,7 +612,7 @@ class LocalMetricsStore:
             oldest → newest across the window.
         """
         fmt = _GRANULARITY_FORMATS.get(granularity, _GRANULARITY_FORMATS["1d"])
-        rows = self._query(
+        rows = self.query(
             f"SELECT strftime('{fmt}', ts, 'unixepoch') AS day, "
             "version, COUNT(*) AS uses "
             "FROM kit_version_uses WHERE kit = ? AND ts >= ? "
@@ -612,7 +637,7 @@ class LocalMetricsStore:
     def resolve_health(self, cutoff: float) -> dict[str, Any]:
         """Engine mix, clarification rate, candidate/kit/token percentiles,
         and the LLM rerank's outcomes and latency."""
-        rows = self._query(
+        rows = self.query(
             "SELECT engine, candidates, kits, response_tokens, "
             "needs_clarification, rerank_outcome, rerank_ms "
             "FROM resolve_events WHERE ts >= ?",
@@ -650,7 +675,7 @@ class LocalMetricsStore:
 
     def tool_latency(self, cutoff: float) -> list[dict[str, Any]]:
         """Per-tool call count, error count, p50/p95 latency (ms)."""
-        rows = self._query(
+        rows = self.query(
             "SELECT tool, ok, duration_ms FROM tool_calls WHERE ts >= ?",
             (cutoff,),
         )
@@ -687,7 +712,7 @@ class LocalMetricsStore:
         ``count`` is the raw co-occurrence for tooltips. *names* limits and
         names the kits as for :meth:`kit_selection`.
         """
-        rows = self._query(
+        rows = self.query(
             "SELECT DISTINCT resolve_id, kit FROM offers "
             "WHERE ts >= ? AND forced = 0",
             (cutoff,),
@@ -736,7 +761,7 @@ class LocalMetricsStore:
         """
         fmt = _GRANULARITY_FORMATS.get(granularity, _GRANULARITY_FORMATS["1d"])
         day_cutoff = time.strftime("%Y-%m-%d", time.gmtime(cutoff))
-        snap_rows = self._query(
+        snap_rows = self.query(
             "SELECT day, total_tokens, always_load_tokens "
             "FROM catalog_daily WHERE day >= ? ORDER BY day ASC",
             (day_cutoff,),
@@ -746,7 +771,7 @@ class LocalMetricsStore:
         else:
             catalog = [_snapshot_point(r["day"], r) for r in snap_rows]
 
-        del_rows = self._query(
+        del_rows = self.query(
             f"SELECT strftime('{fmt}', ts, 'unixepoch') AS day, "
             "COALESCE(SUM(response_tokens), 0) AS tokens "
             "FROM resolve_events WHERE ts >= ? GROUP BY day ORDER BY day",
@@ -968,6 +993,13 @@ def record_fetch(**kwargs: Any) -> None:
     store = _store
     if store is not None:
         store.record_fetch(**kwargs)
+
+
+def write(sql: str, params: tuple[Any, ...]) -> int | None:
+    """Best-effort tap: forward one INSERT or UPDATE of the modules that
+    have tables of their own; return the id of an inserted row."""
+    store = _store
+    return store.write(sql, params) if store is not None else None
 
 
 def record_kit_version_use(**kwargs: Any) -> None:

@@ -123,6 +123,8 @@ _rerank_duration: Any = None
 _kit_offers: Any = None
 _kit_fetches: Any = None
 _section_fetches: Any = None
+_kit_followups: Any = None
+_context_domains: Any = None
 _gap_requested: Any = None
 _gap_detected: Any = None
 
@@ -507,6 +509,7 @@ def _create_instruments(meter: Any) -> None:
     global _resolve_response_tokens, _rerank_duration
     global _kit_offers, _kit_fetches, _section_fetches
     global _gap_requested, _gap_detected
+    global _kit_followups, _context_domains
     if _instr_meter is meter:
         return
     _instr_meter = meter
@@ -522,7 +525,7 @@ def _create_instruments(meter: Any) -> None:
         unit="1",
         description=(
             "resolve_kits calls by engine, confidence, pending "
-            "clarification and where the context came from."
+            "clarification and what the context did."
         ),
     )
     _resolve_candidates = meter.create_histogram(
@@ -556,6 +559,18 @@ def _create_instruments(meter: Any) -> None:
         description=(
             "Kit fetches by kit, channel and the rank the kit was offered at."
         ),
+    )
+    _kit_followups = meter.create_counter(
+        "qm.kit.followups",
+        unit="1",
+        description=(
+            "What became of the offered kits, once per conversation and kit."
+        ),
+    )
+    _context_domains = meter.create_counter(
+        "qm.context.domains",
+        unit="1",
+        description="Domains a context was compared with, by outcome.",
     )
     _section_fetches = meter.create_counter(
         "qm.section.fetches",
@@ -783,6 +798,11 @@ def _compute_catalog_stats() -> _CatalogStats:
 # ---------------------------------------------------------------------------
 
 
+def is_enabled() -> bool:
+    """Return whether anything recorded here can be exported."""
+    return _initialized
+
+
 def record_tool_call(tool: str | None, ok: bool, duration_ms: float) -> None:
     """Record one MCP tool invocation (count + duration)."""
     if not _initialized:
@@ -804,7 +824,7 @@ def record_resolve(
     offers: list[tuple[str, str]],
     response_tokens: int,
     rerank: dict[str, Any] | None,
-    context_source: ContextSource = "none",
+    context: dict[str, str | bool],
 ) -> None:
     """
     Record one ``resolve_kits`` response (no task or context text).
@@ -818,8 +838,8 @@ def record_resolve(
         position, or ``always`` for an appended mandatory kit.
     :param response_tokens: Tokens of the response.
     :param rerank: ``{ms, outcome}`` when an LLM reranked, else ``None``.
-    :param context_source: ``agent`` when the agent passed a context, else
-        ``none``.
+    :param context: The labels about the context: ``context_source``,
+        ``context_filter`` and ``asked_again``.
     """
     if not _initialized:
         return
@@ -830,7 +850,7 @@ def record_resolve(
                 "engine": engine,
                 "confidence": confidence,
                 "needs_clarification": needs_clarification,
-                "context_source": context_source,
+                **context,
             },
         )
         _resolve_candidates.record(candidates)
@@ -873,6 +893,34 @@ def record_fetch(
                 )
     except Exception:  # noqa: BLE001
         logger.debug("record_fetch failed", exc_info=True)
+
+
+def record_followup(kind: str, event: str) -> None:
+    """
+    Record what became of a kit in a conversation (:mod:`app.followups`).
+
+    :param kind: ``mandatory``, ``matching`` or ``unsure``.
+    :param event: ``sent`` or ``listed`` when the conversation is first offered
+        the kit; for a listed one later ``opened``, ``maybe_opened`` or
+        ``sent_later``.
+    """
+    if not _initialized:
+        return
+    try:
+        _kit_followups.add(1, {"kind": kind, "event": event})
+    except Exception:  # noqa: BLE001
+        logger.debug("record_followup failed", exc_info=True)
+
+
+def record_context_domain(domain: str, outcome: str) -> None:
+    """Record that a context ``fits`` a *domain*, is ``unclear`` about it or
+    ``left_out`` its kits."""
+    if not _initialized:
+        return
+    try:
+        _context_domains.add(1, {"domain": domain, "outcome": outcome})
+    except Exception:  # noqa: BLE001
+        logger.debug("record_context_domain failed", exc_info=True)
 
 
 def record_gap_request() -> None:

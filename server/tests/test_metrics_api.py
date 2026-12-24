@@ -41,6 +41,8 @@ _BUNDLE_KEYS = {
     "meta",
     "kit_selection",
     "selection_quality",
+    "kit_followups",
+    "context_use",
     "tokens_timeseries",
     "resolve_health",
     "tool_latency",

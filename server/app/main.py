@@ -1005,7 +1005,7 @@ async def resolve_kits(
         response_tokens=count_tokens(json.dumps(payload)),
         session_id=mcp_session_id(ctx),
         conversation=session_id,
-        context_source=context_source,
+        context=context,
     )
     return payload
 
