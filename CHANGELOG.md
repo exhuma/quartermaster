@@ -1,6 +1,136 @@
 # Changelog
 
 
+## Release 2026.12.24 (2026-12-24)
+
+Teams can have kits of their own, choose which ones are mandatory, and
+ offer them to other teams, which subscribe to what they want. Agents 
+say what their work is about, and kits made only for other fields are 
+left out. The answer names the kits an agent has not loaded yet, and 
+the *Metrics* page shows whether agents open them.
+
+Operators must act
+ before the upgrade: roles now come from the identity provider, so 
+whoever edits company-wide kits needs the new role `ai-skill-admin`, 
+and the server does not start while `QM_INITIAL_EDITORS` or 
+`QM_ROLE_STORE_PATH` is set. Catalogs must list their mandatory kits 
+in a `catalog.toml`, because `always_select` has no effect any more. 
+The *Upgrading* page ("Upgrading from 2026.12.10") lists every step 
+for operators, catalog maintainers and downstream agents, each with a 
+check.
+
+
+
+### Added
+- ☆ **[UI] Metrics show whether agents open the kits they are pointed
+  at** *@ 2026.12.24b1*
+
+  The *Metrics* page counts each suggested kit once per conversation, apart for mandatory and matching kits, and gives a range where calls did not say which conversation they belong to. It also shows how often agents give a context and what that leaves out. `qm.kit.followups` and `qm.context.domains` carry the same figures to a monitoring system. The *Observability* page says how to read them.
+
+- ☆ **[UI] A Teams page shows and changes what a team's agents get**
+  *@ 2026.12.24b1*
+
+  Editors choose the mandatory kits of their team, subscribe to kits of other teams and offer their own. Admins choose the kits that are mandatory for the whole company. A team can also keep its catalog in git: the page then links to the repository.
+
+- ☆ **[Ops] Teams can offer kits to each other** *@ 2026.12.24b1*
+
+  A team offers a kit in the `[offer]` table of its `catalog.toml`. Another team gets it only when one of its editors subscribes, to one major version of it (`[subscribe]`). Until then only people see the offer, in the web UI: agents do not hear of it.
+
+- ☆ **[Ops] Teams have kits of their own** *@ 2026.12.24b1*
+
+  A layer in the layers file with a `role` belongs to a team. Only members see its kits, in agents, the web UI, the API and WebDAV, and only editors in the team (`QM_EDITOR_ROLE`) change them. Two teams may have a kit of the same name: `team/name` tells them apart.
+
+- [Ops] Evaluations can check contexts and domains *@ 2026.12.24b1*
+
+  Cases in `eval-cases.yaml` accept a `context`, the selection comparison reports `forbid@1` and `ordered`, and `python -m app.eval --contexts` measures which domains a list of contexts fits.
+
+- [API] Routes for teams, mandatory kits, offers and subscriptions *@
+  2026.12.24b1*
+
+  `/api/teams`, `/api/company-catalog` and `/api/offers`. `POST /api/kit-suggestions` takes a task and a context.
+
+- [UI] The Connect page explains how to connect Claude chat *@
+  2026.12.24b1*
+
+  With a text for Claude's instructions, so that a chat about dinner plans does not get kits for coding.
+
+- [UI] A page lists the kits that teams offer *@ 2026.12.24b1*
+
+  With a search, and the number of teams that subscribe to each. The *Kits* page shows the newest offers.
+
+- [Ops] Catalogs can declare domains and tag kits with them *@
+  2026.12.24b1*
+
+  `catalog.toml` describes the fields a catalog covers, and a kit major lists its fields as `domains` in `instructions/index.toml`. The catalog check reports tags that are not declared. `QM_DOMAIN_MIN_SCORE` and `QM_DOMAIN_MAX_GAP` tune the comparison with the context, which needs the embedding model.
+
+- [MCP] `resolve_kits` asks the agent once per conversation for a
+  missing context *@ 2026.12.24b1*
+
+  The kits still come back, with `needs_clarification` and the reason `no_context`. It tells the agent to take the context from the `Context:` line of `AGENTS.md`, its system prompt, the conversation or the project, and to change no file when nobody can answer.
+
+
+### Changed
+- ☆ **[Ops] `mandatory` in `catalog.toml` replaces `always_select`**
+  *@ 2026.12.24b1*
+
+  `always_select` in `applicability.json` has no effect. A catalog lists the kits that agents are always told about in a `catalog.toml` next to the kit folders: a company-wide one for everybody, one of a team for that team. In `resolve_kits`, such kits carry `mandatory` instead of `always_select`.
+
+- ☆ **[MCP] `resolve_kits` says which kits the agent has not loaded
+  yet** *@ 2026.12.24b1*
+
+  `next_step` in the response names them, mandatory ones first. The new `session_id` tells the server which conversation a call belongs to: agents pass it to later `resolve_kits` and `get_kit` calls. So sections are no longer sent twice with clients that have no MCP session, and subagents no longer miss sections that only the agent that started them got. `QM_RESOLVE_DEDUP_TTL_SECONDS` is now 8 hours by default.
+
+- ☆ **[MCP] Kits for other fields than the work at hand are left out**
+  *@ 2026.12.24b1*
+
+  `resolve_kits` takes a `context`: what the work is about, who it is for and its field. Kits made only for other fields are left out, and `left_out_by_context` says how many. When the context fits a field only just, its kits are listed without content and the agent is told to judge (`unsure_by_context`). Kits without a domain always stay, and without a context nothing is left out. The context is never logged or stored.
+
+- ☆ **[Ops] Roles come from the identity provider** *@ 2026.12.24b1*
+
+  Who may change kits is decided by roles in the access token, not by a list in Quartermaster. Editors of 2026.12.10 need the new role `ai-skill-admin` (`QM_ADMIN_ROLE`): without it nobody can change company-wide kits and shared prompts. `QM_INITIAL_EDITORS` and `QM_ROLE_STORE_PATH` stop the startup, and the *Users* page is gone. `QM_ROLE_CLAIMS` says where the token lists roles. The *Upgrading* page has the steps.
+
+- [Ops] Metrics name only company-wide kits *@ 2026.12.24b1*
+
+  Kits of teams count as `(team)` and private kits as `(private)`. The *Metrics* page names a kit only to those who may see it. `qm.resolve.calls` has the new labels `context_source`, `context_filter` and `asked_again`.
+
+- [API] Answers depend on the caller's roles and teams *@
+  2026.12.24b1*
+
+  `GET /api/me` returns `admin` and `editor` instead of `role`. `editable` on a kit says whether the caller may change it, `editable_here` whether its layer accepts changes. Layer lists have no `path`.
+
+- [Ops] WebDAV follows the roles and teams *@ 2026.12.24b1*
+
+  Changing files needs the admin role for company-wide layers, and the editor and team role for a team's layer. Layers of other teams answer 404. App tokens carry the roles their owner had at the latest sign-in, so tokens from before the upgrade can change nothing until the owner signs in.
+
+- [MCP] `integrate_project` installs and upgrades the Quartermaster
+  section *@ 2026.12.24b1*
+
+  The prompt finds an existing Quartermaster section in the agent-instruction files, replaces the old paragraph with the current one and fills in its `Context:` line. It writes only after the person agrees. The section is also on the *Connect* page.
+
+- [UI] The kit finder takes the context and explains its result *@
+  2026.12.24b1*
+
+  It shows which kit an agent gets at once, which ones it can open, which are mandatory, and what the context left out. Below, it lists kits other teams offer that fit the task and that your agents do not get yet.
+
+- [UI] The Kits page groups kits by where they come from *@
+  2026.12.24b1*
+
+  Private kits, those of your teams, those from other teams and company-wide kits have a group each. A kit's page says which work the kit is for, where it comes from, which of your teams subscribe to it and for whom it is mandatory. *New kit* asks where the kit goes.
+
+
+### Security
+- [Ops] Kit folders may not overlap the folder of private kits *@
+  2026.12.24b1*
+
+  With `QM_PRIVATE_KITS_ROOT` inside a kit folder, everybody with an app token could read the private kits of all users over WebDAV. The server no longer starts with such settings. The *Upgrading* page has the step.
+
+
+### Removed
+- [API] The role management routes `/api/roles` *@ 2026.12.24b1*
+
+  Assign roles at the identity provider instead.
+
+
 ## Release 2026.12.10 (2026-12-10)
 
 No upgrade steps: the only change since 2026.12.4 is that the tools 
