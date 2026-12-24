@@ -20,6 +20,9 @@
 # version     ; type     ; subject                                                                          ; issues ; i ; h ; detail
 #---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
+# --- Unreleased (on main, ahead of the newest tag) -----------------------------------------------------------------------------------------------------------------
+unreleased    ; doc      ; [Ops] The documentation is up to date and easier to read                         ;        ;   ;   ; The pages describe the current server and web UI, in short and simple sentences and with new screenshots. The new page *Configuration* lists all settings. *Connect your agent* has steps for more agents and for app tokens.
+
 # --- 2026.12.24 -----------------------------------------------------------------------------------------------------------------------------------------------------
 2026.12.24b2  ; changed  ; [MCP] Quartermaster works without a section in `AGENTS.md`                       ;        ;   ; x ; The server instructions now hold the whole routine and fit into the 4,096 characters that Claude Code passes on, which cut off half of them before. The description of `resolve_kits` says when to call it, for clients that show an agent only the tools. Sections you already have keep working. They are useful to fix the context of a repository.
 2026.12.24b2  ; added    ; [MCP] A guide on using Quartermaster, as a skill and as a prompt                 ;        ;   ;   ; `skill://using-quartermaster/SKILL.md` and `get_prompt("using_quartermaster")` have the details, such as version pins, unattended agents and reminders for long sessions. The skill is always listed. `QM_SKILLS_LISTING` decides about kits only.
