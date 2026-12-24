@@ -9,6 +9,24 @@ meta:
   version: "1.0"
 
 releases:
+  "2026.12.24":
+    date: 2026-12-24
+    notes: >
+      Teams can have kits of their own, choose which ones are mandatory, and
+      offer them to other teams, which subscribe to what they want. Agents say
+      what their work is about, and kits made only for other fields are left
+      out. The answer names the kits an agent has not loaded yet, and the
+      *Metrics* page shows whether agents open them.
+
+
+      Operators must act before the upgrade: roles now come from the identity
+      provider, so whoever edits company-wide kits needs the new role
+      `ai-skill-admin`, and the server does not start while
+      `QM_INITIAL_EDITORS` or `QM_ROLE_STORE_PATH` is set. Catalogs must list
+      their mandatory kits in a `catalog.toml`, because `always_select` has no
+      effect any more. The *Upgrading* page ("Upgrading from 2026.12.10") lists
+      every step for operators, catalog maintainers and downstream agents, each
+      with a check.
   "2026.12.10":
     date: 2026-12-10
     notes: >
