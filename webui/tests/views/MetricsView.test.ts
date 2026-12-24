@@ -7,6 +7,7 @@ vi.mock('@/api', () => ({
 }))
 
 import { api } from '@/api'
+import ContextUse from '@/components/metrics/ContextUse.vue'
 import { useMetrics } from '@/composables/useMetrics'
 import type { MetricsOverview } from '@/types/metrics'
 import MetricsView from '@/views/MetricsView.vue'
@@ -27,6 +28,19 @@ const overview: MetricsOverview = {
     { kit: 'kit-idle', offered: 0, fetched: 0, fetched_unoffered: 0 },
   ],
   selection_quality: { linked: 4, recall_proxy: 0.25 },
+  kit_followups: {
+    mandatory: { sent: 1, listed: 42, opened: 15, maybe_opened: 2 },
+    matching: { sent: 19, listed: 70, opened: 7, maybe_opened: 0 },
+    unsure: { sent: 0, listed: 0, opened: 0, maybe_opened: 0 },
+  },
+  context_use: {
+    calls: 8,
+    given: 6,
+    skipped: 0,
+    left_out: 4,
+    asked_again: 1,
+    domains: [{ domain: 'cooking', fits: 1, unclear: 2, left_out: 4 }],
+  },
   tokens_timeseries: [],
   resolve_health: {
     total_calls: 8,
@@ -60,7 +74,7 @@ beforeEach(() => {
 describe('MetricsView', () => {
   it('shows the figures of the period', async () => {
     get.mockResolvedValue(overview)
-    const figures = (await open()).findAll('dd').map((dd) => dd.text())
+    const figures = (await open()).findAll('.figures dd').map((dd) => dd.text())
     expect(figures).toEqual(['8', '50%', '25%', (1234).toLocaleString(), '3'])
   })
 
@@ -68,6 +82,31 @@ describe('MetricsView', () => {
     get.mockResolvedValue(overview)
     const lists = (await open()).findAll('ul').map((ul) => ul.text())
     expect(lists).toEqual(['kit-idle', 'kit-missed'])
+  })
+
+  it('says how many suggested kits were opened, and what is uncertain', async () => {
+    get.mockResolvedValue(overview)
+    const view = await open()
+    const figures = view.findAll('.group .figure').map((f) => f.text())
+    // No line for kits of an unclear field: there were none.
+    expect(figures).toEqual(['15 to 17 of 42 opened', '7 of 70 opened'])
+    expect(view.text()).toContain('Not included: 20 kits')
+  })
+
+  it('shows what contexts left out, per field', async () => {
+    get.mockResolvedValue(overview)
+    const card = (await open()).findComponent(ContextUse)
+    expect(card.findAll('dd').map((dd) => dd.text())).toEqual([
+      '6 of 8',
+      '4 of 6',
+      '1 of 4',
+    ])
+    expect(card.findAll('td').map((td) => td.text())).toEqual([
+      'cooking',
+      '1',
+      '2',
+      '4',
+    ])
   })
 
   it('says so while it loads', async () => {

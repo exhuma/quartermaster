@@ -4,7 +4,9 @@ import { useTheme } from 'vuetify'
 
 import BaseChart from '@/components/BaseChart.vue'
 import ChartCard from '@/components/ChartCard.vue'
+import ContextUse from '@/components/metrics/ContextUse.vue'
 import KeyFigures from '@/components/metrics/KeyFigures.vue'
+import KitFollowUps from '@/components/metrics/KitFollowUps.vue'
 import KitReview from '@/components/metrics/KitReview.vue'
 import KitUsage from '@/components/metrics/KitUsage.vue'
 import ToolCalls from '@/components/metrics/ToolCalls.vue'
@@ -73,6 +75,7 @@ const chart = computed(
       <KeyFigures :overview="overview" />
       <div class="columns">
         <div>
+          <KitFollowUps v-if="searched" :kits="overview.kit_followups" />
           <KitUsage :kits="overview.kit_selection" />
           <KitReview v-if="searched" :kits="overview.kit_selection" />
         </div>
@@ -84,6 +87,7 @@ const chart = computed(
           >
             <BaseChart v-if="chart" :option="chart" />
           </ChartCard>
+          <ContextUse v-if="searched" :use="overview.context_use" />
           <ToolCalls :tools="overview.tool_latency" />
         </div>
       </div>
