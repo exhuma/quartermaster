@@ -56,12 +56,35 @@ const availableAudiences = computed<Audience[]>(() => {
 // `null` = show everything.
 const selectedAudience = ref<string | null>(null)
 
+// New things first, then what may need action, then the rest.
+const TYPES = [
+  'added',
+  'changed',
+  'deprecated',
+  'removed',
+  'fixed',
+  'security',
+  'support',
+  'doc',
+]
+
+// Entries of one type stand together, the highlighted ones first. The sort is
+// stable, so the order in changelog.in decides between equals.
+function inOrder(a: ChangelogEntry, b: ChangelogEntry): number {
+  return (
+    TYPES.indexOf(a.type) - TYPES.indexOf(b.type) ||
+    Number(b.is_highlight) - Number(a.is_highlight)
+  )
+}
+
 function visibleEntries(release: ChangelogRelease): ChangelogEntry[] {
-  return release.logs.filter((entry) => {
-    if (entry.is_internal) return false
-    if (!selectedAudience.value) return true
-    return audienceOf(entry)?.key === selectedAudience.value
-  })
+  return release.logs
+    .filter((entry) => {
+      if (entry.is_internal) return false
+      if (!selectedAudience.value) return true
+      return audienceOf(entry)?.key === selectedAudience.value
+    })
+    .sort(inOrder)
 }
 
 // Releases with at least one visible entry under the current filter.

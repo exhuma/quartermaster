@@ -21,6 +21,7 @@
 #---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 # --- Unreleased (on main, ahead of the newest tag) -----------------------------------------------------------------------------------------------------------------
+unreleased    ; changed  ; [UI] The changelog groups the changes of a release by type                       ;        ;   ;   ; New features come first, then changes, removals and fixes. Within a type, the most important changes come first.
 unreleased    ; fixed    ; [UI] Menus hide the page behind them                                             ;        ;   ;   ; Their background was transparent, so text of the page showed through.
 unreleased    ; added    ; [MCP] Kits can hold scripts and templates that agents save as files              ;        ;   ; x ; Files in the `scripts/` and `assets/` folders of a kit major are part of its skill and served as binary data. Claude Code saves them to disk, so a script no longer fills the agent's context. Clients that cannot read resources use `get_kit(name, file=…)`.
 unreleased    ; added    ; [Ops] The catalog check reports files of a kit that are not served               ;        ;   ;   ; The warning `file-ignored` names Markdown, links and folders in `scripts/` and `assets/`.
