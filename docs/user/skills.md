@@ -32,6 +32,10 @@ A skill has these files:
 : The text of one other section.
   It is the same text that `get_kit(name, sections=[…])` returns.
 
+`scripts/<file>` and `assets/<file>`
+: The scripts and templates of the kit, without changes.
+  `SKILL.md` has a list of them.
+
 A section with `always_load` has no file of its own.
 
 You can read a skill only if you can see its kit.
@@ -42,7 +46,7 @@ For all other users, the address does not exist.
 | Call | Result |
 | --- | --- |
 | `skills/get {uri}` | The metadata and the list of files |
-| `resources/read {uri}` | One file, as `text/markdown` |
+| `resources/read {uri}` | One file: text for Markdown, binary data for scripts and templates |
 | `skills/list` | The skills that the server advertises |
 
 - `skills/get` gives the size and the `sha256:` digest of each file.
@@ -50,6 +54,22 @@ For all other users, the address does not exist.
 - `skills/get` and `skills/list` exist only in the MCP protocol without sessions
   (2026-07-28).
   `resources/read` also works in the older protocol with sessions.
+
+### Scripts and templates
+
+The client decides what it does with binary data.
+Claude Code saves it to a file and tells the agent the path.
+The agent can then copy the script, and does not have to read it or write it
+again.
+
+A client that cannot read resources gets the text with
+`get_kit(name, file="scripts/check.py")`.
+
+:::{warning}
+Everybody who can change a kit can change its scripts.
+Quartermaster does not run them and does not check them.
+Review a script before you run it, as you do with other code.
+:::
 
 ## From `resolve_kits` to a skill
 
@@ -141,6 +161,7 @@ The import makes these files:
   `metadata.requires-tools`.
 
 The import changes links to these files, so they work in the kit.
-It does not copy other files, such as scripts and images, because the server
-gives only text to agents.
+It does not copy other files, such as scripts and images, but lists them.
+Copy the files that the kit needs to its
+[`scripts/` or `assets/` folder](authoring-kits.md#scripts-and-assets-optional).
 It also ignores all other metadata of the skill.

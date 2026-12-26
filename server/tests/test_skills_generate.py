@@ -135,6 +135,9 @@ def test_description_is_cut_to_the_spec_limit() -> None:
     [
         "skill://v2/module-demo/SKILL.md",
         "skill://v10/module-demo/testing.md",
+        "skill://v2/module-demo/scripts/check.py",
+        "skill://v2/team/module-demo/assets/hook.json",
+        "skill://v2/module-demo/scripts/SKILL.md",
     ],
 )
 def test_uri_round_trip(uri: str) -> None:
@@ -152,6 +155,7 @@ def test_uri_round_trip(uri: str) -> None:
         "skill://module-demo/SKILL.md",
         "skill://v2/Module_Demo/SKILL.md",
         "skill://v2/team/module-demo/sub/file.md",
+        "skill://v2/team/module-demo/scripts/../x.py",
         "skill://latest/module-demo/SKILL.md",
         "file://v2/module-demo/SKILL.md",
     ],

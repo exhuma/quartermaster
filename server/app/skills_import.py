@@ -19,10 +19,10 @@ carries a ``description``. It becomes:
 - an ``applicability.json`` with ``requires_tools`` from the
   ``metadata.requires-tools`` string, only when it names any.
 
-Files that are not Markdown (scripts, images, data) are **not imported**:
-Quartermaster serves instruction text only, so they are listed for the author
-to handle. Other frontmatter fields (``license``, ``allowed-tools``, …) are
-not carried over and are listed too.
+Files that are not Markdown (scripts, images, data) are **not imported**: they
+are listed for the author, who copies what the kit needs to its ``scripts/`` or
+``assets/`` folder (see :mod:`app.kit_files`). Other frontmatter fields
+(``license``, ``allowed-tools``, …) are not carried over and are listed too.
 
 A new kit is created with its first major (``--major``, default ``v1``); an
 existing kit gets the major added, keeping its ``applicability.json`` and

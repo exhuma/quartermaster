@@ -202,7 +202,12 @@ class KitSkillProvider(SkillManifestProvider):
             uri=AnyUrl(uri),
             name=frontmatter.name if is_skill_md else f"{skill.path}/{file}",
             description=frontmatter.description if is_skill_md else None,
-            mime_type="text/markdown",
+            # Binary: a client saves it instead of showing it to the model.
+            mime_type=(
+                "text/markdown"
+                if file.endswith(".md")
+                else "application/octet-stream"
+            ),
             provider=self,
             skill_path=skill.path,
             file_path=file,

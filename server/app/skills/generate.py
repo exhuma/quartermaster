@@ -12,6 +12,7 @@ into the files a skill consists of:
   with the same text ``get_kit(name, sections=[id])`` returns. The
   ``always_load`` sections live only in ``SKILL.md``, so no text is served
   twice within a skill.
+- the kit's scripts and other files, unchanged, listed in ``SKILL.md``.
 
 Rendering is pure and deterministic: the same input always yields the same
 bytes, so a file's digest only changes when its content does. The
@@ -23,9 +24,11 @@ scalar, so no YAML dependency is needed and key order is fixed.
 import hashlib
 import json
 import re
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
+
+from app.kit_files import is_kit_file
 
 SKILL_FILE = "SKILL.md"
 SKILL_SCHEME = "skill://"
@@ -36,6 +39,11 @@ MAX_SKILL_BYTES = 16 * 1024 * 1024
 NAME_LIMIT = 64
 FURTHER_HEADING = "## More in this skill"
 FURTHER_INTRO = "Read a file of this skill when the task reaches its topic:"
+FILES_HEADING = "## Files"
+FILES_INTRO = (
+    "Read a file as a resource when you need it. Your client may save it "
+    "and give you its path: copy it from there, do not retype it."
+)
 
 # Agent Skills name rule: lowercase letters, digits and single hyphens,
 # neither leading nor trailing.
@@ -76,6 +84,7 @@ class SkillSource:
         index order, exactly as ``resolve_kits`` inlines them; empty when
         the kit has none.
     :param sections: The other sections, in index order.
+    :param files: The kit's scripts and other files, by path.
     """
 
     name: str
@@ -85,6 +94,7 @@ class SkillSource:
     always_load_ids: Sequence[str]
     always_load_markdown: str
     sections: Sequence[SkillSection]
+    files: Mapping[str, bytes] = field(default_factory=dict)
 
 
 def is_skill_name(name: str) -> bool:
@@ -136,15 +146,18 @@ def parse_file_uri(uri: str) -> tuple[str, str, str] | None:
     Split a kit skill URI into its kit address, major and file.
 
     :param uri: A URI such as ``skill://v2/module-fastapi/testing.md`` or
-        ``skill://v2/programming/code-review/SKILL.md``. A skill's files
-        have no subdirectories, so the number of parts tells the two forms
-        apart even when a team and a kit share a name.
+        ``skill://v2/programming/code-review/SKILL.md``. Only the files of
+        :mod:`app.kit_files` lie in a subdirectory, and none of them ends in
+        ``.md`` as all others do, so the two forms stay apart even when a
+        team and a kit share a name.
     :returns: ``(address, version, file)``, or ``None`` when *uri* is not a
         ``skill://v<N>/[<team>/]<kit>/<file>`` URI with valid names.
     """
     if not uri.startswith(SKILL_SCHEME):
         return None
     parts = uri[len(SKILL_SCHEME) :].split("/")
+    if is_kit_file("/".join(parts[-2:])):
+        parts[-2:] = ["/".join(parts[-2:])]
     if len(parts) not in (3, 4) or not all(parts):
         return None
     version, *names, file = parts
@@ -232,19 +245,28 @@ def _further_reading(sections: Sequence[SkillSection]) -> str:
     return f"{FURTHER_HEADING}\n\n{FURTHER_INTRO}\n\n" + "\n".join(items) + "\n"
 
 
+def _file_list(files: Mapping[str, bytes]) -> str:
+    """Render the list of links to the skill's scripts and other files."""
+    if not files:
+        return ""
+    items = "\n".join(f"- [{path}]({path})" for path in files)
+    return f"{FILES_HEADING}\n\n{FILES_INTRO}\n\n{items}\n"
+
+
 def render_skill_md(source: SkillSource) -> str:
     """
     Render the full ``SKILL.md`` text for *source*.
 
     :param source: The kit major to render.
     :returns: Frontmatter, the ``always_load`` Markdown, then the links to
-        the other sections, separated by blank lines.
+        the other sections and to the files, separated by blank lines.
     """
     parts = [
         part
         for part in (
             source.always_load_markdown.strip("\n"),
             _further_reading(source.sections).strip("\n"),
+            _file_list(source.files).strip("\n"),
         )
         if part
     ]
@@ -258,7 +280,8 @@ def render_skill_files(source: SkillSource) -> dict[str, bytes]:
 
     :param source: The kit major to render.
     :returns: Relative file path → UTF-8 bytes, ``SKILL.md`` first, then one
-        ``<id>.md`` per non-``always_load`` section in index order.
+        ``<id>.md`` per non-``always_load`` section in index order, then
+        the kit's scripts and other files.
     :raises ValueError: If a section file would collide with ``SKILL.md``
         or with another section, or the skill exceeds the extension's
         file-count or size limit.
@@ -274,6 +297,7 @@ def render_skill_files(source: SkillSource) -> dict[str, bytes]:
                 f"{file!r} collides with another skill file"
             )
         files[file] = section.body.encode("utf-8")
+    files |= source.files
     total = sum(len(data) for data in files.values())
     if len(files) > MAX_SKILL_FILES or total > MAX_SKILL_BYTES:
         raise ValueError(

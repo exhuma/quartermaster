@@ -117,6 +117,8 @@ eval-cases.yaml             optional: cases for the evaluation
       index.toml            list of the sections
       invariant.md          one file for each section
       setup.md
+    scripts/                optional: programs that projects copy
+    assets/                 optional: templates that projects copy
   v2/
     instructions/
       …
@@ -216,6 +218,31 @@ An ID that breaks these rules makes the kit unusable.
 Other keys in the file have no effect, and the catalog warnings name them.
 If the operator set `QM_KNOWN_TOOLS_FILE`, the warnings also name IDs that are
 not in that list.
+
+### `scripts/` and `assets/` (optional)
+
+Projects often copy a script or a template from a kit.
+Put it into a file, not into a section.
+A script in a section goes into the context of each agent that loads the
+section, and the agent must write it again to save it.
+A client such as Claude Code saves a file and gives the agent only the path.
+
+- Put programs into `scripts/`, and other files, such as templates, into
+  `assets/`.
+- Put the files directly into the folder.
+  Use letters, digits, `.`, `_` and `-` in the name.
+  The server ignores folders, links, hidden files and Markdown.
+- Name each file in a section, such as `scripts/check.py`.
+  Say where the project puts the file and how to run it.
+- Put commands for daily work into a section with `always_load`.
+  Agents often do not open the other sections.
+
+If a kit is in more than one layer, agents get the files of the last layer.
+If an earlier layer has a `binding` section in the kit, agents get its files
+too, and these win over files with the same name.
+
+The web UI and the REST API do not show the files.
+Change them over WebDAV or in the catalog repository.
 
 ### Limits
 
@@ -423,6 +450,10 @@ Errors:
 : The folder contains no kit.
 
 Warnings:
+
+`file-ignored`
+: The server ignores a file or folder in `scripts/` or `assets/`.
+  See [the rules](#scripts-and-assets-optional).
 
 `manifest-keys`
 : `applicability.json` has keys without an effect.

@@ -11,6 +11,7 @@ validated against the extension's published JSON schema, vendored as
 """
 
 import asyncio
+import base64
 import hashlib
 import json
 from collections.abc import Iterator
@@ -373,6 +374,118 @@ def test_listing_all_hides_other_owners_private_kits(catalog) -> None:
     uris = [s["uri"] for s in _as("bob-sub", _list())["skills"]]
 
     assert "skill://v1/alice-kit/SKILL.md" not in uris
+
+
+# ---------------------------------------------------------------------------
+# Scripts and other files
+# ---------------------------------------------------------------------------
+
+_SCRIPT = "skill://v2/kit-alpha/scripts/check.py"
+
+
+def _write_file(major: Path, path: str, data: bytes) -> None:
+    (major / path).parent.mkdir(exist_ok=True)
+    (major / path).write_bytes(data)
+
+
+async def _contents(uri: str) -> list[Any]:
+    async with _modern() as client:
+        return list(await client.read_resource(uri))
+
+
+async def _kit_file(kit: str, file: str) -> str:
+    async with _modern() as client:
+        result = await client.call_tool("get_kit", {"name": kit, "file": file})
+    return result.data
+
+
+def test_script_is_served_as_binary(catalog) -> None:
+    """
+    Ensure a script reaches the client unchanged as binary content, which a
+    client saves instead of showing it to the model.
+    """
+    _write_file(catalog.public / "kit-alpha/v2", "scripts/check.py", b"x = 1\n")
+
+    [content] = _as(None, _contents(_SCRIPT))
+
+    assert base64.b64decode(content.blob) == b"x = 1\n"
+
+
+def test_skill_lists_its_files(catalog) -> None:
+    """
+    Ensure SKILL.md links a script and skills/get lists it with its digest.
+    """
+    data = b"x = 1\n"
+    _write_file(catalog.public / "kit-alpha/v2", "scripts/check.py", data)
+    uri = "skill://v2/kit-alpha/SKILL.md"
+
+    listed = {
+        r["uri"]: r["digest"]
+        for r in _as(None, _get(uri))["skill"]["resources"]
+    }
+
+    assert listed[_SCRIPT] == f"sha256:{hashlib.sha256(data).hexdigest()}"
+    assert "[scripts/check.py](scripts/check.py)" in _as(None, _read(uri))
+
+
+def test_changed_script_is_served_without_restart(catalog) -> None:
+    """
+    Ensure a script replaced at runtime is served on the next read.
+    """
+    major = catalog.public / "kit-alpha/v2"
+    _write_file(major, "scripts/check.py", b"old")
+    _as(None, _contents(_SCRIPT))
+    _write_file(major, "scripts/check.py", b"newer")
+
+    [content] = _as(None, _contents(_SCRIPT))
+
+    assert base64.b64decode(content.blob) == b"newer"
+
+
+def test_unservable_files_are_unknown(catalog, tmp_path) -> None:
+    """
+    Ensure a link out of the catalog, a hidden file and Markdown in a file
+    folder are unknown resources, and that the kit is still served.
+    """
+    major = catalog.public / "kit-alpha/v2"
+    for name in (".DS_Store", "notes.md"):
+        _write_file(major, f"scripts/{name}", b"x")
+    (tmp_path / "secret").write_text("secret")
+    (major / "scripts/link.py").symlink_to(tmp_path / "secret")
+
+    for name in (".DS_Store", "notes.md", "link.py"):
+        with pytest.raises(Exception, match="(?i)unknown|not found"):
+            _as(None, _contents(f"skill://v2/kit-alpha/scripts/{name}"))
+    assert "Invariants" in _as(None, _read("skill://v2/kit-alpha/SKILL.md"))
+
+
+def test_others_cannot_read_a_private_script(catalog) -> None:
+    """
+    Ensure only the owner of a private kit reads its script, by resource and
+    by get_kit.
+    """
+    major = private_root_for("alice-sub") / "alice-kit/v1"
+    _write_file(major, "scripts/check.py", b"mine")
+    uri = "skill://v1/alice-kit/scripts/check.py"
+
+    [content] = _as("alice-sub", _contents(uri))
+    assert base64.b64decode(content.blob) == b"mine"
+    with pytest.raises(Exception, match="(?i)unknown|not found"):
+        _as("bob-sub", _contents(uri))
+    with pytest.raises(Exception, match="alice-kit"):
+        _as("bob-sub", _kit_file("alice-kit", "scripts/check.py"))
+
+
+def test_get_kit_returns_a_file_as_text(catalog) -> None:
+    """
+    Ensure a client without resources gets a script's text from get_kit, and
+    an unknown file fails with the names of the files there are.
+    """
+    _write_file(catalog.public / "kit-alpha/v2", "scripts/check.py", b"x = 1\n")
+
+    assert _as(None, _kit_file("kit-alpha", "scripts/check.py")) == "x = 1\n"
+    with pytest.raises(Exception, match="scripts/check.py"):
+        _as(None, _kit_file("kit-alpha", "../CHANGELOG.md"))
 
 
 # ---------------------------------------------------------------------------
