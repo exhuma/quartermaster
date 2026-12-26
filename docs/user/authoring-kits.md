@@ -6,53 +6,26 @@ All kits together, in one folder on the server, are the **kit catalog**.
 
 This page tells you how to write a kit, how to check it and how to change it.
 
-## Choose where to write
+## Where the kits are kept
 
-| Way | Use it for |
-| --- | --- |
-| [WebDAV](#write-a-kit-over-webdav) | Work with your own editor or agent |
-| [Catalog repository](#write-a-kit-in-the-catalog-repository) | Catalogs that are kept in git |
+Quartermaster only reads kits.
+You write and change them where your catalog is kept:
 
-You need access to the place where the catalog is kept.
-Over WebDAV, admins change company-wide kits, and editors change the kits of
-their teams.
-See [Roles and teams](../operator/teams.md#the-roles).
+- in a git repository, if your operator updates the server from one;
+- in the folder on the server.
 
-Agents get your changes immediately, without a restart of the server.
+You need access to the repository or the folder.
+Ask your operator if you do not know where the catalog is.
+The steps on this page use a git repository.
+In a folder without git, change the files in the same way.
 
-### Write a kit over WebDAV
+Agents get your changes as soon as the files on the server change, without a
+restart.
 
-WebDAV shows the kit catalog as a drive on your computer.
-Private kits are not on this drive.
+## Write a kit
 
-1. Create an [app token](connecting-an-agent.md#app-token).
-2. Open *Connect → Mount kits as a drive* in the web UI and do the steps for
-   your system.
-   Enter any user name, and the app token as the password.
-   With `rclone`, the commands are:
-
-   ```bash
-   rclone config create kits webdav vendor=other url=https://qm.example.com/dav \
-     user=me pass=<app-token>
-   rclone mount kits: /mnt/kits --vfs-cache-mode writes
-   ```
-
-   If the server has teams or more than one layer, each layer has its own
-   address: `https://qm.example.com/dav/<layer>`.
-   `/dav` alone then answers 404.
-   Ask your operator for the names of the layers.
-3. Create the folder `<kit-name>/v1/instructions`.
-4. Write the section files into it, such as `invariant.md`.
-5. Write [`index.toml`](#index-toml) last.
-   The server ignores the folder until this file exists.
-6. Write `CHANGELOG.md` into the folder of the kit.
-7. Open the kit in the web UI.
-   If the list shows *Cannot be loaded*, correct the reason that it gives.
-
-### Write a kit in the catalog repository
-
-Use this way if your catalog is in git.
-The kit page in the web UI then says *Managed in git* and names the repository.
+If your catalog is in git, the kit page in the web UI can show *Managed in git*
+and the name of the repository.
 
 1. Clone the catalog repository and create a branch.
 2. Create the files of the kit.
@@ -204,7 +177,7 @@ If an earlier layer has a `binding` section in the kit, agents get its files
 too, and these win over files with the same name.
 
 The web UI and the REST API do not show the files.
-Change them over WebDAV or in the catalog repository.
+Change them where your catalog is kept.
 
 ### Limits
 
@@ -330,7 +303,7 @@ Decide first whether the change breaks the work of people who use the kit:
 | New or clearer guidance | Edit the major, add a changelog entry |
 | Correction of an error | Edit the major, add a changelog entry |
 
-To add a major version, over WebDAV or in the catalog repository:
+To add a major version:
 
 1. Copy the folder `v1` to `v2`.
 2. Change the files in `v2`.

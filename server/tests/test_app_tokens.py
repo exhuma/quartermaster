@@ -1,5 +1,5 @@
 """
-Tests for the per-user WebDAV app-token registry.
+Tests for the per-user app-token registry.
 """
 
 from __future__ import annotations

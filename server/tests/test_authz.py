@@ -142,11 +142,9 @@ def authless(
 def test_local_operator_of_an_authless_server_may_edit(
     authless: TestClient, tmp_path: Path
 ) -> None:
-    """Ensure the rules are writable over REST and the files over WebDAV."""
+    """Ensure the rules are writable without a sign-in."""
     write_kit(tmp_path, "tone", "answer letters")
     me = authless.get("/api/me").json()
     assert (me["admin"], me["editor"]) == (True, True)
     mandatory = authless.put("/api/company-catalog/mandatory/tone")
     assert mandatory.status_code == 201
-    assert authless.put("/dav/note.md", content="hi").status_code == 201
-    assert (tmp_path / "note.md").read_text() == "hi"

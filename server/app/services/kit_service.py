@@ -251,7 +251,7 @@ def list_layers() -> list[dict[str, Any]]:
     """
     Return metadata for the kit layers the caller may see as a whole.
 
-    :returns: List of ``{name, readonly, rest_readonly, webdav_readonly}``
+    :returns: List of ``{name, readonly, rest_readonly}``
         dicts, ordered base → overlay.
     """
     layers = kits_mod.visible_catalog(shared_view()).layers

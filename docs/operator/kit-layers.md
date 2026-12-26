@@ -27,7 +27,6 @@ readonly = true                # its catalog.toml is changed in git only
 [[layer]]
 name = "synced"
 path = "synced-kits"
-readonly_webdav = true         # no changes over WebDAV
 
 [[layer]]
 name = "site"
@@ -36,7 +35,7 @@ path = "site-kits"
 
 `name`
 : Required.
-  Part of web addresses, such as `/dav/company/`.
+  Part of web addresses, such as `/api/kits/layers/company`.
   Use lowercase letters, digits and hyphens.
   Every name must be unique.
 
@@ -47,13 +46,12 @@ path = "site-kits"
 `readonly`
 : Optional, default `false`.
   Forbids changes of the [`catalog.toml`](teams.md#mandatory-kits-offers-and-domains)
-  of this layer on the *Teams* page of the web UI, and all changes over WebDAV.
+  of this layer on the *Teams* page of the web UI and through the API.
   Set it if you fill the folder from a git repository.
 
-`readonly_rest`, `readonly_webdav`
+`readonly_rest`
 : Optional, default the value of `readonly`.
-  The same for one of the two ways only.
-  `readonly_rest` covers the *Teams* page and the API.
+  It has the same effect and takes precedence over `readonly`.
 
 `role`, `title`, `source_url`
 : Optional, only for kits.
@@ -151,11 +149,10 @@ Use it for rules that every site must follow, for example security rules.
 
 | Address | What it is |
 | --- | --- |
-| `/dav/<layer>/` | The layer as a network drive |
 | `/api/kits/layers` | The layers that the user may see |
 | `/api/kits/layers/<layer>` | The kits of this layer only |
 
-[Roles and teams](teams.md#webdav) describes who may open and change them.
+[Roles and teams](teams.md#who-sees-which-kits) describes who may open them.
 
 ## Going back to one folder
 
@@ -163,4 +160,3 @@ Use it for rules that every site must follow, for example security rules.
 2. Create the container again.
 
 The server does not change any kit files.
-The network drive is at `/dav/` again.

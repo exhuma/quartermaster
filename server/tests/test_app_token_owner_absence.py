@@ -46,7 +46,6 @@ def environment(
         "METRICS_LOCAL_DB_PATH": str(tmp_path / "metrics.db"),
         "METRICS_PROMETHEUS_ENABLED": "true",
         "EMBEDDINGS_ENABLED": "false",
-        "DAV_REQUIRE_TLS": "false",
         "WEBUI_DIST": "/nonexistent",
     }.items():
         monkeypatch.setenv(f"QM_{key}", value)
@@ -89,7 +88,6 @@ def _set_last_login(path: Path, value: str | None) -> None:
     [
         pytest.param(("POST", "/kits/mcp"), id="MCP"),
         pytest.param(("GET", "/api/me"), id="REST"),
-        pytest.param(("PROPFIND", "/dav/"), id="WebDAV"),
         pytest.param(("GET", "/metrics"), id="metrics"),
     ],
 )
@@ -99,7 +97,7 @@ def test_token_of_an_absent_owner_is_rejected(
     """Ensure every surface rejects the token and says what to do."""
     _, token = app_tokens.mint(tokens, ALICE)
     _set_last_login(tokens, LONG_AGO)
-    basic = request_args[1] in ("/dav/", "/metrics")
+    basic = request_args[1] == "/metrics"
     response = client.request(
         *request_args,
         auth=("alice", token) if basic else None,

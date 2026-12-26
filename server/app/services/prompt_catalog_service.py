@@ -63,9 +63,9 @@ def list_layers() -> list[dict[str, Any]]:
     """
     Return metadata for all configured prompt layers.
 
-    :returns: List of ``{name, path, readonly, rest_readonly,
-        webdav_readonly}`` dicts, ordered base → overlay. Empty when no
-        prompt layer is configured (a valid steady state for prompts).
+    :returns: List of ``{name, readonly, rest_readonly}`` dicts, ordered
+        base → overlay. Empty when no prompt layer is configured (a valid
+        steady state for prompts).
     """
     settings = prompts_mod.get_settings()
     layers = prompts_mod._get_effective_layers(settings)

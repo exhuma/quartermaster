@@ -14,7 +14,7 @@ VS Code or Cursor.
 This repository contains two parts:
 
 - **`server/`** is the backend.
-  It serves the MCP endpoint, a REST API and WebDAV.
+  It serves the MCP endpoint and a REST API.
 - **`webui/`** is the web UI.
   You read kits and prompts there, connect agents, manage teams and see how
   agents use the kits.
@@ -142,11 +142,7 @@ one for each team.
 See [Kit layers](docs/operator/kit-layers.md) and
 [Roles and teams](docs/operator/teams.md).
 
-You can change kits in two ways:
-
-- in the files, for example in a git repository
-- over WebDAV, as a network drive
-
+You change kits in the files, for example in a git repository.
 Agents get a change with their next call.
 [Authoring kits](docs/user/authoring-kits.md) describes the files and the
 versions of a kit.

@@ -223,7 +223,6 @@ The team's page opens.
 :::{important}
 Give every team a folder of its own.
 It must not be inside the folder of another layer, and must not contain one.
-Over WebDAV, a user of the outer folder could read the inner one.
 The server does not start with such a layers file.
 The server follows symbolic links, but it does not find two mounts of one
 folder.
@@ -239,7 +238,7 @@ A user sees:
 - their own private kits.
 
 For everything else, Quartermaster answers as if the kit did not exist.
-This applies to agents, the web UI, the API, WebDAV and the *Metrics* page.
+This applies to agents, the web UI, the API and the *Metrics* page.
 
 Two teams may have a kit of the same name.
 `design/colours` always means the kit of the team `design`.
@@ -336,27 +335,6 @@ A team can keep its kits and its `catalog.toml` in a git repository:
 
 The web UI then links to the repository and offers no buttons to change the
 lists.
-
-## WebDAV
-
-Users can open the kits as a network drive.
-They sign in with their user name and an [app token](authentication.md#app-tokens).
-
-| Setup | Address |
-| --- | --- |
-| `QM_KITS_ROOT` | `https://qm.example.com/dav/` |
-| `QM_KIT_LAYERS_FILE` | `https://qm.example.com/dav/<layer>/` |
-
-- With a layers file, users connect one drive per layer.
-  `/dav/` itself answers 404.
-- A user reaches the company-wide layers and those of their own teams.
-  Every other layer answers 404.
-- Kits that other teams offer are not on WebDAV, also with a subscription.
-- Changing files needs the same roles as in the web UI: admin for a
-  company-wide layer, editor and team role for a team's layer.
-  Otherwise the answer is 403.
-- `readonly` and `readonly_webdav` forbid changes for everybody.
-- Files can be copied and moved inside one layer only.
 
 ## When a role is taken away
 

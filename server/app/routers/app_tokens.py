@@ -1,9 +1,9 @@
 """
-Per-user WebDAV app-token API.
+Per-user app-token API.
 
-An OIDC-authenticated user mints a long-lived app token here, then uses it
-as the HTTP Basic password when mounting the kit catalog over WebDAV (OS
-mount dialogs cannot run a browser OIDC flow). The plaintext token is
+An OIDC-authenticated user mints a long-lived app token here for a client
+that cannot run a browser OIDC flow: as the bearer token of an MCP client, or
+as the HTTP Basic password for ``/metrics``. The plaintext token is
 returned **once** at mint time and never stored. Tokens are scoped to the
 caller (identified from the validated JWT via ``request.state``). Admins can
 also list and revoke the tokens of every user.
@@ -53,12 +53,11 @@ def mint_app_token(
     payload: AppTokenCreate, request: Request, response: Response
 ) -> dict[str, Any]:
     """
-    Mint a WebDAV app token for the current user.
+    Mint an app token for the current user.
 
     The ``token`` field is the plaintext credential — shown once, never
-    stored. Use it as the Basic password when mounting ``/dav``. A request
-    authenticated by an app token is refused: otherwise a token could outlive
-    its owner by minting successors.
+    stored. A request authenticated by an app token is refused: otherwise a
+    token could outlive its owner by minting successors.
     """
     subject = _subject(request)
     if getattr(request.state, "auth_app_token", False):

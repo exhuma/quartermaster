@@ -68,7 +68,6 @@ def layers(
         PRIVATE_PROMPTS_ROOT=str(tmp_path / "private-prompts"),
         APP_TOKENS_PATH=str(tmp_path / "tokens.json"),
         METRICS_LOCAL_DB_PATH=str(tmp_path / "metrics.db"),
-        DAV_REQUIRE_TLS="false",
         WEBUI_DIST="/nonexistent",
         EMBEDDINGS_CACHE_DIR=str(tmp_path / "embeddings"),
     )

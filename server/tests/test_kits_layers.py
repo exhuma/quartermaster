@@ -127,45 +127,29 @@ def test_load_layers_from_toml_basic(tmp_path: Path) -> None:
     assert layers[0].path == Path("/abs/company")
 
 
-def test_load_layers_parses_per_surface_flags(tmp_path: Path) -> None:
-    """readonly_rest / readonly_webdav parse as optional overrides."""
+def test_readonly_rest_wins_over_readonly(tmp_path: Path) -> None:
+    """Ensure ``readonly_rest`` overrides ``readonly`` only when it is set."""
     toml_file = tmp_path / "layers.toml"
     toml_file.write_text(
-        "[[layer]]\n"
-        'name = "synced"\n'
-        'path = "/abs/synced"\n'
-        "readonly_webdav = true\n\n"
         "[[layer]]\n"
         'name = "locked"\n'
         'path = "/abs/locked"\n'
         "readonly_rest = true\n\n"
         "[[layer]]\n"
-        'name = "team"\n'
-        'path = "/abs/team"\n',
+        'name = "open"\n'
+        'path = "/abs/open"\n'
+        "readonly = true\n"
+        "readonly_rest = false\n\n"
+        "[[layer]]\n"
+        'name = "synced"\n'
+        'path = "/abs/synced"\n'
+        "readonly = true\n",
         encoding="utf-8",
     )
-    synced, locked, team = load_layers_from_toml(toml_file)
-    # An override applies only to its surface; the other falls back to the
-    # master `readonly` (default False here).
-    assert synced.webdav_readonly is True
-    assert synced.rest_readonly is False
+    locked, unlocked, synced = load_layers_from_toml(toml_file)
     assert locked.rest_readonly is True
-    assert locked.webdav_readonly is False
-    assert team.rest_readonly is False
-    assert team.webdav_readonly is False
-
-
-def test_layer_surface_readonly_falls_back_to_master() -> None:
-    """Per-surface effective flags default to the master `readonly`."""
-    master = KitLayerConfig(name="m", path=Path("/x"), readonly=True)
-    assert master.rest_readonly is True
-    assert master.webdav_readonly is True
-    # A per-surface override wins over the master for that surface only.
-    split = KitLayerConfig(
-        name="s", path=Path("/x"), readonly=True, readonly_webdav=False
-    )
-    assert split.webdav_readonly is False
-    assert split.rest_readonly is True
+    assert unlocked.rest_readonly is False
+    assert synced.rest_readonly is True
 
 
 def test_load_layers_relative_paths_resolved_against_file_dir(
@@ -650,35 +634,8 @@ def test_rules_of_a_read_only_layer_cannot_change(
         writable_company_layer()
 
 
-def test_dav_resolve_layers_uses_webdav_surface_flag(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """WebDAV provider readonly derives from the webdav-surface flag."""
-    from app.dav.webdav_app import _resolve_layers
-
-    (tmp_path / "synced").mkdir()
-    (tmp_path / "team").mkdir()
-    toml_file = tmp_path / "layers.toml"
-    toml_file.write_text(
-        "[[layer]]\n"
-        'name = "synced"\n'
-        'path = "synced"\n'
-        "readonly_webdav = true\n"
-        "readonly_rest = false\n\n"
-        "[[layer]]\n"
-        'name = "team"\n'
-        'path = "team"\n',
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("QM_KIT_LAYERS_FILE", str(toml_file))
-    layers = _resolve_layers()
-    by_name = {layer.name: layer.webdav_readonly for layer in layers}
-    assert by_name["synced"] is True
-    assert by_name["team"] is False
-
-
 # ---------------------------------------------------------------------------
-# Service write operations targeting specific layers
+# Service operations targeting specific layers
 # ---------------------------------------------------------------------------
 
 
@@ -894,7 +851,6 @@ def test_rest_layer_list_does_not_show_server_paths(
             "name": "base",
             "readonly": False,
             "rest_readonly": False,
-            "webdav_readonly": False,
         }
     ]
     assert str(tmp_path) not in resp.text
@@ -911,57 +867,6 @@ def test_rest_unknown_layer_404(
         headers={"Accept": _VENDOR},
     )
     assert resp.status_code == 404
-
-
-# ---------------------------------------------------------------------------
-# WebDAV layer resolution honors the same precedence
-# ---------------------------------------------------------------------------
-
-
-def test_webdav_resolves_from_layers_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """_resolve_layers reads QM_KIT_LAYERS_FILE (highest precedence)."""
-    from app.dav.webdav_app import _resolve_layers
-
-    (tmp_path / "company").mkdir()
-    (tmp_path / "team").mkdir()
-    toml_file = tmp_path / "layers.toml"
-    toml_file.write_text(
-        "[[layer]]\n"
-        'name = "company"\n'
-        'path = "company"\n'
-        "readonly = true\n\n"
-        "[[layer]]\n"
-        'name = "team"\n'
-        'path = "team"\n',
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("QM_KIT_LAYERS_FILE", str(toml_file))
-    monkeypatch.setenv("QM_KITS_ROOT", str(tmp_path / "ignored"))
-
-    resolved = _resolve_layers()
-    assert [(x.name, x.webdav_readonly) for x in resolved] == [
-        ("company", True),
-        ("team", False),
-    ]
-    # Relative paths resolved against the TOML file's directory.
-    assert resolved[0].path == (tmp_path / "company").resolve()
-
-
-def test_webdav_single_root_backward_compat(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With only QM_KITS_ROOT, _resolve_layers yields one 'default' layer."""
-    from app.dav.webdav_app import _resolve_layers
-
-    monkeypatch.delenv("QM_KIT_LAYERS_FILE", raising=False)
-    monkeypatch.setenv("QM_KITS_ROOT", str(tmp_path))
-
-    resolved = _resolve_layers()
-    assert [(x.name, x.path, x.webdav_readonly) for x in resolved] == [
-        ("default", tmp_path, False)
-    ]
 
 
 def _layers_file(tmp_path: Path, body: str) -> Path:

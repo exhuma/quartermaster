@@ -7,8 +7,8 @@ headers and body, errors included. Requests name the hidden layer and its kits
 wherever they can.
 
 The surfaces are read from the running application: every REST route, MCP
-tool, prompt, resource and skill, and the WebDAV tree. One that these tests do
-not know how to call fails them, so a new one cannot be forgotten: say in
+tool, prompt, resource and skill. One that these tests do not know how to call
+fails them, so a new one cannot be forgotten: say in
 ``PARAMETERS``, ``BODIES`` or ``TOOL_CALLS`` below how to ask it for a hidden
 kit.
 """
@@ -41,7 +41,6 @@ from app.main import create_app, mcp
 from app.media_types import VENDOR_MEDIA_TYPE
 from app.observability import local_store
 from app.skills import catalog as skills_catalog
-from app.storage import app_tokens
 from tests.team_catalogs import (
     ADMIN,
     EDITOR,
@@ -108,7 +107,6 @@ TOTALS = ("/api/metrics/overview", "/metrics")
 
 OTHER_ROUTES = (
     "/kits",
-    "/dav",
     "/api/openapi.json",
     "/api/docs",
     "/docs/oauth2-redirect",
@@ -153,23 +151,6 @@ TOOL_CALLS: dict[str, list[dict[str, Any]]] = {
     "list_catalog_prompts": [{}],
     "get_catalog_prompt": [{"name": KIT}],
 }
-
-_DAV_METHODS = (
-    ("OPTIONS", {}),
-    ("GET", {}),
-    ("HEAD", {}),
-    ("PROPFIND", {"Depth": "1"}),
-    ("PROPFIND", {"Depth": "infinity"}),
-    ("PROPPATCH", {}),
-    ("LOCK", {}),
-    ("UNLOCK", {"Lock-Token": "<x>"}),
-    ("POST", {}),
-    ("PUT", {}),
-    ("MKCOL", {}),
-    ("COPY", {"Destination": "/dav/company/copied"}),
-    ("MOVE", {"Destination": "/dav/company/moved"}),
-    ("DELETE", {}),
-)
 
 Answers = dict[str, str]
 
@@ -289,7 +270,6 @@ def start(
             METRICS_PROMETHEUS_ENABLED="true",
             METRICS_ALLOW_ANONYMOUS="true",
             SKILLS_LISTING="all",
-            DAV_REQUIRE_TLS="false",
             WEBUI_DIST="/nonexistent",
             EMBEDDINGS_CACHE_DIR=str(root / "embeddings"),
         )
@@ -359,8 +339,7 @@ def _requests(app: FastAPI) -> list[tuple[str, str, str]]:
     found: list[tuple[str, str, str]] = []
     for route in app.routes:
         if not isinstance(route, APIRoute):
-            # The MCP and WebDAV apps are asked below; the rest serve
-            # documentation.
+            # The MCP app is asked below; the rest serve documentation.
             path = getattr(route, "path", "?")
             assert path in OTHER_ROUTES, f"say how to ask {path}"
             continue
@@ -490,50 +469,6 @@ async def _constant(value: Any) -> Any:
 
 
 # ---------------------------------------------------------------------------
-# WebDAV
-# ---------------------------------------------------------------------------
-
-
-def _dav_requests() -> Iterator[tuple[str, str, dict[str, str]]]:
-    places = (
-        f"/dav/{LAYER}",
-        f"/dav/{LAYER}/",
-        f"/dav/{LAYER.upper()}/",
-        f"/dav/{LAYER}/{KIT}/",
-        f"/dav/{LAYER}/{KIT}/v1/instructions/rules.md",
-        f"/dav/{LAYER}/catalog.toml",
-        f"/dav/{LAYER}/none",
-        f"/dav/company/%2e%2e/{LAYER}/{KIT}/",
-    )
-    yield "PROPFIND", "/dav", {"Depth": "1"}
-    yield "PROPFIND", "/dav/", {"Depth": "infinity"}
-    yield "PROPFIND", "/dav/company/", {"Depth": "infinity"}
-    for (method, headers), place in itertools.product(_DAV_METHODS, places):
-        yield method, place, headers
-    for method, place in itertools.product(("COPY", "MOVE"), places):
-        yield (
-            method,
-            f"/dav/company/{TWIN}/v1/instructions/more.md",
-            {"Destination": f"http://testserver{place}"},
-        )
-
-
-def _dav_answers(server: Server, roles: tuple[str, ...]) -> Answers:
-    _, token = app_tokens.mint(
-        get_settings().app_tokens_path, "dav-user", roles=roles
-    )
-    answers: Answers = {}
-    for method, url, headers in _dav_requests():
-        response = server.client.request(
-            method, url, headers=headers, auth=("any", token)
-        )
-        answers[f"{method} {url} {headers}"] = server.text(
-            [response.status_code, dict(response.headers), response.text]
-        )
-    return answers
-
-
-# ---------------------------------------------------------------------------
 # The tests
 # ---------------------------------------------------------------------------
 
@@ -544,7 +479,6 @@ def _everything(server: Server, roles: tuple[str, ...]) -> Answers:
     return {
         **answers,
         **_rest_answers(server, roles),
-        **_dav_answers(server, roles),
     }
 
 
@@ -586,8 +520,8 @@ def test_a_hidden_layer_is_as_if_it_did_not_exist(
 
 
 def test_no_agent_hears_of_an_offer(start: Callable[[bool], Server]) -> None:
-    """Ensure an offer nobody subscribed to changes no answer of MCP and
-    WebDAV, and over REST only those people read offers from."""
+    """Ensure an offer nobody subscribed to changes no answer of MCP,
+    and over REST only those people read offers from."""
     roles = ("events-role", EDITOR)
 
     def ask(server: Server) -> tuple[Answers, Answers]:
@@ -598,7 +532,7 @@ def test_no_agent_hears_of_an_offer(start: Callable[[bool], Server]) -> None:
             for method, _, url in _requests(server.app)
             if method == "GET" and not any(t in url for t in TOTALS)
         }
-        return {**agents, **_dav_answers(server, roles)}, reads
+        return agents, reads
 
     without, reads_without = ask(start(False))
     server = start(True)
@@ -677,14 +611,3 @@ def test_a_member_sees_the_kit_everywhere(
     assert [
         t["id"] for t in server.rest(MEMBER, "GET", "/api/teams").json()
     ] == [LAYER]
-
-    _, token = app_tokens.mint(
-        get_settings().app_tokens_path, "member", roles=MEMBER
-    )
-    for method, url in (
-        ("PROPFIND", f"/dav/{LAYER}/"),
-        ("GET", f"/dav/{LAYER}/{KIT}/v1/instructions/rules.md"),
-    ):
-        response = server.client.request(method, url, auth=("any", token))
-        assert response.status_code < 300
-        assert MARK in response.text

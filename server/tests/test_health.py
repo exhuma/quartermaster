@@ -84,8 +84,8 @@ def test_readyz_ok_when_catalog_present(monkeypatch, tmp_path) -> None:
 
 
 def test_readyz_503_when_catalog_missing(monkeypatch, tmp_path) -> None:
-    # Build with the catalog present (wsgidav validates it at mount time),
-    # then remove it so the readiness check re-evaluates it as unavailable.
+    # Build with the catalog present, then remove it so the readiness check
+    # re-evaluates it as unavailable.
     client = _make_client(monkeypatch, tmp_path, kits_exist=True)
     (tmp_path / "kits").rmdir()
     resp = client.get("/readyz")

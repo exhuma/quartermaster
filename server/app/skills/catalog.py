@@ -21,8 +21,8 @@ layer holds for the kit,
 the ``applicability.json`` stat and a listing (name, size, mtime, inode) of
 the major's ``instructions/`` and file directories in every layer. Each lookup
 recomputes only that signature (a few ``stat`` calls for one kit) and
-regenerates when it differs, so kits written at runtime through REST or
-WebDAV show up on the next request without a restart.
+regenerates when it differs, so kits that change at runtime
+show up on the next request without a restart.
 """
 
 import logging

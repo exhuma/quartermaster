@@ -4,7 +4,7 @@ The authenticated caller's stable subject (`sub`), a human-readable label,
 the caller's validated token claims and their roles are resolved by
 :class:`~app.auth.JWTAuthMiddleware` and stored on ``request.state``. REST
 route handlers can read them directly from the request, but the services below
-them, the WebDAV app and the FastMCP tool functions never receive the
+them and the FastMCP tool functions never receive the
 Starlette ``Request`` — so identity must reach them another way.
 
 This module holds that channel: :class:`~contextvars.ContextVar` values that

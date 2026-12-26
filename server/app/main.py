@@ -69,7 +69,6 @@ from app.clarification import (
     no_kit_matched,
 )
 from app.config import Settings, get_settings
-from app.dav.webdav_app import mount_dav
 from app.docs_site import mount_docs
 from app.eval.jobs import EvalJobNotFoundError
 from app.identity import current_sub
@@ -1099,7 +1098,7 @@ def compare_kit_versions(
 # wired into the app inside :func:`create_app`.  Keeping construction in an
 # application factory (per the module-fastapi kit) lets tests build isolated
 # app instances and gives later phases a single place to register the
-# ``/api`` admin routers and the ``/dav`` WebDAV mount.
+# ``/api`` routers.
 
 
 async def health() -> dict:
@@ -1117,8 +1116,8 @@ async def changelog_json() -> Response:
     """
     Serve the project's behaviour-focused changelog as JSON.
 
-    Public and unauthenticated — the path sits outside the ``/api``/``/kits``/
-    ``/dav`` protected prefixes and carries no vendor ``Accept`` requirement, so
+    Public and unauthenticated — the path sits outside the ``/api``/``/kits``
+    protected prefixes and carries no vendor ``Accept`` requirement, so
     the changelog is readable before sign-in (and curl-able). The payload is the
     clproc-rendered array served verbatim from the bundled asset (see
     :mod:`app.changelog`).
@@ -1453,11 +1452,6 @@ def create_app() -> FastAPI:
     _register_exception_handlers(application)
 
     application.mount("/kits", mcp_app)
-
-    # WebDAV authoring endpoint over the kit catalog (Basic + app token,
-    # enforced by JWTAuthMiddleware). Writes land on kits_root and are
-    # visible to the MCP immediately (kit reads are uncached).
-    mount_dav(application)
 
     # Prometheus pull endpoint. Mounted only when this app enables it and the
     # reader installed (the telemetry extra is present). Added before the SPA

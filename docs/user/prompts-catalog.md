@@ -91,8 +91,6 @@ It can have only `title` and `description`.
 If the file is not valid, agents do not get the prompt.
 The *Prompts* page shows it as *Cannot be loaded*, with the reason.
 
-The WebDAV drive has only kits, no prompts.
-
 Your operator sets the folder with `QM_PROMPTS_ROOT`.
 With `QM_PROMPT_LAYERS_FILE`, several folders can be put together, as with
 [kit layers](../operator/kit-layers.md).

@@ -36,9 +36,9 @@ onMounted(() => attempt(fetchTokens))
 <template>
   <h1>App tokens</h1>
   <p>
-    For agents that can't sign in by themselves, and as the password when you
-    mount the kits as a drive. A token acts as you. It stops working when you
-    haven't signed in here for a while, and works again after you do.
+    For agents that can't sign in by themselves. A token acts as you. It stops
+    working when you haven't signed in here for a while, and works again after
+    you do.
   </p>
 
   <v-alert v-if="error" type="error" class="mt-4" :text="error" />

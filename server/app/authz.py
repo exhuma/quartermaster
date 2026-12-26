@@ -2,8 +2,7 @@
 
 The auth *middleware* proves who the caller is and reads their roles from the
 token (:mod:`app.roles`); this module decides what those roles allow. It is
-the single place that knows, so every surface — REST routers, the WebDAV write
-gate — shares one definition.
+the single place that knows, so all routes share one definition.
 
 Two roles matter. The **admin** role covers what belongs to everybody: the
 company-wide catalogs and the server-wide functions. The **editor** role

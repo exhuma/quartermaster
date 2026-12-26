@@ -10,7 +10,7 @@ Use that page first.
 This page has the same steps, with more detail and with more agents.
 
 :::{figure} /_static/img/connect-page.png
-:alt: The Connect page of the web UI. The list on the left has agents, files and access. The page for Claude Code is open, with the command that adds the server and the optional section for AGENTS.md.
+:alt: The Connect page of the web UI. The list on the left has agents and access. The page for Claude Code is open, with the command that adds the server and the optional section for AGENTS.md.
 :width: 100%
 
 The *Connect* page, open at *Claude Code*.

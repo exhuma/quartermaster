@@ -18,8 +18,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
 
 # The kit catalog is external and QM_KITS_ROOT is required (no in-repo
-# fallback). app.main builds the app — including the /dav mount, which
-# reads QM_KITS_ROOT — at import time, so provide a throwaway catalog dir for
+# fallback). app.main builds the app, which
+# needs QM_KITS_ROOT, at import time, so provide a throwaway catalog dir for
 # the whole session before any test module imports the app. Individual
 # tests still override QM_KITS_ROOT via monkeypatch as needed.
 os.environ.setdefault(
@@ -165,7 +165,6 @@ def full_app(
         "APP_TOKENS_PATH": str(tmp_path / "tokens.json"),
         "METRICS_LOCAL_DB_PATH": str(tmp_path / "metrics.db"),
         "EMBEDDINGS_ENABLED": "false",
-        "DAV_REQUIRE_TLS": "false",
         "WEBUI_DIST": "/nonexistent",
     }.items():
         monkeypatch.setenv(f"QM_{key}", value)

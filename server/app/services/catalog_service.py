@@ -45,7 +45,7 @@ def list_layers(layers: list[KitLayerConfig]) -> list[dict[str, Any]]:
     Return metadata for every configured layer.
 
     :param layers: Configured layers, base → overlay.
-    :returns: List of ``{name, readonly, rest_readonly, webdav_readonly}``
+    :returns: List of ``{name, readonly, rest_readonly}``
         dicts, ordered base → overlay. The server path stays out: it tells
         callers nothing they need.
     """
@@ -54,7 +54,6 @@ def list_layers(layers: list[KitLayerConfig]) -> list[dict[str, Any]]:
             "name": layer.name,
             "readonly": layer.readonly,
             "rest_readonly": layer.rest_readonly,
-            "webdav_readonly": layer.webdav_readonly,
         }
         for layer in layers
     ]

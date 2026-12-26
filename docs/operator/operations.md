@@ -4,7 +4,7 @@ This page describes how to run the Quartermaster container: install, check,
 upgrade and repair it.
 [Configuration](configuration.md) lists all settings.
 
-One container serves the web UI, the REST API, the MCP server, WebDAV and this
+One container serves the web UI, the REST API, the MCP server and this
 documentation.
 It needs no database server.
 
@@ -62,8 +62,8 @@ Kits in that volume are lost when you replace the container.
 :::
 
 The server runs as the user with the number 1001.
-Give this user the catalog folder, because users change files over WebDAV, and
-the lists of the *Teams* page are in this folder:
+Give this user the catalog folder, because the server writes the lists of the
+*Teams* page into it:
 
 ```bash
 sudo mkdir -p /srv/kit-catalog
@@ -142,7 +142,6 @@ They are lost when you replace it.
   Quartermaster does the sign-in itself, and agents cannot pass a second one.
 - Send `X-Forwarded-Proto: https` to the container.
   Traefik does this by default.
-  Without it, WebDAV refuses all requests.
 - Do not publish port 8000 of the container in an untrusted network.
   The container trusts the `X-Forwarded-*` headers of every sender.
 - Run one container for each `/data` volume.
@@ -168,7 +167,6 @@ These addresses need a sign-in:
 | --- | --- | --- |
 | `/kits/mcp` | MCP server | Access token or app token |
 | `/api/` | REST API | Access token or app token |
-| `/dav/` | Kits as a network drive | App token |
 | `/metrics` | Prometheus metrics, if switched on | App token |
 
 The page at `/api/docs` loads its scripts from `cdn.jsdelivr.net`.
@@ -563,10 +561,6 @@ The last lines of the log name the setting or the file.
 : Cause: a [required setting](configuration.md#required-settings) is missing.
   Check: `docker compose config` shows the values that the container gets.
 
-`Invalid root path`
-: Cause: the folder of `QM_KITS_ROOT` does not exist in the container.
-  Check: compare the setting with `volumes`.
-
 The message names `QM_KIT_LAYERS_FILE`, or a layer
 : Cause: the layers file has an error.
   Check: compare the file with [Kit layers](kit-layers.md).
@@ -612,10 +606,6 @@ An app token does not work
 : Cause: the request has no `Accept: application/vnd.instructions+json` header.
   Check: add the header to the request.
 
-`403 WebDAV requires HTTPS.`
-: Cause: the proxy does not send `X-Forwarded-Proto: https`.
-  Check: see [Rules for the proxy](#rules-for-the-proxy).
-
 A user cannot change the lists on the *Teams* page
 : Cause: the user does not have the necessary role, or the layer is read-only.
   Check: see [Check what a user has](teams.md#check-what-a-user-has).
@@ -624,6 +614,7 @@ A user cannot change the lists on the *Teams* page
 
 The *Kits* page is empty
 : Cause: the catalog folder is not mounted, or the kits lie one level too deep.
+  `/readyz` answers 503 if the folder of `QM_KITS_ROOT` does not exist.
   Check: `docker compose exec quartermaster ls /data/kits` lists the kit names.
 
 One kit is missing or shows an error

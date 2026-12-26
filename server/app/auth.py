@@ -83,18 +83,14 @@ _PUBLIC_PATHS: frozenset[str] = frozenset(
     }
 )
 
-# Only data surfaces are protected: the REST API, the MCP mount, and the
-# WebDAV authoring endpoint. The web-UI shell (index.html, built assets,
-# /config.js) and the OAuth/Swagger discovery docs are public — the SPA is
-# just static JavaScript that then signs in at the identity provider;
-# it must load before any token exists, and deep-link refreshes on
-# client-side routes must serve the shell. ``/dav`` uses HTTP Basic
-# (username:app-token) instead of bearer because OS mount clients cannot run
-# an OIDC browser flow.
-_PROTECTED_PREFIXES: tuple[str, ...] = ("/api", "/kits", "/dav")
-_DAV_PREFIX = "/dav"
+# Only data surfaces are protected: the REST API and the MCP mount. The web-UI
+# shell (index.html, built assets, /config.js) and the OAuth/Swagger discovery
+# docs are public — the SPA is just static JavaScript that then signs in at
+# the identity provider; it must load before any token exists, and deep-link
+# refreshes on client-side routes must serve the shell.
+_PROTECTED_PREFIXES: tuple[str, ...] = ("/api", "/kits")
 _METRICS_PATH = "/metrics"
-_BASIC_CHALLENGE = 'Basic realm="Instructions WebDAV"'
+_BASIC_CHALLENGE = 'Basic realm="Instructions metrics"'
 
 
 def _requires_auth(path: str) -> bool:
@@ -269,7 +265,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             return await self._authenticate(request, call_next)
         except app_tokens.OwnerAbsentError as exc:
             logger.info("App token rejected, owner absent: sub=%s", exc)
-            basic = request.url.path.startswith((_DAV_PREFIX, _METRICS_PATH))
+            basic = request.url.path == _METRICS_PATH
             return self._unauthorized(
                 "This app token is inactive: its owner has not signed in for "
                 f"{self._settings.app_token_max_absence_days} days. Sign in "
@@ -315,11 +311,6 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             logger.debug("Public path, skipping auth: %s", request.url.path)
             return await call_next(request)
 
-        # WebDAV authoring uses HTTP Basic (username:app-token), since OS
-        # mount clients cannot run an OIDC browser flow.
-        if request.url.path.startswith(_DAV_PREFIX):
-            return await self._handle_dav(request, call_next)
-
         auth_header = request.headers.get("Authorization", "")
         if auth_header.lower().startswith("bearer "):
             token = auth_header[7:]
@@ -355,7 +346,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 # used as a bearer credential (e.g. opencode, whose OIDC
                 # refresh is unreliable). App tokens are opaque random secrets,
                 # not JWTs, so they always land here. This reuses the same
-                # store and constant-time check as the DAV/metrics Basic path;
+                # store and constant-time check as the metrics Basic path;
                 # the token binds to its minting subject exactly like an OIDC
                 # session, so ownership is unchanged.
                 record = self._verify_app_token(token)
@@ -437,33 +428,6 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             self._www_authenticate,
         )
 
-    async def _handle_dav(
-        self,
-        request: Request,
-        call_next: Callable[[Request], Awaitable[Response]],
-    ) -> Response:
-        """
-        Authenticate a ``/dav`` request via HTTP Basic + app token.
-
-        The Basic password is a per-user app token minted from the web UI.
-        Credentials must travel over TLS. What the caller may read and change
-        there is decided by :mod:`app.dav.access`.
-
-        :param request: Incoming WebDAV request.
-        :param call_next: Downstream WebDAV handler.
-        :returns: The downstream response, or ``401``/``403``.
-        """
-        if self._settings.dav_require_tls and request.url.scheme != "https":
-            return JSONResponse(
-                status_code=403,
-                content={"detail": "WebDAV requires HTTPS."},
-            )
-        record = self._verify_basic_app_token(request)
-        if record:
-            self._set_app_token_identity(request, record)
-            return await call_next(request)
-        return self._basic_unauthorized()
-
     async def _handle_metrics(
         self,
         request: Request,
@@ -472,8 +436,8 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         """
         Authenticate a ``/metrics`` request via HTTP Basic + app token.
 
-        Uses the same per-user app tokens as ``/dav`` so a Prometheus scraper
-        can authenticate via ``basic_auth``. Operators who would rather scrape
+        Accepts the per-user app tokens, so a Prometheus scraper can
+        authenticate via ``basic_auth``. Operators who would rather scrape
         over plain HTTP on an internal network can instead set
         ``QM_METRICS_ALLOW_ANONYMOUS`` (handled in ``dispatch``).
 
@@ -599,12 +563,12 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
 
     @staticmethod
     def _basic_unauthorized() -> JSONResponse:
-        """Return a ``401`` prompting for Basic WebDAV credentials."""
+        """Return a ``401`` prompting for Basic credentials."""
         return JSONResponse(
             status_code=401,
             content={
                 "detail": (
-                    "Invalid or missing WebDAV credentials. Use any "
+                    "Invalid or missing credentials. Use any "
                     "username and a valid app token as the password (mint "
                     "one in the web UI)."
                 )
