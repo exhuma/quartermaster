@@ -1,143 +1,151 @@
 # How agents use Quartermaster in a repository
 
-Connecting an agent to the server is enough.
+Connect an agent to the server, and it can use kits.
 The server tells the agent when to call `resolve_kits`, how to describe the task
 and how to find out what the work is about.
 A section in `AGENTS.md` (or `CLAUDE.md`) is optional.
 
-This page is not about [authoring kits](authoring-kits.md).
+To write kits, see [Authoring kits](authoring-kits.md).
 
 ## When a section in `AGENTS.md` helps
 
 - **Agents get the context wrong**, because the repository does not say what it
-  is for. The section fixes it for everybody who works there.
-- **Your agent ignores server instructions.** Not every MCP client passes them
-  on. Ask the agent what the Quartermaster server told it: if it knows nothing,
-  add the section.
-- **Agents forget to call `resolve_kits` in long sessions.** The section helps
-  little here. Use the hooks from the *Connect* page of the web UI, which repeat
-  the reminder.
+  is for.
+  The section fixes the context for everybody who works there.
+- **Your agent ignores server instructions.**
+  Not every MCP client gives them to the agent.
+  Ask the agent what the Quartermaster server told it.
+  If it knows nothing, add the section.
+
+If an agent forgets `resolve_kits` in a long session, the section helps little.
+Use the hooks from the *Connect* page of the web UI instead.
+They repeat the reminder.
 
 ### The section
 
-Replace the `Context:` placeholder with one to three sentences about the
-project:
+Copy this text into the file.
+Replace the text after `Context:` with one to three sentences about the project:
 
 ```{literalinclude} ../../server/app/assets/text/agents-md-block.md
 :language: md
 ```
 
-The `integrate_project` prompt writes it for an agent: it infers the context
-from the repository, shows the change and writes it after approval.
-The same text is on the *Connect* page of the web UI.
+The *Connect* page of the web UI has the same text.
+You can also let the agent do this work with the `integrate_project` prompt.
+The agent finds the context in the repository and shows you the change.
+It writes the change after you approve it.
 
-Do not add a fixed list of kits, or the routine itself.
-The server's version of the routine can change, a copy in your repository goes
-out of date.
+Do not add a fixed list of kits.
+Do not copy the instructions of the server.
+The server can change them, and a copy in your repository goes out of date.
 
 (the-context)=
 ## The context
 
-The context says what the work is about, who it is for and the field it belongs
-to.
-Agents work it out from the conversation and the project.
+The context says what the work is about, who it is for and its field.
+Agents find it in the conversation and in the project.
 A `Context:` line fixes it: what the project or team does, its field, who uses
 it and its main stack.
 
 A catalog can serve several fields, its
 [domains](authoring-kits.md#domains-kits-for-different-fields).
-Kits made only for fields that the context does not fit are left out, mandatory
-ones included.
+If the context does not fit a domain, the server leaves out the kits that are
+only for that domain.
+This also applies to mandatory kits.
 Kits without a domain always stay.
-The context never adds a kit: the task decides which of the remaining kits
-match.
+The context never adds a kit.
+The task decides which of the remaining kits match.
 
 - Write the line for the project, not for the task.
-  It stays the same across tasks.
-- Name the field in the words people in that field use, even when it seems
+  It stays the same for all tasks.
+- Name the field in the words of the people who work in it, even if it seems
   obvious.
 - Describe the work, not the job of the person.
-  A programmer who plans a holiday needs no coding kits.
+  A programmer who plans a holiday needs no kits for coding.
 
 An agent without a repository has no `AGENTS.md`:
 
-- **An agent with one purpose** (a scheduled job, a support bot): put the
-  context into its system prompt and have it pass the text as `context`.
+- **An agent with one purpose**, such as a scheduled job or a support bot: put
+  the context into its system prompt.
+  Tell the agent to pass the text as `context`.
 - **A chat agent**: tell it to judge the context from each chat.
   [Connect your agent](connecting-an-agent.md#claude-chat) has a text for that.
 
 ### When the context left out too much
 
-The answer says what was left out, in `left_out_by_context`: the number of kits
-per domain and how many of them are mandatory for the user.
+The response says what the server left out, in `left_out_by_context`.
+It has the number of kits for each domain, and how many of them are mandatory.
 If the task does belong to one of these fields, the agent calls `resolve_kits`
-again with a context that says so.
+again, with a context that says so.
 
 ### When the server is not sure
 
-Some contexts are close to a field without belonging to it, such as marketing
-for a software company.
-Others belong to two fields, such as a program that makes models for 3D printers.
+Some contexts are near a field but do not belong to it, such as marketing for a
+software company.
+Others belong to two fields, such as a program that makes models for 3D
+printers.
 The kits of the less certain field then stay, with three differences:
 
 - `unsure_by_context` names the field and tells the agent to judge.
-- Each of these kits names its field under `only_for`.
-- None of them comes with its content.
+- Each of these kits names its field in `only_for`.
+- The response has only their descriptions, not their text.
 
-The agent skips these kits, mandatory ones too, when the work is something else.
-A context that names the field clearly avoids the question.
+If the work is something else, the agent ignores these kits, also the mandatory
+ones.
+A context that names the field clearly prevents the question.
 
 ### When the context is missing
 
-A `resolve_kits` call without a context returns kits of all fields.
-Once per conversation the response also carries `needs_clarification` with
+Without a context, `resolve_kits` returns kits of all fields.
+Once in each conversation, the response also has `needs_clarification` with the
 reason `no_context`.
-Its text is an instruction for the agent, not a question for the user:
+Its text is an instruction for the agent, not a question for you:
 
-- take the context from a `Context:` line in `AGENTS.md` or from the system
-  prompt;
-- otherwise infer it from the conversation or the repository;
-- pass it with every call, and change no file for it.
+- Take the context from a `Context:` line in `AGENTS.md` or from the system
+  prompt.
+- If there is none, find it in the conversation or in the repository.
+- Pass it with every call, and change no file for it.
 
-A call made with `interactive=false` gets the same data and is never asked.
+## What the server tells agents
 
-## What agents are told
+The server gives every agent these rules when it connects.
 
-The server tells every agent the points below when it connects.
+### Describe the task in plain words
 
-### 1. Describe the task in plain words
+`resolve_kits` compares the task with the name, the summary and the section
+titles and glosses of each kit.
+There is no special vocabulary.
+The agent says what it is about to do, such as "add login with OIDC to the
+FastAPI backend".
+A full sentence gives better results than one word.
 
-`resolve_kits` matches the task text against each kit's name, summary and
-section titles and glosses. There is no vocabulary to learn: the agent states
-what it is about to do ("add login with OIDC to the FastAPI backend") and the
-server finds the kits. A made-up label or a one-word query gives it less to
-match on than a sentence.
+### Call it for each task
 
-### 2. Call it per task, not once per project
+A task often changes during a conversation.
+"Add login" becomes OIDC, or a new part of the system comes into the work.
+The agent then calls `resolve_kits` again, with a description of that change.
+It also does so after its client shortens the conversation.
 
-A task often changes shape mid-conversation: "add login" becomes OIDC after
-some discussion, a new subsystem comes into scope, or the context was
-compacted. Each of those is a new `resolve_kits` call, scoped to the change
-at hand.
+### Add detail when nothing matches
 
-### 3. No match means *add detail and retry*, not "no kit applies"
+If `resolve_kits` returns no kit, the description possibly has too little
+detail.
+The agent adds the stack, the subject or the kind of change, and tries again.
+It does not do this if the context left out the kits and the work is not in
+their field.
 
-When `resolve_kits` returns no kit, the description was probably too thin or
-worded far from the kit. The agent should add detail (the stack, the concern,
-the kind of change) and retry before concluding nothing fits. Giving up after
-one query is the failure mode this guidance is designed against.
+If a kit has the `confidence` `low`, probably no kit applies.
+The agent reads the descriptions and loads a kit only if it fits.
 
-Kits listed with `confidence` `low` are different: probably none applies. The
-agent judges from their descriptions and loads one only if it fits.
+### Load only what the task needs
 
-### 4. Load lean
+Only the first kit comes with its main text.
+The other kits come as a description and a [skill URI](skills.md).
+`fetch_on_demand` lists the other sections of the first kit that match the task.
+The agent reads these texts when it needs them.
 
-Only the first kit comes inline. The other kits are pointers (a description
-and a skill URI), and `fetch_on_demand` lists the inlined kit's other relevant
-sections; reading them from the kit's skill files or with `get_kit` defers
-the largest payload until the agent is implementing that specific aspect.
-Each required section needs delivering only once per conversation.
-
-The response helps with that. `next_step` names the kits the agent has not
-loaded yet, and `session_id` tells the server which conversation a later call
-belongs to. The agent passes it back; you have nothing to configure.
+`next_step` names the kits that the agent did not load yet.
+`session_id` tells the server which conversation a call belongs to.
+The agent passes it with later calls, so the server does not send the same text
+twice.
+You do not have to configure this.

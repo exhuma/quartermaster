@@ -1,353 +1,497 @@
 # Quartermaster contract
 
-This document is the cross-cutting contract for the Quartermaster server and
-its web UI. The instruction kits this project follows (`stack-fastapi-vuetify`,
-`module-api-design`, `module-auth-oidc`, `module-auth-oidc-vue`,
-`module-vue-vuetify`, `module-fastapi`) treat this file as the single anchor
-for decisions that span the front and back ends. Read it before changing the
-API surface, the authentication flow, the runtime configuration, or the shared
-data types.
+This page has the decisions that concern the server and the web UI together.
+Read it before you change the API, the authentication, the runtime
+configuration or the shared data types.
+If a change breaks a decision, update this page in the same pull request.
+
+The code follows these instruction kits: `stack-fastapi-vuetify`,
+`module-fastapi`, `module-api-design`, `module-auth-oidc`,
+`module-auth-oidc-python`, `module-auth-oidc-vue`, `module-vue-vuetify`,
+`module-runtime-config-spa` and `module-dev-auth-bypass`.
 
 ## Configuration
 
-All server configuration is read from environment variables, namespaced with
-the **`QM_` prefix** (per `module-fastapi`). The canonical loader is
-`app.config.Settings` (pydantic-settings, `env_prefix="QM_"`). A handful of
-values are read at import/bootstrap time outside `Settings`
-(`QM_KITS_ROOT` for the `/dav` mount, `QM_WEBUI_DIST`, `QM_LOG_LEVEL`,
-`QM_LOG_CONFIG`, `QM_DEV_AUTH_ENABLED`); these use the same prefix explicitly
-so the namespace is consistent everywhere.
+[Configuration](docs/operator/configuration.md)
+is the reference of all server settings.
+This section has only the rules that the code must follow.
 
-Browser/SPA build-time variables follow the Vite convention and are **not**
-prefixed with `QM_` (`VITE_*`); they are baked into, or injected at runtime
-into, the front-end bundle and never read by the server's `Settings`.
+- Every setting of the server is an environment variable with the prefix `QM_`.
+  `app.config.Settings` loads and checks them.
+  Invalid settings stop the startup.
+- OpenTelemetry reads its standard `OTEL_*` variables itself.
+- Some code runs before `Settings` exists, or without it.
+  It reads the environment directly: `QM_KIT_LAYERS_FILE` and `QM_KITS_ROOT`
+  (WebDAV), `QM_AUTH_DISABLED`, `QM_DEV_AUTH_ENABLED`, `QM_WEBUI_DIST`,
+  `QM_DOCS_DIST`, `QM_LOG_LEVEL`, `QM_LOG_CONFIG`, `QM_APP_VERSION` and
+  `QM_APP_CHANNEL`.
+  `Settings` also reads `server/.env`, but this code does not.
+  Start the server with `--env-file .env`, as in
+  [Development](docs/developer/development.md#backend).
+- The build of the web UI reads variables with the prefix `VITE_`.
+  The server never reads them.
 
-| Variable | Required | Purpose |
-| --- | --- | --- |
-| `QM_OIDC_ISSUER` | yes | Issuer URL of the OpenID Connect provider; endpoints and keys are discovered from it. |
-| `QM_OIDC_AUDIENCE` | yes | Value the `aud` claim of access tokens must contain. |
-| `QM_OIDC_USER_ID_CLAIM` | no | Claim holding the stable user id (default `sub`). |
-| `QM_RESOURCE_BASE_URL` | yes | Public origin (scheme+host) as reached by the browser; drives OAuth metadata + SPA redirect URIs. |
-| `QM_WEBUI_OIDC_CLIENT_ID` / `QM_MCP_CLIENT_ID` | no | Public client ids of the web UI and of MCP clients. |
-| `QM_KITS_ROOT` | no* | Kit catalog directory. Required at runtime (the catalog is external); the Docker image defaults it to `/data/kits`. |
-| `QM_CLIENT_REGISTRY_PATH` / `QM_APP_TOKENS_PATH` | no | JSON state files; persist on the data volume in production. |
-| `QM_APP_TOKEN_MAX_ABSENCE_DAYS` | no | Days without a login of the owner after which app tokens are rejected (default 30). |
-| `QM_DAV_REQUIRE_TLS` | no | Refuse WebDAV Basic over plain HTTP (default true). |
-| `QM_KIT_LAYERS_FILE` | no | TOML file of kit layers and teams (see [Roles, teams and visibility](#roles-teams-and-visibility)); overrides `QM_KITS_ROOT`. Read at startup; invalid file fails startup. |
-| `QM_ROLE_CLAIMS` | no | Claim paths that list the caller's roles, merged (default `realm_access.roles,resource_access.{audience}.roles,roles`). |
-| `QM_ADMIN_ROLE` / `QM_EDITOR_ROLE` | no | Names of the two rights roles (default `ai-skill-admin`, `ai-skill-editor`). |
-| `QM_PRIVATE_KITS_ROOT` | no | Folder of the users' private kits; one subfolder per owner. |
-| `QM_WEBUI_DIST` | no | Built SPA directory; unset → SPA not served. |
-| `QM_OAUTH_SCOPES` | no | Scopes the web UI requests and MCP clients are told to request. |
-| `QM_COPILOT_AUTH_ENABLED` / `QM_COPILOT_AUTH_TIMEOUT_SECONDS` / `QM_COPILOT_AUTH_SCOPE` | no | Fixed-header auth for clients that cannot present a bearer token. |
-| `QM_TLS_CA_BUNDLE` / `QM_TLS_INSECURE_SKIP_VERIFY` | no | TLS verification for calls to the identity provider. |
-| `QM_GITHUB_OWNER` / `QM_GITHUB_REPO` / `QM_GITHUB_TOKEN` / `QM_GITHUB_DEFAULT_ASSIGNEE` | no | Enable GitHub issue materialization for gap requests. |
-| `QM_DEV_AUTH_ENABLED` / `QM_DEV_SHARED_SECRET` / `QM_DEV_ROLES` | no | **Dev only** — local auth bypass and the roles of its tokens (unset: every configured role). Never set in production. |
-| `QM_SELECTION_CANDIDATES` / `QM_SELECTION_MIN_SCORE` | no | `resolve_kits` selects kits by their descriptions (BM25 + embeddings, reciprocal rank fusion), only over kits the caller may see; with `QM_LLM_*` set, the LLM reranks the top `QM_SELECTION_CANDIDATES` (default 25). `QM_SELECTION_MIN_SCORE` (default 0.55, for the default embedding model; 0 turns it off) is the cosine similarity the best kit must reach: below it the kits are listed with `confidence` `low` and none is inlined, unless the LLM rerank succeeded. The `engine` diagnostic is `hybrid`, `bm25` (no embeddings) or either with `+rerank`. Read per request. |
-| `QM_ELICITATION_ENABLED` | no | `true` (default) lets `resolve_kits` ask the user to clarify when the call is interactive and the client can be asked; `false` never asks. Open questions are returned as `needs_clarification` either way. |
-| `QM_DOMAIN_MIN_SCORE` / `QM_DOMAIN_MAX_GAP` / `QM_DOMAIN_SURE_SCORE` | no | When a caller's `context` fits a domain (see [Caller context](#caller-context)): how much closer it must be to the domain than to the closest everyday field (default -0.08), how far below the closest domain another may lie to fit clearly (0.08, at least 0), and the score from which it fits clearly (0). They belong to the embedding model. Read per request. |
-| `QM_UNPINNED_POLICY` | no | `latest` (default) or `earliest`: how a multi-version kit no pin covers is served. |
-| `QM_PIN_PROFILES_FILE` | no | TOML file of server-side pin profiles matched by a token claim; invalid file fails startup. |
-| `QM_VERSION_POLICY_FILE` | no | Per-kit `min_version` / `deprecated` majors; `min_version` lifts unpinned picks. |
-| `QM_KNOWN_TOOLS_FILE` | no | Plain text list of known tool IDs; kits whose `requires_tools` name others get a catalog warning. Unset = no check; unreadable file fails startup. |
-| `QM_SKILLS_LISTING` | no | `none` (default) or `all`: what `skills/list` and `resources/list` advertise of the kits served as skills (see [Kits as MCP skills](#kits-as-mcp-skills)). |
-| `QM_MCP_INSTRUCTIONS_FILE` | no | Markdown file served verbatim as the MCP `instructions`, replacing the bundled text; invalid file fails startup. |
-| `QM_LOG_LEVEL` / `QM_LOG_CONFIG` | no | Runtime-configurable logging. |
+These settings concern the server and the web UI.
+The server puts them into `/config.js` ([Runtime config](#runtime-config-spa))
+or returns them from `GET /api/integration`:
 
-`server/.env.example` enumerates every variable with inline guidance.
+- `QM_RESOURCE_BASE_URL`: the public origin of the server.
+  The redirect addresses of the web UI, the OAuth metadata and the MCP address
+  come from it.
+- `QM_OIDC_ISSUER`: the identity provider that the web UI signs in at.
+  The server accepts only the tokens of this provider.
+- `QM_WEBUI_OIDC_CLIENT_ID` and `QM_MCP_CLIENT_ID`: the public client ids of the
+  web UI and of MCP clients.
+- `QM_OAUTH_SCOPES`: the scopes that the web UI requests, and that the server
+  tells MCP clients to request.
+- `QM_AUTH_DISABLED`: the web UI does not sign in, and the server accepts every
+  request.
+- `QM_COPILOT_AUTH_ENABLED`: the *Connect* page shows a guide for clients with
+  fixed headers.
 
 ## Kit version resolution
 
-The MCP kit tools (`resolve_kits`, `get_kit`) serve one
-major version per kit, chosen by the first rule that applies
-(`app.kits.resolve_effective_version`):
+`resolve_kits` and `get_kit` serve one major version of each kit.
+The first rule that applies selects it (`app.kits.resolve_effective_version`):
 
-1. An explicit `version` argument.
-2. The caller's pin: the `pins` entry (`resolve_kits`) or `pin` argument.
-3. The pin of the first server-side pin profile whose `match` claim the
-   caller's validated token carries (`QM_PIN_PROFILES_FILE`).
-4. The unpinned policy: the matching profile's `unpinned`, else
-   `QM_UNPINNED_POLICY` (`earliest` or `latest`).
+1. The `version` argument of `get_kit`.
+2. The pin of the caller: an entry in `pins` (`resolve_kits`), or `pin`
+   (`get_kit`).
+3. The pin of the first pin profile that matches a claim of the caller's token
+   (`QM_PIN_PROFILES_FILE`).
+4. The policy for kits without a pin: `unpinned` of the matching profile, else
+   `QM_UNPINNED_POLICY` (`latest` or `earliest`).
 
-A pin (rule 2 or 3) to a major that does not exist falls through to rule 4
-with a `pin-invalid` advisory; a caller pin, valid or not, shadows the profile
-pin. The `min_version` floor of `QM_VERSION_POLICY_FILE` lifts a rule-4 pick
-only. A multi-version kit served below its latest major without a valid pin
-carries a `version_advisory`. The server stores no per-caller pins: callers
-pass them on every call, from their prompt or a repo's `.quartermaster.toml`.
+- A pin of the caller has priority over the pin of a profile, also if its major
+  version does not exist.
+- A pin to a major version that does not exist has no effect: rule 4 applies.
+  The `version_note` of the kit names the pin.
+- `min_version` in `QM_VERSION_POLICY_FILE` raises a selection of rule 4 only.
+- In `resolve_kits`, a kit that is not served at its latest major version has a
+  `version_note`, with or without a pin.
+- The server does not store the pins of callers.
+  Callers send them with each call, from their prompt or from
+  `.quartermaster.toml`.
 
-Claims reach the MCP tools through `app.identity.current_claims()`: the full
-claim set of a validated JWT, the user id claim and `azp` set to the client id
-for fixed-header clients, the user id claim alone for app tokens, and `sub` in
-auth-less mode.
+Pin profiles match the claims that `app.identity.current_claims()` returns:
+
+- for an access token: all claims
+- for a client with fixed headers: the user id claim and `azp`, both with the
+  client id
+- for an app token: the user id claim only
+- without authentication: `sub`
 
 ## Roles, teams and visibility
 
-**Roles** come from the caller's access token (`app.roles`, claim paths in
-`QM_ROLE_CLAIMS`) and are never stored except with app tokens. `app.authz`
-decides:
+**Roles** come from the caller's access token (`app.roles`).
+`QM_ROLE_CLAIMS` lists the claim paths.
+The server stores roles only with app tokens.
+`app.authz` decides what a role allows:
 
-- `QM_ADMIN_ROLE`: change company-wide kit layers and shared prompts, list and
-  revoke all app tokens. It gives no view of teams.
-- `QM_EDITOR_ROLE`: change the layers of the teams the caller is in. Alone it
-  allows nothing.
-- A layer's `role`: membership of that team, which makes its kits visible.
-- Missing or malformed roles count as none: company-wide kits, read-only.
-  With `QM_AUTH_DISABLED=true` the local user holds every role.
+- `QM_ADMIN_ROLE`: change company-wide kit layers and shared prompts, and list
+  and revoke all app tokens.
+  This role does not show the kits of teams.
+- `QM_EDITOR_ROLE`: change the layers of the caller's own teams.
+  Without a team, this role allows nothing.
+- The `role` of a layer: membership of that team.
+  It makes the kits of the team visible.
+- No roles, or malformed roles: read company-wide kits only.
+- With `QM_AUTH_DISABLED=true`, the local user has every role.
 
-App tokens carry the roles their owner had at the latest login (by the login
-token's `iat`); a record without roles grants none.
+App tokens have the roles that their owner had at the latest sign-in, by the
+`iat` claim.
+A record without roles gives no rights.
 
-**Teams.** A kit layer with a `role` is a team's; its name is the team id
-(lowercase kebab-case). Company-wide layers shadow each other, last one wins,
-with binding sections merged in. A team's layer is never merged with another.
+**Teams.**
+A kit layer with a `role` belongs to a team.
+The name of the layer is the team id, in lowercase kebab-case.
+If two company-wide layers have a kit of the same name, the last layer wins.
+The binding sections of the lower layers stay in the kit.
+The server never merges the layer of a team with another layer.
 
-**Visibility.** `app.visibility` decides what a caller sees, and every surface
-asks it: MCP tools, skills, REST, WebDAV and metrics. Visible are the
-company-wide layers, the caller's teams' layers, single kits one of
-those teams subscribes to, and the caller's private kits. A hidden kit gives
-exactly the answer of a kit that does not exist.
+**Visibility.**
+`app.visibility` decides what a caller sees.
+MCP tools, skills, the REST API, WebDAV and the metrics all use it.
+A caller sees these kits:
 
-**Kit addresses.** `team/name` always addresses a team's kit. The bare `name`
-belongs to the first of: the caller's private kit, the company-wide kit, the
-caller's teams in config order, kits they subscribe to in config order. A kit is
-listed once, under its bare name if it holds it. Tools, pins, skill URIs and
-REST accept both forms.
+- the kits of the company-wide layers
+- the kits of their teams
+- the kits that one of their teams subscribes to
+- their own private kits
 
-**Offers and subscriptions.** A team offers a kit; that alone changes nothing
-for anybody's agent. An editor of another team subscribes that team to one major
-of it, and the members of that team get the kit in that major until it
-unsubscribes or the offer is withdrawn. A subscription to a kit that is not
-offered has no effect. Offers show only over REST, for people: `GET /api/offers`,
-reads of a kit and its content under `/api/kits/layers/{team}/{name}`, and
-`offers` in `/api/kit-suggestions`. MCP tools, skills, prompts and WebDAV never
-mention one.
+The server answers for a hidden kit exactly as for a kit that does not exist.
 
-**`catalog.toml`** at the root of a kit layer (`app.catalog_rules`) holds
-`mandatory` (kit addresses as the layer's audience sees them), `[offer]` (own
-kit to the day it was offered), `[subscribe]` (`team/name` to the major
-followed) and `[domains.<id>]` with a `description`. The two tables in the middle
-have no effect in a company-wide layer. The file is read on every request. A malformed part counts as empty
-and adds a catalog warning, so a broken file offers nothing. A file over 256 KB
-is ignored as a whole. API edits keep comments and formatting.
+**Kit addresses.**
+`team/name` always means the kit of that team.
+The name without a team belongs to the first of these kits:
 
-**Kits that cannot be loaded** (`index.toml` or `applicability.json` malformed or
-over 256 KB, a section file missing or no UTF-8) are never selected. Those who
-see the layer get them listed as `broken` with the reason, and 409 for their
-content. For other teams they do not exist.
+1. the caller's private kit
+2. the company-wide kit
+3. the kit of one of the caller's teams, in the order of the layers file
+4. a kit that these teams subscribe to, in the order of the layers file
+
+A list contains each kit once.
+Tools, pins, skill URIs and the REST API accept both forms.
+The REST routes for shared kits (`/api/kits`) do not include private kits.
+These have their own routes under `/api/private-kits`.
+
+**Offers and subscriptions.**
+When a team offers a kit, nothing changes for the agents of other teams.
+An editor of another team subscribes that team to one major version.
+The members of that team then get this major version.
+This stops when the team unsubscribes or the owner withdraws the offer.
+A subscription to a kit that is not offered has no effect.
+
+Offers are for people, so only the REST API shows them:
+
+- `GET /api/offers`
+- the read routes of one kit under `/api/kits/layers/{team}/{name}`
+- `offers` in the answer of `/api/kit-suggestions`
+- the pages of a team under `/api/teams`
+
+MCP tools, skills, prompts and WebDAV never name an offer.
+
+**`catalog.toml`** at the root of a kit layer (`app.catalog_rules`) has these
+parts:
+
+- `mandatory`: kit addresses, as the audience of the layer sees them.
+- `[offer]`: a kit of the layer, with the day of the offer.
+- `[subscribe]`: `team/name`, with the major version.
+- `[domains.<id>]`: a domain with a `description`.
+
+`[offer]` and `[subscribe]` have no effect in a company-wide layer.
+The server reads the file for each request.
+A malformed part counts as empty and adds a catalog warning, so a broken file
+offers nothing.
+The server ignores a file of more than 256 KB.
+Changes through the API keep the comments and the format of the file.
+
+**Broken kits.**
+The server never selects a kit that it cannot load.
+Examples are a malformed `index.toml` or `applicability.json`, one of more than
+256 KB, a missing section file, and a section file that is not UTF-8.
+Callers who see the layer get the kit in lists, with `broken` and the reason,
+and 409 for its content.
+For other teams, the kit does not exist.
 
 ## Caller context
 
-`resolve_kits` takes an optional `context` (string): one or two sentences on
-what the work is about, who it is for and its field. A kit major may tag itself
-with `domains = [...]` in `instructions/index.toml`; the `catalog.toml` files
-declare the domains. Layers merge in order, so a later one can redefine an id.
-A kit a team subscribes to brings the ids it is tagged with, and never redefines
-one the team's own layers declare.
+`resolve_kits` takes an optional `context`: one or two sentences on what the
+work is about, who it is for and its field.
+A major version of a kit can name domains with `domains = [...]` in
+`instructions/index.toml`.
+The `catalog.toml` files declare these domains.
+The layers merge in order, so a later layer can define a domain again.
+A kit that a team subscribes to brings its own domains.
+It never changes a domain that the caller's own layers declare.
 
-With a context, a kit whose served major is tagged only with declared domains
-that the context does not fit is left out, mandatory kits included. Untagged
-kits always stay, and undeclared tags do not count. A context fits a domain when
-it is about as close to the domain's closest description phrase as to the
-closest of a fixed list of everyday fields (`QM_DOMAIN_MIN_SCORE`), and lies
-close enough to the closest domain (`QM_DOMAIN_MAX_GAP`). One further away fits
-unclearly from `QM_DOMAIN_SURE_SCORE` on, and not at all below it. Its kits rank
-behind the others, unless an LLM reranked them. Without a ready embedding model
-nothing is left out.
+With a context, the server leaves out the kits that are made only for other
+domains, also mandatory kits.
+Kits without a declared domain always stay.
+These rules decide if a context fits a domain (`app.domain_matching`):
 
-`left_out_by_context` in the response has, per domain, the number of kits left
-out and of mandatory ones among them, plus a hint for the agent. It is absent
-when nothing was left out.
+1. The context fits a domain if it is about as close to the best phrase of the
+   domain's description as to the closest everyday field.
+   The list of everyday fields is fixed.
+   `QM_DOMAIN_MIN_SCORE` is the limit.
+2. The fit is clear only from `QM_DOMAIN_SURE_SCORE` on.
+3. The fit is also not clear if another domain is closer by more than
+   `QM_DOMAIN_MAX_GAP`.
+   Such a distant domain fits only from `QM_DOMAIN_SURE_SCORE` on.
+   Its kits come after the other kits, unless an LLM changed the order.
 
-A domain that fits with a score below `QM_DOMAIN_SURE_SCORE`, or that lies beyond
-`QM_DOMAIN_MAX_GAP`, is unclear. A kit
-that stays only because of unclear domains lists them under `only_for` and is
-never inlined, whatever its rank. `unsure_by_context` then has these `domains`
-and a hint: the agent judges, and skips these kits, mandatory ones included,
-when its work is in none of the fields. Both are absent when every fit is clear.
+If `QM_DOMAIN_SURE_SCORE` is not above `QM_DOMAIN_MIN_SCORE`, every fit is clear
+and distant domains do not fit.
+Without a ready embedding model, the server leaves out nothing.
 
-Mandatory kits that remain carry `mandatory: true`
-and are appended as pointers after the `limit` cut.
+These fields of the response exist only when they apply:
 
-When a call carries no context, the response still carries the kits and, once
-per conversation, `needs_clarification` with
-`reason` `no_context`: an instruction for the agent, never asked of the user
-through MCP elicitation. `include_diagnostics=true` reports `context_source`
-(`none`, `agent`), `context_filter` (`none`, `applied`, `skipped`) and the
-fitting `domains`. The context is never logged or stored; with an LLM
-configured, the rerank prompt contains it.
+- `left_out_by_context`: for each domain, the number of kits that the server
+  left out and how many of them are mandatory, with a hint for the agent.
+- `only_for` on a kit: the kit stays only because of domains without a clear
+  fit, and the field names them.
+  The server never includes the sections of such a kit.
+- `unsure_by_context`: these domains, with a hint.
+  The agent decides, and skips the kits if its work is in none of the domains.
+  This is also true for mandatory kits.
+
+Mandatory kits that stay have `mandatory: true`.
+If the task does not match such a kit, the server adds it after the `limit`,
+without its sections.
+
+If a call has no context, the response still has the kits.
+Once in each conversation it also has `needs_clarification` with the reason
+`no_context`.
+This is an instruction for the agent.
+The server never asks the user for the context.
+
+`include_diagnostics=true` adds `context_source` (`none` or `agent`),
+`context_filter` (`none`, `applied` or `skipped`) and the `domains` that fit.
+The server never logs or stores the context.
+If an LLM is configured, the prompt for the order of the kits contains the
+context.
 
 ## Conversations
 
-`resolve_kits` returns a `session_id`, and `resolve_kits` and `get_kit` take one
-(`app.conversation`). It stands for one agent's context window. An MCP session
-does not: the sessionless protocol has none, and subagents share the session of
-the agent that started them. The server continues an id only if this process
-gave it to the same subject and it was used within `QM_RESOLVE_DEDUP_TTL_SECONDS`.
-Any other id is no error: `resolve_kits` starts a new conversation and returns
-its id, `get_kit` answers as if none was passed.
+`resolve_kits` returns a `session_id`.
+Agents send it with later calls of `resolve_kits` and `get_kit`
+(`app.conversation`).
+It stands for the context window of one agent.
+An MCP session is not the same: the sessionless protocol has none, and subagents
+share the session of the agent that started them.
 
-- **Dedup.** `always_load` sections the conversation got from `resolve_kits` or
-  `get_kit` are left out of `always_load_markdown`, and their ids listed under
-  `already_delivered`.
-- **`next_step`** (string or `null`) names the returned kits of which the
-  conversation got no text: mandatory ones, those to load if the description
-  fits, and those to judge by `only_for`. It asks the agent to pass the
-  `session_id` on. It never claims that an agent has a kit.
-- Skill files are read without an id. They count neither for the dedup nor for
-  `next_step`.
+The server continues a conversation if these conditions are true:
 
-With `QM_RESOLVE_DEDUP_ENABLED=false` there is no `session_id`, and every
-response is complete. Ids live in memory only and are never logged, exported or
-stored with the metrics.
+- The same process gave the id to the same user.
+- The last use was less than `QM_RESOLVE_DEDUP_TTL_SECONDS` ago.
+- The server still has the conversation.
+  It keeps the latest `QM_RESOLVE_DEDUP_MAX_SESSIONS`.
+
+Another id is not an error.
+`resolve_kits` starts a new conversation and returns its id.
+`get_kit` answers as without an id.
+
+- **No repeated text.**
+  `always_load_markdown` leaves out the sections that the conversation already
+  got from `resolve_kits` or `get_kit`.
+  `already_delivered` lists their ids.
+- **`next_step`** is a string or `null`.
+  It names the returned kits of which the conversation has no text: the
+  mandatory kits, the kits to load if the description fits, and the kits to
+  judge by `only_for`.
+  It also asks the agent to send the `session_id`.
+- **Skill files** have no id.
+  They change neither of these two.
+
+With `QM_RESOLVE_DEDUP_ENABLED=false` there is no `session_id`, and each
+response is complete.
+Ids are in memory only.
+The server never logs or exports them, and never stores them with the metrics.
 
 ## Kits as MCP skills
 
-Every kit major a caller can see is served as an Agent Skill over the MCP
-Skills extension (`io.modelcontextprotocol/skills`, SEP-2640, beta), by
-`app.skills.provider.KitSkillProvider`. The server advertises the extension
-and the `resources` capability; `skills/list` and `skills/get` are bound on
-the sessionless `2026-07-28` protocol only, `resources/read` on both eras.
+`app.skills.provider.KitSkillProvider` serves each visible major version of a
+kit as an Agent Skill.
+It uses the MCP Skills extension (`io.modelcontextprotocol/skills`, SEP-2640,
+beta).
+The server announces the extension and the `resources` capability.
+`skills/list` and `skills/get` exist only on the sessionless protocol
+`2026-07-28`.
+`resources/read` exists on all protocol versions.
 
-- **URI scheme.** `skill://v<N>/<kit>/<file>`, or
-  `skill://v<N>/<team>/<kit>/<file>` for a kit addressed as `team/name`: the
-  skill path is everything before the file, its last segment (the skill
-  `name`) is the kit name, and
-  `<file>` is `SKILL.md` or `<section-id>.md`. A kit whose name is not a valid
-  Agent Skills name (lowercase letters, digits, single hyphens, at most 64
-  characters), or whose optional `applicability.json` is invalid, is not
-  served as a skill. `skill://v<N>/<kit>/_manifest` is
-  FastMCP's JSON file listing for clients without the extension.
-- **`SKILL.md` generation.** Generated per kit major from the merged kit
-  (binding sections and layer shadowing as for `get_kit`). Frontmatter, in this
-  order: `name` (kit name), `description` (the major's `index.toml` summary,
-  cut to 1024 characters), `metadata.version` (`v<N>`) and, when the manifest
-  declares any, `metadata.requires-tools` (the `requires_tools` IDs joined by
-  spaces). Values are JSON string literals, which YAML reads as double-quoted
-  scalars. The body is the `always_load` sections exactly as `resolve_kits`
-  inlines them, then a `## More in this skill` list linking each other
-  section as `[<title>](<id>.md): <gloss>`.
-- **Files.** `SKILL.md` plus one `<id>.md` per section that is not
-  `always_load`, with the text `get_kit(name, sections=[id])` returns.
-  `always_load` sections are not served as separate files. A section with id
-  `SKILL`, or a skill over 512 files or 16 MiB, makes the kit major
-  unservable as a skill.
-- **Digests.** Each file's digest is `sha256:<hex>` of the served bytes and
-  its size is their length. Generation is deterministic, so a digest changes
-  only when the content does. Generated skills are cached per kit major and
-  caller layer set, keyed by a stat signature (majors per layer,
-  `applicability.json` stat, and name, size, mtime and inode of every file in
-  the major's `instructions/` in each layer); a catalog write is served on the
-  next request.
-- **Visibility.** As everywhere
-  ([Roles, teams and visibility](#roles-teams-and-visibility)). For a caller who
-  may not see a kit its URIs do not
-  exist: `skills/get` fails with `-32602`, `resources/read` with "resource
-  not found".
-- **Listing.** `QM_SKILLS_LISTING` (read per request): `none` (default) makes
-  `skills/list` and `resources/list` advertise no kit; `all` advertises
-  every visible kit major. `skills/get` and `resources/read` serve every
-  visible kit major regardless. Results carry `ttlMs: 0` and
-  `cacheScope: "private"`.
-- **The guide.** `skill://using-quartermaster/SKILL.md` is no kit: it is the
-  canned prompt `using_quartermaster`, the same for every caller and always
-  listed. The server instructions name both.
-- **`resolve_kits`.** Each returned kit carries `skill`, the `SKILL.md` URI
-  of the major it selected
-  ([Kit version resolution](#kit-version-resolution)); omitted when that
-  major is not servable as a skill. Digests stay out of the response (it is
-  model context); `skills/get` lists them.
-- **Dedup.** A read is always served in full and does not count as delivered
-  ([Conversations](#conversations)). Clients compare the digests `skills/get`
-  lists instead.
+- **URI.**
+  `skill://v<N>/<kit>/<file>`, or `skill://v<N>/<team>/<kit>/<file>` for a kit
+  with the address `team/name`.
+  `<file>` is `SKILL.md` or `<section-id>.md`.
+  The name of the skill is the name of the kit.
+  `skill://v<N>/<kit>/_manifest` is a JSON list of the files, for clients
+  without the extension.
+- **Not served.**
+  A kit is not a skill if its name is not a valid Agent Skills name.
+  Valid names have at most 64 characters: lowercase letters, digits and single
+  hyphens.
+  Other causes are an invalid `applicability.json`, a section with the id
+  `SKILL` that is not `always_load`, more than 512 files, and more than 16 MiB.
+- **`SKILL.md`.**
+  The server generates it from the merged kit, as for `get_kit`.
+  - The frontmatter has this order: `name`, `description`, `metadata.version`
+    (`v<N>`) and `metadata.requires-tools`.
+    `description` is the summary from `index.toml`, with at most 1024
+    characters.
+    `requires-tools` exists only if the kit names tools, separated by spaces.
+    The values are JSON strings, which are also valid YAML.
+  - The body has the `always_load` sections, exactly as `resolve_kits` returns
+    them.
+    After them, the list `## More in this skill` links each other section as
+    `[<title>](<id>.md): <gloss>`.
+- **Section files.**
+  Each section that is not `always_load` is a file `<id>.md`.
+  Its text is the text of `get_kit(name, sections=[id])`.
+  An `always_load` section has no file.
+- **Digests.**
+  The digest of a file is `sha256:<hex>` of its bytes, and the size is their
+  number.
+  The same content always gives the same digest.
+  The server keeps generated skills in memory until a source file changes, so
+  the next request gets a changed kit.
+- **Visibility.**
+  A URI of a hidden kit does not exist for the caller: `skills/get` fails with
+  `-32602`, and `resources/read` with "Resource not found".
+- **Lists.**
+  With `QM_SKILLS_LISTING=none`, `skills/list` and `resources/list` contain no
+  kit.
+  With `all`, they contain each visible major version.
+  `skills/get` and `resources/read` work for each visible kit with both values.
+  The results have `ttlMs: 0` and `cacheScope: "private"`.
+- **The guide.**
+  `skill://using-quartermaster/SKILL.md` is not a kit.
+  It has the text of the canned prompt `using_quartermaster`, for every caller,
+  and is always in the lists.
+  The server instructions name both.
+- **`resolve_kits`.**
+  `skill` of a kit is the URI of the `SKILL.md` of the major version that the
+  server selected ([Kit version resolution](#kit-version-resolution)).
+  It is absent if this major version is not a skill.
+- **Repeated reads.**
+  The server always sends a skill file in full, and a read does not count as
+  delivered ([Conversations](#conversations)).
+  Clients can compare the digests of `skills/get`.
 
 ## REST API (`/api`)
 
-Design follows `module-api-design`.
+`GET /api/openapi.json` is the OpenAPI document, and `/api/docs` shows it.
+Both are public.
 
-- **Media type.** All `/api` requests must send `Accept:
-  application/vnd.instructions+json; v=1` (strict negotiation — bare
-  `application/json`/`*/*` → **406**). Every `/api` response carries the same
-  vendor `Content-Type`. **API versioning is by media type (`v=`), never by
-  URL path segment.** The `{version}` path segments under `/api/kits` are
-  kit-catalog *major versions* (domain data), not API versions.
-- **URLs are nouns**, alternating collection/resource nodes, no verbs, no file
-  extensions.
-- **Status codes.**
-  - `POST` that creates a resource → **201 Created** with a `Location` header
-    pointing at the new resource URL.
-  - `PUT` is idempotent replacement → **200**; the resources here
-    (`applicability`, sections) are addressed by a known key, so a created-vs-
-    replaced distinction is not surfaced. The mandatory list, offers and subscriptions of
-    `/api/teams/{id}` and `/api/company-catalog` are the exception: `PUT`
-    answers **201** when it changed the list and **200** when not.
-  - `DELETE` is idempotent → **204 No Content**, no body, and a no-op (still
-    204) when the target is already absent. On these lists it answers
-    **200** with the refreshed page.
-- **PATCH strategy.** Not currently offered. If partial updates are added, use
-  JSON Merge Patch (RFC 7386) with the vendor media type; record the decision
-  here first.
-- **Long-running jobs.** None today. If added, return `202 Accepted` with a
-  `Location` pointing at a status resource under `/api`.
-- **Rights.** A caller without the right to change a visible resource gets
-  **403**; a resource the caller may not see gives **404**, also on writes.
-  `editable` on a kit says whether this caller may change it.
-- **Client identification.** Non-browser clients must register their
-  `User-Agent` (`POST /api/clients`, idempotent) before calling `/api`;
-  unregistered non-browser UAs get **403** pointing at the registration route.
-  This is an identification aid, not an auth gate.
-- **Errors** are `{"detail": "..."}` with the mapped status (404/409/422/400).
+- **Media type.**
+  Each request must send `Accept: application/vnd.instructions+json; v=1`.
+  The server answers 406 to a request without it, also for `application/json`
+  and `*/*`.
+  Successful answers have this `Content-Type`.
+  Errors have `application/json`.
+- **Versions.**
+  The media type contains the version of the API (`v=`).
+  URLs never contain it.
+  `{version}` in a URL below `/api/kits` is a major version of a kit.
+- **URLs** are nouns.
+  Collections and resources alternate, without verbs and file extensions.
+- **`POST`** that creates a resource answers 201, with its address in
+  `Location`.
+  `POST /api/kit-suggestions` creates nothing and answers 200.
+  It takes the context in the body, because the context must not get into
+  addresses and logs.
+- **`PUT`** replaces a resource and answers 200.
+  The answer does not say if the resource is new.
+- **`DELETE`** answers 204 without a body, also if the resource does not exist.
+- **Lists of a team.**
+  The mandatory kits, offers and subscriptions of `/api/teams/{id}`, and the
+  mandatory kits of `/api/company-catalog`, are different.
+  `PUT` answers 201 if it changed the list, else 200.
+  `DELETE` answers 200.
+  Both return the new state of the page.
+- **`PATCH`** does not exist.
+  If you add it, use JSON Merge Patch (RFC 7386) with the vendor media type, and
+  write the decision here first.
+- **Long jobs.**
+  `POST /api/eval/resolution` answers 202 with a `job_id` in the body, without a
+  `Location`.
+  `GET /api/eval/resolution/{job_id}` returns the state, and the report when the
+  job is complete.
+  Jobs are in the memory of one process.
+  They do not survive a restart.
+- **Rights.**
+  403 means that the caller sees the resource but may not change it.
+  404 means that the resource does not exist or that the caller may not see it,
+  also for a write.
+  `editable` on a kit says if this caller may change it.
+- **Client identification.**
+  A client that is not a browser must register its `User-Agent` with
+  `POST /api/clients`.
+  Without it, `/api` answers 403 and names this route.
+  This identifies clients.
+  It is not access control.
+- **Limits.**
+  A caller can create 10 app tokens in one minute, and an address can register
+  20 clients in one minute.
+  More requests get 429 with `Retry-After`.
+- **Errors** are `{"detail": "..."}`.
+  If the request does not match the schema, the server answers 422 and `detail`
+  is a list.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | An invalid name in the address |
+| 401 | No valid credential |
+| 403 | No right, a read-only layer or an unknown client |
+| 404 | Does not exist, or is hidden from the caller |
+| 406 | The media type is missing |
+| 409 | Conflict, a broken kit or a malformed `catalog.toml` |
+| 422 | Invalid content |
+| 429 | Too many requests |
 
 ## Authentication
 
-Architecture follows `module-auth-oidc`; the Python resource server follows
-`module-auth-oidc-python`; the SPA follows `module-auth-oidc-vue`.
-
-- **Provider strategy: Option A — true OIDC.** Any provider with a discovery
-  document and JWT access tokens works. There is no `/auth/exchange` endpoint
-  and no provider-adapter layer.
-- **Resource server.** `JWTAuthMiddleware` validates RS256/ES256 bearer JWTs
-  against the provider's signing keys (discovered, cached, auto-rotating).
-  `iss`, `aud`, `exp` and the user id claim are required; a token that cannot
-  be checked because the provider is unreachable is rejected. Only `/api` and `/kits`
-  require auth; the SPA shell, `/config.js`, health probes, and the well-known
-  documents are public. Validation is enforced in middleware (not a per-route
-  `Depends`) because the protected surface is the mounted FastMCP ASGI app, not
-  individual route handlers.
-- **Public client + PKCE.** The browser runs the authorization-code + PKCE
-  (S256) flow; the public client uses `token_endpoint_auth_method=none` and
-  never holds a client secret.
-- **Token storage (SPA).** Tokens are held by `oidc-client-ts` in
-  `sessionStorage` (cleared when the tab closes; not shared across tabs) — a
-  deliberate trade-off favouring reduced persistence over cross-tab silent SSO.
-  Silent renew is enabled; a re-auth loop breaker trips after repeated 401s to
-  avoid redirect storms.
-- **Dev bypass.** `module-dev-auth-bypass` — two independent gates
-  (`QM_DEV_AUTH_ENABLED`, `QM_DEV_SHARED_SECRET`), both off by default, inert in
-  production, and the `/auth/dev/*` router is a plain 404 unless explicitly
-  enabled.
-- **WebDAV (`/dav`).** HTTP Basic `username:app-token`; app tokens are
-  server-issued opaque secrets stored hashed and bound to the minting
-  user id. They also work as bearer tokens on `/api` and `/kits`, and as Basic
-  password on `/metrics`. A token is rejected once its owner has not signed in
-  at the identity provider for `QM_APP_TOKEN_MAX_ABSENCE_DAYS` (default 30), and
-  an app token cannot mint another. Admins list and revoke all tokens through
-  `GET /api/admin/app-tokens` and `DELETE /api/admin/app-tokens/{id}`. Basic over non-TLS is refused unless `QM_DAV_REQUIRE_TLS=false`.
+- **Provider.**
+  The server accepts any OpenID Connect provider with a discovery document and
+  JWT access tokens.
+  There is no `/auth/exchange` endpoint and no code for one provider only.
+- **Protected paths.**
+  `/api`, `/kits` and `/dav` need a credential.
+  `/metrics` needs an app token, unless `QM_METRICS_ALLOW_ANONYMOUS=true`.
+  These paths are public: the web UI, `/config.js`, `/changelog.json`, `/docs`,
+  `/api/docs`, `/api/openapi.json`, the health probes and `/.well-known/`.
+- **Access tokens.**
+  `JWTAuthMiddleware` checks RS256 and ES256 tokens with the signing keys of the
+  provider.
+  It finds the keys through the discovery document and loads new keys when the
+  provider changes them.
+  A token must have the correct `iss` and `aud`, a valid `exp` and the user id
+  claim.
+  If the provider does not answer and the server cannot check a token, it
+  rejects the token.
+- **Why middleware.**
+  The MCP endpoint is a mounted ASGI application, not a FastAPI route.
+  Therefore a route dependency cannot protect it.
+- **Fixed headers.**
+  With `QM_COPILOT_AUTH_ENABLED=true`, the server also accepts `X-Client-Id` and
+  `X-Client-Secret`.
+  It checks them at the provider with the `client_credentials` grant.
+  If the provider does not answer, the server answers 503.
+- **Sign-in in the web UI.**
+  The browser uses the authorization code flow with PKCE (S256).
+  The client is public and never has a client secret.
+- **Tokens in the web UI.**
+  `oidc-client-ts` keeps the tokens in `sessionStorage`.
+  They end with the browser tab, and tabs do not share them.
+  This is a decision: a short life of the tokens is more important than one
+  sign-in for all tabs.
+  The web UI renews its token without a new sign-in.
+  After a 401, it sends the user to the provider once.
+  If the next answer is also 401, it shows an error, so that it cannot redirect
+  forever.
+- **App tokens.**
+  The server creates them, stores only their hash and binds them to the user.
+  They are the password for HTTP Basic on `/dav` and `/metrics`, with any
+  username.
+  They are also bearer tokens for `/api` and `/kits`.
+  The server rejects an app token when its owner did not sign in for
+  `QM_APP_TOKEN_MAX_ABSENCE_DAYS`.
+  An app token cannot create another app token.
+  Admins list and revoke all app tokens with `GET /api/admin/app-tokens` and
+  `DELETE /api/admin/app-tokens/{id}`.
+- **WebDAV.**
+  `/dav` refuses plain HTTP unless `QM_DAV_REQUIRE_TLS=false`.
+- **Bypass for development.**
+  Two settings control it, and both are off by default.
+  `QM_DEV_SHARED_SECRET` makes the server accept HS256 tokens.
+  `QM_DEV_AUTH_ENABLED` adds the routes `/auth/dev/*` that create them.
+  Never set them in production.
+- **No authentication.**
+  `QM_AUTH_DISABLED=true` removes all checks, also for `/dav` and the client
+  identification.
+  Every caller is the user `local` with every role.
 
 ## Shared data types
 
-The SPA's business-object interfaces (`webui/src/types/`) are the agreed shape
-of the API payloads. They are currently hand-maintained and kept in sync with
-the FastAPI/Pydantic response models by review; the OpenAPI document
-(`/openapi.json`, served behind auth) is the reference. If drift becomes a
-problem, generate the TS types from the OpenAPI schema rather than editing them
-by hand.
+The TypeScript interfaces in `webui/src/types/` describe the answers of the API.
+People write and review them by hand.
+The OpenAPI document describes the requests in full, but most answers only as an
+object.
+Therefore, change the interface and the server in the same pull request.
+Do not generate types from the OpenAPI document before the server declares its
+response models.
 
+(runtime-config-spa)=
 ## Runtime config (SPA)
 
-Per `module-runtime-config-spa`, the SPA is built once and configured at
-runtime: the server renders `/config.js` (`window.__APP_CONFIG__`) from
-`Settings`, with `VITE_*` build-time values as a dev fallback. Only public,
-non-secret values are exposed (OIDC authority, public client id, redirect
-URIs, same-origin API base). Security toggles (e.g. the dev-auth flag) are
-never placed in the runtime global.
+One build of the web UI runs with any configuration.
+The server creates `/config.js` from `Settings`, and this file sets
+`window.__APP_CONFIG__`.
+In development the file is empty, and the web UI uses the `VITE_*` values of the
+build.
+
+`/config.js` contains only public values: the address of the provider, the
+client id, the redirect addresses, the scopes, the base address of the API, and
+`authDisabled`.
+The bypass for development is not in it.
+Only a build with the Vite development server can use this bypass, so the
+runtime configuration cannot turn it on.

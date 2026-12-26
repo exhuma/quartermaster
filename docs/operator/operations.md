@@ -1,505 +1,659 @@
-# Operations manual
+# Operations
 
-How to run the Quartermaster container in production: image, ports,
-environment variables, the volume **mounts** that matter, and a staged
-rollout of the server-side inference for `resolve_kits` — **local embeddings
-first, then an external LLM**.
+This page describes how to run the Quartermaster container: install, check,
+upgrade and repair it.
+[Configuration](configuration.md) lists all settings.
 
-For the authoritative, exhaustive list of every setting see the
-[Configuration reference](https://github.com/exhuma/quartermaster/blob/main/README.md#configuration-reference). This document is
-the operational view: what to mount, what to set, and how to verify.
+One container serves the web UI, the REST API, the MCP server, WebDAV and this
+documentation.
+It needs no database server.
 
----
+## What you need
 
-## 1. What you are running
+- A host with Docker and Docker Compose.
+- A DNS name for the server, for example `qm.example.com`.
+- A reverse proxy that serves this name over HTTPS.
+  The examples use Traefik.
+- An OpenID Connect provider, for example Keycloak or Microsoft Entra ID.
+  Follow [Authentication](authentication.md) to register Quartermaster there.
+- A kit catalog: a folder with [kits](../user/authoring-kits.md).
+  The image contains no kits.
+  You can start with an empty folder.
 
-- A single image: the FastAPI + FastMCP server **plus** the built web UI.
-  Pull `ghcr.io/exhuma/quartermaster` — track a channel
-  (`:stable`/`:beta`/`:alpha`) or pin an immutable version.
-- Listens on **port 8000** (HTTP). Put TLS in front of it (Traefik, nginx,
-  a cloud LB). **Auth terminates inside the app** (OIDC access tokens), not at the
-  proxy — the proxy only needs to terminate TLS and route the host.
-- The **kit catalog is not baked into the image.** You supply it at runtime
-  as a mount (see §3).
-- Runs as a non-root user (`appuser`, uid 1001). Everything it writes lives
-  under `/data`, which must be writable by that uid.
+For a test without a provider and a proxy, see
+[Running without authentication](#running-without-authentication-trusted-environments-only).
 
-Health probes (all unauthenticated):
+## Get the image
 
-| Path | Meaning |
-|---|---|
-| `GET /livez` (alias `GET /health`) | process is up |
-| `GET /readyz` | the kit catalog is present and loadable |
-| `GET /healthz` | full health, including whether the identity provider is reachable |
+The image is `ghcr.io/exhuma/quartermaster`.
+Its tags are release channels and versions:
 
-The MCP endpoint is served (authenticated) at `/kits/mcp`.
-
-The request pipeline: TLS terminates at your proxy, then **authentication
-terminates inside the app** — a User-Agent registration gate followed by the
-JWT/app-token middleware — before any request reaches a data surface. The web
-UI shell, `/config.js`, and the health probes stay public so the SPA can load
-and authenticate itself.
-
-```mermaid
-flowchart TB
-  client([Coding agent / browser])
-  proxy[TLS proxy: Traefik / nginx / LB]
-  client -->|HTTPS| proxy
-  proxy -->|"HTTP :8000 (data surfaces)"| ua
-
-  ua[User-Agent gate] --> jwt[JWT / app-token auth]
-  jwt -->|token valid| api[REST API &nbsp;/api]
-  jwt -->|token valid| mcp[MCP mount &nbsp;/kits/mcp]
-  jwt -->|Basic + app token| dav[WebDAV &nbsp;/dav]
-  jwt -->|401 / 403| reject[Rejected]
-
-  proxy -->|"no auth"| public[SPA shell · /config.js · /livez /readyz /healthz]
-
-  classDef gate fill:#E69F00,color:#000,stroke:#000,stroke-width:2px;
-  classDef protected fill:#0072B2,color:#fff,stroke:#000;
-  classDef open fill:#009E73,color:#fff,stroke:#000;
-  classDef stop fill:#D55E00,color:#fff,stroke:#000;
-  class ua,jwt gate
-  class api,mcp,dav protected
-  class public open
-  class reject stop
-```
-
-:::{note}
-Setting `QM_AUTH_DISABLED=true` removes both gate stages — every caller is one
-local user with all rights. See [Running without
-authentication](#running-without-authentication-trusted-environments-only).
-:::
-
----
-
-## 2. Required environment variables
-
-These four are mandatory; the server will not start without them:
-
-| Variable | Example | Notes |
-|---|---|---|
-| `QM_OIDC_ISSUER` | `https://auth.example.com/realms/company` | Issuer URL of your identity provider. See [Authentication](authentication.md) for Keycloak and Entra. Optional when `QM_AUTH_DISABLED=true`. |
-| `QM_OIDC_AUDIENCE` | `quartermaster` | Value the `aud` claim of access tokens must contain. Optional when `QM_AUTH_DISABLED=true`. |
-| `QM_RESOURCE_BASE_URL` | `https://qm.example.com` | Public origin (scheme + host) as the browser/agent reaches it. Drives OAuth metadata and SPA redirect URIs. Required even in auth-less mode. |
-| `QM_KITS_ROOT` | `/data/kits` | Path to the mounted catalog. Defaulted to `/data/kits` **in the image**, so in practice you only mount the volume. |
-
-Everything else is optional and has a safe default. The inference settings
-are covered in §4–§5.
-
-### Running without authentication (trusted environments only)
-
-For a laptop, a locked-down internal network, or plain day-to-day feature
-development, standing up an identity provider is friction you may not want. Set
-**`QM_AUTH_DISABLED=true`** to run **fully auth-less**:
-
-- The JWT auth middleware and the User-Agent registration gate are **not
-  installed** — every `/api`, `/kits`, and `/dav` request is accepted with no
-  token and no client registration.
-- Every caller is the same local user (subject `local`) with **every role**:
-  admin, editor and all teams. The web UI, the API and WebDAV can change
-  everything.
-- The OIDC discovery routes (`/.well-known/oauth-*`) are not served, and the
-  web UI skips the login flow entirely (it loads straight to the catalog).
-- `QM_OIDC_ISSUER` / `QM_OIDC_AUDIENCE` become optional; the server logs a
-  loud `AUTH DISABLED` warning at startup.
+| Tag | Content |
+| --- | --- |
+| `alpha` | The latest alpha, beta or stable release |
+| `beta` | The latest beta or stable release |
+| A version, for example `2026.12.24-beta.2` | This release only |
 
 ```bash
-docker run -d --name quartermaster -p 8000:8000 \
-  -e QM_AUTH_DISABLED=true \
-  -e QM_RESOURCE_BASE_URL=http://localhost:8000 \
-  -v qm-data:/data \
-  -v /srv/kit-catalog:/data/kits \
-  ghcr.io/exhuma/quartermaster:stable
+docker pull ghcr.io/exhuma/quartermaster:alpha
 ```
 
-:::{danger}
-**Never set `QM_AUTH_DISABLED` in a production or internet-exposed
-deployment.** It turns off *all* authentication and authorization; anyone who
-can reach the port can read and change everything. This is distinct from the dev-auth
-*bypass* (`QM_DEV_AUTH_ENABLED`), which keeps auth on but lets you mint local
-HS256 tokens to exercise the real auth path.
-:::
+In production, use a version instead of a channel.
+Then the server changes only when you change the tag.
 
----
+## Prepare the folders
 
-## 3. Mounts (the important part)
+The container keeps its state in `/data`.
+It reads the kit catalog from `/data/kits`.
 
-The image keeps **all mutable state under `/data`**. Mount what you need to
-persist; `/data` itself must be writable by uid 1001.
-
-| Container path | What it is | Persist? | Default |
-|---|---|---|---|
-| `/data/kits` | **The kit catalog.** Bind-mount your own (possibly private) catalog checkout here. Writes via the `/dav` WebDAV endpoint land here and are visible to the MCP immediately — no restart. | **Required** | `QM_KITS_ROOT=/data/kits` |
-| `/data/prompts` | Optional shared prompts catalog (see §3a). Unlike `/data/kits`, nothing needs to be mounted here at all — omitting it just means there is no shared/team prompt library, not a broken deployment. | Optional | `QM_PROMPTS_ROOT` unset |
-| `/data/private-prompts` | Per-owner private prompt overlay (used even when no shared prompts catalog is mounted). Recommended once users start authoring personal prompts, so they persist across upgrades. | Recommended | `QM_PRIVATE_PROMPTS_ROOT=server/var/private-prompts` (dev); point at a writable `/data` path in production |
-| `/data/private-kits` | Private kits of the users. The default lies inside the container: without this setting and a mounted `/data`, private kits are lost when the container is recreated. Users are kept apart by the server, but the files are plain text: whoever can read the disk can read them. | Recommended | Set `QM_PRIVATE_KITS_ROOT=/data/private-kits` |
-| `/data/layers.toml` | Optional. Declares several kit folders and the teams, for `QM_KIT_LAYERS_FILE`. Mount every folder it names. See [Kit layers](kit-layers.md) and [Roles and teams](teams.md). | Optional | unset |
-| `/data/client_registry.json` | Registered non-browser client User-Agents. | Recommended | `QM_CLIENT_REGISTRY_PATH` |
-| `/data/app_tokens.json` | App tokens (hashed) and the roles their owners had at the latest sign-in. | Recommended (if you use app tokens) | `QM_APP_TOKENS_PATH` |
-| `/data/logging.toml` | Optional `dictConfig` logging file, if you set `QM_LOG_CONFIG`. | Optional | unset |
-| `/data/pin-profiles.toml`, `/data/version-policy.toml`, `/data/known-tools.txt`, `/data/mcp-instructions.md` | Optional configuration files for `QM_PIN_PROFILES_FILE`, `QM_VERSION_POLICY_FILE`, `QM_KNOWN_TOOLS_FILE` and `QM_MCP_INSTRUCTIONS_FILE`. Read at startup: restart after an edit. A missing or malformed file stops startup. Any path inside the container works; a read-only bind mount is enough. | Optional | unset |
-
-A simple, durable layout is to mount **one named volume at `/data`** (so the
-catalog and the small JSON state files persist together) and, if your catalog
-lives elsewhere, bind-mount it over `/data/kits`:
-
-```bash
-docker volume create qm-data
-docker run -d --name quartermaster -p 8000:8000 \
-  -e QM_OIDC_ISSUER=https://auth.example.com/realms/company \
-  -e QM_OIDC_AUDIENCE=quartermaster \
-  -e QM_RESOURCE_BASE_URL=https://qm.example.com \
-  -v qm-data:/data \
-  -v /srv/kit-catalog:/data/kits \
-  ghcr.io/exhuma/quartermaster:stable
-```
-
-:::{note}
-The bind-mount over `/data/kits` shadows that subpath of the named volume —
-intentional, so your catalog is managed separately from generated state.
-Ensure both are writable by uid 1001 (`chown -R 1001:1001 /srv/kit-catalog`
-for the bind mount).
-:::
-
-### 3a. The prompts catalog (optional)
-
-Unlike the kit catalog, **no prompt source is required at all.** Leave both
-`QM_PROMPTS_ROOT` and `QM_PROMPT_LAYERS_FILE` unset and the instance still
-serves each user's private-overlay prompts (`/data/private-prompts` above) —
-only configure a shared root or layers file if you want a team-wide prompt
-library.
-
-| Variable | Purpose |
-|---|---|
-| `QM_PROMPTS_ROOT` | Single shared prompts root, mirrors `QM_KITS_ROOT`. |
-| `QM_PROMPT_LAYERS_FILE` | TOML file of ordered named prompt layers, same `[[layer]]` shape as `QM_KIT_LAYERS_FILE` — see [Kit layers](kit-layers.md) for the format. Takes precedence over `QM_PROMPTS_ROOT` when both are set. |
-| `QM_PRIVATE_PROMPTS_ROOT` | Per-owner private prompt overlay (see the mounts table above). |
-
-When `QM_PROMPT_LAYERS_FILE` is set, at least one layer must still be
-writable (same startup rule as kits) — but this requirement does **not**
-apply when it is left unset, since the zero-layer state is itself valid for
-prompts.
-
----
-
-## 4. Stage 1 — retrieval with local embeddings
-
-`resolve_kits` selects kits by retrieving them on their descriptions: BM25
-keyword search and a **local embedding model**, fused by reciprocal rank. No
-external services, fully self-hosted. It is on by default and needs no setup —
-the model is baked into the image. Without embeddings, selection runs on BM25
-only.
+| Path in the container | Content |
+| --- | --- |
+| `/data/kits` | The kit catalog |
+| `/data/private-kits` | Private kits of the users |
+| `/data/private-prompts` | Private prompts of the users |
+| `/data/client_registry.json` | Registered API clients |
+| `/data/app_tokens.json` | App tokens, as hashes |
+| `/data/metrics.db` | Figures of the *Metrics* page |
 
 :::{important}
-The published image bakes in the embedding model, so first use needs no
-network egress and no writable cache volume. An older image that predates this
-feature silently degrades to BM25 only — pull a version that ships it
-(this feature version or newer).
+Mount `/data` and `/data/kits` separately.
+If you mount only `/data`, Docker puts an anonymous volume at `/data/kits`.
+Kits in that volume are lost when you replace the container.
 :::
 
-### Settings
-
-| Variable | Default | Set it if… |
-|---|---|---|
-| `QM_EMBEDDINGS_ENABLED` | `true` | leave as-is to use embeddings; `false` selects on BM25 only. |
-| `QM_EMBEDDINGS_MODEL` | `BAAI/bge-small-en-v1.5` | you want a different `fastembed`-supported model. |
-| `QM_EMBEDDINGS_CACHE_DIR` | `/app/embeddings` | you relocate the baked model / kit-document embedding cache. Keep it off the `/data` volume — a bind mount there masks the baked model. |
-| `QM_EMBEDDINGS_MIN_SCORE` | `0.30` | tune which on-demand sections are offered. |
-| `QM_SELECTION_MIN_SCORE` | `0.55` | you change the embedding model, or want to turn the check off (`0`). See [Weak matches](#weak-matches). |
-
-No LLM variables are set, so selection is **BM25 + embeddings**.
-
-(weak-matches)=
-#### Weak matches
-
-When even the best kit is less similar to the task than
-`QM_SELECTION_MIN_SCORE`, probably no kit applies. `resolve_kits` then lists
-the kits without inlining any and reports `confidence: "low"`, and the agent
-judges from the descriptions. Nobody is asked a question.
-
-- **The value belongs to the embedding model.** `0.55` suits the default
-  model. Choose a new value when you change `QM_EMBEDDINGS_MODEL`.
-- **Other languages are flagged more often.** This happens when people write
-  in another language than the kit descriptions. An LLM rerank or a
-  multilingual embedding model helps.
-- **An LLM decides instead of the score** when one is configured and answers.
-
-### Run
+The server runs as the user with the number 1001.
+Give this user the catalog folder, because users change kits in the web UI and
+over WebDAV:
 
 ```bash
-docker run -d --name quartermaster -p 8000:8000 \
-  -e QM_OIDC_ISSUER=https://auth.example.com/realms/company \
-  -e QM_OIDC_AUDIENCE=quartermaster \
-  -e QM_RESOURCE_BASE_URL=https://qm.example.com \
-  -v qm-data:/data \
-  -v /srv/kit-catalog:/data/kits \
-  ghcr.io/exhuma/quartermaster:stable
-# embeddings are on by default; the model is baked into the image, so the first
-# resolve_kits call needs no download and no extra mount.
+sudo mkdir -p /srv/kit-catalog
+sudo chown -R 1001:1001 /srv/kit-catalog
 ```
 
-### Verify it is using embeddings
+A named Docker volume for `/data` gets the correct owner by itself.
+Private kits are plain files: every person who can read the volume can read
+them.
 
-Call `resolve_kits` from an authenticated MCP client (your coding agent, or
-VS Code once OAuth discovery has run) with a task like *"add a FastAPI REST
-endpoint"* and with `include_diagnostics=true` and inspect the response: the
-top-level **`engine`** field reports how the kits were retrieved.
+## Start the server with Compose and Traefik
 
-```text
-{
-  "engine": "hybrid",             // <- local embeddings are active
-  "kits": [ { "name": "...", "description": "…", "skill": "skill://v1/…/SKILL.md", "always_load_markdown": "…" } ]
-}
-```
+This example needs a Traefik v3 proxy on the same host with:
 
-Operational signals:
+- the external Docker network `traefik-proxy`;
+- the entrypoint `websecure` for HTTPS;
+- the certificate resolver `letsencrypt`.
 
-- The model is baked into the image at `/app/embeddings/models/`; no download
-  happens at runtime, so this works on air-gapped hosts out of the box.
-- `engine: "bm25"` instead of `"hybrid"` means embeddings did **not** run:
-  they are disabled, the dependency is missing, or the startup warmup has not
-  finished yet. Check the logs for `embeddings unavailable, degrading: …` and
-  `embedding retrieval failed, BM25 only: …` (the latter names the underlying
-  exception — e.g. a relocated `QM_EMBEDDINGS_CACHE_DIR` that no longer
-  contains the baked model, or an unwritable cache dir). The server still
-  works, but you are not getting semantic matching.
+1. Create a folder with the file `compose.yaml`:
 
-:::{admonition} No cold start
-:class: note
+   ```yaml
+   services:
+     quartermaster:
+       image: ghcr.io/exhuma/quartermaster:alpha
+       restart: unless-stopped
+       env_file: .env
+       volumes:
+         - qm-data:/data
+         - /srv/kit-catalog:/data/kits
+       networks:
+         - traefik-proxy
+       labels:
+         - traefik.enable=true
+         - traefik.http.routers.quartermaster.rule=Host(`qm.example.com`)
+         - traefik.http.routers.quartermaster.entrypoints=websecure
+         - traefik.http.routers.quartermaster.tls=true
+         - traefik.http.routers.quartermaster.tls.certresolver=letsencrypt
+         - traefik.http.services.quartermaster.loadbalancer.server.port=8000
 
-The embedding model ships inside the image, so the first
-`resolve_kits` after a fresh deploy only pays the in-process model *load*, not
-a download. Do not point `QM_EMBEDDINGS_CACHE_DIR` at the `/data` volume — a
-bind mount there masks the baked model and reintroduces a download.
+   volumes:
+     qm-data:
+       name: qm-data
 
-That model *load* still costs a few seconds, and the server pays it **during
-startup** — it warms the model before reporting ready, so no user request eats
-the delay. Expect the container to sit briefly between the
-`warming embedding model at startup; this may take a while…` log line and the
-`embedding model warmed at startup` line that confirms it finished; that gap
-is normal, not a stuck boot.
+   networks:
+     traefik-proxy:
+       external: true
+   ```
+
+2. Create the file `.env` in the same folder:
+
+   ```bash
+   QM_RESOURCE_BASE_URL=https://qm.example.com
+   QM_OIDC_ISSUER=https://auth.example.com/realms/company
+   QM_OIDC_AUDIENCE=quartermaster
+   QM_MCP_CLIENT_ID=quartermaster-cli
+   QM_PRIVATE_KITS_ROOT=/data/private-kits
+   QM_PRIVATE_PROMPTS_ROOT=/data/private-prompts
+   ```
+
+3. Replace the names in both files with your own.
+4. Start the server:
+
+   ```bash
+   docker compose up -d
+   ```
+
+:::{important}
+Do not lose the two `QM_PRIVATE_…` settings.
+Without them, private kits and prompts lie inside the container.
+They are lost when you replace it.
 :::
+
+### Rules for the proxy
+
+- Do not add a sign-in at the proxy.
+  Quartermaster does the sign-in itself, and agents cannot pass a second one.
+- Send `X-Forwarded-Proto: https` to the container.
+  Traefik does this by default.
+  Without it, WebDAV refuses all requests.
+- Do not publish port 8000 of the container in an untrusted network.
+  The container trusts the `X-Forwarded-*` headers of every sender.
+- Run one container for each `/data` volume.
+  The server keeps conversations in memory, and its state files are made for
+  one process.
+
+### What is public
+
+These addresses work without a sign-in:
+
+| Address | Content |
+| --- | --- |
+| `/` | Web UI, without any kits before the sign-in |
+| `/docs/` | This documentation |
+| `/api/docs`, `/api/openapi.json` | Description of the REST API |
+| `/config.js`, `/changelog.json` | Public settings and release notes |
+| `/.well-known/oauth-*` | Discovery documents for MCP clients |
+| `/livez`, `/health`, `/readyz`, `/healthz` | [Health checks](#check-the-health) |
+
+These addresses need a sign-in:
+
+| Address | Content | Sign-in |
+| --- | --- | --- |
+| `/kits/mcp` | MCP server | Access token or app token |
+| `/api/` | REST API | Access token or app token |
+| `/dav/` | Kits as a network drive | App token |
+| `/metrics` | Prometheus metrics, if switched on | App token |
+
+The page at `/api/docs` loads its scripts from `cdn.jsdelivr.net`.
+If you do not want public documentation, block `/docs/`, `/api/docs` and
+`/api/openapi.json` at the proxy.
+
+REST clients other than browsers must also register their User-Agent.
+This applies to `/api/` only.
+*Connect → REST API* in the web UI has the steps.
+
+## Check the installation
+
+1. Check that the container is ready:
+
+   ```bash
+   curl -s https://qm.example.com/healthz
+   ```
+
+   The answer contains `"probe":"healthz","status":"ok"`.
+2. Open `https://qm.example.com` in a browser and sign in.
+   The *Kits* page lists your kits.
+3. Open *Connect* and connect an agent.
+   Ask it to call `resolve_kits` for a task from your catalog.
+   The answer names your kits.
+4. Create a private kit in the web UI.
+   Run `docker compose up -d --force-recreate` and reload the page.
+   The kit is still there.
+
+Then [create the roles](teams.md).
+Without the admin role, nobody can change the company-wide kits.
+
+### Check the health
+
+| Address | Question | Bad result |
+| --- | --- | --- |
+| `/livez`, `/health` | Does the process run? | No answer |
+| `/readyz` | Do the kit folders exist? | 503 |
+| `/healthz` | Do all parts work? | 503, or `degraded` |
+
+- Use `/readyz` for a load balancer and `/healthz` for monitoring.
+- `/healthz` answers 503 if a kit folder is missing.
+- `/healthz` answers 200 with `"status":"degraded"` if the identity provider is
+  not reachable or the export of metrics fails.
+- An empty kit catalog is not an error.
+- With `QM_AUTH_DISABLED=true`, `/healthz` is always `degraded`.
+
+## Upgrade
+
+The container has no migration step.
+It reads the state in `/data` as it is.
+
+1. Read [Upgrading](../upgrading.md) for all releases between your version and
+   the target version.
+2. Stop the server and back up the state:
+
+   ```bash
+   docker compose stop
+   docker run --rm -v qm-data:/data:ro -v "$PWD":/backup alpine \
+     tar czf /backup/qm-data.tar.gz -C /data .
+   ```
+
+   Stop the server first, because a copy of a database in use can be damaged.
+   Back up the kit catalog in the same way if it is not in version control.
+3. Change the settings that the upgrade guide names.
+4. Set the new version in `compose.yaml` and start the server:
+
+   ```bash
+   docker compose pull
+   docker compose up -d
+   ```
+
+5. Do the [checks](#check-the-installation) again.
+
+:::{danger}
+Do not use `docker compose down -v` for an upgrade.
+It deletes the volume with the private kits and the app tokens.
+:::
+
+To go back, stop the server, set the old version, restore the backup and start
+the server:
+
+```bash
+docker compose down
+docker run --rm -v qm-data:/data -v "$PWD":/backup alpine \
+  sh -c 'find /data -mindepth 1 -delete && tar xzf /backup/qm-data.tar.gz -C /data'
+docker compose up -d
+```
+
+## Optional functions
+
+### Several kit folders and teams
+
+To serve kits from several folders, see [Kit layers](kit-layers.md).
+To give teams their own kits, see [Roles and teams](teams.md).
+Mount every folder that the layers file names.
+
+### A shared prompts catalog
+
+Without any setting, each user can keep private prompts.
+For a [prompts catalog](../user/prompts-catalog.md) that all users share:
+
+1. Put the prompts into a folder and mount it, for example at `/data/prompts`.
+2. Set `QM_PROMPTS_ROOT=/data/prompts`.
+3. Create the container again.
+
+**Check:** the *Prompts* page of the web UI lists the shared prompts.
+
+### Let agents request kits
+
+Agents can report a missing or incomplete kit as an issue on GitHub or GitLab.
+Set the values for one of the two.
+
+For a repository on `github.com`:
+
+```bash
+QM_ISSUE_BACKEND=github
+QM_GITHUB_OWNER=example
+QM_GITHUB_REPO=kit-catalog
+QM_GITHUB_TOKEN=<token>
+```
+
+For GitLab, also on your own server:
+
+```bash
+QM_ISSUE_BACKEND=gitlab
+QM_GITLAB_BASE_URL=https://gitlab.example.com
+QM_GITLAB_PROJECT_ID=example/kit-catalog
+QM_GITLAB_TOKEN=<token>
+```
+
+- The token needs the right to read and create issues in this project.
+- Agents get two more tools: `check_existing_gap_issue` and
+  `request_clarification_or_addition`.
+- Agents write the title and the text of the issue.
+  Do not use a public repository if your tasks are confidential.
+- Without these settings, agents do not see the tools.
+
+**Check:** connect an agent again.
+Its list of tools contains the two names.
+
+### Add an external LLM
+
+An LLM can sort the kits that the server finds, and remove those that do not
+fit.
+Each `resolve_kits` call then sends one request to the LLM.
+If the request fails, the server uses its own order.
+
+:::{important}
+The LLM receives the task, the context and the names and descriptions of the
+kits.
+Use a provider that may see this data.
+:::
+
+For an endpoint with the OpenAI API, such as Ollama or vLLM:
+
+```bash
+QM_LLM_PROVIDER=openai
+QM_LLM_BASE_URL=http://ollama:11434/v1
+QM_LLM_MODEL=llama3.1
+```
+
+Set `QM_LLM_API_KEY` too if the endpoint needs a key.
+If the LLM runs in another container, put both containers into the same Docker
+network.
+
+For Anthropic:
+
+```bash
+QM_LLM_PROVIDER=anthropic
+QM_LLM_MODEL=claude-haiku-4-5-20251001
+QM_LLM_API_KEY=<key>
+```
+
+Choose a small and fast model.
+The time limit is `QM_LLM_TIMEOUT_SECONDS`.
+
+**Check:** call `resolve_kits` with `include_diagnostics=true`.
+The field `engine` ends with `+rerank`.
+
+## Kit selection
+
+`resolve_kits` compares a task with the descriptions of the kits.
+It compares words, and it compares the meaning with an embedding model.
+The model is part of the image and needs no network.
+You need no setting for it.
+
+After a start, the server prepares the model in the background.
+Until the log contains `embedding model warmed at startup`, it compares words
+only.
+
+An agent sees with `include_diagnostics=true` how the server selected the kits:
+
+| `engine` | Meaning |
+| --- | --- |
+| `hybrid` | Words and meaning |
+| `bm25` | Words only |
+| `hybrid+rerank` | Words and meaning, then the LLM |
+| `bm25+rerank` | Words only, then the LLM |
+
+(weak-matches)=
+### Weak matches
+
+If the best kit is less similar to the task than `QM_SELECTION_MIN_SCORE`,
+probably no kit applies.
+The answer then has `confidence` `low`.
+It names the kits, but contains no kit text, and the agent decides.
+
+- The value belongs to the embedding model.
+  If you change the model, choose another value.
+- Tasks in another language than the kit descriptions often count as weak.
+  An external LLM or a multilingual embedding model helps.
+- If an external LLM answers, its decision replaces this check.
 
 ### The context of a task and domains
 
-Agents tell `resolve_kits` what the work is about (`context`).
-A catalog can say which kits are made for which field, its
-[domains](../user/authoring-kits.md#domains-kits-for-different-fields).
-Kits made only for fields that the context does not fit are left out.
-Kits without a domain always stay, and without a context nothing is left out.
+Agents can tell `resolve_kits` what the work is about.
+This text is the `context`.
+Kits can belong to
+[domains](../user/authoring-kits.md#domains-kits-for-different-fields), the
+fields that they are made for.
+The server leaves out kits whose domains do not fit the context.
 
-How the server compares them:
+- Kits without a domain always stay.
+- Without a context, all kits stay.
+- If the embedding model is not ready or is off, all kits stay.
 
-1. It measures how close the context is to the description of every domain, and
-   to 18 fixed everyday fields such as cooking, travel or law.
-2. A domain fits when the context is about as close to it as to the closest
-   everyday field, and not much further away than the closest domain.
-3. When it fits only just, or another domain is much closer, the kits stay, but
-   none is sent with its content.
-   The agent is told to judge whether they apply.
+The server gives each domain a score.
+For this, it also compares the context with a fixed list of everyday fields,
+such as cooking, travel or law.
+The score is the similarity to the domain, minus the similarity to the closest
+everyday field.
+A score can be negative.
 
-`QM_DOMAIN_MIN_SCORE`
-: Optional, default `-0.08`.
-  How much closer the context must be to the domain than to the closest
-  everyday field.
-  The value is a difference of two similarities, so it may be negative.
-  Lower it when kits are left out that people need; a lower value leaves out
-  less.
+Fits clearly
+: The score is at least `QM_DOMAIN_SURE_SCORE`, and the domain is close to the
+  best domain.
+  The kits stay.
 
-`QM_DOMAIN_MAX_GAP`
-: Optional, default `0.08`, at least `0`.
-  How much further away than the closest domain another domain may be and still
-  fit clearly.
-  Beyond that, its kits stay for the agent to judge when the context reaches
-  `QM_DOMAIN_SURE_SCORE`, and are left out when it does not.
+Unclear
+: The score is lower, but at least `QM_DOMAIN_MIN_SCORE`.
+  Or the score is high enough, but the domain is far behind the best domain.
+  The kits stay, but come without their text.
+  The agent decides if they apply.
 
-`QM_DOMAIN_SURE_SCORE`
-: Optional, default `0`.
-  From which value a domain fits clearly, on the scale of
-  `QM_DOMAIN_MIN_SCORE`.
-  Raise it when agents get content for the wrong field.
-  Lower it when they have to open kits that clearly belong to the work.
-  A value not above `QM_DOMAIN_MIN_SCORE` turns the step off: every fit is then
-  clear, and domains beyond `QM_DOMAIN_MAX_GAP` are left out.
+Does not fit
+: All other cases.
+  The kits are left out, mandatory kits too.
 
-The three values belong to the embedding model.
-Choose new ones when you change `QM_EMBEDDINGS_MODEL`;
-[Evaluating kits](../user/evaluating-kits.md#cases-with-a-context) shows how to
-measure them.
+A domain is far behind if its similarity is more than `QM_DOMAIN_MAX_GAP` below
+that of the best domain.
 
-:::{important}
-The comparison needs the embeddings.
-Without them (`QM_EMBEDDINGS_ENABLED=false`, a missing model, or a warmup that
-has not finished) **nothing is left out**: agents then get kits of all fields.
-:::
+- If agents miss kits that they need, lower `QM_DOMAIN_MIN_SCORE`.
+- If agents get kit text for the wrong field, raise `QM_DOMAIN_SURE_SCORE`.
+- If agents must open kits that clearly belong to the work, lower
+  `QM_DOMAIN_SURE_SCORE`.
+- If you change the embedding model, choose all three values again.
+  [Evaluating kits](../user/evaluating-kits.md#cases-with-a-context) shows how
+  to measure them.
+
+The server does not log or store the context.
+If you use an external LLM, the server sends the context to it.
 
 **Check:** call `resolve_kits` with a `context` and
 `include_diagnostics=true`.
-In the diagnostics, `context_filter` is `applied`, and `domains` lists the
-domains that fit.
-`skipped` means that the embeddings were not ready.
+`context_filter` is `applied`, and `domains` lists the domains that fit.
+`skipped` means that the embedding model was not ready.
 
-The context is never logged or stored.
-With an LLM configured (stage 2), it is sent to the LLM together with the task.
+### Use another embedding model
 
----
+1. Mount a writable folder outside `/data/kits`, for example at
+   `/data/embeddings`.
+2. Set `QM_EMBEDDINGS_CACHE_DIR` to this folder.
+3. Set `QM_EMBEDDINGS_MODEL` to a model that
+   [FastEmbed supports](https://qdrant.github.io/fastembed/examples/Supported_Models/).
+4. Create the container again.
+   The server downloads the model, so it needs access to the internet.
+5. Choose new values for `QM_SELECTION_MIN_SCORE` and the three
+   `QM_DOMAIN_…` settings.
 
-## 5. Stage 2 — add an external LLM
+### Run without internet access
 
-Once embeddings are working, add an LLM that **reranks** the retrieved kits.
-The top `QM_SELECTION_CANDIDATES` (default `25`, at least the call's `limit`)
-kits go to the LLM, which orders them and may drop kits that do not fit the
-task. If the LLM times out, errors, or names no candidate, the fused order is
-kept — so adding an LLM never makes resolution fail, it only sharpens it.
-Section ranking still uses the (cheaper) embedding engine, so a resolve costs
-**at most one LLM call**.
+The server makes no connections to the internet with the default settings.
+It connects only to your identity provider.
+The external LLM, the issue backend, the export of metrics and another
+embedding model add connections.
 
-The LLM layer is **off** until you set a provider and its required fields.
+## Logs
 
-### Option A — OpenAI-compatible endpoint (Ollama / vLLM / llama.cpp / cloud)
-
-| Variable | Required | Example |
-|---|---|---|
-| `QM_LLM_PROVIDER` | yes | `openai` |
-| `QM_LLM_BASE_URL` | yes | `http://ollama:11434/v1` |
-| `QM_LLM_MODEL` | yes | `llama3.1` |
-| `QM_LLM_API_KEY` | for cloud | `sk-…` (omit for a local server that needs no key) |
-| `QM_LLM_TIMEOUT_SECONDS` | no | `8.0` |
+The server writes its logs to the output of the container:
 
 ```bash
-docker run -d --name quartermaster -p 8000:8000 \
-  -e QM_OIDC_ISSUER=https://auth.example.com/realms/company \
-  -e QM_OIDC_AUDIENCE=quartermaster \
-  -e QM_RESOURCE_BASE_URL=https://qm.example.com \
-  -e QM_LLM_PROVIDER=openai \
-  -e QM_LLM_BASE_URL=http://ollama:11434/v1 \
-  -e QM_LLM_MODEL=llama3.1 \
-  -v qm-data:/data \
-  -v /srv/kit-catalog:/data/kits \
-  ghcr.io/exhuma/quartermaster:stable
+docker compose logs -f quartermaster
 ```
 
-:::{tip}
-If the LLM runs in another container, make sure both are on the same Docker
-network so `QM_LLM_BASE_URL` resolves (e.g. `--network my-net` and use the
-service name as the host).
+Set `QM_LOG_LEVEL=DEBUG` for more detail.
+The logs contain user ids and client addresses, but no task texts.
+
+For another format or destination, use a file for `QM_LOG_CONFIG`.
+The file has the
+[`dictConfig` schema](https://docs.python.org/3/library/logging.config.html#logging-config-dictschema)
+of Python, in TOML.
+This example writes one JSON object per line:
+
+```toml
+# /data/logging.toml
+version = 1
+disable_existing_loggers = false
+
+[formatters.jsonlines]
+"()" = "app.logging_config.JsonLinesFormatter"
+
+[filters.correlation]
+"()" = "app.logging_config.CorrelationIdFilter"
+
+[handlers.console]
+class = "logging.StreamHandler"
+formatter = "jsonlines"
+filters = ["correlation"]
+stream = "ext://sys.stdout"
+
+[root]
+level = "INFO"
+handlers = ["console"]
+```
+
+1. Save the file outside the container, for example as `logging.toml` next to
+   `compose.yaml`.
+2. Add `./logging.toml:/data/logging.toml:ro` to `volumes`.
+3. Set `QM_LOG_CONFIG=/data/logging.toml`.
+4. Create the container again.
+
+Each line has the keys `ts`, `level`, `logger`, `cid` and `message`.
+Errors also have `exc`.
+`cid` identifies the request.
+The server returns the same value in the header `X-Correlation-ID`.
+The access log lines of the web server stay plain text.
+
+To write to a file instead, replace the handler:
+
+```toml
+[handlers.console]
+class = "logging.handlers.RotatingFileHandler"
+formatter = "jsonlines"
+filters = ["correlation"]
+filename = "/var/log/quartermaster/app.log"
+maxBytes = 10485760
+backupCount = 5
+```
+
+Mount a folder at `/var/log/quartermaster` that the user 1001 can write.
+Other handlers of Python work too, for example `SysLogHandler` for syslog.
+To send the logs to an OpenTelemetry collector, see
+[Observability](observability.md).
+
+## Running without authentication (trusted environments only)
+
+:::{danger}
+Do not set `QM_AUTH_DISABLED=true` on a server that other people can reach.
+Every person who reaches the port can read, change and delete all kits.
 :::
 
-### Option B — Anthropic-native
+For a test on your own computer, you can run the server without an identity
+provider:
 
-| Variable | Required | Example |
-|---|---|---|
-| `QM_LLM_PROVIDER` | yes | `anthropic` |
-| `QM_LLM_API_KEY` | yes | `sk-ant-…` |
-| `QM_LLM_MODEL` | yes | `claude-haiku-4-5-20251001` |
-| `QM_LLM_TIMEOUT_SECONDS` | no | `8.0` |
-
-A small, fast model (e.g. Claude Haiku) is the right pick here: reranking
-is a short, constrained ordering task, and using a cheap
-model keeps the whole point — reducing token spend — intact.
-
-### Verify the LLM is active
-
-Call `resolve_kits` again with `include_diagnostics=true` and check the
-`engine` field:
-
-- `engine: "hybrid+rerank"` → the LLM reranked the candidates.
-- `engine: "hybrid"` (or `"bm25"`) → the LLM was skipped or fell back.
-  Grep the logs for `LLM rerank failed, keeping fused order: …`
-  (network/timeout/bad output) or confirm the provider/model variables are all
-  set. Resolution still succeeds with the fused order.
-
----
-
-## 6. Compose
-
-A Compose service behind a Traefik v3 front end looks like the following. The
-required and selection variables are the ones tabulated in §2–§5; set them in
-your `.env`:
-
-```yaml
-services:
-  quartermaster:
-    # …existing config…
-    volumes:
-      - /srv/kit-catalog:/data/kits   # your catalog (existing)
-      - qm-data:/data                 # persists the small JSON state files
-    # Stage 1 needs nothing extra (embeddings on by default; model is baked in).
-    # Stage 2: set QM_LLM_* in .env to turn on the LLM rerank.
-
-volumes:
-  qm-data:
+```bash
+docker run -d --name quartermaster -p 127.0.0.1:8000:8000 \
+  -e QM_AUTH_DISABLED=true \
+  -e QM_RESOURCE_BASE_URL=http://localhost:8000 \
+  -e QM_PRIVATE_KITS_ROOT=/data/private-kits \
+  -e QM_PRIVATE_PROMPTS_ROOT=/data/private-prompts \
+  -v qm-data:/data \
+  -v /srv/kit-catalog:/data/kits \
+  ghcr.io/exhuma/quartermaster:alpha
 ```
 
----
+- Every request comes from one local user with all roles and all teams.
+- The web UI opens without a sign-in.
+- The log shows the warning `AUTH DISABLED` at startup.
 
-## 7. Quick reference: which engine, and why
+**Check:** open `http://localhost:8000`.
+The *Kits* page opens at once.
 
-| `engine` in the response | Meaning | If unexpected, check |
-|---|---|---|
-| `hybrid` | BM25 and local embeddings, fused | — |
-| `hybrid+rerank` | the same, reordered by the LLM | — |
-| `bm25` | BM25 only | `QM_EMBEDDINGS_ENABLED`; logs for `embeddings unavailable, degrading`; cache dir writable? startup warmup still running? |
-| `bm25+rerank` | BM25 only, reordered by the LLM | as for `bm25` |
+## Troubleshooting
 
-The `engine` field appears with `include_diagnostics=true`. The LLM rerank
-applies whenever `QM_LLM_PROVIDER` is configured; any failure keeps the
-retrieved order. Embeddings are the only layer that can be missing, so a drop
-to `bm25` is a visible signal that semantic matching was unavailable.
+Look at the logs first: `docker compose logs quartermaster`.
 
-```mermaid
-flowchart TB
-  task([Task text]) --> bm25[BM25 keyword search]
-  task --> embed{Embeddings<br/>available?}
-  embed -->|yes| cosine[Embedding cosine]
-  bm25 --> fuse[Reciprocal rank fusion]
-  cosine --> fuse
-  fuse --> llm{QM_LLM_*<br/>configured?}
-  llm -->|yes| rerank[LLM rerank of top candidates]
-  llm -->|no| done([Selected kits])
-  rerank --> done
+### The container stops at startup
 
-  classDef engine fill:#0072B2,color:#fff,stroke:#000;
-  classDef floor fill:#009E73,color:#fff,stroke:#000;
-  classDef result fill:#E69F00,color:#000,stroke:#000;
-  class embed,llm engine
-  class bm25,cosine,fuse,rerank floor
-  class done result
-```
+The last lines of the log name the setting or the file.
 
----
+`resource_base_url`, `QM_OIDC_ISSUER` or `QM_OIDC_AUDIENCE` in the message
+: Cause: a [required setting](configuration.md#required-settings) is missing.
+  Check: `docker compose config` shows the values that the container gets.
 
-## 8. Notes
+`Invalid root path`
+: Cause: the folder of `QM_KITS_ROOT` does not exist in the container.
+  Check: compare the setting with `volumes`.
 
-- **Image size:** the embedding stack (`fastembed` + ONNX runtime + model)
-  adds a few hundred MB — far lighter than a torch-based stack. For a
-  minimal, BM25-only footprint set `QM_EMBEDDINGS_ENABLED=false`.
-- **Determinism:** embedding results are reproducible on identical hardware;
-  tiny floating-point differences across CPU microarchitectures can reorder
-  near-ties, which a stable tie-break and `QM_EMBEDDINGS_MIN_SCORE` margin
-  absorb.
-- **Cache invalidation is automatic:** each kit document's embedding is cached
-  by a digest of the model id and the document text, so editing a kit
-  (including via `/dav`) transparently re-embeds only the changed documents.
-  Public kits are cached on disk under `<QM_EMBEDDINGS_CACHE_DIR>/documents/`;
-  private kits stay in memory only.
-- **Warmup:** at startup the server embeds the public kit documents. Until it
-  finishes, selection runs on BM25 only.
-- **No outbound calls unless you ask for them:** with `QM_LLM_PROVIDER` unset
-  and the model pre-seeded, the server makes no selection-related network
-  calls — suitable for air-gapped installs.
+The message names `QM_KIT_LAYERS_FILE`, or a layer
+: Cause: the layers file has an error.
+  Check: compare the file with [Kit layers](kit-layers.md).
 
----
+A number setting in the message
+: Cause: the value is empty or is not a number.
+  Check: remove the line from `.env` to get the default.
 
-## 9. Observability (metrics + traces)
+### Users cannot sign in, or get status 401
 
-Quartermaster can emit OpenTelemetry **metrics and traces** that measure how
-much kit content it delivers, which kits/sections get used, and how the catalog
-grows over time. Push to any OTLP collector via the standard `OTEL_*` env vars,
-or scrape Prometheus via `QM_METRICS_PROMETHEUS_ENABLED` (auth: app-token Basic
-by default, or `QM_METRICS_ALLOW_ANONYMOUS` behind network isolation). With
-nothing configured the layer is inert.
+The provider shows an error for the redirect URI
+: Cause: `QM_RESOURCE_BASE_URL` is not the address in the browser, or the
+  provider does not know the redirect URI.
+  Check: the provider allows `https://qm.example.com/auth/callback`.
 
-See **[Observability](observability.md)** for the full metric reference, KPI
-recipes (PromQL), a suggested Grafana dashboard, and the trace span tree.
+`Invalid token issuer`
+: Cause: `QM_OIDC_ISSUER` differs from the issuer in the token.
+  Check: compare it with `issuer` in the discovery document of the provider.
+
+`Invalid token audience`
+: Cause: the token is not for Quartermaster.
+  Check: the claim `aud` of the token contains the value of
+  `QM_OIDC_AUDIENCE`.
+
+`Token validation failed`
+: Cause: the server does not reach the provider, or does not trust its
+  certificate.
+  Check: `/healthz` shows `degraded`.
+  If your provider has an internal certificate, set `QM_TLS_CA_BUNDLE`.
+
+An app token does not work
+: Cause: the token was revoked, or its owner did not sign in for a long time.
+  Check: the owner signs in to the web UI, then try again.
+  See [App tokens](authentication.md#app-tokens).
+
+### Status 403 or 406
+
+`403 Unrecognised client`
+: Cause: a REST client did not register its User-Agent.
+  Check: the web UI describes the registration under *Connect → REST API*.
+
+`406` from an `/api/` address
+: Cause: the request has no `Accept: application/vnd.instructions+json` header.
+  Check: add the header to the request.
+
+`403 WebDAV requires HTTPS.`
+: Cause: the proxy does not send `X-Forwarded-Proto: https`.
+  Check: see [Rules for the proxy](#rules-for-the-proxy).
+
+A user cannot change a kit
+: Cause: the user does not have the necessary role, or the layer is read-only.
+  Check: see [Check what a user has](teams.md#check-what-a-user-has).
+
+### Kits are missing or wrong
+
+The *Kits* page is empty
+: Cause: the catalog folder is not mounted, or the kits lie one level too deep.
+  Check: `docker compose exec quartermaster ls /data/kits` lists the kit names.
+
+One kit is missing or shows an error
+: Cause: a file of the kit is not valid.
+  Check: run the [catalog check](../user/authoring-kits.md#check-the-catalog).
+
+A user with the correct role cannot save a kit
+: Cause: the user 1001 cannot write to the folder.
+  Check: `docker compose exec quartermaster touch /data/kits/test` must work.
+  Remove the file `test` after the check.
+
+Private kits or app tokens are gone after an upgrade
+: Cause: their files were inside the container.
+  Check: `docker compose config` shows the volume at `/data` and the two
+  `QM_PRIVATE_…` settings.
+
+### Agents get the wrong kits
+
+`engine` is `bm25`
+: Cause: the embedding model is off, not ready or not found.
+  Check: search the log for `embeddings unavailable` and
+  `embedding warmup skipped`.
+
+`engine` has no `+rerank`, although you set an LLM
+: Cause: a setting of the LLM is missing, or the request failed.
+  Check: search the log for `LLM rerank`.
+
+Kits of a field are missing
+: Cause: the context does not fit the domain.
+  Check: `left_out_by_context` in the answer names the domains.
+  See [The context of a task and domains](#the-context-of-a-task-and-domains).
+
+[Diagnostics](../user/diagnostics.md) describes more checks for agents.

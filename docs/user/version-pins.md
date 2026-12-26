@@ -1,124 +1,167 @@
 # Kit version pins
 
-Quartermaster serves **versioned** instruction kits. When a kit ships a breaking
-change it gains a new major (`v2`) and both versions coexist in the catalog. A
-**pin** holds an agent at one major of a kit. Pins are the exception: without
-one, an agent gets the newest major.
+A kit can have more than one major version, such as `v1` and `v2`.
+A **pin** keeps an agent on one major of a kit.
+Without a pin, an agent gets the newest major.
+Most agents need no pin.
 
-Pinning belongs to whoever writes the agent's prompt. Quartermaster never
-records a caller's choice; it only serves the version it is asked for.
+A pin does not select kits.
+It only sets which major the agent gets if a kit matches the task.
+A kit with one major needs no pin.
 
-## Where pins come from
+- To pin kits for an agent or a repository, read
+  [Pin kits for your agent](#pin-kits-for-your-agent).
+- To pin kits for many callers on the server, read
+  [For operators](#for-operators).
 
-The agent passes its pins on every call: `resolve_kits(task="…", pins={…})` or
-`get_kit(name, pin="…")`. Where the agent
-gets them depends on the agent:
+## Pin kits for your agent
 
-- **An agent without a workspace** (an assistant on a platform, a chat agent)
-  gets its pins from its system prompt, written by the agent's author:
+The agent passes its pins with every call.
+The server does not keep them:
+
+```text
+resolve_kits(task="…", pins={"module-auth-oidc": "v2"})
+get_kit(name="module-auth-oidc", pin="v2")
+```
+
+Tell the agent which pins to pass:
+
+- **An agent that works in a repository** reads them from a
+  [`.quartermaster.toml`](quartermaster-toml.md) file in the root of the
+  repository.
+- **An agent without a repository**, such as an assistant or a chat agent, gets
+  them from its system prompt:
 
   ```text
   When you call Quartermaster, always pass
   pins={"module-auth-oidc": "v2", "module-fastapi": "v1"}.
   ```
 
-- **A coding agent working in a repository** can keep the pins in a
-  [`.quartermaster.toml`](quartermaster-toml.md) file in the repo root, read it
-  at task start and pass what it finds.
+A pin for a kit of a team can use the full name, such as `"design/colours"`.
 
-- **The server operator** can pin kits for a whole class of callers with
-  [pin profiles](#pin-profiles), without touching any prompt.
+### What the user sees
 
-A pin does not select kits; it only constrains which *version* a selected kit
-resolves to, so it stays compatible with per-task `resolve_kits`. Kits with a
-single major need no pin.
+If the agent used an older major and a newer one exists, the agent says so.
+It writes one short note at the end of its work, once in each conversation:
 
-## Which version is served
+> Used `module-auth-oidc` v1; v2 is available. To switch, say: use
+> `module-auth-oidc` v2.
+
+The agent does not wait for an answer.
+It works with the major that it got.
+In a repository, it saves your answer as a pin in `.quartermaster.toml`.
+An agent without a repository cannot save a pin.
+Its author changes the system prompt instead.
+
+In the response of `resolve_kits`, `version_note` of the kit contains the fact.
+`version_report` tells the agent what to do with it.
+
+## Which version the server gives
 
 For each kit, the first rule that applies decides:
 
-1. An explicit `version` argument.
-2. The caller's pin (`pins` entry or `pin` argument).
-3. The pin of the first pin profile that matches the caller.
-4. The unpinned policy: the matching profile's `unpinned` setting, else the
-   deployment default (`QM_UNPINNED_POLICY`). `latest` serves the newest
-   major, `earliest` the oldest.
+1. The `version` argument of `get_kit`.
+2. The pin that the caller passes.
+3. The pin in the first [pin profile](#pin-profiles) that matches the caller.
+4. The rule for kits without a pin.
+   This is `unpinned` of the matching profile, or else `QM_UNPINNED_POLICY`.
 
-A pin to a major that no longer exists falls through to the unpinned policy
-and the agent is told, so a stale pin never breaks a call. An operator's
-`min_version` floor (`QM_VERSION_POLICY_FILE`) then lifts an unpinned pick to at
-least that major; pins are served as they are.
+If a pinned major does not exist, the server ignores the pin and uses the next
+rule.
+`version_note` then names the pin that did not work.
 
-## What the user sees
+An operator can also set a lowest major with `min_version`.
+It applies only to rule 4, not to pins.
 
-Nothing, as long as the newest version is served.
+## For operators
 
-When an agent used an older version and a newer one exists, it says so in one
-short note at the end of its work, once per conversation: "Used
-`module-auth-oidc` v1; v2 is available. To switch, say: use `module-auth-oidc`
-v2."
-It does not matter whether a pin or a setting of the operator held the kit back.
-The agent does not ask about it and works with the version it gets.
+An operator can decide which major callers get, without a change to any agent.
+[Configuration](../operator/configuration.md) lists all settings and their
+defaults.
 
-In a repository, the agent saves the answer as a pin in
-[`.quartermaster.toml`](quartermaster-toml.md).
-An agent without a repository cannot save it, so it leaves out how to switch;
-its author sets the pin in the system prompt.
+### Pin profiles
 
-In the `resolve_kits` response, the kit carries the fact as `version_note` and
-`version_report` tells the agent what to do with it.
+A pin profile sets pins for callers that have a given claim in their access
+token.
+An example is every agent of one platform.
 
-## Pin profiles
+1. Write the profiles into a TOML file:
 
-An operator can set pins on the server for callers identified by a claim of
-their access token, for example every agent of one platform. Point
-`QM_PIN_PROFILES_FILE` at a TOML file:
+   ```toml
+   [[profiles]]
+   name = "assistant-platform"
+   match = { claim = "azp", value = "assistant-platform" }
+   unpinned = "earliest"
 
-```toml
-[[profiles]]
-name = "assistant-platform"
-match = { claim = "azp", value = "assistant-platform" }
-unpinned = "earliest"          # earliest | latest; omit for QM_UNPINNED_POLICY
+   [profiles.pins]
+   module-fastapi = "v2"
 
-[profiles.pins]
-module-fastapi = "v2"
+   [[profiles]]
+   name = "team-a"
+   match = { claim = "groups", value = "team-a" }
 
-[[profiles]]
-name = "team-a"
-match = { claim = "groups", value = "team-a" }
+   [profiles.pins]
+   module-auth-oidc = "v1"
+   ```
 
-[profiles.pins]
-module-auth-oidc = "v1"
-```
+2. Set `QM_PIN_PROFILES_FILE` to the path of the file.
+3. Restart the server.
 
-- Profiles are checked in file order; the first match applies, the rest are
-  ignored.
-- `match.claim` names any claim of the caller's validated token (`azp` is the
-  client the token was issued to). A list claim such as `groups` or `aud`
-  matches when it contains `match.value`. Clients that sign in with the
-  `X-Client-Id`/`X-Client-Secret` headers expose their client id as `azp`.
-- `pins` maps kit names to majors (`"v<N>"`). A kit of a team may be named
-  `"team/name"`, in quotes.
-- The file is read at startup. A missing file, invalid TOML, an unknown key, a
-  malformed pin or a duplicate profile name stops startup with an error that
-  names the file.
+`name`
+: The name of the profile.
+  Each name can occur only once.
 
-Caller pins always win over profile pins, so an agent's author can still hold
-a single kit back.
+`match`
+: The claim and the value that a caller must have.
+  `azp` is the client that the token was issued to.
+  If the claim is a list, such as `groups`, one entry must have the value.
 
-## Operator settings
+`unpinned`
+: Optional.
+  `latest` gives the newest major of kits without a pin, `earliest` the oldest.
+  If it is missing, `QM_UNPINNED_POLICY` applies.
 
-| Setting | Purpose |
-| --- | --- |
-| `QM_UNPINNED_POLICY` | `latest` (default) or `earliest`: how a multi-version kit is served when no pin covers it. |
-| `QM_PIN_PROFILES_FILE` | Optional TOML file of pin profiles (above). |
-| `QM_VERSION_POLICY_FILE` | Optional per-kit `min_version` / `deprecated` majors. Unpinned kits are never served below `min_version`, and agents do not offer majors ruled out here. |
-| `QM_VERSION_TELEMETRY_ENABLED` | Record which version each call was served (feeds the adoption chart on the kit page). |
+`pins`
+: One major for each kit, in the form `"v<N>"`.
+  Put the name of a team's kit in quotes: `"design/colours" = "v2"`.
 
-The version policy file looks like this:
+The server uses the first profile that matches and ignores the others.
+The pins of the caller come before the pins of a profile.
+
+:::{important}
+A profile that matches `azp` or `groups` does not apply to a caller with an app
+token.
+The server knows only the user id of that caller.
+For clients that send `X-Client-Id` and `X-Client-Secret`, the server knows the
+user id and `azp`.
+:::
+
+If the file is missing or not valid, the server does not start.
+The message names the file.
+
+### Lowest and deprecated versions
+
+The version policy file sets limits for single kits.
+Set `QM_VERSION_POLICY_FILE` to its path:
 
 ```toml
 [kits.module-auth-oidc]
 min_version = "v2"
 deprecated = ["v1"]
 ```
+
+`min_version`
+: The lowest major that a caller without a pin gets.
+
+`deprecated`
+: Majors that agents do not recommend to users.
+  If a caller gets one, `version_note` says so.
+
+If the file is missing, the server uses no limits and does not report an error.
+
+### See which versions agents use
+
+Open a kit in the web UI and select *More → Versions and changes*.
+The chart *Use of each version, last 30 days* shows how often agents got each
+major.
+It appears for kits with more than one major.

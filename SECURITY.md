@@ -1,32 +1,37 @@
-# Security Policy
+# Security policy
 
-## Reporting a vulnerability
+## Report a vulnerability
 
-Please report security issues **privately** — do not open a public issue
-for a suspected vulnerability.
+Do not open a public issue for a possible vulnerability.
+Send an email to **exhuma@gmail.com**.
 
-- Preferred: open a [GitHub security advisory][advisory] for this
-  repository ("Report a vulnerability").
-- Alternatively, email **exhuma@gmail.com** with the details.
+Include this information:
 
-Please include enough information to reproduce the issue (affected
-version/commit, configuration, and steps). You can expect an initial
-acknowledgement within a few days. Once a fix is available, we will
-coordinate disclosure with you.
+- the version or the commit
+- the configuration, without secrets
+- the steps to reproduce the problem
 
-[advisory]: https://github.com/exhuma/quartermaster/security/advisories/new
+You get a first answer in a few days.
+When a fix is available, we agree with you on when to publish the details.
 
 ## Scope
 
-Quartermaster terminates authentication **inside the application**
-(`JWTAuthMiddleware`), validating the JWTs of the configured identity provider. Of particular
-interest:
+Quartermaster checks each request itself.
+It does not rely on the reverse proxy for authentication.
+These problems are of special interest:
 
-- Authentication / authorization bypass on `/api`, `/kits`, or `/dav`.
-- The dev-only auth bypass (`QM_DEV_AUTH_ENABLED` / `QM_DEV_SHARED_SECRET`,
-  `VITE_DEV_AUTH`) being reachable in a production build. Both flags must
-  be unset in production; reports of this leaking are in scope.
-- Path traversal or write-confinement escapes in the kit-write / WebDAV
-  paths.
+- A request to `/api`, `/kits`, `/dav` or `/metrics` gets around the
+  authentication or the roles.
+- A user sees or changes a kit of a team that they are not in, or a private kit
+  or prompt of another user.
+- The sign-in bypass for development works in a production build, or on a server
+  that has neither `QM_DEV_AUTH_ENABLED` nor `QM_DEV_SHARED_SECRET`.
+- A write through the API or WebDAV reaches a file outside the kit catalog.
 
-The kit catalog itself is supplied by operators and is out of scope.
+These points are not in scope:
+
+- The content of a kit catalog.
+  The operator supplies it.
+- A server with `QM_AUTH_DISABLED=true`.
+  This setting turns off all access control, and `/metrics` with
+  `QM_METRICS_ALLOW_ANONYMOUS=true` needs no credential.

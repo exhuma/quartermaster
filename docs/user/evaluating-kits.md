@@ -1,133 +1,185 @@
 # Evaluating kits
 
-Quartermaster resolves a task to kits by matching the task text against the
-kits' **descriptions** (name, summary, section titles and glosses). *Evaluation* measures how well that works
-for your catalog: is each kit reachable for the tasks it should serve, does one
-kit block or steal another's resolution, and did a change you just made improve
-or regress things?
+The evaluation measures whether tasks find the right kits.
+It answers three questions:
 
-Evaluation is **domain-agnostic**. It reads whatever kits your catalog contains
-and needs no knowledge of your domain — a catalog of baking kits is evaluated
-exactly like one of software kits. Nothing domain-specific ships with the
-server; the kits (and any cases you author) define the domain.
+- Does each kit appear for the tasks that it is for?
+- Does a kit take the place of another kit?
+- Did a change to a description make the results better or worse?
 
-## Why you evaluate a folder, not a server
+The evaluation runs on your computer, on a folder with kits.
+It needs no server, so it also works for kits that no server has yet.
+Only the kits in the folder count.
+You need no special role.
 
-Resolution is *relative to the catalog being evaluated*: a task is scored
-against the kits that are present. A kit that is not in the catalog cannot be
-selected. So you evaluate the **folder that contains the kits** — your
-working checkout, including kits you have not deployed yet — not a remote server
-that does not have them.
+## Run the evaluation
 
-`QM_KITS_ROOT` (or `--kits-root`) points the evaluation at that folder, and the
-folder *is* the catalog for the run.
+1. Go to the folder that contains the kits.
+2. Start the evaluation with the container image:
 
-## Running it
+   ```bash
+   docker run --rm --cpus 2 --memory 2g -v "$PWD:/data/kits:ro" \
+     ghcr.io/exhuma/quartermaster:alpha \
+     python -m app.eval --kits-root /data/kits
+   ```
 
-From a checkout of the server (or its container image), point the CLI at your
-kit folder:
+   Use the version tag of your server instead of `alpha`.
+   `--cpus` and `--memory` keep your computer usable during the run.
+3. Read the [report](#read-the-report).
 
-```console
-$ QM_KITS_ROOT=/path/to/kit-catalog python -m app.eval
-$ python -m app.eval --kits-root /path/to/kit-catalog   # equivalent
+At the start, the program loads the embedding model.
+This takes some time before you see progress.
+
+From a source checkout of the server, run this command in the folder `server`:
+
+```bash
+uv run --extra embeddings python -m app.eval --kits-root /path/to/kits
 ```
 
-With the published container image and no local Python:
+The first run downloads the embedding model.
 
-```console
-$ docker run --rm --cpus 2 --memory 2g -v "/path/to/kit-catalog:/data/kits" \
-    -e QM_KITS_ROOT=/data/kits \
-    ghcr.io/exhuma/quartermaster:alpha python -m app.eval
-```
+The other examples on this page show only `python -m app.eval`.
+Put the rest of one of the two commands before it.
 
-The run is resource-heavy — it loads an embedding model and runs the
-selection for every kit. The `--cpus 2 --memory 2g` flags cap that as a safety measure; raise
-or drop them if you want to give the run full power. In a terminal the CLI shows
-a live progress bar during the run and a summary report at the end; when its
-output is piped or redirected it falls back to plain text.
+### Options
 
-The **first case** pays a one-time cost: loading the embedding model into
-memory, which can take tens of seconds before the progress bar starts moving.
-That pause is the model warming up, not a hang — later cases are fast.
+`--kits-root FOLDER`
+: The folder with the kits.
+  Without this option, `QM_KITS_ROOT` applies.
 
-Useful flags:
+`--cases catalog|authored|all`
+: Which cases to run.
+  The default is `all`.
 
-- `--cases {catalog,authored,all}` — which probes to run (default `all`).
-- `--limit N` — cap the number of cases for a quick smoke run.
-- `--json` — emit the machine-readable report instead of the text summary.
-- `--baseline before.json` — diff this run against a saved report
-  (see [Evaluating a change](#evaluating-a-change)).
+`--limit N`
+: Runs only the first `N` cases.
 
-The command exits non-zero when any case fails, so it doubles as a CI gate.
+`--json`
+: Prints the report as JSON.
 
-You can also let a coding agent drive it: fetch the `catalog_evaluation` prompt
-from Quartermaster (a step-by-step runbook) and ask the agent to run the
-evaluation against your kit folder and interpret the report.
+`--baseline FILE`
+: Compares this run with a saved report.
+  See [Evaluating a change](#evaluating-a-change).
 
-## The two kinds of probe
+`--selection FILE`
+: Compares ways to select kits.
+  See [Comparing selection pipelines](#comparing-selection-pipelines).
 
-- **Catalog-derived** — one self-probe per kit major (ids
-  `self-probe::<kit>@<vN>`). The task text is written from the major's
-  `index.toml` `summary`, and the case expects that kit back. This gives
-  complete per-kit coverage with no authoring.
-- **Authored** — natural-language tasks you write in an
-  [`eval-cases.yaml`](#eval-cases) at the catalog root, in your own domain's
-  words, with the kits you expect. Optional, but the best way to test how real
-  user phrasing resolves.
+`--contexts FILE`
+: Measures which domains your contexts fit.
+  See [Measure the domains](#measure-the-domains).
 
-Each case runs through the real selection with the same default `limit` as
-`resolve_kits` (8, plus mandatory kits).
+The command ends with the status 1 if a case fails.
+You can therefore use it in a CI workflow.
 
-## What the report tells you
+An agent can also do the evaluation for you.
+Ask it to get the prompt `catalog_evaluation` from Quartermaster and to follow
+it for your folder.
 
-Each section names a distinct failure mode.
+## The two kinds of cases
 
-- **Failing cases** — a case that did not meet its expectation. A finding
-  fails its case: `missing-kit` (an expected kit was not selected, for a
-  self-probe: the kit did not select itself), `forbidden-kit` (a kit the case
-  forbids was selected), or `engine-drift` (selection ran on something other
-  than `hybrid` or `hybrid+rerank`, for example BM25 only because embeddings
-  were unavailable).
-- **Cross-kit interference** (`interference_tally`) — one kit out-ranking
-  another on the other kit's own self-probe. This is how a new or edited kit
-  steals selection from a sibling.
-- **Engine drift** — the cases that ran on a weaker engine than expected.
+- **Catalog cases** (`catalog`) need no work from you.
+  The program makes a task from the summary of each major version, and expects
+  that kit in the result.
+- **Authored cases** (`authored`) are tasks that you write in
+  [`eval-cases.yaml`](#eval-cases).
+  They show whether the kits work with the words of real users.
 
-The report also carries `totals` and the per-case results. The interference
-table matters even when every case passes: it reveals kits that shadow a
-sibling.
+Each case uses the same selection as `resolve_kits`.
+
+## Read the report
+
+**Failing cases** did not get the expected result:
+
+`missing-kit`
+: An expected kit is not in the result.
+  Write in its summary what the kit is for, in the words of the task.
+  Name its subjects in the titles and glosses of its sections.
+
+`forbidden-kit`
+: A kit is in the result that the case forbids.
+  Make the summaries of the two kits more different.
+
+`engine-drift`
+: The embedding model was not available, so only keywords counted.
+  Correct the installation, then run the evaluation again.
+
+**Cross-kit interference** lists kits that have a better rank than another kit
+in the case of that other kit.
+Read this part even if no case fails.
+If a kit appears often, its descriptions are too general.
+
+After each change to a description, run the evaluation again.
+
+(evaluating-a-change)=
+## Evaluate a change
+
+Compare the results before and after a change:
+
+1. Save a report before the change:
+
+   ```bash
+   python -m app.eval --kits-root /path/to/kits --json > before.json
+   ```
+
+2. Change the kit.
+3. Compare:
+
+   ```bash
+   python -m app.eval --kits-root /path/to/kits --baseline before.json
+   ```
+
+The report names the cases that fail now and those that pass now.
+It also shows kits whose rank changed, and cases that you added or removed.
+With `--baseline`, the command ends with the status 1 only if the change makes a
+result worse.
+
+With the container image, mount the folder of `before.json` too.
 
 (eval-cases)=
+## Write your own cases
 
-## Authoring `eval-cases.yaml`
-
-Drop a file named `eval-cases.yaml` at the **root of your kit catalog** (next to
-the kit directories — it does not clash with kit discovery). Each case is a task
-plus the kits its selection should and should not contain:
+Create the file `eval-cases.yaml` in the root of the kit catalog, beside the
+folders of the kits:
 
 ```yaml
 cases:
   - id: sourdough-proofing
     task: How do I proof a sourdough loaf overnight?
-    kits_include: [kit-sourdough]      # kit that must be recommended
-    kits_forbid: [kit-cakes]           # kit that must NOT be (optional)
+    kits_include: [kit-sourdough]
+    kits_forbid: [kit-cakes]
 
   - task: What frosting holds up on a layered cake?
     kits_include: [kit-cakes]
 ```
 
-Every field except `task` is optional (`id` defaults to a generated one).
-A case may also set `context`: what the work is about, passed to the
-selection with the task, as an agent passes `context` to `resolve_kits`. Run
-authored cases alone with `--cases authored`, or together with the per-kit
-probes using `--cases all`.
+`task`
+: Required.
+  The task in the words of a user.
+
+`id`
+: Optional.
+  A name for the report.
+
+`context`
+: Optional.
+  What the work is about, as an agent passes it.
+
+`kits_include`
+: Optional.
+  Kits that must be in the result.
+
+`kits_forbid`
+: Optional.
+  Kits that must not be in the result.
+
+To run only these cases, use `--cases authored`.
 
 ### Cases with a context
 
-A catalog with [domains](authoring-kits.md#domains-kits-for-different-fields)
-needs the same task asked from several contexts. Write a **paired case**: one
-task, one case per context, each expecting the kit of its own domain and
-forbidding the kits of the others:
+If your catalog has
+[domains](authoring-kits.md#domains-kits-for-different-fields), write the same task with different contexts.
+Each case expects the kit of its own domain and forbids the kits of the others:
 
 ```yaml
 cases:
@@ -144,125 +196,102 @@ cases:
     kits_forbid: [web-api-service]
 ```
 
-Add cases where a context is given but the needed kit is untagged (the context
-must not remove it), and cases without a
-context. The selection comparison (`--selection`, see
-[Comparing selection pipelines](#comparing-selection-pipelines)) reports two
-more figures over the cases that forbid kits:
+Also write these cases:
 
-- `forbid@1`: the share of cases whose first kit, the one `resolve_kits`
-  inlines, is a forbidden kit. Lower is better.
-- `ordered`: the share of cases where every expected kit ranks ahead of every
-  forbidden kit. Higher is better. A paired case passes when it is ordered.
+- a context, and a kit without a domain that the task needs;
+- a task without a context.
 
-The default run of `python -m app.eval` is stricter: it fails a case when a
-forbidden kit is delivered at all. A context leaves out the kits of other
-domains, so paired cases can pass there too, unless the context fits both
-domains.
+### Measure the domains
 
-To measure the domains alone, list contexts with the domains they belong to and
-run `python -m app.eval --kits-root . --contexts contexts.yaml`:
+This run measures only whether the descriptions of your domains fit the contexts
+of your users.
 
-```yaml
-cases:
-  - id: shop-api
-    kind: coding
-    split: tuning
-    domains: [software-development]
-    context: Building a Python web API for a small shop.
-  - id: dinner
-    kind: household
-    split: tuning
-    domains: []
-    context: Planning meals and shopping for a private household.
-```
+1. List contexts with the domains that they belong to, for example in
+   `contexts.yaml`:
 
-`kind` and `split` are labels of your choice; every case needs both. The report
-groups by them and counts the contexts that missed their domain and those that
-matched another one. A missed domain is the worse error: the agent loses
-kits it needs. If it happens, add a phrase to the domain's description that is
-close to these contexts. `unsure` counts the contexts that no domain fits
-clearly: their agents are told to judge. The run always exits 0.
+   ```yaml
+   cases:
+     - id: shop-api
+       kind: coding
+       split: tuning
+       domains: [software-development]
+       context: Building a Python web API for a small shop.
+     - id: dinner
+       kind: household
+       split: tuning
+       domains: []
+       context: Planning meals and shopping for a private household.
+   ```
 
-A fixture catalog
-with three domains and these cases is in the repository under
-`server/tests/fixtures/eval/multi-domain/`.
+   `kind` and `split` are required.
+   They are labels of your choice, and the report has one group for each.
+2. Run the measurement:
 
-## How authors use it
+   ```bash
+   python -m app.eval --kits-root /path/to/kits --contexts contexts.yaml
+   ```
 
-### Authoring a new kit
+3. Look at the contexts that missed their domain.
+   Their agents lose kits that they need.
+   Add a phrase to the
+   [description of the domain](authoring-kits.md#describe-a-domain) that is near
+   to these contexts.
 
-Add the kit to your folder and run `python -m app.eval --kits-root .`. Check
-that its self-probe selects it (no `missing-kit`) and that it did not displace a
-sibling. Add an authored case for a realistic task and confirm it recommends the
-new kit.
+`unsure` counts the contexts that fit no domain clearly.
+Their agents must judge.
+This run always ends with the status 0.
 
-### Reviewing an existing catalog
+## Evaluate the catalog of a server
 
-Run `--cases all` over the whole folder and read the interference section: it
-reveals kits that shadow one another, independent of any single kit you are
-working on.
+A server can evaluate the kits that it has now.
+Every signed-in user can start this evaluation.
+It covers the shared kits that this user can see, but no private kits.
+Only this user can read the result.
 
-### Evaluating a change
+- **With an agent**: tell it to call the tool `evaluate_catalog`.
+  It takes `cases` and `limit`, as the command does.
+- **With the REST API**: send `POST /api/eval/resolution`.
+  The response has a `job_id`.
+  Then read `GET /api/eval/resolution/{job_id}` until the `status` is
+  `completed` or `failed`.
+  The report is in `report`.
+  A restart of the server deletes the jobs.
 
-An edit's impact is a *comparison*, so capture a baseline, edit, then diff:
-
-```console
-$ python -m app.eval --kits-root . --json > before.json
-# ...edit a kit summary or its section glosses...
-$ python -m app.eval --kits-root . --baseline before.json
-```
-
-The diff names cases that started or stopped failing, kits whose own probe
-stopped or started selecting them, rank shifts in a kit's own self-probe, and
-cases that were added or removed. It exits non-zero on a regression.
-
-### Full-catalog side-effect review
-
-Reviewing "does adding or changing this kit hurt the rest?" is the same run:
-`--cases all` plus the interference tally names every kit that a
-higher-ranking sibling now displaces.
-
-## Iterating on a kit's descriptions
-
-When a probe fails, the fix is almost always in the kit's descriptions:
-
-- A kit **not selecting itself** needs a `summary` that says what the kit is
-  for, in the words of the tasks it should serve, and section `title`/`gloss`
-  lines that name its topics.
-- **Interference** means two kits read too alike — sharpen each kit's `summary`
-  so the tasks each one serves are distinct.
-
-Re-run after each change until the failing cases are gone.
+The server reads `eval-cases.yaml` only from the folder of `QM_KITS_ROOT`.
 
 ## Comparing selection pipelines
 
-`--selection CASES` compares the pipelines `hybrid` and `hybrid+rerank` on a
-cases file (recall@k, precision@k, MRR, miss@5 and response tokens). It is a
-measurement, not a gate, and always exits 0. `--pipeline` limits the run to
-named pipelines (repeatable) and `--no-self-probes` skips the per-kit-major
-self-probes. The maintained corpus and the measurement behind description-based
-selection are in the repository under `server/tests/fixtures/eval/`
-([results](https://github.com/exhuma/quartermaster/blob/main/server/tests/fixtures/eval/RESULTS.md),
-[baseline](https://github.com/exhuma/quartermaster/blob/main/server/tests/fixtures/eval/BASELINE.md)).
+This part is for people who work on the selection of the server.
+It is not necessary for authors of kits.
 
-## Evaluating a running catalog
+```bash
+python -m app.eval --kits-root /path/to/kits --selection cases.yaml
+```
 
-A deployed Quartermaster instance can evaluate the catalog it currently serves,
-for health monitoring:
+The run compares the pipelines `hybrid` and `hybrid+rerank` and prints figures
+for each: recall, precision, MRR and the size of the response.
+For cases with `kits_forbid`, it has two more:
 
-- The **`evaluate_catalog` MCP tool** — one call returns the report. This is the
-  convenient path for an agent connected to a running instance (including a
-  local or staging one pointed at your working folder).
-- **`POST /api/eval/resolution`** starts an asynchronous job;
-  `GET /api/eval/resolution/{job_id}` polls it for the report. Suited to
-  dashboards and CI against a running service.
+`forbid@1`
+: The share of cases with a forbidden kit in first place.
+  A lower value is better.
 
-Every signed-in user can start an evaluation. It covers the kits this user may
-see, and only this user can read the result.
+`ordered`
+: The share of cases with all expected kits before all forbidden kits.
+  A higher value is better.
 
-Use those for a *deployed* catalog's health. For kits you are still authoring,
-use the local run above — only it sees the not-yet-deployed kits.
+`--pipeline NAME` runs only the named pipeline, and you can use it more than
+once.
+`--no-self-probes` leaves out the catalog cases.
+The run always ends with the status 0.
 
-See also [Authoring kits](authoring-kits.md) for the description fields
-(`summary`, section `title` and `gloss`) this guide refers to.
+:::{note}
+`hybrid+rerank` does not call a language model.
+It uses a stand-in that keeps the order of the kits.
+Its figures thus say nothing about the quality of your model.
+:::
+
+The results for the cases of the project are in the repository:
+[results](https://github.com/exhuma/quartermaster/blob/main/server/tests/fixtures/eval/RESULTS.md)
+and
+[baseline](https://github.com/exhuma/quartermaster/blob/main/server/tests/fixtures/eval/BASELINE.md).

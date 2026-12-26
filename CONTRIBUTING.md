@@ -1,50 +1,65 @@
-# Contributing to Quartermaster
+# Contribute to Quartermaster
 
-Thanks for your interest in contributing! Quartermaster is a self-hosted
-MCP server (FastAPI + FastMCP backend, Vue 3 + Vuetify SPA) that serves AI
-instruction kits to coding agents.
+Thank you for your interest.
+Quartermaster is a self-hosted MCP server that serves AI instruction kits to
+coding agents.
+The backend uses FastAPI and FastMCP, and the web UI uses Vue 3 and Vuetify.
 
-## Getting set up
+## Set up
 
-See [`DEVELOPMENT.md`](docs/developer/development.md) for the full local setup. In short:
+[Development](docs/developer/development.md) has the complete setup.
+In short, from the root of the repository:
 
 ```bash
-# Backend
-cd server && uv sync
-# Web UI
-cd webui && npm install
+(cd server && uv sync --all-extras)
+(cd webui && npm ci)
 ```
 
-Note the kit **catalog is not part of this repository** — point `QM_KITS_ROOT`
-at a local checkout of a kit catalog to run the server against real data.
+The kit catalog is not part of this repository.
+Set `QM_KITS_ROOT` to the folder of a kit catalog to run the server with real
+kits.
 
 ## Before you open a pull request
 
-Run the same checks CI runs:
+Run the checks that CI runs.
+[Task](https://taskfile.dev) must be installed:
 
 ```bash
-# Backend
-cd server && uv run pytest
+# Backend: ruff, mypy and pytest
+task check
 
 # Web UI
-cd webui && npm run test && npm run build && npm run check:no-dev-auth
+(cd webui && npm run test && npm run build && npm run check:no-dev-auth)
+
+# Documentation
+task docs
 ```
 
-All must pass. The `check:no-dev-auth` guard ensures the dev-only auth
-bypass never leaks into a production bundle.
+All checks must pass.
+`check:no-dev-auth` makes sure that the sign-in bypass for development is not in
+the production build.
 
-## Guidelines
+## Rules
 
-- Keep changes focused; one logical change per PR.
-- Match the surrounding code style and the 3-layer split in `server/app/`
-  (routers → services → storage).
-- Add or update tests for behavioural changes.
-- Update `CHANGELOG.md` and relevant docs when user-facing behaviour changes.
-- Never commit secrets. `server/.env` / `webui/.env` are git-ignored; commit
-  only `.env.example` with placeholders.
-- Pin any new third-party GitHub Action to a full commit SHA.
+- Make one logical change in each pull request.
+- Follow the style of the code around your change.
+  Keep the three layers in `server/app/`: routers, services and storage.
+- Add or update tests when the behavior changes.
+- Update the documentation when a user, an operator or an agent sees a
+  difference.
+- Add a [changelog entry](docs/developer/development.md#changelog-entries) to
+  `changelog.in` for such a change.
+  Do not edit `CHANGELOG.md`: a tool generates it.
+- Do not commit secrets.
+  Git ignores `server/.env` and `webui/.env`.
+  Commit only `.env.example`, with placeholders.
+- Pin each new third-party GitHub Action to a full commit SHA.
 
-## Reporting security issues
+[AGENTS.md](AGENTS.md) describes the architecture of the server in detail.
+[Contract](contract.md) has the decisions that concern the server and the web
+UI.
 
-Please do **not** file public issues for vulnerabilities — see
-[`SECURITY.md`](SECURITY.md).
+## Report a vulnerability
+
+Do not open a public issue for a vulnerability.
+See [SECURITY.md](SECURITY.md).

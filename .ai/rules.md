@@ -6,8 +6,9 @@ authenticated HTTP endpoint. Its consumers are humans running and
 deploying the server, and coding agents working on the server code.
 
 **The kit catalog is not in this repository.** Kits are *data*, served
-from an external catalog supplied at runtime via `QM_KITS_ROOT` (a local
-checkout in dev, a mounted volume in production). Do **not** add a `kits/`
+from an external catalog supplied at runtime via `QM_KITS_ROOT` or
+`QM_KIT_LAYERS_FILE` (a local checkout in dev, a mounted volume in
+production). Do **not** add a `kits/`
 directory or any `instructions/` kit guide here — kit authoring belongs in
 the separate kit-catalog repository, under its own rules.
 
@@ -28,7 +29,7 @@ webui/                ← Vue 3 + Vuetify single-page app (npm, Vite, vitest)
 All commands run from `server/` (the project uses `uv`):
 
 ```bash
-uv sync                      # install deps (incl. dev group)
+uv sync --all-extras         # install deps (incl. dev group and extras)
 uv run pytest                # run all tests
 ```
 
@@ -44,9 +45,9 @@ npm run check:no-dev-auth    # guard: no dev-auth code in the production bundle
 - The dev-auth bypass (`QM_DEV_AUTH_ENABLED` / `QM_DEV_SHARED_SECRET`, and the
   frontend `VITE_DEV_AUTH`) is **dev-only** and must stay inert in
   production. Never commit a `QM_DEV_SHARED_SECRET` value.
-- `QM_KITS_ROOT` is required — there is no in-repo fallback catalog. Tests
-  that need a real catalog skip cleanly when one is absent.
-- See [`CLAUDE.md`](../CLAUDE.md) for the detailed server architecture.
+- `QM_KITS_ROOT` or `QM_KIT_LAYERS_FILE` is required — there is no in-repo
+  fallback catalog. Tests that need a real catalog skip cleanly when one is absent.
+- See [`AGENTS.md`](../AGENTS.md) for the detailed server architecture.
 
 ## Non-negotiable rules
 
