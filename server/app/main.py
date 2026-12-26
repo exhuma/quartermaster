@@ -87,6 +87,7 @@ from app.kits import (
     TeamNotFoundError,
     find_kit,
     read_kit,
+    read_kit_files,
     read_kit_outline,
     resolve_effective_version,
     search_catalog,
@@ -172,6 +173,7 @@ from app.templating import load_asset
 from app.tokens import count_tokens
 from app.user_agent import UserAgentMiddleware
 from app.version import app_version
+from app.visibility import VisibleCatalog
 from app.webui import mount_webui
 
 # ---------------------------------------------------------------------------
@@ -1016,6 +1018,24 @@ async def resolve_kits(
     return payload
 
 
+def _kit_file_text(
+    name: str, version: str, file: str, catalog: VisibleCatalog
+) -> str:
+    """Return the text of one file of a kit, for ``get_kit``."""
+    files = read_kit_files(name, version, catalog)
+    if file not in files:
+        raise ValueError(
+            f"Kit {name!r} has no file {file!r}. "
+            f"Files: {', '.join(files) or 'none'}"
+        )
+    try:
+        return files[file].decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(
+            f"{file!r} is not text: read it as a resource"
+        ) from exc
+
+
 @mcp.tool(annotations=_READ_ONLY)
 def get_kit(
     name: str,
@@ -1024,6 +1044,7 @@ def get_kit(
     pin: str | None = None,
     project_id: str | None = None,
     session_id: str | None = None,
+    file: str | None = None,
     ctx: Context | None = None,
 ) -> str:
     """
@@ -1038,6 +1059,10 @@ def get_kit(
     the ids ``resolve_kits`` lists under ``fetch_on_demand`` or
     ``already_delivered``, or ``search_kit_content`` under ``sections``.
     Omit *sections* to get the complete instructions.
+
+    A kit may name a file of its own, such as ``scripts/check.py``. Read it
+    as a resource next to the kit's ``SKILL.md``: your client may save it, so
+    that you can copy it. Pass *file* here only if you cannot read resources.
 
     Pass *pin* (your pin for this kit, from your system prompt or a repo's
     ``.quartermaster.toml``) so a kit that has shipped a breaking change
@@ -1055,10 +1080,12 @@ def get_kit(
         only for adoption telemetry.
     :param session_id: The ``session_id`` that ``resolve_kits`` gave you in
         this conversation.
+    :param file: Path of one file of the kit, to get its text instead of
+        any section.
     :returns: UTF-8 Markdown for the requested sections (or the whole
-        kit when *sections* is omitted).
+        kit when *sections* is omitted), or the text of *file*.
     :raises ValueError: If *name* does not match any known kit, if
-        *version* is not available, or if a section id is unknown.
+        *version* is not available, or if a section id or *file* is unknown.
     """
     try:
         catalog = visible_catalog()
@@ -1066,6 +1093,8 @@ def get_kit(
         served, _note, pinned = resolve_effective_version(
             name, version=version, pin=pin, subject=catalog
         )
+        if file is not None:
+            return _kit_file_text(name, served, file, catalog)
         markdown = read_kit(name, served, sections, subject=catalog)
     except KitNotFoundError as exc:
         raise ValueError(str(exc)) from exc

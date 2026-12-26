@@ -26,6 +26,8 @@ skill holds:
   to the other sections with their one-line descriptions.
 - **`<section>.md`** for every other section, with exactly the text
   `get_kit(name, sections=[…])` returns.
+- **`scripts/<file>` and `assets/<file>`**: the scripts and templates of the
+  kit, unchanged. `SKILL.md` lists them.
 
 `always_load` sections appear only in `SKILL.md`, never as separate files.
 
@@ -41,12 +43,24 @@ the files as plain resources:
 | Call | Result |
 | --- | --- |
 | `skills/get {uri}` | The skill's frontmatter and every file with its `sha256:` digest and size. An unknown or hidden skill fails with `-32602`. |
-| `resources/read {uri}` | The file itself (`text/markdown`). Works on both protocol eras. |
+| `resources/read {uri}` | The file itself: `text/markdown` for `SKILL.md` and sections, binary data (`application/octet-stream`) for scripts and templates. Works on both protocol eras. |
 | `skills/list` | Only the [guide](#the-guide-on-using-quartermaster), unless the operator enabled listing (see below). |
 
 `skills/get` and `skills/list` exist only on the sessionless 2026-07-28
 protocol. Clients on the older, session-based protocol read the same URIs with
 `resources/read`.
+
+### Scripts and templates
+
+A client decides what it does with binary data.
+Claude Code saves it to a file and gives the agent the path, so the agent
+copies the script to its place without reading it.
+A client that cannot read resources gets the text with
+`get_kit(name, file="scripts/check.py")`.
+
+Quartermaster never runs these files.
+Whoever can change a kit can change the scripts that agents copy from it, so
+review a script like any other code before you run it.
 
 ## From `resolve_kits` to skills
 
@@ -119,8 +133,9 @@ folder name. The import creates:
 - for a new kit, a `CHANGELOG.md`, plus an `applicability.json` only when the skill names
   tools (`requires_tools`).
 
-Files that are not Markdown (scripts, images, data) are not imported:
-Quartermaster serves instruction text only. Frontmatter fields other than
+Files that are not Markdown (scripts, images, data) are not imported.
+Copy those the kit needs to its `scripts/` or `assets/` folder yourself (see
+[Authoring kits](authoring-kits.md)). Frontmatter fields other than
 `name`, `description` and `metadata.requires-tools` are not carried over.
 
 The command prints what to review. Above all, write the kit's `summary` and a

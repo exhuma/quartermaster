@@ -31,7 +31,7 @@ catalog.toml                # optional: mandatory kits, offers, domains
       invariant.md          # always-load core: invariants / prohibited patterns
       <section>.md          # one file per section
     README.md               # human doc / adopter template
-    workflows/ scripts/     # optional supporting files
+    scripts/ assets/        # optional scripts and templates, served as files
   v2/ ...                   # added only on a breaking change
 ```
 
@@ -83,6 +83,29 @@ A kit that cannot be loaded is not given to agents.
 The web UI lists it as broken, with the reason, to those who may see its
 catalog.
 Other teams that subscribe to the kit do not see it until it is repaired.
+
+## `scripts/` and `assets/`: files an agent copies
+
+Put a script or a template that projects copy into a file, not into a section.
+A script in a section fills the agent's context each time it loads the kit,
+and the agent has to type it out again.
+A file is served as binary data: a client such as Claude Code saves it to disk
+and gives the agent only its path.
+
+- `scripts/` holds programs, `assets/` everything else, such as
+  configuration templates.
+  Other folders next to `instructions/` are not served.
+- Only files directly in the folder are served, with names of letters, digits,
+  `.`, `_` and `-`. Links, hidden files and Markdown are left out;
+  Markdown belongs in a section.
+- **Name the file in a section**, by its path (`scripts/check.py`), and say
+  where a project puts it and how to run it. Keep the commands that agents
+  need for daily work in an `always_load` section.
+- A kit in a later layer brings its own files. Those of an earlier layer are
+  served too, and win, when that layer has a `binding` section in the kit.
+
+The web UI and the REST API do not show these files.
+Change them in the git repository of the catalog or over WebDAV.
 
 ## Descriptions are how a kit gets selected
 
@@ -264,7 +287,8 @@ makes the quality findings fail the run.
   a `domains` tag that no `catalog.toml` declares (`unknown-domain`), a part
   of `catalog.toml` that is not valid (`catalog`), and an offered kit that the
   folder does not hold (`offer-unknown-kit`).
-- **Warnings**: manifest keys with no effect, a `mandatory` kit that the
+- **Warnings**: a file in `scripts/` or `assets/` that is not served
+  (`file-ignored`), manifest keys with no effect, a `mandatory` kit that the
   folder does not hold (another catalog may hold it), `requires_tools` missing from
   the file named by `QM_KNOWN_TOOLS_FILE` (only checked when set), a
   description under 20 characters or over 1024.

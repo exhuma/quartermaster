@@ -50,6 +50,7 @@ from app.config import (
 )
 from app.domain_ids import coerce_domain_ids
 from app.identity import current_claims
+from app.kit_files import kit_files
 from app.private_kits import owned_private_roots
 from app.visibility import (
     KitSource,
@@ -719,11 +720,15 @@ class _MergedKit:
     :param index: The owning layer's index.
     :param sections: The sections with the directory each is read from: the
         ``binding`` ones of lower layers first, then the kit's own.
+    :param files: The files beside the sections (see :mod:`app.kit_files`),
+        by path. A lower layer's come with its ``binding`` sections, whose
+        text may name them, and win over the kit's own.
     """
 
     version: str
     index: KitIndex
     sections: list[tuple[KitSection, Path]]
+    files: dict[str, Path]
 
 
 def _merged_kit(kit: VisibleKit, version: str | None, asked: str) -> _MergedKit:
@@ -739,18 +744,23 @@ def _merged_kit(kit: VisibleKit, version: str | None, asked: str) -> _MergedKit:
     if resolved not in kit.versions:
         raise KitVersionNotFoundError(asked, resolved)
     merged: list[tuple[KitSection, Path]] = []
+    files: dict[str, Path] = {}
     for layer in kit.stack[:-1]:
         lower = _kit_versions(layer.path, kit.name).get(resolved)
         if lower is not None:
             index = _load_kit_index(lower, kit.name)
-            merged += [(s, lower.parent) for s in index.sections if s.binding]
+            binding = [(s, lower.parent) for s in index.sections if s.binding]
+            merged += binding
+            if binding:
+                files = kit_files(lower.parents[1]) | files
     binding_ids = {s.id for s, _ in merged}
     own = kit.versions[resolved]
     index = _load_kit_index(own, kit.name)
     merged += [
         (s, own.parent) for s in index.sections if s.id not in binding_ids
     ]
-    return _MergedKit(resolved, index, merged)
+    files = kit_files(own.parents[1]) | files
+    return _MergedKit(resolved, index, merged, files)
 
 
 def _layer_kit(root: Path, name: str, version: str | None) -> _MergedKit:
@@ -759,7 +769,10 @@ def _layer_kit(root: Path, name: str, version: str | None) -> _MergedKit:
     resolved, path = _resolve_kit_version(name, version, root=root)
     index = _load_kit_index(path, name)
     return _MergedKit(
-        resolved, index, [(s, path.parent) for s in index.sections]
+        resolved,
+        index,
+        [(s, path.parent) for s in index.sections],
+        kit_files(path.parents[1]),
     )
 
 
@@ -1191,6 +1204,20 @@ def read_kit(
         selected = [(s, d) for s, d in selected if s.id in sections]
     bodies = [_section_body(d / s.file).strip("\n") for s, d in selected]
     return "\n\n".join(bodies) + "\n"
+
+
+def read_kit_files(
+    name: str, version: str | None = None, subject: Any = CTX_SUBJECT
+) -> dict[str, bytes]:
+    """
+    Return the scripts and other files of a kit major, by path.
+
+    :raises KitNotFoundError: If no kit with *name* exists.
+    :raises KitVersionNotFoundError: If *version* does not exist.
+    :raises BrokenKitError: If the kit cannot be loaded.
+    """
+    merged = _merged_kit(find_kit(name, subject), version, name)
+    return {path: file.read_bytes() for path, file in merged.files.items()}
 
 
 def _section_body(path: Path) -> str:

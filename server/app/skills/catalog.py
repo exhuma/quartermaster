@@ -19,7 +19,7 @@ so callers with different kits behind one address do not meet. An entry
 carries a cheap **stat signature** of the source files: which majors each
 layer holds for the kit,
 the ``applicability.json`` stat and a listing (name, size, mtime, inode) of
-the major's ``instructions/`` directory in every layer. Each lookup
+the major's ``instructions/`` and file directories in every layer. Each lookup
 recomputes only that signature (a few ``stat`` calls for one kit) and
 regenerates when it differs, so kits written at runtime through REST or
 WebDAV show up on the next request without a restart.
@@ -37,6 +37,7 @@ from typing import Any
 
 from app import kits as kits_mod
 from app.catalog.layering import CTX_SUBJECT
+from app.kit_files import FILE_DIRS
 from app.skills.generate import (
     SKILL_FILE,
     SkillSection,
@@ -217,7 +218,10 @@ def _signature(kit: VisibleKit, version: str) -> _Signature:
         kit_dir = layer.path / kit.name
         majors = _layer_majors(kit_dir)
         listing = (
-            _dir_listing(kit_dir / version / "instructions")
+            tuple(
+                _dir_listing(kit_dir / version / directory)
+                for directory in ("instructions", *FILE_DIRS)
+            )
             if version in majors
             else ()
         )
@@ -272,6 +276,7 @@ def _source(address: str, version: str, subject: Any) -> SkillSource:
         always_load_ids=always_ids,
         always_load_markdown=always_md,
         sections=others,
+        files=kits_mod.read_kit_files(address, version, subject),
     )
 
 

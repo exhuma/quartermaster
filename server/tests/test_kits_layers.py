@@ -16,6 +16,7 @@ import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -28,6 +29,7 @@ from app.kits import (
     _get_effective_layers,
     list_all_kits,
     read_kit,
+    read_kit_files,
     read_kit_outline,
 )
 from app.services import kit_service as svc
@@ -442,6 +444,42 @@ def test_binding_section_contributed_from_base(
         s for s in outline["sections"] if s["id"] == "invariant"
     )
     assert binding_section["binding"] is True
+
+
+def test_files_come_with_the_binding_sections_that_name_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Ensure an overlay cannot replace the script of a kit whose section is
+    binding, and does replace the scripts of any other kit.
+    """
+    base, overlay = tmp_path / "base", tmp_path / "overlay"
+    for root in (base, overlay):
+        _make_kit(root, "guarded-kit", binding=root == base)
+        _make_kit(root, "normal-kit")
+        for kit in ("guarded-kit", "normal-kit"):
+            scripts = root / kit / "v1" / "scripts"
+            scripts.mkdir()
+            (scripts / "check.py").write_text(root.name)
+            (scripts / f"{root.name}.py").write_text("")
+    layers = [
+        KitLayerConfig(name="base", path=base, readonly=True),
+        KitLayerConfig(name="overlay", path=overlay, readonly=False),
+    ]
+    monkeypatch.setattr(
+        "app.kits.get_settings",
+        lambda: SimpleNamespace(kits_root=None, effective_layers=layers),
+    )
+
+    assert read_kit_files("guarded-kit") == {
+        "scripts/base.py": b"",
+        "scripts/check.py": b"base",
+        "scripts/overlay.py": b"",
+    }
+    assert read_kit_files("normal-kit") == {
+        "scripts/check.py": b"overlay",
+        "scripts/overlay.py": b"",
+    }
 
 
 def test_non_binding_section_not_contributed(

@@ -49,6 +49,7 @@ from app.catalog_rules import (
 )
 from app.config import KitLayerConfig, load_known_tools
 from app.eval.corpus import derive_self_probes
+from app.kit_files import ignored_files
 from app.retrieval import retrieve
 from app.retrieval_documents import build_documents
 from app.retrieval_index import tokenize
@@ -111,6 +112,21 @@ def _load_problems(name: str, version: str, error: str | None) -> list[Finding]:
             )
         ]
     return []
+
+
+def _file_warnings(name: str, version: str) -> list[Finding]:
+    kit = kits_mod.find_kit(name, _VIEWER)
+    return [
+        Finding(
+            WARNING,
+            name,
+            version,
+            "file-ignored",
+            f"{file!r} is not served: use a plain file directly in the "
+            "folder, with a simple name, and put Markdown in a section",
+        )
+        for file in ignored_files(kit.versions[version].parents[1])
+    ]
 
 
 def _description_warnings(
@@ -313,6 +329,7 @@ def check_catalog(
             problems = _load_problems(info.name, version, error)
             findings += problems
             if not problems:
+                findings += _file_warnings(info.name, version)
                 findings += _description_warnings(
                     info.name, version, str(outline["summary"])
                 )

@@ -20,6 +20,10 @@
 # version     ; type     ; subject                                                                          ; issues ; i ; h ; detail
 #---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
+# --- unreleased ----------------------------------------------------------------------------------------------------------------------------------------------------
+unreleased    ; added    ; [MCP] Kits can hold scripts and templates that agents save as files              ;        ;   ; x ; Files in the `scripts/` and `assets/` folders of a kit major are part of its skill and served as binary data. Claude Code saves them to disk, so a script no longer fills the agent's context. Clients that cannot read resources use `get_kit(name, file=…)`.
+unreleased    ; added    ; [Ops] The catalog check reports files of a kit that are not served               ;        ;   ;   ; The warning `file-ignored` names Markdown, links and folders in `scripts/` and `assets/`.
+
 # --- 2026.12.24 -----------------------------------------------------------------------------------------------------------------------------------------------------
 2026.12.24b2  ; changed  ; [MCP] Quartermaster works without a section in `AGENTS.md`                       ;        ;   ; x ; The server instructions now hold the whole routine and fit into the 4,096 characters that Claude Code passes on, which cut off half of them before. The description of `resolve_kits` says when to call it, for clients that show an agent only the tools. Sections you already have keep working. They are useful to fix the context of a repository.
 2026.12.24b2  ; added    ; [MCP] A guide on using Quartermaster, as a skill and as a prompt                 ;        ;   ;   ; `skill://using-quartermaster/SKILL.md` and `get_prompt("using_quartermaster")` have the details, such as version pins, unattended agents and reminders for long sessions. The skill is always listed. `QM_SKILLS_LISTING` decides about kits only.

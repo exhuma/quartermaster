@@ -77,6 +77,24 @@ def test_clean_catalog_passes(catalog, capsys) -> None:
     assert report["errors"] == [] and report["warnings"] == []
 
 
+def test_ignored_file_is_a_warning(catalog, capsys) -> None:
+    """
+    Ensure Markdown in a file folder is reported, and hidden files are not.
+    """
+    _kit(catalog, "infra", _ALPHA)
+    scripts = catalog / "infra" / "v1" / "scripts"
+    scripts.mkdir()
+    for name in ("run.sh", "notes.md", ".DS_Store"):
+        (scripts / name).write_text("x")
+
+    code, report = _run(catalog, capsys)
+
+    assert code == 0
+    [finding] = report["warnings"]
+    assert finding["code"] == "file-ignored"
+    assert "scripts/notes.md" in finding["message"]
+
+
 def test_broken_index_is_an_error(catalog, capsys) -> None:
     """
     Ensure a major whose index.toml does not parse fails with the loader's
