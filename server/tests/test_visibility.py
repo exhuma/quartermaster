@@ -14,7 +14,6 @@ import pytest
 from fastmcp import Client
 
 from app import retrieval_index, session_ledger
-from app.authz import AccessDeniedError
 from app.catalog.layering import PRIVATE_LAYER_NAME
 from app.config import get_settings
 from app.domains import load_registry
@@ -166,7 +165,7 @@ def test_a_team_gets_another_teams_kit_by_offer_and_subscription_only(
     layers: dict[str, Path],
 ) -> None:
     """Ensure neither an offer nor a subscription alone gives a team a kit,
-    both together give that team that one kit read-only, and it is gone when
+    both together give that team that one kit, and it is gone when
     either ends, broken rules included."""
     write_kit(layers["programming"], "review", "review")
     write_kit(layers["programming"], "secret", "keep secrets")
@@ -182,11 +181,8 @@ def test_a_team_gets_another_teams_kit_by_offer_and_subscription_only(
     assert listed(EVENTS) == set()
     with signed_in("r-design", EDITOR):
         assert kit_access.readable_kit("programming", "review")
-        with pytest.raises(AccessDeniedError):
-            kit_access.writable_kit("review")
-        for refused in (kit_access.readable_layer, kit_access.writable_layer):
-            with pytest.raises(KitLayerNotFoundError):
-                refused("programming")
+        with pytest.raises(KitLayerNotFoundError):
+            kit_access.readable_layer("programming")
 
     write_rules(layers["programming"])
     assert listed(DESIGN) == set()
@@ -361,12 +357,10 @@ def test_callers_do_not_get_each_others_kits_from_a_cache(
 def test_a_private_kit_does_not_stand_in_for_the_shared_one(
     layers: dict[str, Path],
 ) -> None:
-    """Ensure the shared-kit services read and write past a private kit."""
+    """Ensure the shared-kit services read past a private kit."""
     write_kit(layers["base"], "tone", "sing together")
     private = private_root_for("ada")
     write_kit(private, "tone", "sing alone")
-    with signed_in("ai-skill-admin", sub="ada"):
+    with signed_in(sub="ada"):
         (listed,) = kit_service.list_kits()
         assert "sing together" in str(listed)
-        assert kit_access.writable_kit_content("tone") == layers["base"]
-        assert kit_access.writable_kit("tone") == layers["overlay"]

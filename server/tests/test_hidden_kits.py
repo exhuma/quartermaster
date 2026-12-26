@@ -90,29 +90,8 @@ PARAMETERS: dict[str, tuple[str, ...]] = {
     "path": (KIT,),
 }
 
-_SECTION = {"title": "Mine", "gloss": "Mine", "always_load": True}
-_SECTIONS = [{"file": "rules.md", "body": "## Mine\n", **_SECTION}]
-_NEW_KIT = {"name": KIT, "summary": "Mine", "sections": _SECTIONS}
-_PROMPT = {"title": "Mine", "description": "Mine", "body": "Mine"}
-
 #: A body for each route taking one, by method and the end of its path.
 BODIES: dict[tuple[str, str], Any] = {
-    ("POST", "/kits/layers/{layer_id}"): _NEW_KIT,
-    ("POST", "/kits"): _NEW_KIT,
-    ("POST", "/private-kits"): _NEW_KIT,
-    ("PUT", "/applicability"): {"domains": [f"{MARK}-domain"]},
-    ("POST", "/versions"): {
-        "version": "v3",
-        "summary": "Mine",
-        "sections": _SECTIONS,
-    },
-    ("PUT", "/sections/{section_id}"): {"body": "## Mine\n", **_SECTION},
-    ("POST", "/prompts/layers/{layer_id}"): {"name": KIT, **_PROMPT},
-    ("POST", "/prompts"): {"name": KIT, **_PROMPT},
-    ("POST", "/private-prompts"): {"name": KIT, **_PROMPT},
-    ("PUT", "/prompts/layers/{layer_id}/{name}"): _PROMPT,
-    ("PUT", "/prompts/{name}"): _PROMPT,
-    ("PUT", "/private-prompts/{name}"): _PROMPT,
     ("POST", "/eval/resolution"): {"cases": "all"},
     ("PUT", "/subscriptions/{address:path}"): {"version": "v1"},
     ("POST", "/kit-suggestions"): {

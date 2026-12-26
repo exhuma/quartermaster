@@ -1,6 +1,7 @@
 # Roles and teams
 
-This page is for operators who decide who may see and change which kits.
+This page is for operators who decide who sees which kits, and who chooses the
+kits that agents always get.
 Quartermaster keeps no list of users and roles.
 It reads the roles from the access token of your identity provider.
 Connect the provider first: see [Authentication](authentication.md).
@@ -9,23 +10,25 @@ Connect the provider first: see [Authentication](authentication.md).
 
 | Role | Setting | What it allows |
 | --- | --- | --- |
-| Admin | `QM_ADMIN_ROLE` | Change company-wide kits and shared prompts |
-| Editor | `QM_EDITOR_ROLE` | Change the kits of the user's teams |
+| Admin | `QM_ADMIN_ROLE` | Choose the kits that are mandatory for everybody |
+| Editor | `QM_EDITOR_ROLE` | Choose the mandatory kits, offers and subscriptions of the user's teams |
 | Team role | `role` in the layers file | See the kits of that team |
 
 - **Admin** also lists and revokes the app tokens of all users.
   The role gives no view of the teams: an admin sees a team's kits only with
   that team's role.
 - **Editor** alone allows nothing.
-  A person changes a team's kits with both the editor role and the team role.
-- **Without a role**, a signed-in user reads the company-wide kits and keeps
-  private kits and prompts of their own.
+  A person changes the lists of a team with both the editor role and the team
+  role.
+- **Without a role**, a signed-in user reads the company-wide kits.
 
-:::{important}
-If nobody has the admin role, nobody can change the company-wide kits or the
-shared prompts, neither in the web UI nor over WebDAV.
-You can always edit the files on the disk of the server.
-:::
+If nobody has the admin role, nobody can change the company-wide list in the web
+UI.
+You can always edit [`catalog.toml`](#mandatory-kits-offers-and-domains).
+
+No role is necessary to write kits and prompts.
+They are [files](../user/authoring-kits.md), and whoever can change these files
+can change the kits.
 
 ## Settings
 
@@ -203,7 +206,7 @@ source_url = "https://git.example.com/programming/kits"
 `source_url`
 : Optional.
   Address of the git repository that the kits come from.
-  The web UI links to it where a kit cannot be edited.
+  The web UI links to it, so that people find the place to change the kits.
 
 The name of a team layer is the **team id**: lowercase letters, digits and
 single hyphens.
@@ -331,8 +334,8 @@ A team can keep its kits and its `catalog.toml` in a git repository:
 3. Let the repository run the
    [catalog check](../user/authoring-kits.md#check-the-catalog) on every push.
 
-The web UI then shows the catalog, links to the repository and offers no
-buttons to change it.
+The web UI then links to the repository and offers no buttons to change the
+lists.
 
 ## WebDAV
 

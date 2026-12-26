@@ -42,33 +42,24 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     get_settings.cache_clear()
 
 
-def _payload(name: str = "my-notes") -> dict:
-    return {
-        "name": name,
-        "applicability": {"requires_tools": []},
-        "summary": "Private notes.",
-        "sections": [
-            {
-                "file": "invariant.md",
-                "title": "Invariants",
-                "gloss": "Core rules",
-                "always_load": True,
-                "body": "# Invariants\n\nSecret.\n",
-            }
-        ],
-    }
+def _add_kit(sub: str, name: str = "my-notes") -> None:
+    """Put a private kit of *sub* on disk."""
+    instructions = private_root_for(sub) / name / "v1" / "instructions"
+    instructions.mkdir(parents=True)
+    (instructions / "index.toml").write_text(
+        'summary = "Private notes."\n\n[[sections]]\n'
+        'file = "invariant.md"\ntitle = "Invariants"\n'
+        'gloss = "Core rules"\nalways_load = true\n'
+    )
+    (instructions / "invariant.md").write_text("# Invariants\n\nSecret.\n")
 
 
 def _as(sub: str) -> dict[str, str]:
     return {"X-Test-Sub": sub}
 
 
-def test_create_list_get_delete_own_private_kit(client: TestClient) -> None:
-    created = client.post(
-        "/api/private-kits", headers=_as("alice"), json=_payload()
-    )
-    assert created.status_code == 201, created.text
-    assert created.headers["Location"] == "/api/private-kits/my-notes"
+def test_owner_lists_and_gets_own_private_kit(client: TestClient) -> None:
+    _add_kit("alice")
 
     listing = client.get("/api/private-kits", headers=_as("alice"))
     assert [k["name"] for k in listing.json()] == ["my-notes"]
@@ -77,13 +68,9 @@ def test_create_list_get_delete_own_private_kit(client: TestClient) -> None:
     assert detail.status_code == 200
     assert detail.json()["latest_version"] == "v1"
 
-    gone = client.delete("/api/private-kits/my-notes", headers=_as("alice"))
-    assert gone.status_code == 204
-    assert client.get("/api/private-kits", headers=_as("alice")).json() == []
-
 
 def test_other_user_cannot_see_or_read_private_kit(client: TestClient) -> None:
-    client.post("/api/private-kits", headers=_as("alice"), json=_payload())
+    _add_kit("alice")
 
     # Bob's listing is empty and a direct read 404s (existence not leaked).
     assert client.get("/api/private-kits", headers=_as("bob")).json() == []
@@ -95,42 +82,13 @@ def test_other_user_cannot_see_or_read_private_kit(client: TestClient) -> None:
 
 def test_owner_reads_a_section(client: TestClient) -> None:
     """Ensure only the owner can read a section of a private kit."""
-    client.post("/api/private-kits", headers=_as("alice"), json=_payload())
+    _add_kit("alice")
     url = "/api/private-kits/my-notes/versions/v1/sections/invariant"
 
     section = client.get(url, headers=_as("alice"))
     assert section.status_code == 200
     assert "Secret." in section.json()["body"]
     assert client.get(url, headers=_as("bob")).status_code == 404
-
-
-def test_owner_edits_sections_of_a_kit_tagged_with_a_private_domain(
-    client: TestClient,
-) -> None:
-    """
-    Ensure the owner can add and delete a section of a private kit tagged
-    with a domain that only their own private catalog.toml declares.
-    """
-    client.post("/api/private-kits", headers=_as("alice"), json=_payload())
-    root = private_root_for("alice")
-    (root / "catalog.toml").write_text(
-        '[domains.my-team]\ndescription = "What my team does."\n'
-    )
-    index = root / "my-notes" / "v1" / "instructions" / "index.toml"
-    index.write_text(
-        index.read_text().replace(
-            'summary = "Private notes."',
-            'summary = "Private notes."\ndomains = ["my-team"]',
-        )
-    )
-    url = "/api/private-kits/my-notes/versions/v1/sections/extra"
-    section = {"title": "Extra", "gloss": "More", "body": "# Extra\n"}
-
-    added = client.put(url, headers=_as("alice"), json=section)
-    deleted = client.delete(url, headers=_as("alice"))
-
-    assert (added.status_code, deleted.status_code) == (200, 204)
-    assert 'domains = ["my-team"]' in index.read_text()
 
 
 def test_requires_authentication(client: TestClient) -> None:

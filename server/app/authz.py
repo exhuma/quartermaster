@@ -83,13 +83,6 @@ def layer_right_required(layer: KitLayerConfig) -> AccessDeniedError:
     )
 
 
-def foreign_kit_unchangeable() -> AccessDeniedError:
-    """Return the error for changing a kit another team offers."""
-    return AccessDeniedError(
-        "This kit belongs to another team; only that team can change it."
-    )
-
-
 def require_admin() -> None:
     """FastAPI dependency letting only admins through.
 

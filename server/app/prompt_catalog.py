@@ -21,9 +21,7 @@ from typing import Any
 
 from app.catalog import layering as _layering
 from app.catalog.errors import (
-    CatalogConflictError,
     CatalogLayerNotFoundError,
-    CatalogLayerReadonlyError,
     CatalogNotFoundError,
     CatalogValidationError,
 )
@@ -46,24 +44,12 @@ class PromptNotFoundError(CatalogNotFoundError):
         self.name = name
 
 
-class PromptConflictError(CatalogConflictError):
-    """
-    Raised when a write would collide with existing content, or with a
-    statically-registered canned prompt name.
-
-    :param message: Human-readable description of the collision.
-    """
-
-    def __init__(self, message: str) -> None:
-        super().__init__(message)
-
-
 class PromptValidationError(CatalogValidationError):
     """
-    Raised when proposed prompt content is invalid.
+    Raised when the content of a prompt file is invalid.
 
     Covers malformed frontmatter (an unrecognized key, or a block that
-    never closes) — the write is rejected before any bytes are committed.
+    never closes).
 
     :param message: Human-readable validation failure description.
     """
@@ -81,18 +67,6 @@ class PromptLayerNotFoundError(CatalogLayerNotFoundError):
 
     def __init__(self, layer_name: str) -> None:
         super().__init__(f"Prompt layer not found: {layer_name!r}")
-        self.layer_name = layer_name
-
-
-class PromptLayerReadonlyError(CatalogLayerReadonlyError):
-    """
-    Raised when a write is attempted on a read-only prompt layer.
-
-    :param layer_name: The layer name that is read-only.
-    """
-
-    def __init__(self, layer_name: str) -> None:
-        super().__init__(f"Prompt layer {layer_name!r} is read-only")
         self.layer_name = layer_name
 
 
@@ -187,31 +161,6 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
 
     body = "\n".join(lines[end_idx + 1 :])
     return meta, body
-
-
-def render_prompt_file(title: str, description: str, body: str) -> str:
-    """
-    Render a prompt's frontmatter + body into the on-disk file format.
-
-    Omits the frontmatter block entirely when both *title* and
-    *description* are empty, so a body-only prompt stays body-only on
-    disk. Inverse of :func:`_parse_frontmatter`.
-
-    :param title: Prompt title, or ``""`` to omit.
-    :param description: Prompt description, or ``""`` to omit.
-    :param body: Markdown body.
-    :returns: The full file text to write.
-    """
-    if not title and not description:
-        return body
-    lines = ["---"]
-    if title:
-        lines.append(f"title: {title}")
-    if description:
-        lines.append(f"description: {description}")
-    lines.append("---")
-    lines.append(body)
-    return "\n".join(lines)
 
 
 def _prompt_paths(root: Path) -> dict[str, Path]:

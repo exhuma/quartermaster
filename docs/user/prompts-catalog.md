@@ -11,14 +11,20 @@ You or your agent must ask for it.
 
 There are three kinds of prompts:
 
-| Kind | Who sees it | Who changes it |
-| --- | --- | --- |
-| Private | Only you | You |
-| Shared | Everybody | [Admins](../operator/teams.md#the-roles) |
-| Built-in | Everybody | Nobody |
+| Kind | Who sees it |
+| --- | --- |
+| Private | Only you |
+| Shared | Everybody |
+| Built-in | Everybody |
 
 Teams have no prompts of their own.
 If a private and a shared prompt have the same name, you get your private one.
+
+The server only reads prompts.
+Shared prompts are [files](#files-of-shared-prompts), and you change them where
+these files are kept.
+Private prompts are files on the server too.
+Ask your operator to change or delete one.
 
 :::{figure} /_static/img/prompts-page.png
 :alt: The Prompts page of the web UI. The list on the left has one private prompt, review-my-text. The prompt is open on the right, with the button Copy.
@@ -62,7 +68,8 @@ They are not on the *Prompts* page.
 MCP clients show them together with the other prompts.
 An agent gets them with `list_prompts` and `get_prompt`.
 
-You cannot use the name of a built-in prompt for your own prompt.
+Do not give one of your prompts the name of a built-in prompt.
+MCP clients then show only the built-in one.
 
 ## Files of shared prompts
 
@@ -89,12 +96,13 @@ The WebDAV drive has only kits, no prompts.
 Your operator sets the folder with `QM_PROMPTS_ROOT`.
 With `QM_PROMPT_LAYERS_FILE`, several folders can be put together, as with
 [kit layers](../operator/kit-layers.md).
-There are two differences:
+There are three differences:
 
 - A layer of prompts cannot belong to a team, so `role`, `title` and
   `source_url` are not permitted.
 - If two layers have a prompt with the same name, the later layer replaces the
   whole prompt.
+- `readonly` has no effect.
 
 Private prompts work also if the server has no shared prompts.
 
@@ -104,34 +112,24 @@ Use the REST API for your own scripts.
 The *REST API* topic on the *Connect* page shows the headers that every request
 needs.
 
-| Path | Methods | Purpose |
-| --- | --- | --- |
-| `/api/prompts` | `GET`, `POST` | Shared prompts of all layers |
-| `/api/prompts/{name}` | `GET`, `PUT`, `DELETE` | One shared prompt |
-| `/api/prompts/layers` | `GET` | The layers |
-| `/api/prompts/layers/{layer_id}` | `GET`, `POST` | Prompts of one layer |
-| `/api/prompts/layers/{layer_id}/{name}` | `GET`, `PUT`, `DELETE` | One prompt of a layer |
-| `/api/private-prompts` | `GET`, `POST` | Your private prompts |
-| `/api/private-prompts/{name}` | `GET`, `PUT`, `DELETE` | One private prompt |
+| Path | Content |
+| --- | --- |
+| `/api/prompts` | Shared prompts of all layers |
+| `/api/prompts/{name}` | One shared prompt |
+| `/api/prompts/layers` | The layers |
+| `/api/prompts/layers/{layer_id}` | Prompts of one layer |
+| `/api/prompts/layers/{layer_id}/{name}` | One prompt of a layer |
+| `/api/private-prompts` | Your private prompts |
+| `/api/private-prompts/{name}` | One private prompt |
 
-`POST`, `PUT` and `DELETE` for shared prompts need the admin role.
-`POST` also replaces a prompt that exists.
+All paths have only the method `GET`.
 `/api/prompts` never contains private prompts.
 
 These errors are possible:
-
-`400`
-: The name is not valid.
-
-`403`
-: You are not an admin, or the layer is read-only.
 
 `404`
 : The prompt or the layer does not exist.
   This is also the answer for the private prompt of another user.
 
-`409`
-: The name belongs to a built-in prompt.
-
 `422`
-: The text or its title and description are not valid.
+: The file of the prompt is not valid.

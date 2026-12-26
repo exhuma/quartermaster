@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from app.authz import may_edit_layer
 from app.config import KitLayerConfig, get_settings
 from app.media_types import VENDOR_MEDIA_TYPE
+from tests.team_catalogs import write_kit
 
 ADMIN = "ai-skill-admin"
 EDITOR = "ai-skill-editor"
@@ -25,8 +26,6 @@ EDITOR = "ai-skill-editor"
 OPEN_TO_ALL = (
     "/api/teams",  # a team's editors, see test_team_api
     "/api/kit-suggestions",  # a preview; POST only carries a private body
-    "/api/private-kits",
-    "/api/private-prompts",
     "/api/app-tokens",
     "/api/clients",
     "/api/eval/",
@@ -78,19 +77,14 @@ def test_only_admins_reach_routes_that_change_shared_things(
     """Ensure editors get 403 where admins do, on each such route."""
     editor, admin = _as(provider, EDITOR), _as(provider, ADMIN)
     routes = [
-        (
-            method,
-            re.sub(r"\{\w+\}", "x", route.path)
-            # The one layer there is: an unknown one is not found.
-            .replace("/kits/layers/x", "/kits/layers/default"),
-        )
+        (method, re.sub(r"\{[\w:]+\}", "x", route.path))
         for route in full_app.routes
         if isinstance(route, APIRoute)
         and route.path.startswith("/api/")
         and not route.path.startswith(OPEN_TO_ALL)
         for method in route.methods - {"GET", "HEAD"}
     ]
-    assert len(routes) > 15
+    assert len(routes) >= 3
     routes.append(("GET", "/api/admin/app-tokens"))
     for method, path in routes:
         denied = client.request(method, path, headers=editor)
@@ -98,6 +92,18 @@ def test_only_admins_reach_routes_that_change_shared_things(
         assert ADMIN in denied.json()["detail"]
         allowed = client.request(method, path, headers=admin)
         assert allowed.status_code != 403, (method, path)
+
+
+def test_no_route_changes_kits_or_prompts(full_app: FastAPI) -> None:
+    """Ensure the API only reads kits and prompts, private ones included."""
+    catalogs = ("/api/kits", "/api/prompts", "/api/private-")
+    methods = {
+        route.path: route.methods - {"GET", "HEAD"}
+        for route in full_app.routes
+        if isinstance(route, APIRoute) and route.path.startswith(catalogs)
+    }
+    assert {"/api/kits/{name}", "/api/private-prompts/{name}"} <= set(methods)
+    assert not any(methods.values()), methods
 
 
 @pytest.mark.parametrize(
@@ -136,9 +142,11 @@ def authless(
 def test_local_operator_of_an_authless_server_may_edit(
     authless: TestClient, tmp_path: Path
 ) -> None:
-    """Ensure the shared catalog is writable over REST and WebDAV."""
+    """Ensure the rules are writable over REST and the files over WebDAV."""
+    write_kit(tmp_path, "tone", "answer letters")
     me = authless.get("/api/me").json()
     assert (me["admin"], me["editor"]) == (True, True)
-    assert authless.delete("/api/kits/x").status_code == 204
+    mandatory = authless.put("/api/company-catalog/mandatory/tone")
+    assert mandatory.status_code == 201
     assert authless.put("/dav/note.md", content="hi").status_code == 201
     assert (tmp_path / "note.md").read_text() == "hi"

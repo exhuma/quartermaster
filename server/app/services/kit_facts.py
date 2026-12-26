@@ -1,11 +1,10 @@
 """
-What a kit entry tells one caller besides its name: where it comes from,
-whether it is mandatory for them and whether they may change it.
+What a kit entry tells one caller besides its name: where it comes from and
+whether it is mandatory for them.
 
 The kit list, the kit detail and the private-kit list carry these facts, so
-the web UI can show provenance and offer only what the caller may do. All
-of it is decided for the caller of the request, from their
-:class:`~app.visibility.VisibleCatalog`.
+the web UI can show provenance. All of it is decided for the caller of the
+request, from their :class:`~app.visibility.VisibleCatalog`.
 """
 
 from __future__ import annotations
@@ -13,10 +12,8 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from typing import Any
 
-from app import authz
 from app.catalog.layering import PRIVATE_LAYER_NAME
 from app.config import KitLayerConfig
-from app.identity import current_roles
 from app.mandatory import mandatory_layers
 from app.visibility import Relation, VisibleCatalog, VisibleKit
 
@@ -118,25 +115,16 @@ def kit_facts(
     :param relation: How the caller comes to see it.
     :param mandatory: :func:`app.mandatory.mandatory_layers` of *catalog*;
         read from it when omitted.
-    :returns: ``{source, mandatory, mandatory_by, editable, editable_here}``.
-        *mandatory_by* lists the layers that make the kit mandatory for the
-        caller (:func:`maker_of`). *editable* is whether this caller may
-        change the kit now; *editable_here* whether it can be changed over
-        REST at all (its layer is not read-only and no other team owns it),
-        whoever asks.
+    :returns: ``{source, mandatory, mandatory_by}``. *mandatory_by* lists the
+        layers that make the kit mandatory for the caller (:func:`maker_of`).
     """
     if mandatory is None:
         mandatory = mandatory_layers(catalog)
     makers = makers_of(
         catalog, mandatory.get(address, ()) if address is not None else ()
     )
-    private = layer.name == PRIVATE_LAYER_NAME
-    here = private or not (relation != "own" or layer.rest_readonly)
     return {
         "source": source_of(layer, relation),
         "mandatory": bool(makers),
         "mandatory_by": makers,
-        "editable_here": here,
-        "editable": here
-        and (private or authz.may_edit_layer(current_roles(), layer)),
     }

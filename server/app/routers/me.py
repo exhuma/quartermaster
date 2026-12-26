@@ -30,7 +30,7 @@ def get_me() -> dict[str, Any]:
     Return who the caller is and which of the two rights roles they hold.
 
     ``admin`` allows changing what belongs to everybody. ``editor`` allows
-    changing the catalogs of the caller's own teams, and nothing without a
+    changing the rules of the caller's own teams, and nothing without a
     team.
     """
     roles = current_roles()

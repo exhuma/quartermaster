@@ -6,13 +6,18 @@ You need it only to see or change what they get.
 
 ## What you see
 
-| Kind of kit | Who sees it | Who changes it |
-| --- | --- | --- |
-| Company-wide | Everybody | Admins |
-| Team | Members of the team | Editors in the team |
-| Offered by a team | Everybody, in the web UI only | Editors in the team that owns it |
-| Subscribed to | Members of the team that subscribes | Editors in the team that owns it |
-| Private | Only you | You |
+| Kind of kit | Who sees it |
+| --- | --- |
+| Company-wide | Everybody |
+| Team | Members of the team |
+| Offered by a team | Everybody, in the web UI only |
+| Subscribed to | Members of the team that subscribes |
+| Private | Only you |
+
+The web UI does not change kits.
+[Authoring kits](authoring-kits.md) tells you where they are kept.
+Private kits are files on the server.
+Ask your operator to change or delete one.
 
 A kit that you may not see does not appear anywhere, and a link to it says that
 it does not exist.
@@ -72,8 +77,6 @@ If the kit has more than one major version, select one beside the name.
 - *More → When agents get it* shows the tools that an agent needs for the kit.
 
 Private kits do not have this menu.
-
-[Authoring kits](authoring-kits.md) tells you how to write or change a kit.
 
 ## Try what an agent gets
 

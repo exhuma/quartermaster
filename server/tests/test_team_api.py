@@ -448,7 +448,6 @@ def test_an_offer_gives_nobody_a_kit_until_a_team_subscribes(
     assert "brand" not in listed(editor)
     assert call((), "GET", page).json()["source"]["kind"] == "offered"
     assert "Always paint walls" in call((), "GET", section).json()["body"]
-    assert call(editor, "PUT", section, {}).status_code in (403, 422)
 
     assert call(editor, "PUT", subscription, V1).status_code == 201
     assert call(editor, "PUT", subscription, V1).status_code == 200

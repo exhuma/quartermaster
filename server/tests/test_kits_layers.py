@@ -4,10 +4,10 @@ Tests for multi-root kit layer support.
 Covers:
 - Two-layer discovery: overlay shadows base; base-only kit still appears
 - Binding section merge: base binding section contributed into overlay's view
-- Layer REST endpoints (GET/POST/DELETE per-layer)
-- Readonly enforcement (403 on write to readonly layer)
+- Layer REST endpoints
+- Read-only layers: which layer's rules can change
 - Backward compat: single QM_KITS_ROOT → layer "default"
-- Config validation (no root → error; all-readonly → error)
+- Config validation (no root → error)
 """
 
 from __future__ import annotations
@@ -34,9 +34,8 @@ from app.kits import (
 )
 from app.services import kit_service as svc
 from app.services.kit_access import (
-    default_write_root,
     readable_layer,
-    writable_layer,
+    writable_company_layer,
 )
 
 # ---------------------------------------------------------------------------
@@ -244,27 +243,26 @@ def test_settings_kit_layers_file_precedence(
     assert layers[0].path == file_layer_dir.resolve()
 
 
-def test_settings_kit_layers_file_all_readonly_rejected(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("setting", ["KIT_LAYERS_FILE", "PROMPT_LAYERS_FILE"])
+def test_settings_accept_only_read_only_layers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str
 ) -> None:
-    """A layers file with every layer readonly is rejected at validation."""
-    import pydantic
-
+    """Ensure a server starts when every catalog is kept in git."""
     toml_file = tmp_path / "layers.toml"
     toml_file.write_text(
         '[[layer]]\nname = "ro"\npath = "/a"\nreadonly = true\n',
         encoding="utf-8",
     )
-    monkeypatch.setenv(
-        "QM_OIDC_ISSUER", "https://auth.example.com/realms/master"
-    )
-    monkeypatch.setenv("QM_OIDC_AUDIENCE", "quartermaster")
-    monkeypatch.setenv("QM_RESOURCE_BASE_URL", "http://localhost:8000")
-    monkeypatch.delenv("QM_KITS_ROOT", raising=False)
-    monkeypatch.setenv("QM_KIT_LAYERS_FILE", str(toml_file))
+    monkeypatch.setenv("QM_KITS_ROOT", str(tmp_path))
+    monkeypatch.setenv(f"QM_{setting}", str(toml_file))
 
-    with pytest.raises(pydantic.ValidationError):
-        Settings()  # type: ignore[call-arg]
+    settings = Settings(auth_disabled=True)  # type: ignore[call-arg]
+
+    layers = {
+        "KIT_LAYERS_FILE": settings.effective_layers,
+        "PROMPT_LAYERS_FILE": settings.effective_prompt_layers,
+    }
+    assert [layer.name for layer in layers[setting]] == ["ro"]
 
 
 # ---------------------------------------------------------------------------
@@ -627,26 +625,6 @@ def admin() -> Iterator[None]:
     reset_identity(tokens)
 
 
-def test_writable_layer_blocks_readonly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin: None
-) -> None:
-    """writable_layer raises KitLayerReadonlyError for readonly layers."""
-    layers = [KitLayerConfig(name="company", path=tmp_path, readonly=True)]
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type(
-            "S",
-            (),
-            {
-                "kits_root": None,
-                "effective_layers": layers,
-            },
-        )(),
-    )
-    with pytest.raises(KitLayerReadonlyError):
-        writable_layer("company")
-
-
 def _settings_with_layers(
     layers: list[KitLayerConfig], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -661,45 +639,15 @@ def _settings_with_layers(
     )
 
 
-def test_writable_layer_blocks_rest_readonly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin: None
+@pytest.mark.parametrize("flag", ["readonly", "readonly_rest"])
+def test_rules_of_a_read_only_layer_cannot_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin: None, flag: str
 ) -> None:
-    """A rest-readonly layer is refused for REST writes."""
-    layers = [KitLayerConfig(name="locked", path=tmp_path, readonly_rest=True)]
-    _settings_with_layers(layers, monkeypatch)
+    """Ensure both read-only flags close the rules, also to an admin."""
+    layer = KitLayerConfig(name="company", path=tmp_path, **{flag: True})
+    _settings_with_layers([layer], monkeypatch)
     with pytest.raises(KitLayerReadonlyError):
-        writable_layer("locked")
-
-
-def test_writable_layer_allows_webdav_only_readonly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin: None
-) -> None:
-    """A webdav-only readonly layer stays writable over REST."""
-    layers = [
-        KitLayerConfig(name="synced", path=tmp_path, readonly_webdav=True)
-    ]
-    _settings_with_layers(layers, monkeypatch)
-    assert writable_layer("synced") == tmp_path
-
-
-def test_list_kits_editable_reflects_rest_readonly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """svc.list_kits marks kits of a rest-readonly layer editable_here=False."""
-    writable = tmp_path / "writable"
-    locked = tmp_path / "locked"
-    writable.mkdir()
-    locked.mkdir()
-    _make_kit(writable, "free-kit")
-    _make_kit(locked, "locked-kit")
-    layers = [
-        KitLayerConfig(name="writable", path=writable, readonly=False),
-        KitLayerConfig(name="locked", path=locked, readonly_rest=True),
-    ]
-    _settings_with_layers(layers, monkeypatch)
-    by_name = {k["name"]: k for k in svc.list_kits()}
-    assert by_name["free-kit"]["editable_here"] is True
-    assert by_name["locked-kit"]["editable_here"] is False
+        writable_company_layer()
 
 
 def test_dav_resolve_layers_uses_webdav_surface_flag(
@@ -780,87 +728,22 @@ def test_create_kit_in_specific_layer(
     assert not (base / "new-kit").exists()
 
 
-def test_delete_kit_from_specific_layer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """delete_kit with explicit root deletes only from that root."""
-    base = tmp_path / "base"
-    overlay = tmp_path / "overlay"
-    base.mkdir()
-    overlay.mkdir()
-
-    _make_kit(base, "shared-kit")
-    _make_kit(overlay, "shared-kit")
-
-    layers = [
-        KitLayerConfig(name="base", path=base, readonly=True),
-        KitLayerConfig(name="overlay", path=overlay, readonly=False),
-    ]
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type(
-            "S",
-            (),
-            {
-                "kits_root": None,
-                "effective_layers": layers,
-            },
-        )(),
-    )
-
-    svc.delete_kit("shared-kit", root=overlay)
-    # Overlay copy is gone; base copy remains
-    assert not (overlay / "shared-kit").exists()
-    assert (base / "shared-kit").is_dir()
-
-
-def test_write_default_root_uses_writable_layer(
+def test_company_rules_go_to_the_last_writable_layer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin: None
 ) -> None:
     """
-    Ensure a kit created without naming a layer goes to the last writable
-    company-wide layer, not to a team's that comes later.
+    Ensure the company-wide rules are changed in the last writable
+    company-wide layer, not in a team's that comes later.
     """
-    base = tmp_path / "base"
-    overlay = tmp_path / "overlay"
-    base.mkdir()
-    overlay.mkdir()
-
     layers = [
-        KitLayerConfig(name="base", path=base, readonly=True),
-        KitLayerConfig(name="overlay", path=overlay, readonly=False),
+        KitLayerConfig(name="base", path=tmp_path / "base"),
+        KitLayerConfig(name="overlay", path=tmp_path / "overlay"),
+        KitLayerConfig(name="top", path=tmp_path / "top", readonly=True),
         KitLayerConfig(name="design", path=tmp_path / "design", role="design"),
     ]
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type(
-            "S",
-            (),
-            {
-                "kits_root": None,
-                "effective_layers": layers,
-            },
-        )(),
-    )
+    _settings_with_layers(layers, monkeypatch)
 
-    svc.create_kit(
-        name="auto-routed",
-        applicability=_APPLICABILITY,
-        summary="Auto-routed kit",
-        sections=[
-            svc.SectionInput(
-                file="invariant.md",
-                title="Core",
-                gloss="Core invariants",
-                always_load=True,
-                body="# Core\n\nBody.",
-            )
-        ],
-        root=default_write_root(),
-    )
-    # Should land in overlay (the last writable layer)
-    assert (overlay / "auto-routed").is_dir()
-    assert not (base / "auto-routed").exists()
+    assert writable_company_layer().name == "overlay"
 
 
 # ---------------------------------------------------------------------------
@@ -917,10 +800,6 @@ def _make_client(
         "app.kits.get_settings",
         lambda: mock_settings,
     )
-    # These tests cover layer routing + status mapping, not authorization
-    # (see test_authz.py); act as an admin so the write-gate is satisfied.
-    monkeypatch.setattr("app.authz.is_admin", lambda _roles: True)
-
     app = FastAPI()
     app.include_router(kits_layers.router)
     app.include_router(kits_admin.router)
@@ -1019,161 +898,6 @@ def test_rest_layer_list_does_not_show_server_paths(
         }
     ]
     assert str(tmp_path) not in resp.text
-
-
-def test_rest_create_kit_in_layer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """POST /api/kits/layers/{id} creates a kit in the named layer."""
-    base = tmp_path / "base"
-    overlay = tmp_path / "overlay"
-    base.mkdir()
-    overlay.mkdir()
-
-    layers = [
-        KitLayerConfig(name="base", path=base, readonly=True),
-        KitLayerConfig(name="overlay", path=overlay, readonly=False),
-    ]
-    client = _make_client(monkeypatch, tmp_path, layers)
-
-    payload = {
-        "name": "new-rest-kit",
-        "applicability": _APPLICABILITY,
-        "summary": "New kit via REST",
-        "sections": [
-            {
-                "file": "invariant.md",
-                "title": "Core",
-                "gloss": "Core",
-                "always_load": True,
-                "body": "# Core\n\nBody.",
-            }
-        ],
-    }
-    resp = client.post(
-        "/api/kits/layers/overlay",
-        json=payload,
-        headers={"Accept": _VENDOR, "Content-Type": "application/json"},
-    )
-    assert resp.status_code == 201
-    assert (overlay / "new-rest-kit").is_dir()
-    assert not (base / "new-rest-kit").exists()
-
-
-def test_rest_create_kit_readonly_layer_403(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """POST to a readonly layer returns 403."""
-    base = tmp_path / "base"
-    base.mkdir()
-
-    layers = [
-        KitLayerConfig(name="base", path=base, readonly=True),
-    ]
-    client = _make_client(monkeypatch, tmp_path, layers)
-
-    payload = {
-        "name": "blocked-kit",
-        "applicability": _APPLICABILITY,
-        "summary": "Should be blocked",
-        "sections": [
-            {
-                "file": "invariant.md",
-                "title": "Core",
-                "gloss": "Core",
-                "always_load": True,
-                "body": "# Core\n\nBody.",
-            }
-        ],
-    }
-    resp = client.post(
-        "/api/kits/layers/base",
-        json=payload,
-        headers={"Accept": _VENDOR, "Content-Type": "application/json"},
-    )
-    assert resp.status_code == 403
-
-
-def test_rest_per_surface_readonly_split(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """REST honours rest-readonly and ignores webdav-only readonly.
-
-    A ``readonly_rest`` layer blocks REST writes (403) and reports
-    ``editable=False`` to the web UI; a ``readonly_webdav``-only layer stays
-    writable over REST.
-    """
-    rest_locked = tmp_path / "rest_locked"
-    dav_locked = tmp_path / "dav_locked"
-    rest_locked.mkdir()
-    dav_locked.mkdir()
-    _make_kit(rest_locked, "rest-locked-kit")
-    _make_kit(dav_locked, "dav-locked-kit")
-
-    layers = [
-        KitLayerConfig(
-            name="rest_locked", path=rest_locked, readonly_rest=True
-        ),
-        KitLayerConfig(
-            name="dav_locked", path=dav_locked, readonly_webdav=True
-        ),
-    ]
-    client = _make_client(monkeypatch, tmp_path, layers)
-
-    # The merged listing exposes editability per owning layer.
-    listing = {k["name"]: k for k in client.get("/api/kits").json()}
-    assert listing["rest-locked-kit"]["editable"] is False
-    assert listing["dav-locked-kit"]["editable"] is True
-
-    section = {
-        "title": "Core",
-        "gloss": "Core",
-        "always_load": True,
-        "body": "# Core\n\nEdited body.",
-    }
-    headers = {"Accept": _VENDOR, "Content-Type": "application/json"}
-
-    blocked = client.put(
-        "/api/kits/layers/rest_locked/rest-locked-kit"
-        "/versions/v1/sections/invariant",
-        json=section,
-        headers=headers,
-    )
-    assert blocked.status_code == 403
-
-    allowed = client.put(
-        "/api/kits/layers/dav_locked/dav-locked-kit"
-        "/versions/v1/sections/invariant",
-        json=section,
-        headers=headers,
-    )
-    assert allowed.status_code == 200
-
-
-def test_rest_delete_kit_from_layer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """DELETE /api/kits/layers/{id}/{name} deletes from that layer only."""
-    base = tmp_path / "base"
-    overlay = tmp_path / "overlay"
-    base.mkdir()
-    overlay.mkdir()
-
-    _make_kit(base, "to-delete")
-    _make_kit(overlay, "to-delete")
-
-    layers = [
-        KitLayerConfig(name="base", path=base, readonly=True),
-        KitLayerConfig(name="overlay", path=overlay, readonly=False),
-    ]
-    client = _make_client(monkeypatch, tmp_path, layers)
-    resp = client.delete(
-        "/api/kits/layers/overlay/to-delete",
-        headers={"Accept": _VENDOR},
-    )
-    assert resp.status_code == 204
-    assert not (overlay / "to-delete").exists()
-    assert (base / "to-delete").is_dir()
 
 
 def test_rest_unknown_layer_404(

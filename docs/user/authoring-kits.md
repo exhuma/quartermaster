@@ -13,9 +13,9 @@ This page tells you how to write a kit, how to check it and how to change it.
 | [WebDAV](#write-a-kit-over-webdav) | Work with your own editor or agent |
 | [Catalog repository](#write-a-kit-in-the-catalog-repository) | Catalogs that are kept in git |
 
-You need the right to change the catalog.
-Admins change company-wide kits, and editors change the kits of their teams.
-Everybody can have private kits.
+You need access to the place where the catalog is kept.
+Over WebDAV, admins change company-wide kits, and editors change the kits of
+their teams.
 See [Roles and teams](../operator/teams.md#the-roles).
 
 Agents get your changes immediately, without a restart of the server.
@@ -460,18 +460,12 @@ Add a step to the GitHub Actions workflow of the catalog repository:
 
 The image is public, so the workflow needs no secret.
 
-### Check on write
+### Kits that do not load
 
-What the server does with an error depends on how you write the kit:
-
-- **REST API**: the server checks the change first.
-  If the kit would not load, it keeps the old files and shows the reason.
-- **WebDAV and files on the disk**: the server accepts every file.
-  If the kit does not load, agents do not get it.
-  The web UI shows it as *Cannot be loaded*, with the reason.
-  Teams that subscribe to the kit do not see it until you repair it.
-
-The *REST API* topic on the *Connect* page tells you how to use it.
+The server reads the files as they are.
+If a kit does not load, agents do not get it.
+The web UI shows it as *Cannot be loaded*, with the reason.
+Teams that subscribe to the kit do not see it until you repair it.
 
 ## Evaluate the catalog
 

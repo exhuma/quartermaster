@@ -88,10 +88,10 @@ Pin profiles match the claims that `app.identity.current_claims()` returns:
 The server stores roles only with app tokens.
 `app.authz` decides what a role allows:
 
-- `QM_ADMIN_ROLE`: change company-wide kit layers and shared prompts, and list
+- `QM_ADMIN_ROLE`: change the `catalog.toml` of company-wide kit layers, and list
   and revoke all app tokens.
   This role does not show the kits of teams.
-- `QM_EDITOR_ROLE`: change the layers of the caller's own teams.
+- `QM_EDITOR_ROLE`: change the `catalog.toml` of the caller's own teams.
   Without a team, this role allows nothing.
 - The `role` of a layer: membership of that team.
   It makes the kits of the team visible.
@@ -352,6 +352,8 @@ Both are public.
   The media type contains the version of the API (`v=`).
   URLs never contain it.
   `{version}` in a URL below `/api/kits` is a major version of a kit.
+- **Kits and prompts** have only `GET` routes.
+  They are maintained at their source.
 - **URLs** are nouns.
   Collections and resources alternate, without verbs and file extensions.
 - **`POST`** that creates a resource answers 201, with its address in
@@ -359,12 +361,10 @@ Both are public.
   `POST /api/kit-suggestions` creates nothing and answers 200.
   It takes the context in the body, because the context must not get into
   addresses and logs.
-- **`PUT`** replaces a resource and answers 200.
-  The answer does not say if the resource is new.
 - **`DELETE`** answers 204 without a body, also if the resource does not exist.
 - **Lists of a team.**
   The mandatory kits, offers and subscriptions of `/api/teams/{id}`, and the
-  mandatory kits of `/api/company-catalog`, are different.
+  mandatory kits of `/api/company-catalog`, use `PUT` and `DELETE`.
   `PUT` answers 201 if it changed the list, else 200.
   `DELETE` answers 200.
   Both return the new state of the page.
@@ -382,7 +382,6 @@ Both are public.
   403 means that the caller sees the resource but may not change it.
   404 means that the resource does not exist or that the caller may not see it,
   also for a write.
-  `editable` on a kit says if this caller may change it.
 - **Client identification.**
   A client that is not a browser must register its `User-Agent` with
   `POST /api/clients`.

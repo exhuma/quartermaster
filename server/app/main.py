@@ -82,7 +82,6 @@ from app.kits import (
     KitLayerReadonlyError,
     KitNotFoundError,
     KitSectionNotFoundError,
-    KitValidationError,
     KitVersionNotFoundError,
     TeamNotFoundError,
     find_kit,
@@ -111,9 +110,7 @@ from app.notifications import request_kit_extension as _request_kit_extension
 from app.observability import local_store
 from app.oidc import IDPUnavailableError, provider_metadata
 from app.prompt_catalog import (
-    PromptConflictError,
     PromptLayerNotFoundError,
-    PromptLayerReadonlyError,
     PromptNotFoundError,
     PromptValidationError,
 )
@@ -165,7 +162,6 @@ from app.skills.guide import guide_skill
 from app.skills.provider import KitSkillProvider
 from app.storage import app_tokens as app_tokens_store
 from app.storage.kit_writes import KitPathError
-from app.storage.prompt_writes import PromptPathError
 from app.telemetry import ContextSource
 from app.templating import load_asset
 from app.tokens import count_tokens
@@ -1271,7 +1267,6 @@ _EXCEPTION_STATUS: dict[type[Exception], int] = {
     KitLayerNotFoundError: 404,
     KitConflictError: 409,
     BrokenKitError: 409,
-    KitValidationError: 422,
     CatalogRulesWriteError: 500,
     TeamNotFoundError: 404,
     KitPathError: 400,
@@ -1280,9 +1275,6 @@ _EXCEPTION_STATUS: dict[type[Exception], int] = {
     PromptNotFoundError: 404,
     PromptLayerNotFoundError: 404,
     PromptValidationError: 422,
-    PromptConflictError: 409,
-    PromptPathError: 400,
-    PromptLayerReadonlyError: 403,
 }
 
 

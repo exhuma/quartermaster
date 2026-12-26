@@ -516,8 +516,9 @@ class Settings(BaseSettings):
         names or a single one. The default covers Keycloak (realm roles, and
         roles of this server's own client) and Entra ID (``roles``). Give a
         comma-separated list or a JSON array.
-    :param editor_role: Role that lets a member of a team change that team's
-        catalog (``QM_EDITOR_ROLE``, default ``ai-skill-editor``).
+    :param editor_role: Role that lets a member of a team change which kits
+        the team gets and offers (``QM_EDITOR_ROLE``, default
+        ``ai-skill-editor``).
     :param admin_role: Role that lets a caller change the company-wide
         catalogs and manage everybody's app tokens (``QM_ADMIN_ROLE``, default
         ``ai-skill-admin``).
@@ -548,8 +549,7 @@ class Settings(BaseSettings):
             path = "team-kits"
 
         Relative layer ``path`` values are resolved against the file's own
-        directory.  If set, ``kits_root`` is ignored.  At least one layer
-        must be writable (``readonly`` omitted or ``false``).
+        directory.  If set, ``kits_root`` is ignored.
     :param webui_oidc_client_id: Public client id used by the browser web UI for
         the OIDC authorization-code + PKCE flow.  Advertised to the SPA via
         runtime config.
@@ -736,9 +736,7 @@ class Settings(BaseSettings):
         still work with zero operator configuration.
     :param prompt_layers_file: Path to a TOML file listing named prompt
         layers (``QM_PROMPT_LAYERS_FILE``), in the same ``[[layer]]`` shape
-        as ``kit_layers_file``. If set, ``prompts_root`` is ignored. When
-        set, at least one layer must be writable (same rule as kits); this
-        requirement does not apply when ``prompt_layers_file`` is unset.
+        as ``kit_layers_file``. If set, ``prompts_root`` is ignored.
     :param mcp_instructions_file: Path to a Markdown file
         (``QM_MCP_INSTRUCTIONS_FILE``) whose content replaces the bundled MCP
         ``instructions`` string. Read once at startup and served verbatim as
@@ -1017,7 +1015,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_kit_config(self) -> Settings:
-        """Ensure a kit root is configured with a writable layer."""
+        """Ensure a kit root is configured, apart from private kits."""
         if self.kit_layers_file is not None:
             self._file_layers = load_layers_from_toml(self.kit_layers_file)
 
@@ -1029,15 +1027,6 @@ class Settings(BaseSettings):
                 "production)."
             )
 
-        # kits_root maps to one always-writable default layer, so the writable
-        # check only applies to a configured layers file.
-        if self._file_layers is not None and all(
-            layer.readonly for layer in self._file_layers
-        ):
-            raise ValueError(
-                "At least one kit layer must be writable "
-                "(not all layers can have readonly=true)."
-            )
         for layer in self.effective_layers:
             if _overlap(layer.path, self.private_kits_root):
                 raise ValueError(
@@ -1064,11 +1053,6 @@ class Settings(BaseSettings):
             self._prompt_file_layers = load_layers_from_toml(
                 self.prompt_layers_file, kits=False
             )
-            if all(layer.readonly for layer in self._prompt_file_layers):
-                raise ValueError(
-                    "At least one prompt layer must be writable "
-                    "(not all layers can have readonly=true)."
-                )
         return self
 
     @model_validator(mode="after")

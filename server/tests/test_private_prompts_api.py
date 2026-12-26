@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from app.main import _register_exception_handlers
 from app.media_types import VENDOR_MEDIA_TYPE
+from app.private_prompts import private_root_for
 
 
 @pytest.fixture()
@@ -36,25 +37,21 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     yield TestClient(app, headers={"Accept": VENDOR_MEDIA_TYPE})
 
 
-def _payload(name: str = "my-notes") -> dict:
-    return {
-        "name": name,
-        "title": "My Notes",
-        "description": "Private notes.",
-        "body": "Secret instructions.",
-    }
+def _add_prompt(sub: str, name: str = "my-notes") -> None:
+    """Put a private prompt of *sub* on disk."""
+    root = private_root_for(sub)
+    root.mkdir(parents=True)
+    (root / f"{name}.md").write_text(
+        "---\ntitle: My Notes\n---\nSecret instructions."
+    )
 
 
 def _as(sub: str) -> dict[str, str]:
     return {"X-Test-Sub": sub}
 
 
-def test_create_list_get_delete_own_private_prompt(client: TestClient) -> None:
-    created = client.post(
-        "/api/private-prompts", headers=_as("alice"), json=_payload()
-    )
-    assert created.status_code == 201, created.text
-    assert created.headers["Location"] == "/api/private-prompts/my-notes"
+def test_owner_lists_and_gets_own_private_prompt(client: TestClient) -> None:
+    _add_prompt("alice")
 
     listing = client.get("/api/private-prompts", headers=_as("alice"))
     assert [p["name"] for p in listing.json()] == ["my-notes"]
@@ -63,26 +60,11 @@ def test_create_list_get_delete_own_private_prompt(client: TestClient) -> None:
     assert detail.status_code == 200
     assert detail.json()["body"] == "Secret instructions."
 
-    gone = client.delete("/api/private-prompts/my-notes", headers=_as("alice"))
-    assert gone.status_code == 204
-    assert client.get("/api/private-prompts", headers=_as("alice")).json() == []
-
-
-def test_put_replaces_own_private_prompt(client: TestClient) -> None:
-    client.post("/api/private-prompts", headers=_as("alice"), json=_payload())
-    resp = client.put(
-        "/api/private-prompts/my-notes",
-        headers=_as("alice"),
-        json={"title": "", "description": "", "body": "Updated."},
-    )
-    assert resp.status_code == 200
-    assert resp.json()["body"] == "Updated."
-
 
 def test_other_user_cannot_see_or_read_private_prompt(
     client: TestClient,
 ) -> None:
-    client.post("/api/private-prompts", headers=_as("alice"), json=_payload())
+    _add_prompt("alice")
 
     # Bob's listing is empty and a direct read 404s (existence not leaked).
     assert client.get("/api/private-prompts", headers=_as("bob")).json() == []
@@ -94,37 +76,6 @@ def test_other_user_cannot_see_or_read_private_prompt(
     )
 
 
-def test_other_user_cannot_delete_or_update_private_prompt(
-    client: TestClient,
-) -> None:
-    client.post("/api/private-prompts", headers=_as("alice"), json=_payload())
-
-    # Deleting a non-existent (from bob's view) name is a no-op, not a leak.
-    assert (
-        client.delete(
-            "/api/private-prompts/my-notes", headers=_as("bob")
-        ).status_code
-        == 204
-    )
-    # Alice's copy is untouched.
-    assert (
-        client.get(
-            "/api/private-prompts/my-notes", headers=_as("alice")
-        ).status_code
-        == 200
-    )
-
-
 def test_requires_authentication(client: TestClient) -> None:
     resp = client.get("/api/private-prompts", headers=_as(""))
     assert resp.status_code == 401
-
-
-def test_create_rejects_name_reserved_by_canned_prompt(
-    client: TestClient,
-) -> None:
-    payload = _payload(name="greet")
-    resp = client.post(
-        "/api/private-prompts", headers=_as("alice"), json=payload
-    )
-    assert resp.status_code == 409

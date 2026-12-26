@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import tempfile
 from pathlib import Path
 
@@ -90,41 +89,3 @@ def atomic_write_text(path: Path, content: str) -> None:
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
-
-
-def remove_path(path: Path) -> None:
-    """
-    Delete *path* if it exists (file or directory tree). Idempotent.
-
-    :param path: File or directory to remove.
-    """
-    if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(path)
-    elif path.exists() or path.is_symlink():
-        path.unlink()
-
-
-def replace_dir(staging: Path, dest: Path) -> None:
-    """
-    Atomically replace directory *dest* with *staging*.
-
-    *staging* and *dest* must live on the same filesystem (callers stage
-    under the destination's parent to guarantee this). When *dest*
-    already exists it is swapped out and removed only after the new
-    directory is in place; on failure the original is restored.
-
-    :param staging: Fully-populated replacement directory.
-    :param dest: Target path to replace.
-    """
-    if not dest.exists():
-        os.replace(staging, dest)
-        return
-    backup = dest.with_name(dest.name + ".bak")
-    remove_path(backup)
-    os.replace(dest, backup)
-    try:
-        os.replace(staging, dest)
-    except BaseException:
-        os.replace(backup, dest)
-        raise
-    remove_path(backup)

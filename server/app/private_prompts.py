@@ -8,7 +8,7 @@ and each owner's subtree is a self-contained unit.
 The owner directory name is a hash of the stable subject, not the subject
 itself: identity providers may hand out subjects that are not filesystem-safe,
 so hashing sidesteps every path-escape question and keeps the raw subject off
-disk. Reads/writes still pass through
+disk. Reads still pass through
 :func:`~app.storage.catalog_writes.resolve_within` for defence in depth.
 
 This module is a thin, prompt-specific binding over the generic

@@ -121,12 +121,13 @@ The server does not start without these settings.
 
 `QM_ADMIN_ROLE`
 : Optional, default `ai-skill-admin`.
-  The role that may change the company-wide kits and the shared prompts, and
-  that may revoke all app tokens.
+  The role that may choose the kits that are mandatory for everybody, and that
+  may revoke all app tokens.
 
 `QM_EDITOR_ROLE`
 : Optional, default `ai-skill-editor`.
-  The role that may change the kits of the teams of the user.
+  The role that may change the mandatory kits, offers and subscriptions of the
+  teams of the user.
 
 `QM_ROLE_CLAIMS`
 : Optional, default

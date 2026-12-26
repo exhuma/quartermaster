@@ -62,8 +62,8 @@ Kits in that volume are lost when you replace the container.
 :::
 
 The server runs as the user with the number 1001.
-Give this user the catalog folder, because users change kits in the web UI and
-over WebDAV:
+Give this user the catalog folder, because users change files over WebDAV, and
+the lists of the *Teams* page are in this folder:
 
 ```bash
 sudo mkdir -p /srv/kit-catalog
@@ -198,7 +198,8 @@ This applies to `/api/` only.
    The token is still in the list.
 
 Then [create the roles](teams.md).
-Without the admin role, nobody can change the company-wide kits.
+Without the admin role, nobody can choose the kits that are mandatory for
+everybody.
 
 ### Check the health
 
@@ -267,7 +268,6 @@ Mount every folder that the layers file names.
 
 ### A shared prompts catalog
 
-Without any setting, each user can keep private prompts.
 For a [prompts catalog](../user/prompts-catalog.md) that all users share:
 
 1. Put the prompts into a folder and mount it, for example at `/data/prompts`.
@@ -616,7 +616,7 @@ An app token does not work
 : Cause: the proxy does not send `X-Forwarded-Proto: https`.
   Check: see [Rules for the proxy](#rules-for-the-proxy).
 
-A user cannot change a kit
+A user cannot change the lists on the *Teams* page
 : Cause: the user does not have the necessary role, or the layer is read-only.
   Check: see [Check what a user has](teams.md#check-what-a-user-has).
 
@@ -630,7 +630,7 @@ One kit is missing or shows an error
 : Cause: a file of the kit is not valid.
   Check: run the [catalog check](../user/authoring-kits.md#check-the-catalog).
 
-A user with the correct role cannot save a kit
+A user with the correct role gets an error on the *Teams* page
 : Cause: the user 1001 cannot write to the folder.
   Check: `docker compose exec quartermaster touch /data/kits/test` must work.
   Remove the file `test` after the check.
