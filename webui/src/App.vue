@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 
 import { authError, retryAuthentication } from '@/auth/reauthGuard'
+import MainNav from '@/components/MainNav.vue'
 import UserMenu from '@/components/UserMenu.vue'
 import { useAuth } from '@/composables/useAuth'
 import { useLoading } from '@/composables/useLoading'
@@ -74,22 +75,12 @@ watch(
     <v-app-bar color="surface" height="44" border="b" flat>
       <router-link to="/" class="brand">Quartermaster</router-link>
 
-      <nav
+      <MainNav
         v-if="isAuthenticated && rightsKnown"
-        class="app-nav"
-        aria-label="Main"
-      >
-        <router-link
-          v-for="entry in entries"
-          :key="entry.title"
-          :to="entry.to"
-          :class="{ current: entry.pages.includes(String($route.name)) }"
-        >
-          {{ entry.title }}
-        </router-link>
-      </nav>
-
-      <v-spacer />
+        :entries="entries"
+        :page="String($route.name)"
+      />
+      <v-spacer v-else />
 
       <v-menu>
         <template #activator="{ props }">
@@ -143,36 +134,11 @@ watch(
 </template>
 
 <style scoped>
-.brand,
-.app-nav a {
-  color: inherit;
-  text-decoration: none;
-}
-
 .brand {
+  color: inherit;
   font-weight: 600;
   margin: 0 24px 0 20px;
-}
-
-.app-nav {
-  display: flex;
-  gap: 20px;
-  overflow-x: auto;
-}
-
-.app-nav a {
-  line-height: 44px;
-  opacity: var(--v-medium-emphasis-opacity);
-}
-
-.app-nav a:hover,
-.app-nav a.current {
-  opacity: 1;
-}
-
-.app-nav a.current {
-  font-weight: 600;
-  box-shadow: inset 0 -2px rgb(var(--v-theme-primary));
+  text-decoration: none;
 }
 
 @media (max-width: 600px) {
@@ -180,12 +146,7 @@ watch(
     display: none;
   }
 
-  .app-nav {
-    padding-left: 12px;
-    gap: 14px;
-  }
-
-  /* Leaves room for all pages. */
+  /* Leaves more room for the pages. */
   .v-app-bar :deep(.v-btn) {
     min-width: 0;
     padding-inline: 8px;

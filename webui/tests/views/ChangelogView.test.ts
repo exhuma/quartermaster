@@ -87,4 +87,26 @@ describe('ChangelogView', () => {
     expect(text).not.toContain('A screen changed')
     wrapper.unmount()
   })
+
+  it('groups the entries of a release by type, highlights first', () => {
+    const logs = [
+      entry({ subject: '[UI] fix', type: 'fixed' }),
+      entry({ subject: '[UI] new one' }),
+      entry({ subject: '[UI] change', type: 'changed' }),
+      entry({ subject: '[UI] new two' }),
+      entry({ subject: '[UI] new highlight', is_highlight: true }),
+    ]
+    mockChangelog([
+      { logs, meta: { version: '2026.7.11', date: '2026-07-11', notes: '' } },
+    ])
+    const wrapper = mountView()
+    expect(wrapper.findAll('summary').map((s) => s.text())).toEqual([
+      expect.stringContaining('new highlight'),
+      expect.stringContaining('new one'),
+      expect.stringContaining('new two'),
+      expect.stringContaining('change'),
+      expect.stringContaining('fix'),
+    ])
+    wrapper.unmount()
+  })
 })
