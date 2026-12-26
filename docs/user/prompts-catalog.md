@@ -54,19 +54,6 @@ The agent has two tools for this:
 
 ## Write a prompt
 
-**With an agent**
-
-Tell the agent to save a text as a prompt.
-It has these tools:
-
-- `create_catalog_prompt(name, body, title="", description="")`
-- `update_catalog_prompt(name, body, title="", description="")`
-- `delete_catalog_prompt(name)`
-
-These tools change only your private prompts, never shared ones.
-Both `create_catalog_prompt` and `update_catalog_prompt` replace a private
-prompt that has the same name.
-
 ## Built-in prompts
 
 The server has prompts of its own, such as `integrate_project`, which writes the

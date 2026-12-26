@@ -173,9 +173,6 @@ TOOL_CALLS: dict[str, list[dict[str, Any]]] = {
     "get_prompt": [{"name": KIT}],
     "list_catalog_prompts": [{}],
     "get_catalog_prompt": [{"name": KIT}],
-    "create_catalog_prompt": [{"name": KIT, "body": "Mine"}],
-    "update_catalog_prompt": [{"name": KIT, "body": "Mine again"}],
-    "delete_catalog_prompt": [{"name": KIT}],
 }
 
 _DAV_METHODS = (

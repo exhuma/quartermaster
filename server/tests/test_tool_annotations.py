@@ -30,9 +30,6 @@ _READ_ONLY_TOOLS = {
     "check_existing_gap_issue",
 }
 _WRITING_TOOLS = {
-    "create_catalog_prompt",
-    "update_catalog_prompt",
-    "delete_catalog_prompt",
     "request_clarification_or_addition",
 }
 

@@ -121,9 +121,8 @@ The endpoint is `/kits/mcp`, with the streamable HTTP transport.
 | `evaluate_catalog` | Measure how well the server finds the kits. |
 | `list_prompts`, `get_prompt` | Read the prompts that the server includes. |
 
-- **Prompts catalog.** Five more tools read shared prompts and manage your own
-  prompts: `list_catalog_prompts`, `get_catalog_prompt`,
-  `create_catalog_prompt`, `update_catalog_prompt` and `delete_catalog_prompt`.
+- **Prompts catalog.** Two more tools read shared prompts and your own
+  prompts: `list_catalog_prompts` and `get_catalog_prompt`.
   See [The prompts catalog](docs/user/prompts-catalog.md).
 - **Missing kits.** `check_existing_gap_issue` and
   `request_clarification_or_addition` report a missing kit as an issue on GitHub
