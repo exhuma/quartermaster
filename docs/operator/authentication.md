@@ -1,35 +1,46 @@
 # Authentication
 
-Quartermaster accepts access tokens from one OpenID Connect provider:
-Keycloak, Microsoft Entra ID, or any other that publishes a discovery document
-and signs JWT access tokens with RS256 or ES256. Every user who can obtain a
-token for Quartermaster can read the company-wide kits.
-Who may change kits, and who sees the kits of a team, depends on roles in the
-token: see [Roles and teams](teams.md).
+Users sign in to Quartermaster through your identity provider.
+Quartermaster accepts access tokens from one OpenID Connect provider, for
+example Keycloak or Microsoft Entra ID.
+The provider must publish a discovery document and sign JWT access tokens with
+RS256 or ES256.
+
+Every user who can get a token for Quartermaster can read the company-wide
+kits.
+Roles in the token decide who may change kits, and who sees the kits of a team.
+See [Roles and teams](teams.md).
 
 ## Settings
 
-| Variable | Required | Purpose |
-| --- | --- | --- |
-| `QM_OIDC_ISSUER` | Yes | The provider's issuer URL, character for character as the `issuer` in its discovery document (`<issuer>/.well-known/openid-configuration`). |
-| `QM_OIDC_AUDIENCE` | Yes | A value that the `aud` claim of every access token must contain. It keeps out tokens issued for other applications. |
-| `QM_OIDC_USER_ID_CLAIM` | No | The claim that identifies a user for good. Default `sub`; use `oid` for Entra. |
-| `QM_OAUTH_SCOPES` | No | Space-separated scopes the web UI and MCP clients request. Default `openid profile email`. |
-| `QM_WEBUI_OIDC_CLIENT_ID` | No | Public client id of the web UI. Default `quartermaster-webui`. |
-| `QM_MCP_CLIENT_ID` | No | Public client id for MCP clients. The *Connect* page puts it into its setup snippets. |
-| `QM_APP_TOKEN_MAX_ABSENCE_DAYS` | No | Days without a login after which a user's app tokens stop working. Default `30`. |
+You need these settings to connect a provider:
 
+- `QM_OIDC_ISSUER`: the issuer URL of the provider.
+  Copy it exactly from `issuer` in the discovery document
+  (`<issuer>/.well-known/openid-configuration`).
+- `QM_OIDC_AUDIENCE`: a value that the `aud` claim of every access token must
+  contain.
+- `QM_MCP_CLIENT_ID`: the public client id for MCP clients.
+  The *Connect* page puts it into its setup snippets.
+- `QM_OIDC_USER_ID_CLAIM`, `QM_OAUTH_SCOPES` and `QM_WEBUI_OIDC_CLIENT_ID`:
+  Microsoft Entra ID needs other values than the defaults.
+
+[Configuration](configuration.md#sign-in) describes all settings for the
+sign-in.
 The settings for roles are in [Roles and teams](teams.md#settings).
 
 :::{warning}
-Choose the user id claim before the first users sign in. Private kits,
-private prompts and app tokens belong to its value: changing it later detaches
-users from what they own.
+Choose `QM_OIDC_USER_ID_CLAIM` before the first users sign in.
+Private kits, private prompts and app tokens belong to its value.
+If you change it later, users lose access to what they own.
 :::
 
-While the provider is unreachable, `GET /healthz` reports `degraded` and tokens
-that cannot be checked are rejected. App tokens keep working. The server starts
-without the provider and recovers on its own.
+If the provider is not reachable:
+
+- `GET /healthz` reports `degraded`;
+- the server refuses access tokens that it cannot check;
+- app tokens continue to work;
+- the server starts, and accepts access tokens when the provider is back.
 
 ## Keycloak
 
@@ -37,18 +48,22 @@ The examples use the realm `company` on `auth.example.com` and
 `https://qm.example.com` as Quartermaster's address.
 
 1. **Audience.** *Client scopes → Create client scope*: name `quartermaster`,
-   type *Default*. In the new scope, *Mappers → Configure a new mapper →
-   Audience*: set *Included Custom Audience* to `quartermaster` and *Add to
-   access token* on.
+   type *Default*.
+   In this scope, open *Mappers → Configure a new mapper → Audience*.
+   Set *Included Custom Audience* to `quartermaster` and switch *Add to access
+   token* on.
 2. **Web UI client.** *Clients → Create client*: id `quartermaster-webui`,
-   *Client authentication* off, *Standard flow* on. *Valid redirect URIs*
-   `https://qm.example.com/auth/callback`, *Valid post logout redirect URIs*
-   `https://qm.example.com/`, *Web origins* `https://qm.example.com`.
-3. **MCP client.** The same with id `quartermaster-cli` and the redirect URIs
-   of the clients you support (see [MCP clients](#mcp-clients)).
+   *Client authentication* off, *Standard flow* on.
+   - *Valid redirect URIs*: `https://qm.example.com/auth/callback`
+   - *Valid post logout redirect URIs*: `https://qm.example.com/`
+   - *Web origins*: `https://qm.example.com`
+3. **MCP client.** Create a second client in the same way with the id
+   `quartermaster-cli`.
+   Use the redirect URIs of the clients that you support (see
+   [MCP clients](#mcp-clients)).
 4. In every client that calls Quartermaster, check that *Client scopes* lists
-   `quartermaster` as *Default*. Clients created before the scope need it
-   added by hand.
+   `quartermaster` as *Default*.
+   If a client is older than the scope, add the scope by hand.
 
 ```bash
 QM_OIDC_ISSUER=https://auth.example.com/realms/company
@@ -56,8 +71,9 @@ QM_OIDC_AUDIENCE=quartermaster
 QM_MCP_CLIENT_ID=quartermaster-cli
 ```
 
-**Check:** *Clients → quartermaster-webui → Client scopes → Evaluate*, pick a
-user and open *Generated access token*. `aud` contains `quartermaster`.
+**Check:** open *Clients → quartermaster-webui → Client scopes → Evaluate*,
+select a user and open *Generated access token*.
+`aud` contains `quartermaster`.
 
 **Next:** [create the roles](teams.md#create-the-roles-in-keycloak). Without
 the admin role nobody can change the company-wide kits.
@@ -66,15 +82,15 @@ the admin role nobody can change the company-wide kits.
 
 :::{note}
 This section follows Microsoft's documentation. The server is tested with
-tokens and metadata of this shape, but not against a real tenant.
+tokens and metadata of this format, but not with a real tenant.
 :::
 
 1. **API registration.** *App registrations → New registration*: name
    `Quartermaster API`, single tenant.
    - *Expose an API*: set the Application ID URI (`api://<api-client-id>`) and
      add a scope named `access`.
-   - *Manifest*: set `requestedAccessTokenVersion` to `2`. Without it, Entra
-     issues v1.0 tokens, whose issuer does not match.
+   - *Manifest*: set `requestedAccessTokenVersion` to `2`.
+     Without it, Entra issues v1.0 tokens, and their issuer does not match.
 2. **Client registration.** *New registration*: name `Quartermaster clients`,
    single tenant.
    - *Authentication → Add a platform → Single-page application*:
@@ -84,12 +100,12 @@ tokens and metadata of this shape, but not against a real tenant.
      [MCP clients](#mcp-clients)). Entra ignores the port of `localhost`
      URIs. `http://127.0.0.1` URIs can only be added in the manifest.
 3. Back in the API registration, *Expose an API → Add a client application*:
-   authorise the client registration for the `access` scope, so users are not
-   asked for consent.
+   authorize the client registration for the `access` scope.
+   Then Entra does not ask the users for consent.
 4. **Assignment.** In *Enterprise applications → Quartermaster API →
    Properties*, set *Assignment required* to *Yes* and assign the users or
-   groups who may use Quartermaster. Without it, any application in your
-   tenant can obtain a token for the API.
+   groups who may use Quartermaster.
+   Without it, any application in your tenant can get a token for the API.
 
 ```bash
 QM_OIDC_ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0
@@ -100,10 +116,11 @@ QM_WEBUI_OIDC_CLIENT_ID=<client-registration-id>
 QM_MCP_CLIENT_ID=<client-registration-id>
 ```
 
-Use the tenant id, not `common` or `organizations`: their issuer is a template
-that matches no token. `oid` identifies a user across all applications of the
-tenant, while Entra's `sub` differs for each application. `oid` needs the
-`profile` scope.
+- Use the tenant id, not `common` or `organizations`.
+  Their issuer is a template that matches no token.
+- `oid` identifies a user in all applications of the tenant.
+  The `sub` of Entra is different for each application.
+- `oid` needs the `profile` scope.
 
 **Check:** sign in to the web UI. `GET /api/me` shows the user's object id
 from the Entra admin centre (see
@@ -116,10 +133,12 @@ Without the admin role nobody can change the company-wide kits.
 ## MCP clients
 
 MCP clients sign users in with the OAuth authorization code flow and a public
-client id. They find the provider through Quartermaster's well-known documents.
+client id.
+They find the provider through the discovery documents of Quartermaster.
 Entra does not let clients register themselves, and Keycloak does so only if
-you allow it, so create one client for them and set `QM_MCP_CLIENT_ID`. Register
-these redirect URIs:
+you allow it.
+Create one client for them and set `QM_MCP_CLIENT_ID`.
+Register these redirect URIs:
 
 | Client | Redirect URI |
 | --- | --- |
@@ -129,7 +148,7 @@ these redirect URIs:
 | Claude chat | `https://claude.ai/api/mcp/auth_callback` |
 
 Claude chat means Claude in the browser, in the desktop app and on the phone.
-Its connectors run in Anthropic's cloud:
+Its connectors run in the cloud of Anthropic:
 
 - Quartermaster **and** the identity provider must be reachable from there.
   Anthropic publishes the
@@ -141,18 +160,20 @@ Its connectors run in Anthropic's cloud:
   URI of the API registration (*Expose an API*).
   Otherwise Entra refuses the token with `AADSTS9010010`.
 
-VS Code can also use its built-in Microsoft sign-in with Entra. For that,
-authorise its client id `aebc6443-996d-45c2-90f0-388ff96faa56` in step 3 above.
+VS Code can also use its built-in Microsoft sign-in with Entra.
+For that, authorize its client id `aebc6443-996d-45c2-90f0-388ff96faa56` in
+step 3 above.
 
 :::{important}
-**With Entra, test each MCP client against your tenant first.** Two points are
-not settled by Microsoft's documentation:
+**With Entra, test each MCP client with your tenant first.**
+The documentation of Microsoft leaves two questions open:
 
-- MCP clients send the OAuth `resource` parameter. Entra documents an error
-  for it (`AADSTS901002`). Whether it accepts the parameter alongside a
-  matching scope is unconfirmed.
-- Entra's discovery document does not announce PKCE support, which a strict
-  client may require.
+- MCP clients send the OAuth parameter `resource`.
+  Entra documents an error for it (`AADSTS901002`).
+  It is not clear if Entra accepts the parameter together with a matching
+  scope.
+- The discovery document of Entra does not announce PKCE.
+  A strict client can require it.
 
 A client that cannot sign in can use an app token instead (web UI,
 *Connect → App tokens*).
@@ -161,11 +182,12 @@ A client that cannot sign in can use an app token instead (web UI,
 (clients-without-a-browser)=
 ## Clients without a browser
 
-A service account gets a token with the client credentials grant. Create a
-confidential client per use, so you can revoke each one alone. It acts under
-its own identity, not a person's. It gets roles like a person:
-assign them to the client's service account (Keycloak) or grant it the app role
-(Entra).
+A service account gets a token with the client credentials grant.
+Create one confidential client for each use.
+Then you can revoke each one alone.
+The client has its own identity and its own roles.
+In Keycloak, assign the roles to the service account of the client.
+In Entra, grant it the app role.
 
 ```bash
 QUARTERMASTER_TOKEN=$(curl -fsS "$TOKEN_ENDPOINT" \
@@ -178,31 +200,37 @@ QUARTERMASTER_TOKEN=$(curl -fsS "$TOKEN_ENDPOINT" \
 `TOKEN_ENDPOINT` is the `token_endpoint` of the discovery document. With Entra,
 add `-d scope=api://<api-client-id>/.default`.
 
-Clients that can only send fixed headers use `X-Client-Id` and
-`X-Client-Secret`, after you set `QM_COPILOT_AUTH_ENABLED=true`. Quartermaster
-then requests the token itself, so the client's tokens need the audience like
-any other. With Entra, also set
-`QM_COPILOT_AUTH_SCOPE=api://<api-client-id>/.default`.
+Some clients can only send fixed headers.
+Set `QM_COPILOT_AUTH_ENABLED=true` for them.
+They then send `X-Client-Id` and `X-Client-Secret`, and Quartermaster requests
+the token itself.
+The token needs the audience like any other token.
+With Entra, also set `QM_COPILOT_AUTH_SCOPE=api://<api-client-id>/.default`.
 
 (app-tokens)=
 ## App tokens
 
-Users create app tokens in the web UI (*Connect → App tokens*) for clients that
-cannot sign in through the provider: WebDAV mounts, metrics scrapers and some MCP clients. A token acts
-as its owner, with the roles the owner had at the latest sign-in:
+App tokens are for clients that cannot sign in through the provider: WebDAV
+drives, Prometheus and some MCP clients.
+Users create them in the web UI under *Connect → App tokens*.
+A token acts as its owner, with the roles that the owner had at the latest
+sign-in.
 
-- It is rejected once its owner has not signed in for
-  `QM_APP_TOKEN_MAX_ABSENCE_DAYS` days. Any request with a valid token of the
-  identity provider counts as signing in; using the app token does not.
+- The token stops if its owner does not sign in for
+  `QM_APP_TOKEN_MAX_ABSENCE_DAYS` days.
+  Every request with an access token of the identity provider is a sign-in.
+  A request with the app token is not.
 - When the owner signs in again, the token works again.
-- Admins list and revoke the tokens of all users in the web UI under *App
-  tokens*. Revoking takes effect at once.
+- Admins see and revoke the tokens of all users in the web UI under *App
+  tokens*.
+  A revoked token stops at once.
 
-A role that you take away stays in the owner's tokens for a while: see
-[When a role is taken away](teams.md#when-a-role-is-taken-away).
+If you take a role away, the tokens of the owner keep it for some time.
+See [When a role is taken away](teams.md#when-a-role-is-taken-away).
 
-A metrics scraper stops when the owner of its token does not sign in. To avoid
-that, restrict `/metrics` at the network and set `QM_METRICS_ALLOW_ANONYMOUS=true`.
+Prometheus gets no metrics if the owner of its token does not sign in.
+To prevent this, block `/metrics` at the proxy for all other clients and set
+`QM_METRICS_ALLOW_ANONYMOUS=true`.
 
 (ending-access)=
 ## Ending someone's access
@@ -210,41 +238,46 @@ that, restrict `/metrics` at the network and set `QM_METRICS_ALLOW_ANONYMOUS=tru
 1. Disable the account at the identity provider and end its sessions.
    - **Keycloak:** *Users → the user*: switch *Enabled* off, then *Sessions →
      Logout all sessions*.
-     Also revoke offline tokens under *Consents*: they work again if the
-     account is re-enabled.
+     Also revoke offline tokens under *Consents*.
+     Otherwise they work again if you enable the account again.
    - **Entra:** *Users → the user → Account status → Edit*: clear *Account
-     enabled*. Then *Overview → Revoke sessions*. Both are needed.
-2. Revoke the person's app tokens in Quartermaster (*App tokens*, as
-   an admin).
-   Without this they stop on their own after the absence period.
+     enabled*.
+     Then select *Overview → Revoke sessions*.
+     Both steps are necessary.
+2. As an admin, revoke the app tokens of the person in Quartermaster under *App
+   tokens*.
+   Without this step, they stop after `QM_APP_TOKEN_MAX_ABSENCE_DAYS` days.
 
-Access tokens already issued stay valid until they expire: 60 to 90
-minutes by default with Entra, the realm's *Access Token Lifespan* with
-Keycloak.
+An access token stays valid until it expires.
+With Entra, this takes 60 to 90 minutes by default.
+With Keycloak, *Access Token Lifespan* of the realm sets the time.
 
 (shared-agent-platform)=
 ## Shared agent platforms
 
-A platform on which many people run agents should call Quartermaster as the
-person responsible, never as itself. Access then follows the person: what they
-may see, the agent may see, and when their account ends, so does the agent's
-access.
+On some platforms, many people run agents.
+Such a platform must call Quartermaster as the person who uses the agent, not as
+itself.
+Then the agent sees what the person may see.
+When the account of the person ends, the access of the agent ends too.
 
 :::{warning}
-Don't use one service token for everyone. Every user would get the same
-identity, with the same private kits and the same roles.
+Do not use one service token for all users.
+All users would have the same identity, the same private kits and the same
+roles.
 :::
 
 ### Chat: exchange the user's token
 
-The platform already has a token of the person chatting. It exchanges that token
-for a Quartermaster token and sends it on that person's requests. Keep each
-person's connection and state separate: do not share an MCP client between
-people.
+The platform already has a token of the user.
+It exchanges this token for a Quartermaster token, and sends that token with
+the requests of the user.
+Use a separate MCP client for each user.
 
-**Keycloak** (token exchange). Switch on *Standard token exchange* in the
-platform's confidential client and give it the `quartermaster` client scope. The
-user's token must have the platform's client id in `aud`.
+**Keycloak** (token exchange).
+Switch on *Standard token exchange* in the confidential client of the platform.
+Give this client the `quartermaster` client scope.
+The token of the user must have the client id of the platform in `aud`.
 
 ```bash
 curl -fsS "$TOKEN_ENDPOINT" \
@@ -255,9 +288,10 @@ curl -fsS "$TOKEN_ENDPOINT" \
   --data-urlencode client_secret="$PLATFORM_CLIENT_SECRET"
 ```
 
-**Entra** (on-behalf-of). Authorise the platform's registration for the `access`
-scope of the Quartermaster API. The user's token must be issued for the
-platform's own API.
+**Entra** (on-behalf-of).
+Authorize the registration of the platform for the `access` scope of the
+Quartermaster API.
+The token of the user must be for the API of the platform.
 
 ```bash
 curl -fsS "$TOKEN_ENDPOINT" \
@@ -269,17 +303,21 @@ curl -fsS "$TOKEN_ENDPOINT" \
   --data-urlencode client_secret="$PLATFORM_CLIENT_SECRET"
 ```
 
-The Keycloak request is tested with Keycloak 26.8. The Entra request follows
-Microsoft's documentation and has not been run against a real tenant, so try it
-before you build on it.
+The Keycloak request is tested with Keycloak 26.8.
+The Entra request follows the documentation of Microsoft and is not tested with
+a real tenant.
+Test it before you use it.
 
 ### Scheduled jobs: keep the owner's refresh token
 
-When someone creates a job, the platform requests the `offline_access` scope and
-stores that person's refresh token, encrypted. Each run uses it to get a fresh
-token. Once the account is disabled, the provider refuses the refresh and the
-job loses its access. With Entra, also revoke the sessions (see
+When a user creates a job, the platform requests the `offline_access` scope.
+It stores the refresh token of this user, encrypted.
+Each run uses it to get an access token.
+If you disable the account, the provider refuses the refresh and the job has no
+access.
+With Entra, also revoke the sessions (see
 [Ending someone's access](#ending-access)).
 
-If the platform cannot store refresh tokens, the job's owner can create an
-[app token](#app-tokens) for it. It stops when the owner no longer signs in.
+If the platform cannot store refresh tokens, the owner of the job can create an
+[app token](#app-tokens) for it.
+The token stops if the owner does not sign in.

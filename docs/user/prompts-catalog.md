@@ -1,122 +1,170 @@
 # The prompts catalog
 
-Quartermaster also serves a **prompts catalog** — a separate library of
-reusable Markdown instruction snippets, sibling to the kit catalog but much
-simpler: a catalog prompt has no versions, no sections, and no
-`applicability.json`. It is just a single Markdown file with an optional
-`title`/`description` frontmatter block, written once and reused across every
-project instead of being copy-pasted into each repo's `AGENTS.md`/`CLAUDE.md`.
+The prompts catalog keeps texts that you give to agents again and again, such as
+the instructions for release notes.
+You write a prompt once and use it in every project.
 
-## Catalog prompts vs. canned prompts
+A prompt is one Markdown text with a name, a title and a description.
+It has no versions and no sections.
+Unlike a kit, a prompt never comes to an agent by itself.
+You or your agent must ask for it.
 
-Quartermaster ships a small set of **canned prompts** — static templates
-such as `greet` and `integrate_project`,
-fetched via `list_prompts` → `get_prompt`. Those are built into the server,
-not user-editable, and unrelated to the catalog described on this page.
+There are three kinds of prompts:
 
-**Catalog prompts** are the opposite: content you or your team write,
-discovered live from the catalog root(s), editable over REST, WebDAV, or the
-MCP tools below. The two never collide silently — a catalog prompt cannot
-take a name already used by a canned prompt; writing one is rejected
-outright rather than creating an entry no client could ever reach.
+| Kind | Who sees it | Who changes it |
+| --- | --- | --- |
+| Private | Only you | You |
+| Shared | Everybody | [Admins](../operator/teams.md#the-roles) |
+| Built-in | Everybody | Nobody |
 
-## Using catalog prompts from an agent
+Teams have no prompts of their own.
+If a private and a shared prompt have the same name, you get your private one.
 
-Catalog prompts are exposed two ways, both reading the same live,
-uncached catalog:
+:::{figure} /_static/img/prompts-page.png
+:alt: The Prompts page of the web UI. The list on the left has one private prompt, review-my-text. The prompt is open on the right, with the buttons Copy, Edit and Delete.
+:width: 100%
 
-- **As native MCP prompts.** MCP-aware clients surface every catalog prompt
-  as a user-invoked slash command / prompt-gallery entry. An edit is visible
-  on the very next list — no cache, no server restart.
-- **As MCP tools**, for an autonomous agent that wants the text directly:
-  `list_catalog_prompts()` returns `{name, title, description, source_layer}`
-  for every prompt visible to the caller; `get_catalog_prompt(name)` returns
-  its full `{name, title, description, body}`.
+A private prompt on the *Prompts* page.
+:::
 
-## Writing your own prompts (private, via MCP tools)
+## Use a prompt
 
-Three tools manage your own prompts:
+**In the web UI**
+
+1. Open *Prompts* and select a prompt.
+2. Select *Copy*.
+3. Paste the text into your agent.
+
+**In an agent with MCP prompts**
+
+Many MCP clients show the prompts of a server in a menu or as commands.
+In Claude Code, type `/` to see them.
+The server sends the current text each time.
+
+**In all other agents**
+
+Ask the agent for the prompt, for example "use the prompt release-notes from
+Quartermaster".
+The agent has two tools for this:
+
+- `list_catalog_prompts()` returns the `name`, `title`, `description` and
+  `source_layer` of each prompt that you can see.
+- `get_catalog_prompt(name)` returns the `name`, `title`, `description` and
+  `body`.
+
+## Write a prompt
+
+**In the web UI**
+
+1. Open *Prompts* and select *New*.
+2. Enter the *Name*, in lowercase letters, digits and hyphens.
+   You cannot change it later.
+3. Enter the *Title* and the *Description*, each in one line.
+   They help people to find the prompt.
+4. Enter the text in Markdown.
+5. Under *Visible to*, select *Only you* or *Everyone*.
+   Only admins can select *Everyone*.
+6. Select *Create*.
+
+To change or remove a prompt, open it and select *Edit* or *Delete*.
+If you may not change it, the page shows *read-only* with the reason.
+
+:::{warning}
+Before you create a prompt, look for its name in the list.
+If a prompt with this name exists in the same place, the new text replaces it.
+:::
+
+**With an agent**
+
+Tell the agent to save a text as a prompt.
+It has these tools:
 
 - `create_catalog_prompt(name, body, title="", description="")`
-- `update_catalog_prompt(name, body, title="", description="")` (idempotent
-  create-or-replace)
-- `delete_catalog_prompt(name)` (idempotent)
+- `update_catalog_prompt(name, body, title="", description="")`
+- `delete_catalog_prompt(name)`
 
-The one rule to know: writes from these tools **always** land in your own
-private overlay — never a shared layer, regardless of what an
-operator has configured. This means a personal prompt library works with
-*zero* operator setup, even on an instance with no shared prompts catalog
-configured at all. Every one of these calls requires you to be
-authenticated; an unauthenticated call is rejected.
+These tools change only your private prompts, never shared ones.
+Both `create_catalog_prompt` and `update_catalog_prompt` replace a private
+prompt that has the same name.
 
-## Authoring shared prompts (web UI, REST or WebDAV)
+## Built-in prompts
 
-Everybody sees the shared prompts, and only
-[admins](../operator/teams.md#the-roles) can change them. Teams have no prompts
-of their own. To publish a shared prompt, use the **Prompts** page of
-the web UI, the REST API or WebDAV instead of the MCP tools:
+The server has prompts of its own, such as `integrate_project`, which writes the
+section for `AGENTS.md`.
+They are not on the *Prompts* page.
+MCP clients show them together with the other prompts.
+An agent gets them with `list_prompts` and `get_prompt`.
 
-| Method | Path | Purpose |
-|---|---|---|
-| `GET`/`POST` | `/api/prompts` | Merged view; creating requires the admin role. |
-| `GET`/`PUT`/`DELETE` | `/api/prompts/{name}` | Read, replace, or delete in the merged view. |
-| `GET` | `/api/prompts/layers` | List configured prompt layers. |
-| `GET`/`POST` | `/api/prompts/layers/{layer_id}` | List or create within one layer. |
-| `GET`/`PUT`/`DELETE` | `/api/prompts/layers/{layer_id}/{name}` | Read, replace, or delete in one layer (403 if that layer is readonly). |
-| `GET`/`POST` | `/api/private-prompts` | Your own private prompts, over REST instead of MCP tools. |
-| `GET`/`PUT`/`DELETE` | `/api/private-prompts/{name}` | Manage one of your own private prompts (404, not 403, on someone else's). |
+You cannot use the name of a built-in prompt for your own prompt.
 
-Or mount `/dav` as a network drive and edit prompt `.md` files directly, the
-same way you would author a kit.
+## Files of shared prompts
 
-## File format
+This part is for people who keep shared prompts as files on the server or in
+git.
+Each prompt is a file `<name>.md` in the folder of the prompts catalog:
 
 ```markdown
 ---
-title: Short title
-description: One-line description
+title: Release notes
+description: Writes release notes for users from the commits
 ---
-The actual reusable instruction text goes here.
+Read the commits since the last tag. Write one line for each change that a user
+notices.
 ```
 
-Frontmatter is optional; a body-only file with no `title`/`description` is
-valid. Only `title` and `description` are recognized keys — any other key,
-or a frontmatter block that never closes with a second `---`, is rejected
-before anything is written.
+The block between the two `---` lines is optional.
+It can have only `title` and `description`.
+If the file is not valid, agents do not get the prompt.
+The *Prompts* page shows it as *Cannot be loaded*, with the reason.
 
-## Layering (shared prompts)
+The WebDAV drive has only kits, no prompts.
 
-A shared prompts catalog can be composed as ordered base → overlay layers,
-using the same merge engine and `[[layer]]` TOML shape as
-[kit layers](../operator/kit-layers.md) — see that page for the
-full layer-file format and shadowing rules. Three things are different for
-prompts:
+Your operator sets the folder with `QM_PROMPTS_ROOT`.
+With `QM_PROMPT_LAYERS_FILE`, several folders can be put together, as with
+[kit layers](../operator/kit-layers.md).
+There are two differences:
 
-- A prompt layer cannot belong to a team: `role`, `title` and `source_url` are
-  rejected.
-- There is no "binding sections" concept — a prompt has no sections to bind,
-  so a shadowed prompt name is simply replaced in full by the overlay.
-- Unlike kits, a deployment with **zero** configured prompt layers is a
-  valid, supported state: each user's private-overlay prompts still work
-  with no shared catalog configured at all.
+- A layer of prompts cannot belong to a team, so `role`, `title` and
+  `source_url` are not permitted.
+- If two layers have a prompt with the same name, the later layer replaces the
+  whole prompt.
 
-See [Operations](../operator/operations.md) for the `QM_PROMPTS_ROOT` /
-`QM_PROMPT_LAYERS_FILE` / `QM_PRIVATE_PROMPTS_ROOT` environment variables.
+Private prompts work also if the server has no shared prompts.
 
-## Errors you might see
+## REST API
 
-`PromptNotFoundError` (404)
-: No prompt with that name is visible to you.
+Use the REST API for your own scripts.
+The *REST API* topic on the *Connect* page shows the headers that every request
+needs.
 
-`PromptConflictError` (409)
-: The name already exists, or is reserved by a canned prompt.
+| Path | Methods | Purpose |
+| --- | --- | --- |
+| `/api/prompts` | `GET`, `POST` | Shared prompts of all layers |
+| `/api/prompts/{name}` | `GET`, `PUT`, `DELETE` | One shared prompt |
+| `/api/prompts/layers` | `GET` | The layers |
+| `/api/prompts/layers/{layer_id}` | `GET`, `POST` | Prompts of one layer |
+| `/api/prompts/layers/{layer_id}/{name}` | `GET`, `PUT`, `DELETE` | One prompt of a layer |
+| `/api/private-prompts` | `GET`, `POST` | Your private prompts |
+| `/api/private-prompts/{name}` | `GET`, `PUT`, `DELETE` | One private prompt |
 
-`PromptValidationError` (422)
-: Malformed frontmatter — an unclosed block, an unrecognized key, or content
-  that would not round-trip back to what you sent.
+`POST`, `PUT` and `DELETE` for shared prompts need the admin role.
+`POST` also replaces a prompt that exists.
+`/api/prompts` never contains private prompts.
 
-`PromptLayerNotFoundError` (404)
-: The requested layer id is not configured.
+These errors are possible:
 
-`PromptLayerReadonlyError` (403)
-: The requested layer rejects writes.
+`400`
+: The name is not valid.
+
+`403`
+: You are not an admin, or the layer is read-only.
+
+`404`
+: The prompt or the layer does not exist.
+  This is also the answer for the private prompt of another user.
+
+`409`
+: The name belongs to a built-in prompt.
+
+`422`
+: The text or its title and description are not valid.

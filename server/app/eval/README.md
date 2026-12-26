@@ -1,28 +1,23 @@
 # Catalog evaluation (`app.eval`)
 
-In-process, **domain-agnostic** evaluation of kit *selection quality* for
-whatever catalog an instance (or a local folder) serves. It runs a corpus of
-tasks through the real selection path and scores the outcome, so kit authors
-can judge coverage and hit rate and see one kit displacing another.
+This package measures how well the server selects kits.
+It runs a list of tasks through the real selection and scores the result.
+It works with each catalog and contains no kits and no cases of its own.
 
-> **Author guide:** [`docs/user/evaluating-kits.md`](../../../docs/user/evaluating-kits.md)
-> is the authoritative, task-oriented documentation. This README is a
-> code-level quick reference.
+[Evaluating kits](../../../docs/user/evaluating-kits.md) is the guide for kit
+authors.
+This README is a short reference for the code.
 
-## Model
+## Cases
 
-The active kit root **is** the catalog, so this evaluates not-yet-deployed kits
-in any domain — retrieval runs over whatever kits the folder contains. Nothing
-domain-specific ships here; only the code.
+`corpus.py` creates the cases from two sources:
 
-Corpus sources (`corpus.py`):
-- **catalog-derived** — one self-probe per kit major, a task written from the
-  major's summary (`corpus.self_probe_text`), expecting that kit.
-- **authored** — an optional `eval-cases.yaml` at the catalog root, written by
-  the domain owner: tasks with `kits_include` / `kits_forbid`, and an
-  optional `context`. The context says what the work is about, who it is for
-  and its field, in one or two sentences; the runner passes it to the
-  selection with the task. Self-probes have no context.
+- **catalog:** one self-probe for each major of a kit.
+  The task comes from the summary of the major (`corpus.self_probe_text`), and
+  the expected kit is the kit itself.
+- **authored:** the optional file `eval-cases.yaml` in the root of the catalog.
+  Its cases have a `task`, `kits_include` and `kits_forbid`, and an optional
+  `context`.
 
 ```yaml
 cases:
@@ -33,67 +28,100 @@ cases:
     kits_forbid: [web-api-service]
 ```
 
-The runner (`runner.py`) runs each task through `app.retrieval.select_hybrid`
-with `resolve_kits`' default `limit` and the configured rerank, over the
-shared kits its caller sees, but bypasses the `resolve_kits` wrapper, so a
-batch run never fires metrics attribution. `report.py` (pure) scores records
-into per-case verdicts (`missing-kit`, `forbidden-kit`, `engine-drift`) and
-cross-kit interference; `diff_reports` compares two reports.
+The context is one or two sentences: what the work is about, who it is for and
+its field.
+The runner gives it to the selection with the task.
+Self-probes have no context.
 
-## Selection pipelines
+## Evaluation of a catalog
 
-A second mode scores *selection pipelines* ("task -> ranked kits") on
-retrieval quality: recall@1/3/5 and over everything delivered, precision@k,
-MRR, the share of cases with no expected kit in the top 5, for cases with
-`kits_forbid` how often a forbidden kit comes first (`forbid@1`) and how
-often every expected kit ranks ahead of every forbidden one (`ordered`),
-and the token size of the default `resolve_kits` response for those kits, assembled by
-the resolver itself (tiktoken, `app/tokens.py`). A pipeline implements `selection.SelectionPipeline`
-(`name` + `rank(task, context) -> Ranking`) and registers in `runner.PIPELINES`;
-`hybrid` is the production selection (`app/retrieval.py`, public kits, no
-rerank) and `hybrid+rerank` runs the same through the rerank step with a
-stub LLM that keeps the order (it checks the wiring; its numbers equal
-`hybrid`). Cases are one self-probe per kit major plus a file in the
-`eval-cases.yaml` format; the maintained corpus and the measurements that
-replaced the trait vocabulary with this selection live in
+`runner.py` runs each case through `app.retrieval.select_hybrid`, with these
+rules:
+
+- It uses the default `limit` of `resolve_kits` and the configured rerank.
+- It uses only the shared kits that the caller can see.
+- It does not call `resolve_kits`, so an evaluation does not change the metrics.
+
+`report.py` gives each case a verdict, for example `missing-kit`,
+`forbidden-kit` or `engine-drift`.
+It also reports the kits that take the place of other kits.
+`diff_reports` compares two reports.
+
+## Evaluation of selection pipelines
+
+`--selection` compares selection pipelines ("task -> ranked kits") by the
+quality of their result:
+
+- recall@1, recall@3, recall@5, and recall over all kits in the answer
+- precision@k and MRR
+- the share of cases without an expected kit in the first 5
+- `forbid@1`: how often a forbidden kit comes first
+- `ordered`: how often all expected kits come before all forbidden kits
+- the size of the default `resolve_kits` answer in tokens (`app/tokens.py`)
+
+`forbid@1` and `ordered` count only the cases with `kits_forbid`.
+
+A pipeline implements `selection.SelectionPipeline`
+(`name` and `rank(task, context) -> Ranking`).
+`runner.PIPELINES` lists all pipelines:
+
+- `hybrid` is the selection of the server without the rerank.
+- `hybrid+rerank` adds the rerank step with a stub LLM that keeps the order.
+  It tests the connection of the parts, so its numbers are equal to `hybrid`.
+
+The cases are the self-probes and one file in the format of `eval-cases.yaml`.
+The corpus of this repository and its results are in
 `server/tests/fixtures/eval/`.
+Run this in `server/`:
 
-    uv run python -m app.eval --kits-root ./my-kits \
-        --selection tests/fixtures/eval/description-selection-cases.yaml
+```bash
+uv run python -m app.eval --kits-root ./my-kits \
+    --selection tests/fixtures/eval/description-selection-cases.yaml
+```
 
+- `--pipeline NAME` selects one pipeline.
+  You can use it more than once.
+- `--no-self-probes` uses only the cases in the file.
 
-## Contexts
+## Evaluation of contexts
 
-`python -m app.eval --contexts FILE` runs a list of contexts, each with the
-domains it belongs to, through the context filter's domain match and counts
-the contexts that miss their domain and those kept for another one
-(`contexts.py`). It needs the domains of a catalog only, no kits. The
-contexts of this repository are in
-`server/tests/fixtures/eval/context-cases.yaml`, the results in
+`--contexts FILE` runs a list of contexts through the domain match of the
+context filter (`contexts.py`).
+Each context names the domains that it belongs to.
+The result counts the contexts that miss their domain, and the contexts that the
+filter also keeps for another domain.
+The catalog needs domains, but no kits.
+The contexts of this repository are in
+`server/tests/fixtures/eval/context-cases.yaml`, and the results are in
 `CONTEXT-RESULTS.md` beside it.
 
-## Surfaces
+## Interfaces
 
-- **CLI** — `python -m app.eval` (local, no server). `--kits-root PATH`,
-  `--cases {catalog,authored,all}`, `--limit N`, `--json`, `--baseline
-  report.json`. Non-zero exit on failure (CI gate). In a terminal it shows a
-  live `rich` progress bar (on stderr) and a summary report; piped/redirected
-  output falls back to plain text. Presentation lives in `render.py`.
-- **MCP tool** — `evaluate_catalog(cases, limit)` runs over the instance's own
-  catalog and returns the report (one call, for agents on a running instance).
-- **MCP prompt** — `catalog_evaluation`, a domain-neutral runbook for an
-  author's agent to drive the whole lifecycle.
-- **REST job** — `POST /api/eval/resolution` + `GET /api/eval/resolution/{id}`
-  (async, for humans/dashboards), via `app/services/eval_service.py` and
-  `app/routers/eval.py`.
+- **CLI:** `python -m app.eval` runs without a server.
+  Its options are `--kits-root PATH`, `--cases {catalog,authored,all}`,
+  `--limit N`, `--json` and `--baseline report.json`.
+  If a case fails, the exit status is not 0, so CI can use it.
+  With `--baseline`, only a case or kit that became worse changes the status.
+  With `--selection` or `--contexts`, a bad result does not change the exit
+  status.
+  In a terminal, the CLI shows a progress bar on stderr.
+- **MCP tool:** `evaluate_catalog(cases, limit)` evaluates the catalog of the
+  server and returns the report.
+- **MCP prompt:** `catalog_evaluation` guides the agent of an author through the
+  complete work.
+- **REST job:** `POST /api/eval/resolution` starts a job, and
+  `GET /api/eval/resolution/{id}` returns its state.
+  The code is in `app/services/eval_service.py` and `app/routers/eval.py`.
 
-## Layout
+## Files
 
-| file | role |
-|---|---|
-| `corpus.py` | case model + generators (pure) |
-| `report.py` | scoring, interference, and `diff_reports` (pure) |
-| `selection.py` | selection-pipeline protocol and retrieval metrics (pure) |
-| `runner.py` | drives cases through the in-process resolver |
-| `jobs.py` | in-memory background-job registry |
-| `__main__.py` | the local CLI |
+| File | Content |
+| --- | --- |
+| `corpus.py` | Cases and their sources |
+| `report.py` | Scores and the comparison of reports |
+| `selection.py` | Pipeline protocol and its metrics |
+| `contexts.py` | Evaluation of contexts |
+| `runner.py` | Runs the cases |
+| `jobs.py` | Background jobs in memory |
+| `render.py` | Text output of the CLI |
+| `__main__.py` | The CLI |

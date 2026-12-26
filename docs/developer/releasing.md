@@ -1,90 +1,132 @@
 # Releasing
 
-Quartermaster releases are **CalVer-tag-driven** and follow **cascading
-channel pointers**, per the `module-calver-release-channels` kit. Pushing a
-version tag publishes a container image to GHCR
-(`ghcr.io/exhuma/quartermaster`) — there is no `latest` tag.
+A release starts with a version tag.
+When you push the tag, GitHub Actions builds the image and publishes it as
+`ghcr.io/exhuma/quartermaster`.
 
-## Cut a release
+Versions are calendar versions with an optional suffix:
+`vYYYY.M.D`, or `vYYYY.M.D-alpha.N`, `vYYYY.M.D-beta.N` or `vYYYY.M.D-rc.N`.
+Month and day have no zero in front.
 
-Push a tag in the form `vYYYY.M.D[-alpha.N | -beta.N | -rc.N]`:
+## Prepare the release
 
-```bash
-git tag -a v2026.6.25-beta.1 -m "Quartermaster v2026.6.25-beta.1"
-git push origin v2026.6.25-beta.1
-```
+The changelog gets its version in a pull request, before the tag.
+The examples use version `2026.6.25-beta.1`.
 
-The [`build-push`](https://github.com/exhuma/quartermaster/blob/main/.github/workflows/build-push.yml) workflow runs the tests,
-then builds and publishes:
+1. Create a branch from `main`:
 
-- the **immutable full version**, e.g. `:2026.6.25-beta.1`, and
-- the **moving channel pointer(s)** that release advances.
+   ```bash
+   git switch -c chore/release-2026-6-25-beta-1 origin/main
+   ```
 
-## Channels (cascade by maturity)
+2. In `changelog.in`, replace `unreleased` with the version in each new line.
+   Write the version in the Python form:
 
-`stable ⊃ beta ⊃ alpha` — a more mature release also advances every
-less-mature channel, so each channel always points at the newest build that
-is *at least* that mature. Derived by
-[`scripts/derive_channels.sh`](https://github.com/exhuma/quartermaster/blob/main/scripts/derive_channels.sh):
+   | Tag | Version in `changelog.in` |
+   | --- | --- |
+   | `v2026.6.25-alpha.1` | `2026.6.25a1` |
+   | `v2026.6.25-beta.1` | `2026.6.25b1` |
+   | `v2026.6.25-rc.1` | `2026.6.25rc1` |
+   | `v2026.6.25` | `2026.6.25` |
 
-| Tag                    | Channel tags moved          |
-|------------------------|-----------------------------|
-| `vYYYY.M.D-alpha.N`    | `alpha`                     |
-| `vYYYY.M.D-beta.N`     | `beta`, `alpha`             |
-| `vYYYY.M.D-rc.N`       | `rc`                        |
-| `vYYYY.M.D` (no suffix)| `stable`, `beta`, `alpha`   |
+3. Put these lines below a comment for the date, as for the other releases.
+4. In `changelog-releases.yaml`, add an entry for the date.
+   It needs `date` and `notes`.
+   All releases of one date share the entry, so add a paragraph for a second
+   one:
 
-A more mature tag advances every less-mature channel too, so `:alpha` always
-points at the newest build of *any* maturity:
+   ```yaml
+   "2026.6.25":
+     date: 2026-06-25
+     notes: >
+       What the release brings, and whether operators must do something.
+   ```
 
-```mermaid
-flowchart LR
-  stableTag["Tag: vY.M.D<br/>(stable)"] -->|moves| cStable[":stable"]
-  stableTag -->|moves| cBeta[":beta"]
-  stableTag -->|moves| cAlpha[":alpha"]
-  betaTag["Tag: -beta.N"] -->|moves| cBeta
-  betaTag -->|moves| cAlpha
-  alphaTag["Tag: -alpha.N"] -->|moves| cAlpha
+5. If the release needs steps from operators, catalog maintainers or agents, add
+   a section to [Upgrading](../upgrading.md).
+6. Create `CHANGELOG.md` and the changelog of the web UI:
 
-  classDef tag fill:#E69F00,color:#000,stroke:#000;
-  classDef channel fill:#0072B2,color:#fff,stroke:#000;
-  class stableTag,betaTag,alphaTag tag
-  class cStable,cBeta,cAlpha channel
-```
+   ```bash
+   task changelog
+   ```
 
-(An `-rc.N` tag moves only `:rc`, kept off the cascade so a release candidate
-never advances the `:beta`/`:alpha` a tester tracks.)
+7. Make sure that the changelog contains the release.
+   The command must end with status 0.
+   Use the version without the suffix:
 
-So operators can track a channel and pull the latest build at that maturity:
+   ```bash
+   uv run --project server clproc changelog.in check 2026.6.25
+   ```
 
-```bash
-docker pull ghcr.io/exhuma/quartermaster:stable   # newest stable
-docker pull ghcr.io/exhuma/quartermaster:beta     # newest beta-or-better
-docker pull ghcr.io/exhuma/quartermaster:alpha    # newest alpha-or-better
-```
+8. Commit all changed files, open a pull request and wait for the check *Tests*.
+9. Merge the pull request with a merge commit.
 
-…or pin the immutable full version for reproducibility:
+## Publish the release
 
-```bash
-docker pull ghcr.io/exhuma/quartermaster:2026.6.25
-```
+:::{warning}
+Push a tag only when everything is ready.
+The push is the publication, and people can pull the image a few minutes later.
+:::
 
-## Why no `latest`
+1. Get the merged `main`:
 
-CalVer has no semantic ordering for a tool to anchor `latest` on, so the
-workflow sets `flavor: latest=false`. The channel pointers are the moving
-references instead. (A `:latest` published before this scheme existed is now
-stale and can be deleted from the GHCR package.)
+   ```bash
+   git switch main
+   git pull
+   ```
 
-## Branch builds
+2. Tag the merge commit and push the tag:
 
-Pushes to `main` run the full test suite and validate the Docker build, but
-**publish nothing** — only tag pushes produce images.
+   ```bash
+   git tag -a v2026.6.25-beta.1 -m "Quartermaster v2026.6.25-beta.1"
+   git push origin v2026.6.25-beta.1
+   ```
 
-## Not adopted (yet)
+3. Wait for the workflow
+   [Build & Push MCP server image](https://github.com/exhuma/quartermaster/actions/workflows/build-push.yml).
+   It runs all tests before it builds the image.
+4. Pull the image to check it:
 
-The kit also ships a cross-manifest version-sync guard (fail the release
-unless every manifest's version equals the tag). Quartermaster's
-`pyproject.toml` / `package.json` versions are intentionally decoupled from
-the CalVer image tags (the packages aren't published), so that guard is not
-wired in. Add it if you start coupling those versions to releases.
+   ```bash
+   docker pull ghcr.io/exhuma/quartermaster:2026.6.25-beta.1
+   ```
+
+If the workflow fails before the image is published, correct the problem on
+`main` and release the next number.
+Do not move a tag that you pushed.
+
+## Image tags
+
+Each release publishes two kinds of image tags:
+
+- **The full version**, for example `:2026.6.25-beta.1`.
+  It always names the same image.
+- **One or more channels.**
+  A channel moves to the newest release that is at least as mature as its name.
+
+[`scripts/derive_channels.sh`](https://github.com/exhuma/quartermaster/blob/main/scripts/derive_channels.sh)
+decides which channels move:
+
+| Release | Channels that move |
+| --- | --- |
+| `vYYYY.M.D-alpha.N` | `alpha` |
+| `vYYYY.M.D-beta.N` | `beta`, `alpha` |
+| `vYYYY.M.D-rc.N` | `rc` |
+| `vYYYY.M.D` | `stable`, `beta`, `alpha` |
+
+- A release candidate moves only `rc`.
+  Testers who follow `beta` or `alpha` do not get it.
+- A channel exists from its first release on.
+  Without a final release, there is no `stable`.
+- No release moves `latest`.
+  Do not use that tag.
+
+The image also contains the name of its most mature channel.
+The documentation in the image uses this name in its Docker examples.
+
+## Builds without a release
+
+- **Pull requests to `main`** run the workflow *Tests*: the backend checks,
+  the web UI checks and the documentation build.
+- **Pushes to `main`** run the same tests and build the image, but do not
+  publish it.

@@ -1,26 +1,26 @@
 # Operators
 
-Deploying and observing the hosted Quartermaster service — running the
-published container image. You do not build or release the image; you pull a
-published one and run it.
+These pages are for people who run a Quartermaster server.
+You use the published container image and do not build it.
 
-- **[Operations](operations.md)** — the production deployment and runbook: what
-  to mount, what to set, and how to verify.
-- **[Authentication](authentication.md)** — connect your identity provider
-  (Keycloak, Microsoft Entra ID, …) and the clients that sign in with it.
-- **[Roles and teams](teams.md)** — who may see and change which kits: roles in
-  Keycloak and Entra, team catalogs, offers and mandatory kits.
-- **[Kit layers](kit-layers.md)** — serve kits from several folders.
-- **[Observability](observability.md)** — metrics, traces, KPIs, and the
-  suggested Grafana dashboard.
-- **[Upgrading](../upgrading.md)** — settings, mounts and checks to change
-  when you move to a new release.
+- **[Operations](operations.md)**: install the server, make sure that it works,
+  and keep it running.
+- **[Configuration](configuration.md)**: all settings, with their defaults.
+- **[Authentication](authentication.md)**: connect your identity provider, such
+  as Keycloak or Microsoft Entra ID, and register the clients.
+- **[Roles and teams](teams.md)**: decide who sees and changes which kits.
+- **[Kit layers](kit-layers.md)**: combine kits from several folders.
+- **[Observability](observability.md)**: metrics, traces and the dashboard for
+  Grafana.
+- **[Upgrading](../upgrading.md)**: the settings and mounts to change for a
+  newer release.
 
 ```{toctree}
 :hidden:
 :maxdepth: 1
 
 operations
+configuration
 authentication
 teams
 kit-layers

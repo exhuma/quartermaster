@@ -1,19 +1,18 @@
 # Developers
 
-Working on the Quartermaster server and web UI.
+These pages are for people who change the source code of the server or the web
+UI.
 
-- **[Development](development.md)** — run the backend, web UI, and test suites
-  locally.
-- **[Contract](contract.md)** — the cross-cutting contract for the server and
-  SPA; consult it before making changes.
-- **[Releasing](releasing.md)** — the CalVer-tag-driven release process and
-  cascading channel pointers.
-- **[Python API reference](api/index.md)** — autodoc for the backend modules.
+- **[Development](development.md)**: run the server, the web UI and the tests on
+  your computer.
+- **[Contract](contract.md)**: the rules that the server and the web UI must
+  keep.
+  Read it before you make a change.
+- **[Releasing](releasing.md)**: publish a release and its channel tags.
+- **[Python API reference](api/index.md)**: the modules of the server.
 
-Authoring and evaluating the kits Quartermaster serves — and authoring the
-separate prompts catalog — are user tasks, not server-development ones; see
-[Authoring kits](../user/authoring-kits.md),
-[Evaluating kits](../user/evaluating-kits.md), and
+To write kits or prompts, you do not need the source code.
+See [Authoring kits](../user/authoring-kits.md) and
 [The prompts catalog](../user/prompts-catalog.md).
 
 ```{toctree}

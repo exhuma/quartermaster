@@ -9,9 +9,9 @@ Connect the provider first: see [Authentication](authentication.md).
 
 | Role | Setting | What it allows |
 | --- | --- | --- |
-| Admin | `QM_ADMIN_ROLE` | Change company-wide kits and shared prompts. |
-| Editor | `QM_EDITOR_ROLE` | Change the kits of the teams the person is in. |
-| Team role | `role` in the layers file | See the kits of that team. |
+| Admin | `QM_ADMIN_ROLE` | Change company-wide kits and shared prompts |
+| Editor | `QM_EDITOR_ROLE` | Change the kits of the user's teams |
+| Team role | `role` in the layers file | See the kits of that team |
 
 - **Admin** also lists and revokes the app tokens of all users.
   The role gives no view of the teams: an admin sees a team's kits only with
@@ -24,12 +24,12 @@ Connect the provider first: see [Authentication](authentication.md).
 :::{important}
 If nobody has the admin role, nobody can change the company-wide kits or the
 shared prompts, neither in the web UI nor over WebDAV.
-Files on the server's disk can always be edited.
+You can always edit the files on the disk of the server.
 :::
 
 ## Settings
 
-Changes to these settings need a restart.
+After a change, create the container again.
 
 `QM_ADMIN_ROLE`
 : Optional, default `ai-skill-admin`.
@@ -93,8 +93,8 @@ Quartermaster reads them only from the client whose id equals
 3. Assign them as above.
    The dialog of *Assign role* lists client roles separately from realm roles.
 
-**Check:** *Clients → quartermaster-webui → Client scopes → Evaluate*, pick
-the user and open *Generated access token*.
+**Check:** open *Clients → quartermaster-webui → Client scopes → Evaluate*,
+select the user and open *Generated access token*.
 `realm_access.roles`, or `resource_access.quartermaster.roles`, lists the
 roles.
 
@@ -150,13 +150,20 @@ You can still work with groups: assign the group to the app role.
 The request `teams` on the *Teams* page lists the teams the user is in.
 The names of the roles are never part of an answer.
 
-| Symptom | Cause | Check |
-| --- | --- | --- |
-| `admin` and `editor` are `false` | The role is not in the access token. | Look into the token at the provider, as above. |
-| The token has the role | Its name or its claim differs from the settings. | Compare with `QM_ADMIN_ROLE` and `QM_ROLE_CLAIMS`. |
-| No *Teams* page | The user has no team role. | Compare the token with `role` in the layers file. |
+`admin` and `editor` are `false`
+: Cause: the role is not in the access token.
+  Check: look at the token in the provider, as above.
 
-A new role counts after the next sign-in.
+`admin` and `editor` are `false`, but the token has the role
+: Cause: its name or its claim differs from the settings.
+  Check: compare the token with `QM_ADMIN_ROLE`, `QM_EDITOR_ROLE` and
+  `QM_ROLE_CLAIMS`.
+
+The web UI has no *Teams* page
+: Cause: the user has neither a team role nor the admin role.
+  Check: compare the token with `role` in the layers file.
+
+If you give a user a role, it counts after the next sign-in.
 
 ## Declare a team
 
@@ -200,8 +207,8 @@ source_url = "https://git.example.com/programming/kits"
 
 The name of a team layer is the **team id**: lowercase letters, digits and
 single hyphens.
-Kit names, `catalog.toml` files and web addresses contain it, so choose it to
-last.
+Kit names, `catalog.toml` files and web addresses contain it.
+Choose a name that you do not have to change.
 
 The file is read at startup.
 An invalid file stops the startup with a message that names the layer.
@@ -212,10 +219,11 @@ The team's page opens.
 
 :::{important}
 Give every team a folder of its own.
-It must not lie inside the folder of another layer, nor contain one: over
-WebDAV, whoever may open the outer folder could read the inner one.
+It must not be inside the folder of another layer, and must not contain one.
+Over WebDAV, a user of the outer folder could read the inner one.
 The server does not start with such a layers file.
-Symbolic links are followed, but two mounts of one folder are not noticed.
+The server follows symbolic links, but it does not find two mounts of one
+folder.
 :::
 
 ## Who sees which kits
@@ -276,7 +284,7 @@ description = "Designing how products look: colours, type, icons, layouts."
 : In a team's file, the kits are mandatory for that team.
   In the file of a company-wide layer, they are mandatory for everybody, and
   no team can take them out.
-  An entry the team can no longer see has no effect.
+  An entry that the team cannot see has no effect.
   It stays in the file, and the *Teams* page reports it.
 
 `[offer]`

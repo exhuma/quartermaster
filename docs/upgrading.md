@@ -12,6 +12,10 @@ release. Each section stands on its own: read the one for your role.
 
 Every step ends with a **Check** that tells you whether it worked.
 
+Find the section of the release that you run now.
+Do its steps first, then the steps of each section above it.
+A release without a section needs no steps.
+
 ## Upgrading from 2026.12.24-beta.1
 
 No step is required.
@@ -378,7 +382,7 @@ per-user memory, and replaces some settings. In short:
 
 | Before | After |
 | --- | --- |
-| `QM_SAMPLING_ENABLED=…` | Remove it. To let an LLM rerank the selected kits, set `QM_LLM_PROVIDER` (see the operations manual, "Add an external LLM"). |
+| `QM_SAMPLING_ENABLED=…` | Remove it. To let an LLM rerank the selected kits, set `QM_LLM_PROVIDER` ([Add an external LLM](operator/operations.md#add-an-external-llm)). |
 | `QM_CONSERVATIVE_DEFAULT_ENABLED=true`, or never set | `QM_UNPINNED_POLICY=earliest` to keep serving the oldest major; otherwise remove it. |
 | `QM_CONSERVATIVE_DEFAULT_ENABLED=false` | Remove it: `latest` is the default. |
 | `QM_EMBEDDINGS_TOP_K_PER_CATEGORY=…` | Remove it: there are no trait categories any more. |
@@ -452,7 +456,7 @@ the "Default" column.
 | `QM_PIN_PROFILES_FILE` | unset | TOML file of server-side pin profiles, matched by a claim of the caller's token. See [Kit version pins](user/version-pins.md#pin-profiles). |
 | `QM_KNOWN_TOOLS_FILE` | unset | Text file with one tool ID per line (`#` comments allowed). A kit whose `requires_tools` names an ID not listed gets a catalog warning; the kit still loads. |
 | `QM_SKILLS_LISTING` | `none` | `none` or `all`: whether `skills/list` and `resources/list` advertise the kits served as skills. Reading a skill works either way. See [Kits as MCP skills](user/skills.md). |
-| `QM_SELECTION_MIN_SCORE` | `0.55` | The similarity to the task that the best kit must reach. Below it `resolve_kits` lists the kits without inlining any and reports `confidence: "low"`. The value belongs to the embedding model; `0` turns it off. See [Weak matches](#weak-matches). |
+| `QM_SELECTION_MIN_SCORE` | `0.55` | The similarity to the task that the best kit must reach. Below it `resolve_kits` lists the kits without inlining any and reports `confidence: "low"`. The value belongs to the embedding model; `0` turns it off. See [Weak matches](operator/operations.md#weak-matches). |
 | `QM_SELECTION_CANDIDATES` | `25` | With `QM_LLM_*` set, how many of the retrieved kits the LLM reranks. |
 | `QM_MCP_INSTRUCTIONS_FILE` | unset | Markdown file served verbatim as the whole MCP `instructions` text, replacing the bundled text. Nothing is appended, including the hint about the gap-request tools. |
 | `QM_ELICITATION_ENABLED` | `true` | Now means: `false` never asks the user a clarifying question. Open questions are returned in the response either way (`needs_clarification`). |

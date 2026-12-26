@@ -1,328 +1,435 @@
 # Development
 
-How to run the project locally: the FastAPI backend (MCP + REST API +
-WebDAV), the Vue web UI, and the test suites.
-
-## Fast start (no identity provider)
-
-If you have [`task`](https://taskfile.dev) installed, `task setup && task run`
-boots the backend and web UI together with the [dev-auth
-bypass](#dev-auth-bypass-no-identity-provider) already enabled — no manual env editing
-and no identity provider. The rest of this document is the fuller reference behind that
-shortcut.
-
-The server serves kits from a directory (`QM_KITS_ROOT`) and is not bundled
-with one, so create a throwaway catalog with a single example kit first. Drop
-it into `server/var/kits/` (the path `task run` uses):
-
-```bash
-KIT=server/var/kits/hello-kit
-mkdir -p "$KIT/v1/instructions"
-
-cat > "$KIT/CHANGELOG.md" <<'MD'
-# Changelog
-## v1.0.0
-- Initial example kit.
-MD
-
-cat > "$KIT/v1/instructions/index.toml" <<'TOML'
-summary = "A minimal example kit demonstrating the section format."
-
-[[sections]]
-file = "invariant.md"
-title = "Invariants"
-gloss = "The one rule this example kit teaches."
-always_load = true
-TOML
-
-cat > "$KIT/v1/instructions/invariant.md" <<'MD'
-# Invariants
-- This is a demo kit. Replace it with your own — see the kit-authoring guide.
-MD
-```
-
-Then `task setup && task run` and open <http://localhost:5173>: you are
-auto-logged-in (no identity provider) and the kit list shows **hello-kit**. Authoring
-real kits is covered in [Authoring kits](../user/authoring-kits.md). The
-manual, Task-free equivalents are the sections below.
+This page tells you how to run Quartermaster from the source code, how to test
+it, and how to write its documentation and changelog.
 
 ## Prerequisites
 
-- **Python** with [`uv`](https://docs.astral.sh/uv/) (backend).
-- **Node 22+ and npm** (web UI).
-- An **OIDC provider** — for production-like auth. For day-to-day local
-  work you can skip it entirely with the
-  [dev auth bypass](#dev-auth-bypass-no-identity-provider).
-- Docker is only needed for the production-style container build (see the
-  README's self-hosting section), not for day-to-day development.
+- **[uv](https://docs.astral.sh/uv/)** for the backend.
+- **Python 3.12 or 3.13.**
+  The image uses 3.12.
+  The locked dependencies do not install on Python 3.15.
+  If uv selects another version, set `UV_PYTHON=3.13`:
+
+  ```bash
+  export UV_PYTHON=3.13
+  ```
+
+- **Node 22 and npm** for the web UI.
+- **[Task](https://taskfile.dev)** for the shortcuts in `Taskfile.yaml`.
+  `task --list` shows them.
+- **Docker**, only to build the image.
+
+You do not need an identity provider.
+[The sign-in bypass](#dev-auth-bypass-no-identity-provider) replaces it for
+local work.
 
 ## Repository layout
 
-| Path | What it is |
-|---|---|
-| `server/` | FastAPI + FastMCP backend. Serves the MCP endpoint, the `/api` REST admin API, the `/dav` WebDAV authoring endpoint, and (in production) the built SPA. |
-| `webui/` | The Vue 3 + Vuetify single-page app. |
+| Path | Content |
+| --- | --- |
+| `server/` | Backend: MCP endpoint, REST API, WebDAV |
+| `server/tests/` | Tests of the backend |
+| `webui/` | Web UI: Vue 3 and Vuetify |
+| `docs/` | This documentation |
+| `scripts/` | Script for the release channels |
 
-The instruction-kit catalog — the **data** the server serves — lives in a
-**separate repository** and is never bundled with this server. The catalog
-is decoupled from the core: the server reads it from `QM_KITS_ROOT`, which must
-point at your kit-catalog checkout (dev) or the mounted volume (production).
+The kit catalog is not in this repository.
+`QM_KITS_ROOT` names its folder.
+[AGENTS.md](https://github.com/exhuma/quartermaster/blob/main/AGENTS.md)
+describes the modules of the server.
 
-## Backend (API + MCP)
+## Fast start (no identity provider)
+
+Do these steps in the root of the repository.
+
+1. Create a catalog with one kit.
+   `task run` uses the folder `server/var/kits`:
+
+   ```bash
+   KIT=server/var/kits/hello-kit
+   mkdir -p "$KIT/v1/instructions"
+
+   cat > "$KIT/CHANGELOG.md" <<'MD'
+   # Changelog
+   ## v1.0.0
+   - Initial example kit.
+   MD
+
+   cat > "$KIT/v1/instructions/index.toml" <<'TOML'
+   summary = "Rules for greetings in a program."
+
+   [[sections]]
+   file = "invariant.md"
+   title = "Rules"
+   gloss = "How a program greets its users."
+   always_load = true
+   TOML
+
+   cat > "$KIT/v1/instructions/invariant.md" <<'MD'
+   # Rules
+   - Greet the user by name.
+   MD
+   ```
+
+2. Install the dependencies and create `server/.env`:
+
+   ```bash
+   task setup
+   ```
+
+3. In `server/.env`, change the address of the server.
+   The web UI shows it on the *Connect* page:
+
+   ```bash
+   QM_RESOURCE_BASE_URL=http://localhost:8000
+   ```
+
+4. Start the backend and the web UI:
+
+   ```bash
+   task run
+   ```
+
+5. Open <http://localhost:5173>.
+   You are signed in, and the *Kits* page shows **hello-kit**.
+
+[Authoring kits](../user/authoring-kits.md) describes the files of a kit.
+
+`task setup` does not install the local embedding model or the telemetry
+packages.
+Without the model, the server selects kits only by keywords, and
+`python -m app.eval` fails.
+To install everything, as CI does:
 
 ```bash
 cd server
-uv sync                       # install deps (incl. dev group)
-cp .env.example .env          # then edit — see required vars below
-uv run uvicorn app.main:app --reload
+uv sync --all-extras
 ```
 
-The backend listens on <http://localhost:8000>.
+## Backend
 
-**Required settings** (in `server/.env`, or as env vars): `QM_OIDC_ISSUER`,
-`QM_OIDC_AUDIENCE`, `QM_RESOURCE_BASE_URL`, `QM_KITS_ROOT`. For local use,
-`QM_RESOURCE_BASE_URL` can be `http://localhost:8000`, and `QM_KITS_ROOT` must
-point at a local checkout of your kit catalog. Without a `.env` you can pass
-them inline:
+### Start without Task
+
+1. Install the dependencies and create the settings file:
+
+   ```bash
+   cd server
+   uv sync --all-extras
+   cp .env.example .env
+   ```
+
+2. Set these values in `server/.env`:
+
+   ```bash
+   QM_OIDC_ISSUER=https://auth.example.com/realms/master
+   QM_OIDC_AUDIENCE=quartermaster
+   QM_RESOURCE_BASE_URL=http://localhost:8000
+   QM_KITS_ROOT=/path/to/your/kit-catalog
+   ```
+
+   The server does not contact the provider at startup, so these example values
+   are sufficient with the [sign-in
+   bypass](#dev-auth-bypass-no-identity-provider).
+
+3. Start the server.
+   Keep `--env-file .env`: without it, some parts of the server do not see the
+   file, and the startup fails.
+
+   ```bash
+   uv run uvicorn app.main:app --reload --env-file .env
+   ```
+
+The server listens on <http://localhost:8000>.
+To check it:
 
 ```bash
-QM_OIDC_ISSUER=https://auth.example.com/realms/master \
-QM_OIDC_AUDIENCE=quartermaster \
-QM_RESOURCE_BASE_URL=http://localhost:8000 \
-QM_KITS_ROOT=/path/to/your/kit-catalog \
-uv run uvicorn app.main:app --reload
+curl http://localhost:8000/readyz            # status "ok": the catalog is there
+curl -X POST http://localhost:8000/kits/mcp  # 401: the endpoint is protected
 ```
 
-Quick checks:
+[Configuration](../operator/configuration.md) lists all settings.
+The Swagger page of the REST API is at <http://localhost:8000/api/docs>.
 
-```bash
-curl http://localhost:8000/health           # → {"status":"ok"}
-curl -X POST http://localhost:8000/kits/mcp # → 401 (auth required)
-```
+### Tests and checks
 
-Run the backend tests:
+From the root of the repository, `task check` runs the backend checks of CI:
+ruff, the format check, mypy and pytest.
+You can also run them alone:
 
 ```bash
 cd server
-uv run pytest
+uv run pytest                               # all tests
+uv run pytest tests/test_kits.py            # one file
+uv run pytest -k pin                        # tests with a matching name
+uv run ruff format .                        # correct the format
 ```
 
-:::{note}
-The real-catalog tests resolve the catalog from `QM_KITS_ROOT` and skip when
-it is absent, so they pass even against an empty/decoupled checkout.
-:::
+- Pytest leaves out the tests with the marker `slow`.
+  They load the real embedding model or call an LLM.
+  To run them, use `uv run pytest -m slow`.
+- Some tests in `tests/test_kits.py` need a real kit catalog.
+  Set `QM_KITS_ROOT` to its folder, else pytest skips these tests.
 
-## Optional GitHub integration
+## Web UI
 
-The only part of the server that makes outbound calls to GitHub is the pair of
-gap-request MCP tools (`check_existing_gap_issue` and
-`request_clarification_or_addition`), which materialize kit-extension requests
-as GitHub issues. They are registered — and therefore visible to coding
-agents — **only when `QM_GITHUB_OWNER`, `QM_GITHUB_REPO`, and `QM_GITHUB_TOKEN` are all
-set**. Leave them unset for a fully self-hosted / air-gapped install: the tools
-are not exposed at all, the server never reaches out to GitHub, and the MCP
-instructions automatically omit the gap-filing step. Everything else (kit
-discovery, selection, and loading) works unchanged.
+### A. Vite dev server
 
-## Logging
+Use this for work on the web UI.
+The browser shows each change immediately.
 
-Logging is configured at startup from the environment, so logs can be
-redirected to disk, logstash, syslog, or a custom HTTP endpoint **without
-rebuilding the image** — mount a config file and set an env var.
+1. Start the [backend](#backend).
+2. Create the settings file:
 
-- `QM_LOG_LEVEL` — level for the default colored console output (used only when
-  `QM_LOG_CONFIG` is unset). Defaults to `INFO`.
-- `QM_LOG_CONFIG` — path to a **TOML** file holding a standard
-  [`logging.config.dictConfig`](https://docs.python.org/3/library/logging.config.html#logging-config-dictschema)
-  schema. When set, it takes full control of logging.
+   ```bash
+   cd webui
+   npm ci
+   cp .env.example .env
+   ```
 
-Set `disable_existing_loggers = false` so the uvicorn/app loggers survive. The
-stdlib ships no JSON formatter, so a JSON-lines formatter is bundled at
-`app.logging_config.JsonLinesFormatter` — reference it via dictConfig's `()`
-factory key. Example writing one JSON object per line to a rotating file:
+3. In `webui/.env`, set `VITE_OIDC_AUTHORITY` to the value of `QM_OIDC_ISSUER`.
+   Set `VITE_OIDC_CLIENT_ID` to the client id of the web UI.
+   Without these values, the web UI does not start.
+   You do not need them with the
+   [sign-in bypass](#dev-auth-bypass-no-identity-provider).
+4. Start the web UI on <http://localhost:5173>:
 
-```toml
-# logging.toml — mount it and set QM_LOG_CONFIG=/data/logging.toml
-version = 1
-disable_existing_loggers = false
+   ```bash
+   npm run dev
+   ```
 
-[formatters.jsonlines]
-"()" = "app.logging_config.JsonLinesFormatter"
-
-[handlers.file]
-class = "logging.handlers.RotatingFileHandler"
-formatter = "jsonlines"
-filename = "/var/log/quartermaster/app.log"
-maxBytes = 10485760      # 10 MiB per file
-backupCount = 5
-
-[root]
-level = "INFO"
-handlers = ["file"]
-```
-
-Each line in `app.log` is then a single JSON object, e.g.:
-
-```json
-{"ts": "2026-06-26T10:15:00+0000", "level": "INFO", "logger": "app.mcp_audit", "message": "mcp_audit event=initialize session=… client=…"}
-```
-
-The log directory must exist and be writable (mount it into the container).
-Other stdlib handlers work the same way — `SocketHandler` for logstash,
-`SysLogHandler` for syslog, `HTTPHandler` for a custom endpoint. (An
-OpenTelemetry handler needs its package baked into a derived image and is out
-of scope for the stock image.)
-
-## Web UI (SPA)
-
-There are two ways to run the UI. Use **A** for active UI work (hot
-reload); use **B** to verify how the SPA behaves when served by the backend
-in production.
-
-### A. Vite dev server (recommended for UI work)
-
-```bash
-cd webui
-npm install
-cp .env.example .env   # set VITE_OIDC_AUTHORITY and VITE_OIDC_CLIENT_ID
-npm run dev            # → http://localhost:5173
-```
-
-`VITE_OIDC_AUTHORITY` and `VITE_OIDC_CLIENT_ID` are **required** — the app
-fails loudly at boot if they are missing. `VITE_OIDC_AUTHORITY` has the
-same value as `QM_OIDC_ISSUER`.
-
-Run the **backend too** (previous section): the Vite dev server proxies
-`/api` and `/kits` to `http://localhost:8000`, so the browser sees one
-origin and there are no CORS hurdles. In dev the runtime `config.js` is an
-empty stub, so configuration comes from the `VITE_*` values.
-
-Frontend checks:
-
-```bash
-npm run test        # vitest
-npm run type-check  # vue-tsc (no emit)
-npm run build       # type-check + production bundle into dist/
-```
+The dev server sends `/api`, `/kits`, `/docs`, `/changelog.json` and
+`/auth/dev` to `http://localhost:8000`.
+It does not send `/dav` there.
 
 ### B. Production-style (SPA served by FastAPI)
 
-Build the SPA, then point the backend at the build. The server then serves
-the UI, the API, the MCP endpoint, and a runtime-rendered `/config.js`
-(from its own settings) all from <http://localhost:8000>:
+Use this to see how the web UI works in production.
+The backend then serves the web UI, the API and the MCP endpoint at
+<http://localhost:8000>.
+
+1. Build the web UI:
+
+   ```bash
+   cd webui
+   npm run build
+   ```
+
+2. Add this line to `server/.env`:
+
+   ```bash
+   QM_WEBUI_DIST=../webui/dist
+   ```
+
+3. Start the [backend](#start-without-task).
+
+The web UI now gets its configuration from `/config.js`, not from the `VITE_*`
+values.
+The [sign-in bypass](#dev-auth-bypass-no-identity-provider) of the web UI does
+not work here, so you need an [identity provider](#an-oidc-provider-for-the-web-ui).
+Or set `QM_AUTH_DISABLED=true` in `server/.env` to work without sign-in.
+
+### Checks
 
 ```bash
-cd webui && npm run build
-cd ../server
-QM_WEBUI_DIST=../webui/dist \
-QM_OIDC_ISSUER=https://auth.example.com/realms/master \
-QM_OIDC_AUDIENCE=quartermaster \
-QM_RESOURCE_BASE_URL=http://localhost:8000 \
-uv run uvicorn app.main:app --reload
+cd webui
+npm run test                # unit tests
+npm run type-check          # types only
+npm run build               # types and production build
+npm run check:no-dev-auth   # after a build: the sign-in bypass is not in it
+npm run format              # correct the format
 ```
 
 ## Dev auth bypass (no identity provider)
 
-The project enforces OIDC auth everywhere — but for local development
-you can bypass it instead of standing up an IdP. The bypass accepts
-self-minted **HS256** dev tokens alongside real tokens and is **inert in
-production**: it is off by default, gated independently on the backend and
-frontend, and the frontend half is dead-code-eliminated from production
-builds (verified by `npm run check:no-dev-auth`).
+The bypass lets you work without an identity provider.
+The server creates its own tokens (HS256) and accepts them beside real ones.
+`task run` turns it on.
 
-`task run` enables this bypass automatically — it injects
-`QM_DEV_AUTH_ENABLED` + `QM_DEV_SHARED_SECRET` (backend) and `VITE_DEV_AUTH`
-(frontend) for the dev servers, so a fresh clone auto-logs-in with no manual
-setup. Disable it per-run with `QM_DEV_AUTH_ENABLED=false task run`. The manual
-recipe below is for running the servers without Task.
+:::{warning}
+Never set these variables in production.
+Everybody who can reach the server could then get every role.
+:::
 
-Enable it on **both** sides:
+To turn it on without Task:
 
-```bash
-# server/.env — local only, never in production
-QM_DEV_AUTH_ENABLED=true
-QM_DEV_SHARED_SECRET=any-long-random-local-string
-```
+1. Add these lines to `server/.env`:
 
-```bash
-# webui/.env — local only
-VITE_DEV_AUTH=true
-```
+   ```bash
+   QM_DEV_AUTH_ENABLED=true
+   QM_DEV_SHARED_SECRET=replace-this-with-a-long-random-text
+   ```
 
-Now `npm run dev` auto-logs-in by fetching a dev token from the server's
-`/auth/dev/token` endpoint — no provider, no `VITE_OIDC_*` needed. For
-scripts/E2E, mint a token directly:
+2. Add this line to `webui/.env`:
 
-```bash
-cd server
-QM_DEV_AUTH_ENABLED=true QM_DEV_SHARED_SECRET=... uv run python -m app.dev_auth
-```
+   ```bash
+   VITE_DEV_AUTH=true
+   ```
 
-How it stays safe in production: `QM_DEV_SHARED_SECRET` unset ⇒ HS256 tokens
-rejected; `QM_DEV_AUTH_ENABLED` unset ⇒ `/auth/dev/*` is a 404; and the SPA's
-`devAuth` gate folds to `false` at build time, so the dev-login code never
-ships. Never set any of these in a deployed environment.
+3. Start the backend with `--env-file .env`, and the web UI with `npm run dev`.
 
-Dev tokens carry every configured role: admin, editor and all teams of the
-layers file. Set `QM_DEV_ROLES` to try the app with fewer rights, for example
-`QM_DEV_ROLES=ai-skill-editor,team-design`, or empty for none.
+- **Turn it off for one run:** `VITE_DEV_AUTH=false task run`.
+  The web UI then uses the identity provider in `webui/.env`.
+- **Token for a script:** `GET /auth/dev/token` returns one.
+  This command prints one without a running server:
+
+  ```bash
+  cd server
+  uv run python -m app.dev_auth
+  ```
+
+- **Roles:** the tokens have every role that is configured.
+  To test fewer rights, set `QM_DEV_ROLES` in `server/.env`, for example
+  `QM_DEV_ROLES=ai-skill-editor,team-design`.
+  An empty value means no roles.
+
+These parts keep the bypass out of production:
+
+- Without `QM_DEV_SHARED_SECRET`, the server rejects HS256 tokens.
+- Without `QM_DEV_AUTH_ENABLED`, the routes `/auth/dev/*` do not exist.
+- `npm run build` removes the code from the web UI.
+  `npm run check:no-dev-auth` checks this, also in CI.
 
 ## An OIDC provider for the web UI
 
-To develop against real OIDC (instead of the bypass above), the browser UI
-uses authorization code + PKCE, so you need a provider with a **public**
-client (for Keycloak and Entra, see
-[Authentication](../operator/authentication.md)):
+To work with real sign-in, you need a public client at your provider.
+[Authentication](../operator/authentication.md) has the steps for Keycloak and
+Microsoft Entra ID.
+For local work, the client needs these values:
 
-- **Client ID:** `quartermaster-webui` (override via `VITE_OIDC_CLIENT_ID`
-  for the SPA and `QM_WEBUI_OIDC_CLIENT_ID` for the backend's `/config.js`).
-- **Client authentication:** OFF (public). PKCE method `S256`.
-- **Standard flow:** ON.
-- **Valid redirect URIs:** `http://localhost:5173/auth/callback` (Vite dev)
-  and/or `http://localhost:8000/auth/callback` (production-style).
-- **Web origins:** `http://localhost:5173` (and `http://localhost:8000`).
+Client id
+: `quartermaster-webui`.
+  For another id, set `VITE_OIDC_CLIENT_ID` for the Vite dev server and
+  `QM_WEBUI_OIDC_CLIENT_ID` for the backend.
 
-Without a provider you can still run the backend, the test suites, and the
-production build — but the interactive browser UI needs a working OIDC
-provider. To exercise the API directly without the UI, obtain a token via
-the `client_credentials` flow (see the README's "Obtaining a token").
+Client type
+: Public, without a client secret.
+
+Flow
+: Authorization code with PKCE, method `S256`.
+
+Redirect addresses
+: `http://localhost:5173/auth/callback` for the Vite dev server.
+  `http://localhost:8000/auth/callback` for the production style.
+
+Web origins
+: `http://localhost:5173` and `http://localhost:8000`.
+
+To call the API without the web UI, get a token as described in
+[Clients without a browser](../operator/authentication.md#clients-without-a-browser).
 
 ### Behind a port-forward or reverse proxy
 
-When the SPA is served by the backend (production-style), the server renders
-the OIDC **redirect URI** into `/config.js` from `QM_RESOURCE_BASE_URL`
-(`<QM_RESOURCE_BASE_URL>/auth/callback`), and that value overrides the browser's
-own origin. So if you reach the server at a different address than it listens
-on — e.g. a port-forward `50007:8000` or a reverse proxy — set
-`QM_RESOURCE_BASE_URL` to the **externally-reachable** origin you open in the
-browser, not the in-container one:
+In production style, the redirect address is
+`<QM_RESOURCE_BASE_URL>/auth/callback`.
+If you open the server at another address, set `QM_RESOURCE_BASE_URL` to the
+address in the browser.
+For example, for a port forward from 50007 to 8000:
 
 ```bash
-# accessed via a 50007:8000 port-forward:
 QM_RESOURCE_BASE_URL=http://localhost:50007
 ```
 
-Then register `<QM_RESOURCE_BASE_URL>/auth/callback` (and that origin under
-**Web origins**) in the client. The same value also drives the OAuth
-metadata URLs, so it stays consistent for MCP clients. (This only affects the
-production-style/served-SPA mode; the Vite dev server uses its own origin.)
+Then add the new redirect address and the new web origin to the client at the
+provider.
+The Vite dev server uses its own address and needs no change.
 
-## WebDAV authoring endpoint (local)
+## WebDAV on your computer
 
-`/dav` lets you mount the kit catalog as a drive and edit kits with a
-coding agent; writes land on `QM_KITS_ROOT` and are visible to the MCP
-immediately. It uses HTTP Basic (`username` : `app-token`) and **requires
-TLS by default**. For local non-TLS testing, disable that guard:
+`/dav` serves the kit catalog as a network drive.
+It needs HTTPS unless you change this in `server/.env`:
 
 ```bash
-QM_DAV_REQUIRE_TLS=false   # in server/.env — local testing only
+QM_DAV_REQUIRE_TLS=false
 ```
 
-Mint an app token under **App tokens** on the UI's **Connect** page (you must
-be signed in), then mount with any username and the token as the password — for
-example:
+1. Create an app token in the web UI: *Connect > App tokens*.
+2. Mount the drive, for example with [rclone](https://rclone.org).
+   Any username works, and the token is the password:
+
+   ```bash
+   rclone config create kits webdav vendor=other \
+     url=http://localhost:8000/dav/ user=me pass=<app-token>
+   mkdir -p ~/kits
+   rclone mount kits: ~/kits --vfs-cache-mode writes
+   ```
+
+If you use a file with [kit layers](../operator/kit-layers.md), add the name of
+a layer to the address: `/dav/<layer>/`.
+
+## Documentation
+
+The documentation is Markdown in `docs/`, and Sphinx renders it.
+`contract.md` and `CHANGELOG.md` in the root are also pages.
+From the root of the repository:
 
 ```bash
-rclone config           # WebDAV remote, vendor=other, url=http://localhost:8000/dav
-rclone mount kits: /mnt/kits --vfs-cache-mode writes
+task docs
 ```
+
+- The result is `docs/_build/html/index.html`.
+- A warning is an error, for example for a link to a heading that does not
+  exist.
+  CI and the image build use the same command.
+- The [Python API reference](api/index.md) comes from the docstrings.
+- A new page needs an entry in the `toctree` of the `index.md` beside it.
+- To see the pages at `/docs` of your server, set
+  `QM_DOCS_DIST=../docs/_build/html` in `server/.env`.
+- Write `ghcr.io/exhuma/quartermaster:alpha` in Docker examples.
+  The release build replaces `alpha` with the channel of the release.
+
+## Changelog entries
+
+`changelog.in` is the source of the changelog.
+Each line is one change that a user, an operator or an agent can see.
+Do not add lines for refactoring, builds or tests.
+
+Add your line above the newest release, below the line that names the columns.
+Do not put a semicolon into the text, because it separates the columns:
+
+```text
+unreleased    ; fixed    ; [UI] The search finds kits by their summary ; ; ; ; Before, it compared names only.
+```
+
+| Column | Content |
+| --- | --- |
+| version | `unreleased` |
+| type | `added`, `changed`, `fixed`, `removed`, `security`, `support`, `doc` |
+| subject | One sentence with an audience in front |
+| issues | GitHub issue numbers, or empty |
+| internal | Empty |
+| highlight | `x` for an important change, else empty |
+| detail | One or more sentences, or empty |
+
+The audience is one of these:
+
+- `[MCP]`: the tools and answers that agents see
+- `[UI]`: the web UI
+- `[API]`: the REST API
+- `[Ops]`: installation and operation
+
+`task changelog` writes `CHANGELOG.md` and
+`server/app/assets/text/changelog.json`, which the web UI shows.
+Do not edit these two files.
+The tool leaves out `unreleased` lines, so a normal change does not modify them.
+The [release](releasing.md) gives your line its version.
+
+If operators, catalog maintainers or agents must do something for your change,
+also describe it in [Upgrading](../upgrading.md).
+
+## Docker image
+
+The build context is the root of the repository:
+
+```bash
+docker build -f server/Dockerfile . -t quartermaster
+```
+
+`task docker-build` does the same and also puts the version, the commit and the
+build time into the image.
+The image contains the server, the web UI, the documentation and the embedding
+model, but no kits.
+[Operations](../operator/operations.md) tells you how to run it.
+[Logs](../operator/operations.md#logs) and
+[issues for missing kits](../operator/operations.md#let-agents-request-kits) are
+also there.
