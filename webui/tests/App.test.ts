@@ -85,6 +85,13 @@ async function mountApp() {
   return wrapper
 }
 
+// Without the hidden copies that OverflowNav measures.
+function navLinks(wrapper: Awaited<ReturnType<typeof mountApp>>) {
+  return wrapper
+    .findAll('.app-nav a')
+    .filter((link) => !link.element.closest('[inert]'))
+}
+
 describe('App shell', () => {
   it('shows the Quartermaster brand linking home', async () => {
     mockAuth(false)
@@ -109,7 +116,7 @@ describe('App shell', () => {
   it('shows the main pages when signed in, and all app tokens to admins only', async () => {
     const pages = async () => {
       const wrapper = await mountApp()
-      const titles = wrapper.findAll('.app-nav a').map((a) => a.text())
+      const titles = navLinks(wrapper).map((a) => a.text())
       wrapper.unmount()
       return titles
     }
@@ -133,9 +140,7 @@ describe('App shell', () => {
       mockMe(admin)
       mockTeams(...ids)
       const wrapper = await mountApp()
-      const entry = wrapper
-        .findAll('.app-nav a')
-        .find((a) => a.text() === 'Teams')
+      const entry = navLinks(wrapper).find((a) => a.text() === 'Teams')
       expect(entry?.attributes('href') ?? null).toBe(href)
       wrapper.unmount()
     }
