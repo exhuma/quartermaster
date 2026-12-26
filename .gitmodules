@@ -1,0 +1,3 @@
+[submodule "webui/vendor/vue-trellis"]
+	path = webui/vendor/vue-trellis
+	url = https://github.com/exhuma/vue-trellis

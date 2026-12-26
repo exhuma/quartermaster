@@ -11,6 +11,7 @@ The backend uses FastAPI and FastMCP, and the web UI uses Vue 3 and Vuetify.
 In short, from the root of the repository:
 
 ```bash
+git submodule update --init
 (cd server && uv sync --all-extras)
 (cd webui && npm ci)
 ```

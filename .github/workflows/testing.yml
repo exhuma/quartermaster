@@ -48,6 +48,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # The shared components in webui/vendor/vue-trellis.
+          submodules: true
 
       - name: Set up Node
         uses: actions/setup-node@v4

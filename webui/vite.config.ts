@@ -12,6 +12,10 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+      // Shared components, a git submodule.
+      '@trellis': fileURLToPath(
+        new URL('./vendor/vue-trellis/src', import.meta.url)
+      ),
     },
   },
   server: {

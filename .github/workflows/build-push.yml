@@ -35,6 +35,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # The shared components in webui/vendor/vue-trellis.
+          submodules: true
 
       # Derive the moving channel pointers this release advances (cascade by
       # maturity: stable ⊃ beta ⊃ alpha). Tag pushes only — branch builds

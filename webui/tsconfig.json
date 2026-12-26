@@ -16,7 +16,8 @@
     "jsx": "preserve",
     "types": ["vite/client", "vitest/globals"],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@trellis/*": ["./vendor/vue-trellis/src/*"]
     }
   },
   "include": [

@@ -182,6 +182,7 @@ The browser shows each change immediately.
 2. Create the settings file:
 
    ```bash
+   git submodule update --init
    cd webui
    npm ci
    cp .env.example .env

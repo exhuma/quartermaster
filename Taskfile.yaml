@@ -50,6 +50,8 @@ tasks:
     desc: Install frontend dependencies with npm
     dir: webui
     cmds:
+      # The shared components in webui/vendor/vue-trellis.
+      - git submodule update --init
       - npm install
 
   backend:
