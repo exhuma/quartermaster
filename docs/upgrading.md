@@ -16,6 +16,74 @@ Find the section of the release that you run now.
 Do its steps first, then the steps of each section above it.
 A release without a section needs no steps.
 
+## Upgrading from 2026.12.26-beta.1
+
+The server only reads kits and prompts.
+You change them where they are kept: in the git repository or the folder of the
+catalog.
+WebDAV, the editors of the web UI, and the routes and tools that changed kits or
+prompts are gone.
+
+Do these steps before you start the new release:
+
+1. **Make sure that the authors can change the files.**
+   Give everybody who wrote kits or shared prompts in the web UI or over WebDAV
+   access to the git repository or the folder behind `QM_KITS_ROOT`,
+   `QM_KIT_LAYERS_FILE`, `QM_PROMPTS_ROOT` or `QM_PROMPT_LAYERS_FILE`.
+   [Authoring kits](user/authoring-kits.md) and
+   [Prompts](user/prompts-catalog.md#files-of-shared-prompts) describe the
+   files.
+   If you update the folder from git, first put the changes that people made on
+   the server into the repository.
+
+   **Check:** one of the authors changes a file, and the web UI shows the new
+   text.
+2. **Remove `QM_DAV_REQUIRE_TLS`** from the environment and from every `.env`
+   file.
+   A `.env` file that the server reads itself stops the startup if it contains
+   this setting.
+
+   **Check:** `docker compose config` does not show the setting.
+3. **Remove `readonly_webdav`** from the layers files.
+   The server ignores it.
+   Set `readonly = true` if nobody may change the `catalog.toml` of the layer in
+   the web UI.
+   All layers of a layers file can now be `readonly`.
+
+   **Check:** `grep readonly_webdav` finds nothing in the files.
+4. **Ask users to remove the network drive** from their computers.
+   App tokens for agents and Prometheus keep working.
+
+After the start:
+
+- **Private kits and private prompts** that exist stay readable for their
+  owners.
+  To change or delete one, change its files on the server, in the folders
+  `QM_PRIVATE_KITS_ROOT` and `QM_PRIVATE_PROMPTS_ROOT`.
+  Each owner has a folder there.
+  Its name is the start of the SHA-256 hash of the user id:
+
+  ```bash
+  printf %s "<user-id>" | sha256sum | cut -c1-16
+  ```
+
+- **The roles** `QM_ADMIN_ROLE` and `QM_EDITOR_ROLE` stay necessary for the
+  mandatory kits, offers and subscriptions on the *Teams* page.
+  Admins also manage the app tokens of all users.
+- **A missing catalog folder** does not stop the startup.
+  Watch `/readyz` or `/healthz`, which answer 503.
+
+Agents and scripts must stop using these parts:
+
+| Removed | Use instead |
+| --- | --- |
+| MCP tools `create_catalog_prompt`, `update_catalog_prompt`, `delete_catalog_prompt` | The files of the prompts catalog |
+| `POST`, `PUT` and `DELETE` below `/api/kits`, `/api/prompts`, `/api/private-kits` and `/api/private-prompts` | The files of the catalog |
+| The address `/dav/` | The files of the catalog |
+| `editable` and `editable_here` of a kit, `webdav_readonly` of a layer | None |
+
+**Check:** `GET /readyz` answers 200, and the *Kits* page lists all kits.
+
 ## Upgrading from 2026.12.24-beta.1
 
 No step is required.
