@@ -85,6 +85,8 @@ export default createVuetify({
     VDataTable: { itemsPerPage: -1, hideDefaultFooter: true },
     VDialog: { maxWidth: 640 },
     VList: { density: 'compact', bgColor: 'transparent' },
+    // In a menu the list is the surface: it must hide the page behind it.
+    VMenu: { VList: { bgColor: 'surface' } },
     VRadioGroup: { color: 'primary', hideDetails: 'auto' },
     VSelect: { variant: 'outlined', hideDetails: 'auto' },
     VCombobox: { variant: 'outlined', hideDetails: 'auto' },
