@@ -10,7 +10,6 @@ This page tells you how to write a kit, how to check it and how to change it.
 
 | Way | Use it for |
 | --- | --- |
-| [Web UI](#write-a-kit-in-the-web-ui) | Small kits, private kits, quick changes |
 | [WebDAV](#write-a-kit-over-webdav) | Work with your own editor or agent |
 | [Catalog repository](#write-a-kit-in-the-catalog-repository) | Catalogs that are kept in git |
 
@@ -20,43 +19,6 @@ Everybody can have private kits.
 See [Roles and teams](../operator/teams.md#the-roles).
 
 Agents get your changes immediately, without a restart of the server.
-
-### Write a kit in the web UI
-
-1. Open *Kits* and select *New*.
-2. Enter the *Name*, in lowercase letters, digits and hyphens, such as
-   `event-catering`.
-3. Enter the *Summary*.
-   Agents find the kit by this text, so say when the kit applies.
-4. Under *Add it to*, select the place of the kit: a team, *Company-wide* or
-   *Only you*.
-5. Select *Create*.
-   The kit opens with one section, *Invariants*.
-6. Select *Edit section* and replace the text.
-   Write Markdown, then select *Save*.
-7. For each other subject, select *Add section*:
-   - *Id*: a short name that you cannot change later.
-   - *Title* and *One-line summary*: agents read these to decide whether they
-     need the section.
-   - *Always send this section with the kit*: only for text that every task
-     needs.
-8. If agents need tools for the kit, open *More → When agents get it* and enter
-   the [tool IDs](#applicability-json-optional).
-   Private kits do not have this menu item.
-9. Do [Try what an agent gets](teams.md#try-what-an-agent-gets) with a task that
-   the kit must match.
-
-:::{figure} /_static/img/new-kit-dialog.png
-:alt: The dialog New kit, with the fields Name and Summary and the choice Add it to, which offers Design team and Only you.
-:width: 100%
-
-The dialog for a new kit.
-It offers only the places that you can change.
-:::
-
-The web UI does not change the summary, the domains, the changelog or the major
-versions of an existing kit.
-Use WebDAV, the catalog repository or the [REST API](#check-on-write) for these.
 
 ### Write a kit over WebDAV
 
@@ -502,15 +464,13 @@ The image is public, so the workflow needs no secret.
 
 What the server does with an error depends on how you write the kit:
 
-- **Web UI and REST API**: the server checks the change first.
+- **REST API**: the server checks the change first.
   If the kit would not load, it keeps the old files and shows the reason.
 - **WebDAV and files on the disk**: the server accepts every file.
   If the kit does not load, agents do not get it.
   The web UI shows it as *Cannot be loaded*, with the reason.
   Teams that subscribe to the kit do not see it until you repair it.
 
-The REST API can also change what the web UI cannot, such as a new major
-version.
 The *REST API* topic on the *Connect* page tells you how to use it.
 
 ## Evaluate the catalog

@@ -21,7 +21,7 @@ Teams have no prompts of their own.
 If a private and a shared prompt have the same name, you get your private one.
 
 :::{figure} /_static/img/prompts-page.png
-:alt: The Prompts page of the web UI. The list on the left has one private prompt, review-my-text. The prompt is open on the right, with the buttons Copy, Edit and Delete.
+:alt: The Prompts page of the web UI. The list on the left has one private prompt, review-my-text. The prompt is open on the right, with the button Copy.
 :width: 100%
 
 A private prompt on the *Prompts* page.
@@ -53,26 +53,6 @@ The agent has two tools for this:
   `body`.
 
 ## Write a prompt
-
-**In the web UI**
-
-1. Open *Prompts* and select *New*.
-2. Enter the *Name*, in lowercase letters, digits and hyphens.
-   You cannot change it later.
-3. Enter the *Title* and the *Description*, each in one line.
-   They help people to find the prompt.
-4. Enter the text in Markdown.
-5. Under *Visible to*, select *Only you* or *Everyone*.
-   Only admins can select *Everyone*.
-6. Select *Create*.
-
-To change or remove a prompt, open it and select *Edit* or *Delete*.
-If you may not change it, the page shows *read-only* with the reason.
-
-:::{warning}
-Before you create a prompt, look for its name in the list.
-If a prompt with this name exists in the same place, the new text replaces it.
-:::
 
 **With an agent**
 

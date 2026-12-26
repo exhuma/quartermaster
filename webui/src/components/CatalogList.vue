@@ -22,10 +22,6 @@ const props = defineProps<{
   /** Whether the first load has finished. */
   loaded: boolean
 }>()
-const emit = defineEmits<{
-  /** The user wants to add an entry. */
-  create: []
-}>()
 const search = defineModel<string>('search', { required: true })
 
 const groups = computed(() => {
@@ -39,12 +35,7 @@ const groups = computed(() => {
 </script>
 
 <template>
-  <CatalogHead
-    v-model:search="search"
-    :count="entries.length"
-    :noun="noun"
-    @create="emit('create')"
-  />
+  <CatalogHead v-model:search="search" :count="entries.length" :noun="noun" />
 
   <p v-if="loaded && !entries.length" class="px-4 text-medium-emphasis">
     {{ search ? 'Nothing matches your search.' : `There are no ${noun} yet.` }}

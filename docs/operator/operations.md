@@ -193,9 +193,9 @@ This applies to `/api/` only.
 3. Open *Connect* and connect an agent.
    Ask it to call `resolve_kits` for a task from your catalog.
    The answer names your kits.
-4. Create a private kit in the web UI.
+4. Create an app token under *Connect → App tokens*.
    Run `docker compose up -d --force-recreate` and reload the page.
-   The kit is still there.
+   The token is still in the list.
 
 Then [create the roles](teams.md).
 Without the admin role, nobody can change the company-wide kits.

@@ -30,17 +30,12 @@ export interface KitFacts {
   mandatory: boolean
   // The lists that make it mandatory for the caller.
   mandatory_by: MandatoryList[]
-  // Whether this caller may change the kit now.
-  editable: boolean
-  // False when the kit cannot be changed over REST at all: its layer is
-  // read-only (e.g. synced from git) or it is another team's.
-  editable_here: boolean
 }
 
 export interface KitInfo extends KitFacts {
   // The kit's address: `name`, or `team/name` when the name is taken.
   name: string
-  // Visible only to its owner, who may always edit it.
+  // Visible only to its owner.
   private: boolean
   description: string
   versions: string[]

@@ -1,20 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 
 import CatalogList from '@/components/CatalogList.vue'
-import PromptForm from '@/components/prompts/PromptForm.vue'
 import PromptPane from '@/components/prompts/PromptPane.vue'
 import SplitView from '@/components/SplitView.vue'
 import { usePrompts } from '@/composables/usePrompts'
 
 const route = useRoute()
-const router = useRouter()
 const { prompts, loaded, error, fetchPrompts } = usePrompts()
 
 const name = computed(() => String(route.params.name ?? ''))
 const isPrivate = computed(() => route.name === 'private-prompt')
-const creating = ref(false)
 const query = ref('')
 
 function promptRoute(prompt: { name: string; private: boolean }) {
@@ -40,11 +37,6 @@ const entries = computed(() => {
 })
 
 onMounted(fetchPrompts)
-
-function created(prompt: { name: string; private: boolean }): void {
-  creating.value = false
-  void router.push(promptRoute(prompt))
-}
 </script>
 
 <template>
@@ -55,7 +47,6 @@ function created(prompt: { name: string; private: boolean }): void {
         :entries="entries"
         :loaded="loaded"
         noun="prompts"
-        @create="creating = true"
       />
     </template>
 
@@ -68,12 +59,4 @@ function created(prompt: { name: string; private: boolean }): void {
     />
     <p v-else class="text-medium-emphasis">Select a prompt to read it.</p>
   </SplitView>
-
-  <v-dialog v-model="creating" max-width="720" scrollable>
-    <v-card title="New prompt">
-      <v-card-text>
-        <PromptForm @saved="created" @cancel="creating = false" />
-      </v-card-text>
-    </v-card>
-  </v-dialog>
 </template>

@@ -2,7 +2,6 @@
 // The name and version of a kit, and what the user can do with it.
 import { computed } from 'vue'
 
-import FieldHelp from '@/components/FieldHelp.vue'
 import KitMenu from '@/components/kits/KitMenu.vue'
 import type { KitDetail } from '@/types/kit'
 
@@ -13,14 +12,6 @@ const props = defineProps<{
   /** The major version on show. */
   version: string
   isPrivate: boolean
-  /** Why the user cannot change the kit; empty when they can. */
-  readOnlyReason: string
-  /** A section is in the form, so the actions make way. */
-  editing: boolean
-}>()
-defineSlots<{
-  /** Actions on the open section. */
-  default(): unknown
 }>()
 
 /** What holds for the version agents get by default. */
@@ -51,18 +42,7 @@ const servedNote = computed(() =>
       </v-list>
     </v-menu>
     <span v-else class="text-medium-emphasis">{{ version }}</span>
-    <span v-if="readOnlyReason" class="text-medium-emphasis">
-      read-only <FieldHelp :text="readOnlyReason" />
-    </span>
     <v-spacer />
-    <template v-if="!editing">
-      <slot />
-      <KitMenu
-        :name="name"
-        :detail="detail"
-        :is-private="isPrivate"
-        :can-edit="!readOnlyReason"
-      />
-    </template>
+    <KitMenu v-if="!isPrivate" :name="name" :detail="detail" />
   </header>
 </template>

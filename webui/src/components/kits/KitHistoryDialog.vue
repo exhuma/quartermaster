@@ -7,7 +7,7 @@ import { errorMessage } from '@/api'
 import BaseChart from '@/components/BaseChart.vue'
 import ChartCard from '@/components/ChartCard.vue'
 import MarkdownView from '@/components/MarkdownView.vue'
-import { useKitEditor } from '@/composables/useKitEditor'
+import { useKit } from '@/composables/useKit'
 import { useKitMetrics } from '@/composables/useKitMetrics'
 import type { KitDetail, VersionCompare } from '@/types/kit'
 import { versionAdoptionOption } from '@/views/metricsCharts'
@@ -21,7 +21,7 @@ const open = defineModel<boolean>({ required: true })
 
 const { versions } = props.detail
 const { name } = props
-const api = useKitEditor(name)
+const api = useKit(name)
 const { adoption, fetchAdoption } = useKitMetrics()
 const theme = useTheme()
 

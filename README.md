@@ -16,8 +16,8 @@ This repository contains two parts:
 - **`server/`** is the backend.
   It serves the MCP endpoint, a REST API and WebDAV.
 - **`webui/`** is the web UI.
-  You read and change kits and prompts there, connect agents, manage teams and
-  see how agents use the kits.
+  You read kits and prompts there, connect agents, manage teams and see how
+  agents use the kits.
 
 ## Quick start
 
@@ -28,7 +28,11 @@ provider.
 > **Do not use `QM_AUTH_DISABLED=true` on a network that others can reach.**
 > It turns off all access control.
 
-1. Start the published image:
+1. Create a folder `kits` with one kit in it.
+   [Authoring kits](docs/user/authoring-kits.md#files-of-a-kit) describes the
+   files.
+
+2. Start the published image:
 
    ```bash
    docker run --rm --name quartermaster -p 127.0.0.1:8000:8000 \
@@ -37,26 +41,27 @@ provider.
      -e QM_PRIVATE_KITS_ROOT=/data/private-kits \
      -e QM_PRIVATE_PROMPTS_ROOT=/data/private-prompts \
      -v quartermaster-data:/data \
-     -v quartermaster-kits:/data/kits \
+     -v "$PWD/kits:/data/kits" \
      ghcr.io/exhuma/quartermaster:beta
    ```
 
-2. Make sure that the server is ready.
+3. Make sure that the server is ready.
    The status in the answer must be `ok`:
 
    ```bash
    curl http://localhost:8000/readyz
    ```
 
-3. Open <http://localhost:8000> and create a kit on the *Kits* page.
-4. Connect an agent.
+4. Open <http://localhost:8000>.
+   The *Kits* page shows your kit.
+5. Connect an agent.
    For Claude Code:
 
    ```bash
    claude mcp add --transport http quartermaster http://localhost:8000/kits/mcp
    ```
 
-5. Ask the agent to call `resolve_kits` for a task that fits your kit.
+6. Ask the agent to call `resolve_kits` for a task that fits your kit.
 
 The [operations manual](docs/operator/operations.md) tells you how to run the
 server in production, with an identity provider.
@@ -138,10 +143,9 @@ one for each team.
 See [Kit layers](docs/operator/kit-layers.md) and
 [Roles and teams](docs/operator/teams.md).
 
-You can change kits in three ways:
+You can change kits in two ways:
 
 - in the files, for example in a git repository
-- in the web UI
 - over WebDAV, as a network drive
 
 Agents get a change with their next call.
