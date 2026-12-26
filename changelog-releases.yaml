@@ -9,6 +9,17 @@ meta:
   version: "1.0"
 
 releases:
+  "2026.12.26":
+    date: 2026-12-26
+    notes: >
+      No upgrade steps. Kits can now hold scripts and templates, which agents
+      save as files instead of reading them. Merge kits that use this only
+      after the new server runs, because older servers do not serve the files.
+
+
+      The web UI works in narrow windows, its menus are readable, and the
+      changelog is sorted by type. The documentation is rewritten in short and
+      simple sentences.
   "2026.12.24":
     date: 2026-12-24
     notes: >
