@@ -1,6 +1,60 @@
 # Changelog
 
 
+## Release 2026.12.26 (2026-12-26)
+
+No upgrade steps. Kits can now hold scripts and templates, which 
+agents save as files instead of reading them. Merge kits that use this
+ only after the new server runs, because older servers do not serve 
+the files.
+
+The web UI works in narrow windows, its menus are 
+readable, and the changelog is sorted by type. The documentation is 
+rewritten in short and simple sentences.
+
+
+
+### Added
+- ☆ **[MCP] Kits can hold scripts and templates that agents save as
+  files** *@ 2026.12.26b1*
+
+  Files in the `scripts/` and `assets/` folders of a kit major are part of its skill and served as binary data. Claude Code saves them to disk, so a script no longer fills the agent's context. Clients that cannot read resources use `get_kit(name, file=…)`.
+
+- [Ops] The catalog check reports files of a kit that are not served
+  *@ 2026.12.26b1*
+
+  The warning `file-ignored` names Markdown, links and folders in `scripts/` and `assets/`.
+
+
+### Changed
+- [UI] The changelog groups the changes of a release by type *@
+  2026.12.26b1*
+
+  New features come first, then changes, removals and fixes. Within a type, the most important changes come first.
+
+
+### Fixed
+- [UI] The account menu shows the version of the release *@
+  2026.12.26b1*
+
+  Before, it showed only the commit. The response header `X-Quartermaster-Version` and the metrics now have the right version too, not 0.1.0.
+
+- [UI] Menus hide the page behind them *@ 2026.12.26b1*
+
+  Their background was transparent, so text of the page showed through.
+
+- [UI] The main menu fits every window width *@ 2026.12.26b1*
+
+  Pages that do not fit move into a *More* menu. The open page always stays in the bar. Before, the menu wrapped or was cut off at some widths.
+
+
+### Doc
+- [Ops] The documentation is up to date and easier to read *@
+  2026.12.26b1*
+
+  The pages describe the current server and web UI, in short and simple sentences and with new screenshots. The new page *Configuration* lists all settings. *Connect your agent* has steps for more agents and for app tokens.
+
+
 ## Release 2026.12.24 (2026-12-24)
 
 Teams can have kits of their own, choose which ones are mandatory, and
