@@ -1310,6 +1310,7 @@ def create_app() -> FastAPI:
     # Invalid settings stop startup here, with pydantic's message, instead
     # of surfacing later as failing requests.
     settings = get_settings()
+    settings.require_catalog_folders()
     telemetry.init_telemetry(settings)
     serve_metrics = (
         settings.metrics_prometheus_enabled and telemetry.prometheus_enabled()

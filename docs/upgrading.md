@@ -51,7 +51,14 @@ Do these steps before you start the new release:
    All layers of a layers file can now be `readonly`.
 
    **Check:** `grep readonly_webdav` finds nothing in the files.
-4. **Ask users to remove the network drive** from their computers.
+4. **Create the folder of `QM_PROMPTS_ROOT`** if you set it and the folder does
+   not exist yet. It can be empty.
+   The server no longer creates it, and a missing folder of a kit or prompt
+   layer stops the startup.
+
+   **Check:** `docker compose exec quartermaster ls /data/prompts` shows no
+   error. Use your own path if it is different.
+5. **Ask users to remove the network drive** from their computers.
    App tokens for agents and Prometheus keep working.
 
 After the start:
@@ -70,8 +77,6 @@ After the start:
 - **The roles** `QM_ADMIN_ROLE` and `QM_EDITOR_ROLE` stay necessary for the
   mandatory kits, offers and subscriptions on the *Teams* page.
   Admins also manage the app tokens of all users.
-- **A missing catalog folder** does not stop the startup.
-  Watch `/readyz` or `/healthz`, which answer 503.
 
 Agents and scripts must stop using these parts:
 

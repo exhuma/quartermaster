@@ -182,7 +182,7 @@ def _write_entries(kits: Path, prompts: Path, text: str) -> None:
     )
     (instructions / "core.md").write_text(text)
     (kits / "notes" / "CHANGELOG.md").write_text(f"## v1.1.0\n{text}\n")
-    prompts.mkdir(parents=True)
+    prompts.mkdir(parents=True, exist_ok=True)
     (prompts / "notes.md").write_text(text)
 
 

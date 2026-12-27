@@ -1107,6 +1107,24 @@ class Settings(BaseSettings):
             return [KitLayerConfig(name="default", path=self.prompts_root)]
         return []
 
+    def require_catalog_folders(self) -> None:
+        """
+        Raise ValueError if the folder of a kit or prompt layer is missing.
+
+        Called when the server starts, not when the settings are read, so
+        that offline commands work without the catalog.
+        """
+        for kind, layers in (
+            ("kit", self.effective_layers),
+            ("prompt", self.effective_prompt_layers),
+        ):
+            for layer in layers:
+                if not layer.path.is_dir():
+                    raise ValueError(
+                        f"The folder of the {kind} layer {layer.name!r} "
+                        f"({layer.path}) does not exist."
+                    )
+
     def version_policy(self) -> dict[str, dict[str, Any]]:
         """
         Return the parsed per-kit version policy (cached), or ``{}``.

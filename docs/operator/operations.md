@@ -565,6 +565,10 @@ The message names `QM_KIT_LAYERS_FILE`, or a layer
 : Cause: the layers file has an error.
   Check: compare the file with [Kit layers](kit-layers.md).
 
+The message says that the folder of a layer does not exist
+: Cause: the catalog is not mounted, or its path is wrong.
+  Check: the volumes in `docker-compose.yml` contain the folder.
+
 A number setting in the message
 : Cause: the value is empty or is not a number.
   Check: remove the line from `.env` to get the default.
@@ -614,7 +618,8 @@ A user cannot change the lists on the *Teams* page
 
 The *Kits* page is empty
 : Cause: the catalog folder is not mounted, or the kits lie one level too deep.
-  `/readyz` answers 503 if the folder of `QM_KITS_ROOT` does not exist.
+  A folder that is missing at the start stops the server.
+  `/readyz` answers 503 if it disappears later.
   Check: `docker compose exec quartermaster ls /data/kits` lists the kit names.
 
 One kit is missing or shows an error

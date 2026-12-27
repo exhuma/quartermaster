@@ -250,6 +250,7 @@ def start(
     def _start(with_hidden: bool) -> Server:
         _forget()
         root = tmp_path / ("with" if with_hidden else "without")
+        (root / "prompts").mkdir(parents=True)
         roles: dict[str, str | None] = {
             "company": None,
             "events": "events-role",

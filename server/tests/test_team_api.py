@@ -45,6 +45,7 @@ def layers(
 ) -> Iterator[dict[str, Path]]:
     """Five layers: company-wide, the design, programming and legal teams,
     and an events team whose catalog is read-only (kept in git)."""
+    (tmp_path / "prompts").mkdir()
     found = configure_layers(
         monkeypatch,
         tmp_path,
@@ -608,6 +609,7 @@ def test_company_wide_changes_are_the_admins_and_go_to_the_last_open_layer(
     """Ensure with several company-wide layers a new entry is written to the
     last one that is not read-only, and an entry only a read-only layer holds
     cannot be stopped, with nothing changed."""
+    (tmp_path / "prompts").mkdir()
     found = configure_layers(
         monkeypatch,
         tmp_path,

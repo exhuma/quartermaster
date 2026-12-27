@@ -155,6 +155,7 @@ def full_app(
 ) -> Iterator[FastAPI]:
     """The production application over empty catalogs."""
     (tmp_path / "kits").mkdir()
+    (tmp_path / "prompts").mkdir()
     for key, value in {
         "OIDC_ISSUER": provider.keycloak,
         "OIDC_AUDIENCE": "quartermaster",
