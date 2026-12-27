@@ -52,6 +52,23 @@ def _no_network_provider(monkeypatch) -> Iterator[None]:
     yield
 
 
+@pytest.mark.parametrize("missing", ["kit", "prompt"])
+def test_a_missing_catalog_folder_stops_the_startup(
+    monkeypatch, tmp_path, missing: str
+) -> None:
+    """Ensure the server does not start when the folder of a kit or prompt
+    layer is missing, and the message names the layer and the folder."""
+    prompts = tmp_path / "prompts"
+    if missing == "kit":
+        prompts.mkdir()
+    monkeypatch.setenv("QM_PROMPTS_ROOT", str(prompts))
+    folder = tmp_path / f"{missing}s"
+    with pytest.raises(ValueError, match=f"{missing} layer 'default'") as error:
+        _make_client(monkeypatch, tmp_path, kits_exist=missing != "kit")
+    assert str(folder) in str(error.value)
+    get_settings.cache_clear()
+
+
 def test_livez_is_ok_without_dependencies(monkeypatch, tmp_path) -> None:
     client = _make_client(monkeypatch, tmp_path, kits_exist=True)
     resp = client.get("/livez")
@@ -84,8 +101,8 @@ def test_readyz_ok_when_catalog_present(monkeypatch, tmp_path) -> None:
 
 
 def test_readyz_503_when_catalog_missing(monkeypatch, tmp_path) -> None:
-    # Build with the catalog present (wsgidav validates it at mount time),
-    # then remove it so the readiness check re-evaluates it as unavailable.
+    # Build with the catalog present, then remove it so the readiness check
+    # re-evaluates it as unavailable.
     client = _make_client(monkeypatch, tmp_path, kits_exist=True)
     (tmp_path / "kits").rmdir()
     resp = client.get("/readyz")

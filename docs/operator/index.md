@@ -8,7 +8,8 @@ You use the published container image and do not build it.
 - **[Configuration](configuration.md)**: all settings, with their defaults.
 - **[Authentication](authentication.md)**: connect your identity provider, such
   as Keycloak or Microsoft Entra ID, and register the clients.
-- **[Roles and teams](teams.md)**: decide who sees and changes which kits.
+- **[Roles and teams](teams.md)**: decide who sees which kits, and who
+  chooses the mandatory ones.
 - **[Kit layers](kit-layers.md)**: combine kits from several folders.
 - **[Observability](observability.md)**: metrics, traces and the dashboard for
   Grafana.

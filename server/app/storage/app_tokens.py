@@ -1,16 +1,16 @@
 """
-File-backed registry of per-user application tokens for WebDAV access.
+File-backed registry of per-user application tokens.
 
-OS WebDAV mount dialogs speak HTTP Basic, which cannot carry an OIDC
-browser flow. A user therefore mints a long-lived **app token** from the
-web UI (while authenticated via OIDC) and uses it as the Basic password
-when mounting the kit catalog. Tokens are bound to the minting user, stored
-**hashed** (only the hash is persisted; the plaintext is shown once), and
-individually revocable.
+Some clients cannot run an OIDC browser flow: a Prometheus scraper speaks
+HTTP Basic, and some MCP clients take a fixed bearer token. A user therefore
+mints a long-lived **app token** from the web UI (while authenticated via
+OIDC) and gives it to such a client. Tokens are bound to the minting user,
+stored **hashed** (only the hash is persisted; the plaintext is shown once),
+and individually revocable.
 
 This is a server-issued credential bound to the OIDC identity at mint time
 — deliberately self-contained rather than an offline-token /
-introspection round-trip per WebDAV request. Records:
+introspection round-trip per request. Records:
 ``{"id", "user", "user_label", "label", "token_hash", "created",
 "last_login", "roles", "issued"}``.
 

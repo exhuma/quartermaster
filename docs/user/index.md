@@ -32,8 +32,8 @@ After you connect an agent, it finds and loads the kits for each task by itself.
 
 ## Write and manage kits and prompts
 
-- **[Kits and teams in the web UI](teams.md)**: who sees and changes which kits,
-  what a team uses, and what an agent gets for a task.
+- **[Kits and teams in the web UI](teams.md)**: who sees which kits, what a
+  team uses, and what an agent gets for a task.
 - **[Authoring kits](authoring-kits.md)**: the parts of a kit, and how to write,
   check and change one.
 - **[Evaluating kits](evaluating-kits.md)**: measure whether tasks find the

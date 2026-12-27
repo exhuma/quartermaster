@@ -3,14 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 
 vi.mock('@/api', () => ({
-  api: { get: vi.fn(), delete: vi.fn() },
+  api: { get: vi.fn() },
   errorMessage: (err: Error) => err.message,
 }))
 
 import { api } from '@/api'
 import KitPane from '@/components/kits/KitPane.vue'
 import KitOffer from '@/components/kits/KitOffer.vue'
+import { useTeams } from '@/composables/useTeams'
 import type { Offer } from '@/types/offer'
+import type { TeamSummary } from '@/types/team'
 
 const sections = [
   { id: 'core', title: 'Core' },
@@ -20,8 +22,7 @@ const sections = [
 let latest = 'v1'
 let offer: Offer | null = null
 let domains: string[] = []
-let editable = true
-let editableHere = true
+let companyGit: TeamSummary['git'] = null
 let source = { kind: 'team', team: 'design', title: 'Design' }
 
 async function open(query = '', name = 'demo') {
@@ -45,19 +46,28 @@ async function open(query = '', name = 'demo') {
   await router.push(`/kit/demo${query}`)
   const wrapper = mount(RouterView, { global: { plugins: [router] } })
   await flushPromises()
-  const button = (label: string) =>
-    wrapper.findAll('button').find((b) => b.text() === label)
-  return { wrapper, button }
+  return { wrapper }
 }
 
 beforeEach(() => {
   latest = 'v1'
   offer = null
   domains = []
-  editable = true
-  editableHere = true
+  companyGit = null
+  useTeams().teams.value = [
+    {
+      id: 'design',
+      title: 'Design',
+      may_edit: true,
+      editable_here: true,
+      git: null,
+    },
+  ]
   source = { kind: 'team', team: 'design', title: 'Design' }
   vi.mocked(api.get).mockImplementation(async (path: string) => {
+    if (path === '/api/company-catalog') {
+      return { id: null, may_edit: true, editable_here: false, git: companyGit }
+    }
     if (path.endsWith('/outline')) {
       const version = path.split('/').at(-2)
       return { summary: `Demo ${version}`, version, domains, sections }
@@ -72,8 +82,6 @@ beforeEach(() => {
       mandatory: false,
       mandatory_by: [],
       offer,
-      editable,
-      editable_here: editableHere,
     }
   })
 })
@@ -82,19 +90,11 @@ describe('KitPane', () => {
   it('opens the first section for reading', async () => {
     const { wrapper } = await open()
     expect(wrapper.find('article h1').text()).toBe('Text of core')
-    expect(wrapper.find('textarea').exists()).toBe(false)
   })
 
   it('opens the section the address names', async () => {
     const { wrapper } = await open('?section=tools')
     expect(wrapper.find('article h1').text()).toBe('Text of tools')
-  })
-
-  it('shows the form on request', async () => {
-    const { wrapper, button } = await open()
-    await button('Edit section')!.trigger('click')
-    expect(wrapper.find('textarea').exists()).toBe(true)
-    expect(wrapper.find('article').exists()).toBe(false)
   })
 
   it('names where the kit comes from and links to where it is changed', async () => {
@@ -117,15 +117,12 @@ describe('KitPane', () => {
     expect(wrapper.find('.fields').text()).toBe(text)
   })
 
-  it('gives a kit of another team no link and says it cannot be changed', async () => {
-    editable = false
-    editableHere = false
+  it('gives a kit of another team no link', async () => {
     source = { kind: 'subscribed', team: 'programming', title: 'Programming' }
     const { wrapper } = await open()
     const line = wrapper.find('.provenance')
     expect(line.text()).toContain('From Programming. Subscribed.')
     expect(line.find('a').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('managed in git')
   })
 
   it('tells of a newer version and shows it after the switch', async () => {
@@ -152,34 +149,22 @@ describe('KitPane', () => {
     )
   })
 
-  it('deletes the kit under the address of its team, not its bare name', async () => {
-    const { wrapper } = await open('', 'design/demo')
-    await wrapper
-      .findAll('button')
-      .find((b) => b.text() === 'More')!
-      .trigger('click')
-    await flushPromises()
-    const item = [...document.querySelectorAll('.v-list-item')].find((i) =>
-      i.textContent?.includes('Delete kit')
-    ) as HTMLElement
-    item.click()
-    await flushPromises()
-    const confirm = [...document.querySelectorAll('button')].find(
-      (b) => b.textContent?.trim() === 'Delete'
-    )!
-    confirm.click()
-    await flushPromises()
-    expect(api.delete).toHaveBeenCalledWith('/api/kits/layers/design/demo')
+  it.each([
+    ['the user may not change its team', { may_edit: false }],
+    ['its team is managed in git', { editable_here: false }],
+  ])('offers no link when %s', async (_reason, change) => {
+    Object.assign(useTeams().teams.value[0], change)
+    const { wrapper } = await open()
+    expect(wrapper.find('.provenance a').exists()).toBe(false)
   })
 
-  it.each([
-    ['the user may not change it', () => (editable = false)],
-    ['it cannot be changed here', () => (editableHere = false)],
-  ])('offers no changes when %s', async (_reason, arrange) => {
-    arrange()
-    const { wrapper, button } = await open()
-    expect(wrapper.text()).toContain('read-only')
-    expect(button('Edit section')).toBeUndefined()
-    expect(button('Add section')).toBeUndefined()
+  it('links to the git repository of a kit that is managed there', async () => {
+    const url = 'https://git.example.com/design/kits'
+    source = { kind: 'company-wide', team: null, title: null } as never
+    companyGit = { source_url: url, rules_file: 'catalog.toml' }
+    const { wrapper } = await open()
+    const line = wrapper.find('.provenance')
+    expect(line.text()).toContain('Managed in git: change it in kits.')
+    expect(line.find('a').attributes('href')).toBe(url)
   })
 })

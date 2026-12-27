@@ -5,7 +5,6 @@ import { useRoute } from 'vue-router'
 import CodeSnippet from '@/components/CodeSnippet.vue'
 import ApiClients from '@/components/connect/ApiClients.vue'
 import AppTokens from '@/components/connect/AppTokens.vue'
-import DriveMount from '@/components/connect/DriveMount.vue'
 import SplitView from '@/components/SplitView.vue'
 import { useIntegration } from '@/composables/useIntegration'
 import { agentGuides } from '@/docs/agentGuides'
@@ -16,7 +15,6 @@ const { info, error, fetchInfo } = useIntegration()
 const guides = computed(() => (info.value ? agentGuides(info.value) : []))
 const groups = computed(() => [
   { title: 'Agents', topics: guides.value },
-  { title: 'Files', topics: [{ id: 'drive', title: 'Mount kits as a drive' }] },
   {
     title: 'Access',
     topics: [
@@ -52,8 +50,7 @@ onMounted(fetchInfo)
 
     <v-alert v-if="error" type="error" :text="error" />
     <div v-if="info" class="topic">
-      <DriveMount v-if="topic === 'drive'" :origin="info.server_origin" />
-      <AppTokens v-else-if="topic === 'tokens'" />
+      <AppTokens v-if="topic === 'tokens'" />
       <ApiClients v-else-if="topic === 'api'" :info="info" />
       <template v-else-if="guide">
         <h1>Connect {{ guide.title }}</h1>

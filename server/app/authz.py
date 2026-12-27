@@ -2,8 +2,7 @@
 
 The auth *middleware* proves who the caller is and reads their roles from the
 token (:mod:`app.roles`); this module decides what those roles allow. It is
-the single place that knows, so every surface — REST routers, the WebDAV write
-gate — shares one definition.
+the single place that knows, so all routes share one definition.
 
 Two roles matter. The **admin** role covers what belongs to everybody: the
 company-wide catalogs and the server-wide functions. The **editor** role
@@ -80,13 +79,6 @@ def layer_right_required(layer: KitLayerConfig) -> AccessDeniedError:
     return AccessDeniedError(
         f"This requires the {get_settings().editor_role!r} role and "
         f"membership of the team {layer.name!r}."
-    )
-
-
-def foreign_kit_unchangeable() -> AccessDeniedError:
-    """Return the error for changing a kit another team offers."""
-    return AccessDeniedError(
-        "This kit belongs to another team; only that team can change it."
     )
 
 

@@ -3,8 +3,8 @@
 The critical guarantee is that the authenticated caller's ``sub`` — stashed on
 ``request.state`` (i.e. ``scope["state"]``) by the auth middleware — reaches a
 *mounted* sub-app in the task that actually runs its handler, so
-``app.identity.current_sub()`` works inside FastMCP tool functions, sync REST
-routes and the WebDAV app.
+``app.identity.current_sub()`` works inside FastMCP tool functions and sync
+REST routes.
 """
 
 from __future__ import annotations
@@ -18,9 +18,7 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from starlette.responses import JSONResponse
-from wsgidav.fs_dav_provider import FilesystemProvider
 
-from app.config import get_settings
 from app.identity import (
     current_claims,
     current_label,
@@ -33,7 +31,6 @@ from app.identity_middleware import IdentityMiddleware
 from app.media_types import VENDOR_MEDIA_TYPE
 from app.private_kits import private_root_for
 from app.private_prompts import private_root_for as private_prompts_for
-from app.storage import app_tokens
 
 
 def test_set_reset_identity_round_trip() -> None:
@@ -175,37 +172,6 @@ def test_sync_rest_route_sees_its_own_caller(
     }
 
 
-def test_webdav_app_sees_its_own_caller(
-    full_app: FastAPI, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Ensure concurrent WebDAV requests each see only their own caller."""
-    both_running = Barrier(2, timeout=10)
-    seen: dict[str, tuple[str | None, frozenset[str]]] = {}
-    lookup = FilesystemProvider.get_resource_inst
-
-    def spy(self: Any, path: str, environ: dict[str, Any]) -> Any:
-        if path.strip("/") not in seen:
-            both_running.wait()
-            seen[path.strip("/")] = current_sub(), current_roles()
-        return lookup(self, path, environ)
-
-    monkeypatch.setattr(FilesystemProvider, "get_resource_inst", spy)
-
-    def as_user(name: str) -> dict[str, Any]:
-        _, token = app_tokens.mint(
-            get_settings().app_tokens_path, name, roles=[f"role-of-{name}"]
-        )
-        return {"method": "GET", "url": f"/dav/{name}", "auth": (name, token)}
-
-    with TestClient(full_app) as client:
-        _send_together(client, [as_user("alice"), as_user("bob")])
-
-    assert seen == {
-        "alice": ("alice", {"role-of-alice"}),
-        "bob": ("bob", {"role-of-bob"}),
-    }
-
-
 def _write_entries(kits: Path, prompts: Path, text: str) -> None:
     """Write a kit and a prompt, both named ``notes``, that say *text*."""
     instructions = kits / "notes" / "v1" / "instructions"
@@ -216,7 +182,7 @@ def _write_entries(kits: Path, prompts: Path, text: str) -> None:
     )
     (instructions / "core.md").write_text(text)
     (kits / "notes" / "CHANGELOG.md").write_text(f"## v1.1.0\n{text}\n")
-    prompts.mkdir(parents=True)
+    prompts.mkdir(parents=True, exist_ok=True)
     (prompts / "notes.md").write_text(text)
 
 

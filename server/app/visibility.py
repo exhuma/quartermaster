@@ -2,7 +2,7 @@
 Which kits a caller may see, and under which address.
 
 This module is the one place that decides it; every surface (MCP tools,
-skill resources, REST, WebDAV, metrics) asks a :class:`VisibleCatalog`. A
+skill resources, REST, metrics) asks a :class:`VisibleCatalog`. A
 kit that is not in it does not exist for the caller, so callers of this
 module must answer for it exactly as for a made-up name.
 

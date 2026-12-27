@@ -1,18 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 
 import KitFinder from '@/components/kits/KitFinder.vue'
 import KitList, { type KitEntry } from '@/components/kits/KitList.vue'
 import KitPane from '@/components/kits/KitPane.vue'
-import NewKitDialog from '@/components/kits/NewKitDialog.vue'
 import SplitView from '@/components/SplitView.vue'
 import { findKits, kitRoute, useKits } from '@/composables/useKits'
 import { useRemoteSearch } from '@/composables/useRemoteSearch'
-import type { KitInfo } from '@/types/kit'
 
 const route = useRoute()
-const router = useRouter()
 const { kits, loaded, error, fetchKits } = useKits()
 /** Shorter texts do not search. */
 const MIN_LENGTH = 2
@@ -26,7 +23,6 @@ const name = computed(() => String(route.params.name ?? ''))
 const version = computed(() => String(route.params.version ?? ''))
 const isPrivate = computed(() => route.name === 'private-kit')
 
-const creating = ref(false)
 const term = computed(() => (query.value ?? '').trim().toLowerCase())
 
 // The server searches the content of the shared kits. Private kits are not
@@ -52,10 +48,6 @@ const entries = computed<KitEntry[]>(() => {
 })
 
 onMounted(fetchKits)
-
-function opened(kit: Pick<KitInfo, 'name' | 'private'>): void {
-  void router.push(kitRoute(kit))
-}
 </script>
 
 <template>
@@ -68,7 +60,6 @@ function opened(kit: Pick<KitInfo, 'name' | 'private'>): void {
         :loaded="loaded"
         :current="name ? { name, private: isPrivate } : null"
         @update:search="query = $event"
-        @create="creating = true"
       />
     </template>
 
@@ -87,6 +78,4 @@ function opened(kit: Pick<KitInfo, 'name' | 'private'>): void {
     />
     <KitFinder v-else :kits="kits" />
   </SplitView>
-
-  <NewKitDialog v-model="creating" @created="opened" />
 </template>

@@ -42,18 +42,12 @@ class KitLayerConfig(BaseModel):
     appear in the merged kit even when shadowed.
 
     :param name: URL-safe identifier, e.g. ``"company"`` or ``"team-local"``.
-        Used as the layer path segment in ``/api/kits/layers/{name}`` and
-        ``/dav/{name}/``.
+        Used as the layer path segment in ``/api/kits/layers/{name}``.
     :param path: Local filesystem path to the kit catalog root for this layer.
-    :param readonly: Master switch — when true, both REST and WebDAV writes to
-        this layer are rejected with HTTP 403. Acts as the default for the
-        per-surface overrides below.
-    :param readonly_rest: Override for the REST surface (the web UI and the
-        programmatic ``/api`` clients, which are hard-enforced together). When
-        ``None`` it falls back to :attr:`readonly`.
-    :param readonly_webdav: Override for the WebDAV authoring surface. When
-        ``None`` it falls back to :attr:`readonly`. Lets an externally-synced
-        (e.g. rsync'd) layer lock one surface while leaving the other writable.
+    :param readonly: When true, changes of this layer's ``catalog.toml`` are
+        rejected with HTTP 403.
+    :param readonly_rest: The same setting under another name, which wins over
+        :attr:`readonly` when set.
     :param role: Token role that makes a caller a member of the team this
         layer belongs to. ``None``: the layer is company-wide. A layer with
         a role is a team's catalog and its name is the team id.
@@ -66,7 +60,6 @@ class KitLayerConfig(BaseModel):
     path: Path
     readonly: bool = False
     readonly_rest: bool | None = None
-    readonly_webdav: bool | None = None
     role: str | None = None
     title: str | None = None
     source_url: str | None = None
@@ -83,15 +76,6 @@ class KitLayerConfig(BaseModel):
             self.readonly if self.readonly_rest is None else self.readonly_rest
         )
 
-    @property
-    def webdav_readonly(self) -> bool:
-        """Effective read-only state for the WebDAV surface."""
-        return (
-            self.readonly
-            if self.readonly_webdav is None
-            else self.readonly_webdav
-        )
-
 
 def load_layers_from_toml(
     file_path: Path, *, kits: bool = True
@@ -105,12 +89,7 @@ def load_layers_from_toml(
         [[layer]]
         name = "company"
         path = "company-kits"   # relative → resolved against this file's dir
-        readonly = true         # locks both REST and WebDAV
-
-        [[layer]]
-        name = "synced"
-        path = "/data/synced-kits"
-        readonly_webdav = true  # rsync'd layer: block WebDAV, allow REST
+        readonly = true         # its catalog.toml is changed at its source
 
         [[layer]]
         name = "design"          # a team's catalog: the name is the team id
@@ -127,9 +106,6 @@ def load_layers_from_toml(
     TOML file** (not the process CWD), so a self-contained
     ``layers.toml`` plus sibling catalog directories is portable. Absolute
     paths are used as-is.
-
-    This is the single shared parser used by both :class:`Settings` and the
-    WebDAV mount, so the file schema lives in exactly one place.
 
     :param file_path: Path to the layers TOML file.
     :param kits: Whether the file lists kit layers (teams allowed).
@@ -170,11 +146,6 @@ def load_layers_from_toml(
         readonly_rest = (
             bool(entry["readonly_rest"]) if "readonly_rest" in entry else None
         )
-        readonly_webdav = (
-            bool(entry["readonly_webdav"])
-            if "readonly_webdav" in entry
-            else None
-        )
         if not name or not path_str:
             raise ValueError(
                 f"Kit layers file {file_path}: [[layer]] #{pos} must set "
@@ -195,7 +166,6 @@ def load_layers_from_toml(
                 path=layer_path,
                 readonly=readonly,
                 readonly_rest=readonly_rest,
-                readonly_webdav=readonly_webdav,
                 **team,
             )
         )
@@ -516,8 +486,9 @@ class Settings(BaseSettings):
         names or a single one. The default covers Keycloak (realm roles, and
         roles of this server's own client) and Entra ID (``roles``). Give a
         comma-separated list or a JSON array.
-    :param editor_role: Role that lets a member of a team change that team's
-        catalog (``QM_EDITOR_ROLE``, default ``ai-skill-editor``).
+    :param editor_role: Role that lets a member of a team change which kits
+        the team gets and offers (``QM_EDITOR_ROLE``, default
+        ``ai-skill-editor``).
     :param admin_role: Role that lets a caller change the company-wide
         catalogs and manage everybody's app tokens (``QM_ADMIN_ROLE``, default
         ``ai-skill-admin``).
@@ -548,8 +519,7 @@ class Settings(BaseSettings):
             path = "team-kits"
 
         Relative layer ``path`` values are resolved against the file's own
-        directory.  If set, ``kits_root`` is ignored.  At least one layer
-        must be writable (``readonly`` omitted or ``false``).
+        directory.  If set, ``kits_root`` is ignored.
     :param webui_oidc_client_id: Public client id used by the browser web UI for
         the OIDC authorization-code + PKCE flow.  Advertised to the SPA via
         runtime config.
@@ -571,15 +541,12 @@ class Settings(BaseSettings):
         (the API and MCP are unaffected). The Docker image points this at the
         HTML produced by the docs build stage.
     :param app_tokens_path: Path to the JSON file storing hashed per-user
-        WebDAV app tokens. Defaults to a dev-only path under ``server/var/``;
+        app tokens. Defaults to a dev-only path under ``server/var/``;
         set to a writable data-volume path in production.
     :param app_token_max_absence_days: Days without a login at the identity
         provider after which a user's app tokens are rejected
         (``QM_APP_TOKEN_MAX_ABSENCE_DAYS``, default 30). The next login
         reactivates them.
-    :param dav_require_tls: When true (default), the ``/dav`` WebDAV
-        endpoint refuses HTTP Basic over plain HTTP — credentials must
-        travel over TLS. Set false only for local non-TLS testing.
     :param resource_base_url: Public origin (scheme + host, no path) of
         this server, e.g. ``https://instructions.example.com``.  Used
         to construct the OAuth metadata URLs and ``WWW-Authenticate``
@@ -709,8 +676,8 @@ class Settings(BaseSettings):
         push is configured separately via the standard ``OTEL_*`` env vars
         and needs no Quartermaster toggle. Default false.
     :param metrics_allow_anonymous: When false (default), the ``/metrics``
-        endpoint requires app-token HTTP Basic auth (the same token used for
-        ``/dav``; Prometheus supports this via ``basic_auth``). Set true only
+        endpoint requires app-token HTTP Basic auth
+        (Prometheus supports this via ``basic_auth``). Set true only
         when ``/metrics`` is isolated at the network layer (internal
         interface, firewall, or reverse-proxy auth).
     :param metrics_section_level: When true, emit per-section fetch metrics
@@ -736,9 +703,7 @@ class Settings(BaseSettings):
         still work with zero operator configuration.
     :param prompt_layers_file: Path to a TOML file listing named prompt
         layers (``QM_PROMPT_LAYERS_FILE``), in the same ``[[layer]]`` shape
-        as ``kit_layers_file``. If set, ``prompts_root`` is ignored. When
-        set, at least one layer must be writable (same rule as kits); this
-        requirement does not apply when ``prompt_layers_file`` is unset.
+        as ``kit_layers_file``. If set, ``prompts_root`` is ignored.
     :param mcp_instructions_file: Path to a Markdown file
         (``QM_MCP_INSTRUCTIONS_FILE``) whose content replaces the bundled MCP
         ``instructions`` string. Read once at startup and served verbatim as
@@ -772,8 +737,8 @@ class Settings(BaseSettings):
 
     # All environment variables are prefixed with the application name
     # (``QM_``) per the module-fastapi kit, e.g. ``QM_OIDC_ISSUER``. The few
-    # values read at import/bootstrap time outside this class (LOG_CONFIG,
-    # KITS_ROOT for the /dav mount, etc.) use the same ``QM_`` prefix
+    # values read at import/bootstrap time outside this class (LOG_CONFIG
+    # etc.) use the same ``QM_`` prefix
     # explicitly.
     model_config = SettingsConfigDict(
         env_prefix="QM_",
@@ -821,7 +786,6 @@ class Settings(BaseSettings):
     prompts_root: Path | None = None
     prompt_layers_file: Path | None = None
     private_prompts_root: Path = _PRIVATE_PROMPTS_DEFAULT
-    dav_require_tls: bool = True
     webui_dist: Path = _WEBUI_DIST_DEFAULT
     docs_dist: Path = _DOCS_DIST_DEFAULT
     # Fully auth-less mode for trusted environments. When true, ALL
@@ -1017,7 +981,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_kit_config(self) -> Settings:
-        """Ensure a kit root is configured with a writable layer."""
+        """Ensure a kit root is configured, apart from private kits."""
         if self.kit_layers_file is not None:
             self._file_layers = load_layers_from_toml(self.kit_layers_file)
 
@@ -1029,15 +993,6 @@ class Settings(BaseSettings):
                 "production)."
             )
 
-        # kits_root maps to one always-writable default layer, so the writable
-        # check only applies to a configured layers file.
-        if self._file_layers is not None and all(
-            layer.readonly for layer in self._file_layers
-        ):
-            raise ValueError(
-                "At least one kit layer must be writable "
-                "(not all layers can have readonly=true)."
-            )
         for layer in self.effective_layers:
             if _overlap(layer.path, self.private_kits_root):
                 raise ValueError(
@@ -1064,11 +1019,6 @@ class Settings(BaseSettings):
             self._prompt_file_layers = load_layers_from_toml(
                 self.prompt_layers_file, kits=False
             )
-            if all(layer.readonly for layer in self._prompt_file_layers):
-                raise ValueError(
-                    "At least one prompt layer must be writable "
-                    "(not all layers can have readonly=true)."
-                )
         return self
 
     @model_validator(mode="after")
@@ -1156,6 +1106,24 @@ class Settings(BaseSettings):
         if self.prompts_root is not None:
             return [KitLayerConfig(name="default", path=self.prompts_root)]
         return []
+
+    def require_catalog_folders(self) -> None:
+        """
+        Raise ValueError if the folder of a kit or prompt layer is missing.
+
+        Called when the server starts, not when the settings are read, so
+        that offline commands work without the catalog.
+        """
+        for kind, layers in (
+            ("kit", self.effective_layers),
+            ("prompt", self.effective_prompt_layers),
+        ):
+            for layer in layers:
+                if not layer.path.is_dir():
+                    raise ValueError(
+                        f"The folder of the {kind} layer {layer.name!r} "
+                        f"({layer.path}) does not exist."
+                    )
 
     def version_policy(self) -> dict[str, dict[str, Any]]:
         """

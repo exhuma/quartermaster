@@ -61,7 +61,7 @@ export function kitRoute(
  * uses may mean another kit to a user who is in several teams, so the kit is
  * looked up by where it comes from.
  */
-export function addressOf(name: string, team: string | null): string {
+function addressOf(name: string, team: string | null): string {
   const nameOf = (text: string) => text.slice(text.indexOf('/') + 1)
   const bare = nameOf(name)
   const listed = kits.value.find(
@@ -77,20 +77,6 @@ export function teamKitRoute(
   source: Pick<KitSource, 'team'>
 ): ReturnType<typeof kitRoute> {
   return kitRoute({ name: addressOf(address, source.team), private: false })
-}
-
-/** Where a new kit goes. */
-export interface KitPlace {
-  scope: 'private' | 'team' | 'company-wide'
-  /** The team, for a team's catalog. */
-  team?: string
-}
-
-function createPath({ scope, team }: KitPlace): string {
-  if (scope === 'private') return kitsPath(true)
-  return scope === 'team'
-    ? `/api/kits/layers/${encodeURIComponent(team ?? '')}`
-    : kitsPath(false)
 }
 
 export function useKits() {
@@ -115,34 +101,5 @@ export function useKits() {
     }
   }
 
-  /** Create a kit with one starter section. */
-  async function createKit(
-    name: string,
-    summary: string,
-    place: KitPlace
-  ): Promise<void> {
-    await withLoading(
-      api.post(createPath(place), {
-        name,
-        summary,
-        sections: [
-          {
-            file: 'invariant.md',
-            title: 'Invariants',
-            gloss: 'Core invariants for this kit.',
-            always_load: true,
-            body: `# ${name}\n\nDescribe the invariants here.\n`,
-          },
-        ],
-      })
-    )
-    await fetchKits()
-  }
-
-  async function deleteKit(name: string, isPrivate: boolean): Promise<void> {
-    await withLoading(api.delete(kitPath(name, isPrivate)))
-    await fetchKits()
-  }
-
-  return { kits, loaded, error, fetchKits, createKit, deleteKit }
+  return { kits, loaded, error, fetchKits }
 }

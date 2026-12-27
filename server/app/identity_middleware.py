@@ -4,14 +4,14 @@
 ``auth_sub``/``auth_label``/``auth_claims``/``auth_roles`` onto
 ``request.state``, which Starlette backs with ``scope["state"]``. This
 middleware reads that dict and binds the context variables of
-:mod:`app.identity`, so the REST routes, the WebDAV app and the MCP tools all
+:mod:`app.identity`, so the REST routes and the MCP tools
 learn the caller the same way.
 
 Why plain ASGI and not ``BaseHTTPMiddleware``: the latter runs its downstream
 in a separate anyio task, so any :class:`~contextvars.ContextVar` set inside
 ``dispatch`` does not reliably reach the application. It must therefore be the
-**innermost** middleware: everything below it (threads of sync routes and of
-the WebDAV app included) then runs in a copy of the context set here.
+**innermost** middleware: everything below it (threads of sync routes
+included) then runs in a copy of the context set here.
 """
 
 from __future__ import annotations

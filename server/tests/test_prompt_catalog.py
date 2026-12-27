@@ -28,8 +28,8 @@ def _write_prompt(
     body: str = "Body text.",
 ) -> None:
     root.mkdir(parents=True, exist_ok=True)
-    content = pc.render_prompt_file(title, description, body)
-    (root / f"{name}.md").write_text(content, encoding="utf-8")
+    head = f"---\ntitle: {title}\ndescription: {description}\n---\n"
+    (root / f"{name}.md").write_text(head + body, encoding="utf-8")
 
 
 @pytest.fixture()
@@ -170,25 +170,17 @@ def test_unclosed_frontmatter_block_rejected() -> None:
         pc._parse_frontmatter("---\ntitle: X\nBody without closing\n")
 
 
-def test_render_and_parse_round_trip() -> None:
-    rendered = pc.render_prompt_file(
-        "My Title", "My description", "Body text.\nMore."
+def test_frontmatter_is_taken_off_the_body() -> None:
+    meta, body = pc._parse_frontmatter(
+        "---\ntitle: My Title\ndescription: My description\n---\nBody.\nMore."
     )
-    meta, body = pc._parse_frontmatter(rendered)
     assert meta == {"title": "My Title", "description": "My description"}
-    assert body == "Body text.\nMore."
-
-
-def test_render_omits_frontmatter_when_both_empty() -> None:
-    rendered = pc.render_prompt_file("", "", "Just body.")
-    assert rendered == "Just body."
-    meta, body = pc._parse_frontmatter(rendered)
-    assert meta == {}
-    assert body == "Just body."
+    assert body == "Body.\nMore."
 
 
 def test_frontmatter_value_may_contain_colon() -> None:
-    rendered = pc.render_prompt_file("Title: with colon", "", "Body.")
-    meta, body = pc._parse_frontmatter(rendered)
+    meta, body = pc._parse_frontmatter(
+        "---\ntitle: Title: with colon\n---\nBody."
+    )
     assert meta["title"] == "Title: with colon"
     assert body == "Body."

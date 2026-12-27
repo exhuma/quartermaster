@@ -1,24 +1,17 @@
 <script setup lang="ts">
-// The top of a list of kits or prompts: how many there are, the button to add
-// one and the search field.
+// The top of a list of kits or prompts: how many there are and the search
+// field.
 defineProps<{
   count: number
   /** What the entries are, in the plural: "kits". */
   noun: string
-}>()
-const emit = defineEmits<{
-  /** The user wants to add an entry. */
-  create: []
 }>()
 const search = defineModel<string>('search', { required: true })
 </script>
 
 <template>
   <div class="head">
-    <div class="d-flex align-center justify-space-between mb-1">
-      <span class="text-medium-emphasis">{{ count }} {{ noun }}</span>
-      <v-btn color="primary" @click="emit('create')">New</v-btn>
-    </div>
+    <p class="text-medium-emphasis mb-1">{{ count }} {{ noun }}</p>
     <v-text-field
       v-model="search"
       :label="`Search ${noun}`"

@@ -22,12 +22,11 @@ Relative paths start at the folder of the file.
 [[layer]]
 name = "company"
 path = "company-kits"          # /data/company-kits
-readonly = true                # nobody changes it through this server
+readonly = true                # its catalog.toml is changed in git only
 
 [[layer]]
 name = "synced"
 path = "synced-kits"
-readonly_webdav = true         # changes in the web UI and API only
 
 [[layer]]
 name = "site"
@@ -36,7 +35,7 @@ path = "site-kits"
 
 `name`
 : Required.
-  Part of web addresses, such as `/dav/company/`.
+  Part of web addresses, such as `/api/kits/layers/company`.
   Use lowercase letters, digits and hyphens.
   Every name must be unique.
 
@@ -46,12 +45,13 @@ path = "site-kits"
 
 `readonly`
 : Optional, default `false`.
-  Forbids changes through the web UI, the API and WebDAV.
+  Forbids changes of the [`catalog.toml`](teams.md#mandatory-kits-offers-and-domains)
+  of this layer on the *Teams* page of the web UI and through the API.
+  Set it if you fill the folder from a git repository.
 
-`readonly_rest`, `readonly_webdav`
+`readonly_rest`
 : Optional, default the value of `readonly`.
-  The same for one of the two ways only.
-  `readonly_rest` covers the web UI and the API.
+  It has the same effect and takes precedence over `readonly`.
 
 `role`, `title`, `source_url`
 : Optional, only for kits.
@@ -64,7 +64,6 @@ Startup stops with a message when:
 
 - the file is invalid;
 - a name occurs twice;
-- every layer is `readonly`;
 - the folder of a team overlaps the folder of another layer;
 - the folder of a layer and `QM_PRIVATE_KITS_ROOT` overlap.
   Users of the layer could read the private kits of others.
@@ -118,8 +117,8 @@ flowchart TB
   class served,servedA result
 ```
 
-If a user creates a kit without the name of a layer, it goes into the last
-company-wide layer that is not `readonly`.
+On the *Teams* page, a new mandatory kit of the company goes into the
+`catalog.toml` of the last company-wide layer that is not `readonly`.
 
 ### Binding sections
 
@@ -140,8 +139,8 @@ binding = true
 - Text, title and flags come from the layer that declares the section.
 
 The flag does not protect the file.
-A user who may change the lower layer can still edit or remove the section.
-To forbid that, set the layer to `readonly`.
+Whoever can change the files of the lower layer can still edit or remove the
+section.
 With a single layer the flag has no effect.
 
 Use it for rules that every site must follow, for example security rules.
@@ -150,11 +149,10 @@ Use it for rules that every site must follow, for example security rules.
 
 | Address | What it is |
 | --- | --- |
-| `/dav/<layer>/` | The layer as a network drive |
 | `/api/kits/layers` | The layers that the user may see |
 | `/api/kits/layers/<layer>` | The kits of this layer only |
 
-[Roles and teams](teams.md#webdav) describes who may open and change them.
+[Roles and teams](teams.md#who-sees-which-kits) describes who may open them.
 
 ## Going back to one folder
 
@@ -162,4 +160,3 @@ Use it for rules that every site must follow, for example security rules.
 2. Create the container again.
 
 The server does not change any kit files.
-The network drive is at `/dav/` again.

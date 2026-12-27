@@ -1,6 +1,6 @@
 """
-Tests for multi-layer prompt support: layer-scoped CRUD, readonly
-enforcement, and route-registration precedence over the merged-view router.
+Tests for multi-layer prompt support: layer-scoped reads and
+route-registration precedence over the merged-view router.
 
 Mirrors ``tests/test_kits_layers.py`` but for the sectionless prompts
 catalog.
@@ -40,8 +40,7 @@ def two_layers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture()
-def client(two_layers, monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    monkeypatch.setattr("app.authz.is_admin", lambda _roles: True)
+def client(two_layers) -> TestClient:
     app = FastAPI()
     # Registration order matters: prompts_layers before prompts_admin, so
     # /api/prompts/layers is not swallowed by /api/prompts/{name}.
@@ -72,31 +71,6 @@ def test_layers_route_not_swallowed_by_name_route(
     assert all("readonly" in entry for entry in resp.json())
 
 
-def test_create_in_overlay_layer(client: TestClient, two_layers) -> None:
-    resp = client.post(
-        "/api/prompts/layers/overlay",
-        json={
-            "name": "over-prompt",
-            "title": "",
-            "description": "",
-            "body": "x",
-        },
-    )
-    assert resp.status_code == 201, resp.text
-    assert resp.headers["Location"] == "/api/prompts/layers/overlay/over-prompt"
-    assert (two_layers.overlay / "over-prompt.md").exists()
-
-
-def test_create_in_readonly_base_layer_is_403(
-    client: TestClient, two_layers
-) -> None:
-    resp = client.post(
-        "/api/prompts/layers/base",
-        json={"name": "x", "title": "", "description": "", "body": "y"},
-    )
-    assert resp.status_code == 403
-
-
 def test_overlay_shadows_base_in_merged_view(
     client: TestClient, two_layers
 ) -> None:
@@ -114,7 +88,6 @@ def test_base_only_prompt_still_appears_in_merged_view(
     merged = client.get("/api/prompts/base-only").json()
     assert merged["body"] == "Base body."
     assert merged["source_layer"] == "base"
-    assert merged["editable"] is False
 
 
 def test_list_prompts_in_layer_is_unmerged(
@@ -126,33 +99,6 @@ def test_list_prompts_in_layer_is_unmerged(
     assert [p["name"] for p in base_listing] == ["base-only"]
     overlay_listing = client.get("/api/prompts/layers/overlay").json()
     assert [p["name"] for p in overlay_listing] == ["overlay-only"]
-
-
-def test_put_and_delete_in_overlay_layer(
-    client: TestClient, two_layers
-) -> None:
-    client.post(
-        "/api/prompts/layers/overlay",
-        json={"name": "editable", "title": "", "description": "", "body": "v1"},
-    )
-    resp = client.put(
-        "/api/prompts/layers/overlay/editable",
-        json={"title": "", "description": "", "body": "v2"},
-    )
-    assert resp.status_code == 200
-    assert resp.json()["body"] == "v2"
-
-    deleted = client.delete("/api/prompts/layers/overlay/editable")
-    assert deleted.status_code == 204
-    assert not (two_layers.overlay / "editable.md").exists()
-
-
-def test_delete_in_readonly_base_layer_is_403(
-    client: TestClient, two_layers
-) -> None:
-    _write(two_layers.base, "base-only", "Base body.")
-    resp = client.delete("/api/prompts/layers/base/base-only")
-    assert resp.status_code == 403
 
 
 def test_unknown_layer_is_404(client: TestClient) -> None:

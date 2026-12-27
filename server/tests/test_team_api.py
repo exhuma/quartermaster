@@ -45,6 +45,7 @@ def layers(
 ) -> Iterator[dict[str, Path]]:
     """Five layers: company-wide, the design, programming and legal teams,
     and an events team whose catalog is read-only (kept in git)."""
+    (tmp_path / "prompts").mkdir()
     found = configure_layers(
         monkeypatch,
         tmp_path,
@@ -68,7 +69,6 @@ def layers(
         PRIVATE_PROMPTS_ROOT=str(tmp_path / "private-prompts"),
         APP_TOKENS_PATH=str(tmp_path / "tokens.json"),
         METRICS_LOCAL_DB_PATH=str(tmp_path / "metrics.db"),
-        DAV_REQUIRE_TLS="false",
         WEBUI_DIST="/nonexistent",
         EMBEDDINGS_CACHE_DIR=str(tmp_path / "embeddings"),
     )
@@ -448,7 +448,6 @@ def test_an_offer_gives_nobody_a_kit_until_a_team_subscribes(
     assert "brand" not in listed(editor)
     assert call((), "GET", page).json()["source"]["kind"] == "offered"
     assert "Always paint walls" in call((), "GET", section).json()["body"]
-    assert call(editor, "PUT", section, {}).status_code in (403, 422)
 
     assert call(editor, "PUT", subscription, V1).status_code == 201
     assert call(editor, "PUT", subscription, V1).status_code == 200
@@ -610,6 +609,7 @@ def test_company_wide_changes_are_the_admins_and_go_to_the_last_open_layer(
     """Ensure with several company-wide layers a new entry is written to the
     last one that is not read-only, and an entry only a read-only layer holds
     cannot be stopped, with nothing changed."""
+    (tmp_path / "prompts").mkdir()
     found = configure_layers(
         monkeypatch,
         tmp_path,

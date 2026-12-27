@@ -20,13 +20,14 @@ Quartermaster checks each request itself.
 It does not rely on the reverse proxy for authentication.
 These problems are of special interest:
 
-- A request to `/api`, `/kits`, `/dav` or `/metrics` gets around the
+- A request to `/api`, `/kits` or `/metrics` gets around the
   authentication or the roles.
-- A user sees or changes a kit of a team that they are not in, or a private kit
-  or prompt of another user.
+- A user sees a kit of a team that they are not in, or a private kit or prompt of
+  another user.
+- A user without the necessary role changes a `catalog.toml`.
 - The sign-in bypass for development works in a production build, or on a server
   that has neither `QM_DEV_AUTH_ENABLED` nor `QM_DEV_SHARED_SECRET`.
-- A write through the API or WebDAV reaches a file outside the kit catalog.
+- A write through the API reaches a file that it must not change.
 
 These points are not in scope:
 

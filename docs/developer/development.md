@@ -28,7 +28,7 @@ local work.
 
 | Path | Content |
 | --- | --- |
-| `server/` | Backend: MCP endpoint, REST API, WebDAV |
+| `server/` | Backend: MCP endpoint, REST API |
 | `server/tests/` | Tests of the backend |
 | `webui/` | Web UI: Vue 3 and Vuetify |
 | `docs/` | This documentation |
@@ -201,7 +201,6 @@ The browser shows each change immediately.
 
 The dev server sends `/api`, `/kits`, `/docs`, `/changelog.json` and
 `/auth/dev` to `http://localhost:8000`.
-It does not send `/dav` there.
 
 ### B. Production-style (SPA served by FastAPI)
 
@@ -334,29 +333,6 @@ QM_RESOURCE_BASE_URL=http://localhost:50007
 Then add the new redirect address and the new web origin to the client at the
 provider.
 The Vite dev server uses its own address and needs no change.
-
-## WebDAV on your computer
-
-`/dav` serves the kit catalog as a network drive.
-It needs HTTPS unless you change this in `server/.env`:
-
-```bash
-QM_DAV_REQUIRE_TLS=false
-```
-
-1. Create an app token in the web UI: *Connect > App tokens*.
-2. Mount the drive, for example with [rclone](https://rclone.org).
-   Any username works, and the token is the password:
-
-   ```bash
-   rclone config create kits webdav vendor=other \
-     url=http://localhost:8000/dav/ user=me pass=<app-token>
-   mkdir -p ~/kits
-   rclone mount kits: ~/kits --vfs-cache-mode writes
-   ```
-
-If you use a file with [kit layers](../operator/kit-layers.md), add the name of
-a layer to the address: `/dav/<layer>/`.
 
 ## Documentation
 

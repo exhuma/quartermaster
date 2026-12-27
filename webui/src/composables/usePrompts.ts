@@ -6,12 +6,6 @@ import { api, errorMessage } from '@/api'
 import type { PromptDetail, PromptInfo } from '@/types/prompt'
 import { useLoading } from './useLoading'
 
-/** What the user writes for a prompt. */
-export type PromptContent = Pick<
-  PromptDetail,
-  'name' | 'title' | 'description' | 'body'
->
-
 const prompts = ref<PromptInfo[]>([])
 const loaded = ref(false)
 const error = ref<string | null>(null)
@@ -52,35 +46,11 @@ export function usePrompts() {
     return withLoading(api.get<PromptDetail>(path(isPrivate, name)))
   }
 
-  async function createPrompt(
-    prompt: PromptContent,
-    isPrivate: boolean
-  ): Promise<void> {
-    await withLoading(api.post(path(isPrivate), prompt))
-    await fetchPrompts()
-  }
-
-  async function updatePrompt(
-    { name, ...content }: PromptContent,
-    isPrivate: boolean
-  ): Promise<void> {
-    await withLoading(api.put(path(isPrivate, name), content))
-    await fetchPrompts()
-  }
-
-  async function deletePrompt(name: string, isPrivate: boolean): Promise<void> {
-    await withLoading(api.delete(path(isPrivate, name)))
-    await fetchPrompts()
-  }
-
   return {
     prompts,
     loaded,
     error,
     fetchPrompts,
     fetchPrompt,
-    createPrompt,
-    updatePrompt,
-    deletePrompt,
   }
 }

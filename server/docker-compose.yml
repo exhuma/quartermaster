@@ -38,8 +38,8 @@ services:
     volumes:
       # ADAPT: bind-mount your kit catalog here. The catalog is NOT part of
       # this repo; point this at your own (possibly private) kit-catalog
-      # checkout. Writes via the WebDAV endpoint land here and are
-      # immediately visible to the MCP — no restart required.
+      # checkout. Changed files are immediately visible to the MCP — no
+      # restart required.
       - /path/to/your/kit-catalog:/data/kits
     networks:
       - traefik-proxy
@@ -57,10 +57,8 @@ services:
          .loadbalancer.server.port=8000"
     # No Traefik authentication middleware — auth terminates inside the
     # application via JWTAuthMiddleware. The single router above already
-    # covers every path on the host, including the web UI, /api, the MCP
-    # mount, and the /dav WebDAV endpoint. Because Traefik terminates TLS
-    # (entrypoint websecure + tls), /dav is reached over HTTPS, satisfying
-    # QM_DAV_REQUIRE_TLS — WebDAV Basic credentials never travel in cleartext.
+    # covers every path on the host, including the web UI, /api and the MCP
+    # mount.
 
 networks:
   traefik-proxy:

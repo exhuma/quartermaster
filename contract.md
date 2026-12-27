@@ -21,10 +21,9 @@ This section has only the rules that the code must follow.
   Invalid settings stop the startup.
 - OpenTelemetry reads its standard `OTEL_*` variables itself.
 - Some code runs before `Settings` exists, or without it.
-  It reads the environment directly: `QM_KIT_LAYERS_FILE` and `QM_KITS_ROOT`
-  (WebDAV), `QM_AUTH_DISABLED`, `QM_DEV_AUTH_ENABLED`, `QM_WEBUI_DIST`,
-  `QM_DOCS_DIST`, `QM_LOG_LEVEL`, `QM_LOG_CONFIG`, `QM_APP_VERSION` and
-  `QM_APP_CHANNEL`.
+  It reads the environment directly: `QM_AUTH_DISABLED`, `QM_DEV_AUTH_ENABLED`,
+  `QM_WEBUI_DIST`, `QM_DOCS_DIST`, `QM_LOG_LEVEL`, `QM_LOG_CONFIG`,
+  `QM_APP_VERSION` and `QM_APP_CHANNEL`.
   `Settings` also reads `server/.env`, but this code does not.
   Start the server with `--env-file .env`, as in
   [Development](docs/developer/development.md#backend).
@@ -88,10 +87,10 @@ Pin profiles match the claims that `app.identity.current_claims()` returns:
 The server stores roles only with app tokens.
 `app.authz` decides what a role allows:
 
-- `QM_ADMIN_ROLE`: change company-wide kit layers and shared prompts, and list
+- `QM_ADMIN_ROLE`: change the `catalog.toml` of company-wide kit layers, and list
   and revoke all app tokens.
   This role does not show the kits of teams.
-- `QM_EDITOR_ROLE`: change the layers of the caller's own teams.
+- `QM_EDITOR_ROLE`: change the `catalog.toml` of the caller's own teams.
   Without a team, this role allows nothing.
 - The `role` of a layer: membership of that team.
   It makes the kits of the team visible.
@@ -111,7 +110,7 @@ The server never merges the layer of a team with another layer.
 
 **Visibility.**
 `app.visibility` decides what a caller sees.
-MCP tools, skills, the REST API, WebDAV and the metrics all use it.
+MCP tools, skills, the REST API and the metrics all use it.
 A caller sees these kits:
 
 - the kits of the company-wide layers
@@ -149,7 +148,7 @@ Offers are for people, so only the REST API shows them:
 - `offers` in the answer of `/api/kit-suggestions`
 - the pages of a team under `/api/teams`
 
-MCP tools, skills, prompts and WebDAV never name an offer.
+MCP tools, skills and prompts never name an offer.
 
 **`catalog.toml`** at the root of a kit layer (`app.catalog_rules`) has these
 parts:
@@ -352,6 +351,8 @@ Both are public.
   The media type contains the version of the API (`v=`).
   URLs never contain it.
   `{version}` in a URL below `/api/kits` is a major version of a kit.
+- **Kits and prompts** have only `GET` routes.
+  They are maintained at their source.
 - **URLs** are nouns.
   Collections and resources alternate, without verbs and file extensions.
 - **`POST`** that creates a resource answers 201, with its address in
@@ -359,12 +360,10 @@ Both are public.
   `POST /api/kit-suggestions` creates nothing and answers 200.
   It takes the context in the body, because the context must not get into
   addresses and logs.
-- **`PUT`** replaces a resource and answers 200.
-  The answer does not say if the resource is new.
 - **`DELETE`** answers 204 without a body, also if the resource does not exist.
 - **Lists of a team.**
   The mandatory kits, offers and subscriptions of `/api/teams/{id}`, and the
-  mandatory kits of `/api/company-catalog`, are different.
+  mandatory kits of `/api/company-catalog`, use `PUT` and `DELETE`.
   `PUT` answers 201 if it changed the list, else 200.
   `DELETE` answers 200.
   Both return the new state of the page.
@@ -382,7 +381,6 @@ Both are public.
   403 means that the caller sees the resource but may not change it.
   404 means that the resource does not exist or that the caller may not see it,
   also for a write.
-  `editable` on a kit says if this caller may change it.
 - **Client identification.**
   A client that is not a browser must register its `User-Agent` with
   `POST /api/clients`.
@@ -415,7 +413,7 @@ Both are public.
   JWT access tokens.
   There is no `/auth/exchange` endpoint and no code for one provider only.
 - **Protected paths.**
-  `/api`, `/kits` and `/dav` need a credential.
+  `/api` and `/kits` need a credential.
   `/metrics` needs an app token, unless `QM_METRICS_ALLOW_ANONYMOUS=true`.
   These paths are public: the web UI, `/config.js`, `/changelog.json`, `/docs`,
   `/api/docs`, `/api/openapi.json`, the health probes and `/.well-known/`.
@@ -450,24 +448,20 @@ Both are public.
   forever.
 - **App tokens.**
   The server creates them, stores only their hash and binds them to the user.
-  They are the password for HTTP Basic on `/dav` and `/metrics`, with any
-  username.
+  They are the password for HTTP Basic on `/metrics`, with any username.
   They are also bearer tokens for `/api` and `/kits`.
   The server rejects an app token when its owner did not sign in for
   `QM_APP_TOKEN_MAX_ABSENCE_DAYS`.
   An app token cannot create another app token.
   Admins list and revoke all app tokens with `GET /api/admin/app-tokens` and
   `DELETE /api/admin/app-tokens/{id}`.
-- **WebDAV.**
-  `/dav` refuses plain HTTP unless `QM_DAV_REQUIRE_TLS=false`.
 - **Bypass for development.**
   Two settings control it, and both are off by default.
   `QM_DEV_SHARED_SECRET` makes the server accept HS256 tokens.
   `QM_DEV_AUTH_ENABLED` adds the routes `/auth/dev/*` that create them.
   Never set them in production.
 - **No authentication.**
-  `QM_AUTH_DISABLED=true` removes all checks, also for `/dav` and the client
-  identification.
+  `QM_AUTH_DISABLED=true` removes all checks, also the client identification.
   Every caller is the user `local` with every role.
 
 ## Shared data types

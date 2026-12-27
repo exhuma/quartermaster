@@ -210,8 +210,8 @@ With Entra, also set `QM_COPILOT_AUTH_SCOPE=api://<api-client-id>/.default`.
 (app-tokens)=
 ## App tokens
 
-App tokens are for clients that cannot sign in through the provider: WebDAV
-drives, Prometheus and some MCP clients.
+App tokens are for clients that cannot sign in through the provider:
+Prometheus and some MCP clients.
 Users create them in the web UI under *Connect → App tokens*.
 A token acts as its owner, with the roles that the owner had at the latest
 sign-in.

@@ -4,7 +4,7 @@ This page describes how to run the Quartermaster container: install, check,
 upgrade and repair it.
 [Configuration](configuration.md) lists all settings.
 
-One container serves the web UI, the REST API, the MCP server, WebDAV and this
+One container serves the web UI, the REST API, the MCP server and this
 documentation.
 It needs no database server.
 
@@ -62,8 +62,8 @@ Kits in that volume are lost when you replace the container.
 :::
 
 The server runs as the user with the number 1001.
-Give this user the catalog folder, because users change kits in the web UI and
-over WebDAV:
+Give this user the catalog folder, because the server writes the lists of the
+*Teams* page into it:
 
 ```bash
 sudo mkdir -p /srv/kit-catalog
@@ -142,7 +142,6 @@ They are lost when you replace it.
   Quartermaster does the sign-in itself, and agents cannot pass a second one.
 - Send `X-Forwarded-Proto: https` to the container.
   Traefik does this by default.
-  Without it, WebDAV refuses all requests.
 - Do not publish port 8000 of the container in an untrusted network.
   The container trusts the `X-Forwarded-*` headers of every sender.
 - Run one container for each `/data` volume.
@@ -168,7 +167,6 @@ These addresses need a sign-in:
 | --- | --- | --- |
 | `/kits/mcp` | MCP server | Access token or app token |
 | `/api/` | REST API | Access token or app token |
-| `/dav/` | Kits as a network drive | App token |
 | `/metrics` | Prometheus metrics, if switched on | App token |
 
 The page at `/api/docs` loads its scripts from `cdn.jsdelivr.net`.
@@ -193,12 +191,13 @@ This applies to `/api/` only.
 3. Open *Connect* and connect an agent.
    Ask it to call `resolve_kits` for a task from your catalog.
    The answer names your kits.
-4. Create a private kit in the web UI.
+4. Create an app token under *Connect → App tokens*.
    Run `docker compose up -d --force-recreate` and reload the page.
-   The kit is still there.
+   The token is still in the list.
 
 Then [create the roles](teams.md).
-Without the admin role, nobody can change the company-wide kits.
+Without the admin role, nobody can choose the kits that are mandatory for
+everybody.
 
 ### Check the health
 
@@ -267,7 +266,6 @@ Mount every folder that the layers file names.
 
 ### A shared prompts catalog
 
-Without any setting, each user can keep private prompts.
 For a [prompts catalog](../user/prompts-catalog.md) that all users share:
 
 1. Put the prompts into a folder and mount it, for example at `/data/prompts`.
@@ -563,13 +561,13 @@ The last lines of the log name the setting or the file.
 : Cause: a [required setting](configuration.md#required-settings) is missing.
   Check: `docker compose config` shows the values that the container gets.
 
-`Invalid root path`
-: Cause: the folder of `QM_KITS_ROOT` does not exist in the container.
-  Check: compare the setting with `volumes`.
-
 The message names `QM_KIT_LAYERS_FILE`, or a layer
 : Cause: the layers file has an error.
   Check: compare the file with [Kit layers](kit-layers.md).
+
+The message says that the folder of a layer does not exist
+: Cause: the catalog is not mounted, or its path is wrong.
+  Check: the volumes in `docker-compose.yml` contain the folder.
 
 A number setting in the message
 : Cause: the value is empty or is not a number.
@@ -612,11 +610,7 @@ An app token does not work
 : Cause: the request has no `Accept: application/vnd.instructions+json` header.
   Check: add the header to the request.
 
-`403 WebDAV requires HTTPS.`
-: Cause: the proxy does not send `X-Forwarded-Proto: https`.
-  Check: see [Rules for the proxy](#rules-for-the-proxy).
-
-A user cannot change a kit
+A user cannot change the lists on the *Teams* page
 : Cause: the user does not have the necessary role, or the layer is read-only.
   Check: see [Check what a user has](teams.md#check-what-a-user-has).
 
@@ -624,13 +618,15 @@ A user cannot change a kit
 
 The *Kits* page is empty
 : Cause: the catalog folder is not mounted, or the kits lie one level too deep.
+  A folder that is missing at the start stops the server.
+  `/readyz` answers 503 if it disappears later.
   Check: `docker compose exec quartermaster ls /data/kits` lists the kit names.
 
 One kit is missing or shows an error
 : Cause: a file of the kit is not valid.
   Check: run the [catalog check](../user/authoring-kits.md#check-the-catalog).
 
-A user with the correct role cannot save a kit
+A user with the correct role gets an error on the *Teams* page
 : Cause: the user 1001 cannot write to the folder.
   Check: `docker compose exec quartermaster touch /data/kits/test` must work.
   Remove the file `test` after the check.

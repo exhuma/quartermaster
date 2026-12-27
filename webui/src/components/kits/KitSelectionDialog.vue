@@ -1,45 +1,29 @@
 <script setup lang="ts">
 // The kit's applicability manifest: what its description cannot say.
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 
 import { errorMessage } from '@/api'
-import { useKitEditor } from '@/composables/useKitEditor'
-import type { Applicability } from '@/types/kit'
+import { useKit } from '@/composables/useKit'
 
-const props = defineProps<{ name: string; canEdit: boolean }>()
+const props = defineProps<{ name: string }>()
 const open = defineModel<boolean>({ required: true })
 
-const api = useKitEditor(props.name)
-const manifest = reactive({
-  requires_tools: [] as string[],
-})
-// Keys the server does not use. Saving drops them.
+const tools = ref<string[]>([])
+// Keys the server does not use.
 const unused = ref<string[]>([])
 const error = ref('')
 
 onMounted(async () => {
   try {
-    const { requires_tools, ...rest } = await api.getApplicability()
-    manifest.requires_tools = requires_tools ?? []
+    const { requires_tools, ...rest } = await useKit(
+      props.name
+    ).getApplicability()
+    tools.value = requires_tools ?? []
     unused.value = Object.keys(rest).sort()
   } catch (err) {
     error.value = errorMessage(err)
   }
 })
-
-async function save(): Promise<void> {
-  const body: Applicability = {}
-  if (manifest.requires_tools.length) {
-    body.requires_tools = manifest.requires_tools
-  }
-  error.value = ''
-  try {
-    await api.saveApplicability(body)
-    open.value = false
-  } catch (err) {
-    error.value = errorMessage(err)
-  }
-}
 </script>
 
 <template>
@@ -51,27 +35,18 @@ async function save(): Promise<void> {
           Agents get this kit when its summary and section titles fit their
           task.
         </p>
-        <v-combobox
-          v-model="manifest.requires_tools"
-          label="Tools an agent needs for it"
-          hint="For example mail.send. Press Enter after each one."
-          persistent-hint
-          multiple
-          chips
-          :disabled="!canEdit"
-        />
+        <p v-if="tools.length">
+          An agent needs these tools for it: {{ tools.join(', ') }}.
+        </p>
         <v-alert
           v-if="unused.length"
           type="info"
-          :text="`These settings have no effect and are removed when you save: ${unused.join(', ')}.`"
+          :text="`These settings have no effect: ${unused.join(', ')}.`"
         />
       </v-card-text>
       <v-card-actions>
         <v-spacer />
-        <v-btn @click="open = false">{{ canEdit ? 'Cancel' : 'Close' }}</v-btn>
-        <v-btn v-if="canEdit" color="primary" variant="flat" @click="save">
-          Save
-        </v-btn>
+        <v-btn @click="open = false">Close</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>

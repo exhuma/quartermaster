@@ -1,4 +1,4 @@
-// WebDAV app-token operations: mint (plaintext shown once), list, revoke.
+// App-token operations: mint (plaintext shown once), list, revoke.
 
 import { ref } from 'vue'
 

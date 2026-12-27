@@ -10,10 +10,10 @@ Outer FastAPI application that:
   kit tools ``resolve_kits`` (the discovery entry point), ``get_kit``,
   ``search_kit_content`` and ``compare_kit_versions``; ``evaluate_catalog``;
   the canned-prompt tools ``list_prompts``/``get_prompt``; and the
-  prompts-catalog tools (``list_catalog_prompts`` and friends). The gap
-  tools ``check_existing_gap_issue`` / ``request_clarification_or_addition``
-  are registered only when a maintainer-notification backend (GitHub or
-  GitLab) is configured. Every kit
+  prompts-catalog tools ``list_catalog_prompts``/``get_catalog_prompt``. The
+  gap tools ``check_existing_gap_issue`` /
+  ``request_clarification_or_addition`` are registered only when a
+  maintainer-notification backend (GitHub or GitLab) is configured. Every kit
   major is also served as an MCP skill (``skill://v<N>/<kit>/``), and the
   catalog prompts as native MCP prompts. The mount ships server-level
   ``instructions`` (see :data:`MCP_INSTRUCTIONS`); clients receive them in
@@ -69,7 +69,6 @@ from app.clarification import (
     no_kit_matched,
 )
 from app.config import Settings, get_settings
-from app.dav.webdav_app import mount_dav
 from app.docs_site import mount_docs
 from app.eval.jobs import EvalJobNotFoundError
 from app.identity import current_sub
@@ -82,7 +81,6 @@ from app.kits import (
     KitLayerReadonlyError,
     KitNotFoundError,
     KitSectionNotFoundError,
-    KitValidationError,
     KitVersionNotFoundError,
     TeamNotFoundError,
     find_kit,
@@ -110,11 +108,8 @@ from app.notifications import gap_tools_enabled
 from app.notifications import request_kit_extension as _request_kit_extension
 from app.observability import local_store
 from app.oidc import IDPUnavailableError, provider_metadata
-from app.private_prompts import private_root_for
 from app.prompt_catalog import (
-    PromptConflictError,
     PromptLayerNotFoundError,
-    PromptLayerReadonlyError,
     PromptNotFoundError,
     PromptValidationError,
 )
@@ -161,13 +156,11 @@ from app.routers import (
 from app.routers import (
     teams as teams_router,
 )
-from app.services import prompt_catalog_service as prompt_catalog_svc
 from app.skills.catalog import link_search_results
 from app.skills.guide import guide_skill
 from app.skills.provider import KitSkillProvider
 from app.storage import app_tokens as app_tokens_store
 from app.storage.kit_writes import KitPathError
-from app.storage.prompt_writes import PromptPathError
 from app.telemetry import ContextSource
 from app.templating import load_asset
 from app.tokens import count_tokens
@@ -519,26 +512,12 @@ if _GAP_TOOLS_ENABLED:
 
 
 # ---------------------------------------------------------------------------
-# Prompts catalog: a personal/team library of reusable agent instructions,
+# Prompts catalog: shared and private reusable agent instructions,
 # separate from the static canned templates above (app.prompts / list_prompts
 # / get_prompt). See app.prompt_catalog for the domain module and
 # app.catalog.mcp_prompts_provider for the native MCP prompt surface these
 # tools complement.
 # ---------------------------------------------------------------------------
-
-
-def _caller_private_prompt_root() -> Path:
-    """Return the authenticated caller's private-prompt write root.
-
-    :raises ValueError: If there is no authenticated caller — writes to the
-        prompts catalog are always scoped to a caller's own private overlay.
-    """
-    sub = current_sub()
-    if not sub:
-        raise ValueError(
-            "Managing catalog prompts requires an authenticated caller."
-        )
-    return private_root_for(sub)
 
 
 def _prompt_dict(detail: Any) -> dict[str, Any]:
@@ -584,77 +563,6 @@ def get_catalog_prompt(name: str) -> dict:
     except PromptNotFoundError as exc:
         raise ValueError(str(exc)) from exc
     return _prompt_dict(detail)
-
-
-@mcp.tool
-def create_catalog_prompt(
-    name: str, body: str, title: str = "", description: str = ""
-) -> dict:
-    """
-    Create a prompt in the caller's own private overlay.
-
-    Writes only ever land in the caller's private catalog — never the
-    shared/team layers, which are REST/WebDAV-authored only.
-
-    :param name: New prompt name (lowercase, hyphenated).
-    :param body: Markdown body.
-    :param title: Optional frontmatter title.
-    :param description: Optional frontmatter description.
-    :returns: The stored prompt (``{name, title, description, body}``).
-    :raises ValueError: If the name is invalid, reserved by a built-in
-        canned prompt, or the content is otherwise invalid.
-    """
-    try:
-        detail = prompt_catalog_svc.put_prompt(
-            name=name,
-            title=title,
-            description=description,
-            body=body,
-            root=_caller_private_prompt_root(),
-        )
-    except (PromptConflictError, PromptValidationError) as exc:
-        raise ValueError(str(exc)) from exc
-    return _prompt_dict(detail)
-
-
-@mcp.tool
-def update_catalog_prompt(
-    name: str, body: str, title: str = "", description: str = ""
-) -> dict:
-    """
-    Create or replace a prompt in the caller's own private overlay.
-
-    Same private-overlay-only scoping as ``create_catalog_prompt``.
-
-    :param name: Prompt name.
-    :param body: Markdown body.
-    :param title: Optional frontmatter title.
-    :param description: Optional frontmatter description.
-    :returns: The stored prompt (``{name, title, description, body}``).
-    :raises ValueError: If the name is invalid, reserved by a built-in
-        canned prompt, or the content is otherwise invalid.
-    """
-    try:
-        detail = prompt_catalog_svc.put_prompt(
-            name=name,
-            title=title,
-            description=description,
-            body=body,
-            root=_caller_private_prompt_root(),
-        )
-    except (PromptConflictError, PromptValidationError) as exc:
-        raise ValueError(str(exc)) from exc
-    return _prompt_dict(detail)
-
-
-@mcp.tool
-def delete_catalog_prompt(name: str) -> None:
-    """
-    Delete a prompt from the caller's own private overlay. Idempotent.
-
-    :param name: Prompt name.
-    """
-    prompt_catalog_svc.delete_prompt(name, root=_caller_private_prompt_root())
 
 
 def _settings_or_none() -> Any:
@@ -1190,7 +1098,7 @@ def compare_kit_versions(
 # wired into the app inside :func:`create_app`.  Keeping construction in an
 # application factory (per the module-fastapi kit) lets tests build isolated
 # app instances and gives later phases a single place to register the
-# ``/api`` admin routers and the ``/dav`` WebDAV mount.
+# ``/api`` routers.
 
 
 async def health() -> dict:
@@ -1208,8 +1116,8 @@ async def changelog_json() -> Response:
     """
     Serve the project's behaviour-focused changelog as JSON.
 
-    Public and unauthenticated — the path sits outside the ``/api``/``/kits``/
-    ``/dav`` protected prefixes and carries no vendor ``Accept`` requirement, so
+    Public and unauthenticated — the path sits outside the ``/api``/``/kits``
+    protected prefixes and carries no vendor ``Accept`` requirement, so
     the changelog is readable before sign-in (and curl-able). The payload is the
     clproc-rendered array served verbatim from the bundled asset (see
     :mod:`app.changelog`).
@@ -1358,7 +1266,6 @@ _EXCEPTION_STATUS: dict[type[Exception], int] = {
     KitLayerNotFoundError: 404,
     KitConflictError: 409,
     BrokenKitError: 409,
-    KitValidationError: 422,
     CatalogRulesWriteError: 500,
     TeamNotFoundError: 404,
     KitPathError: 400,
@@ -1367,9 +1274,6 @@ _EXCEPTION_STATUS: dict[type[Exception], int] = {
     PromptNotFoundError: 404,
     PromptLayerNotFoundError: 404,
     PromptValidationError: 422,
-    PromptConflictError: 409,
-    PromptPathError: 400,
-    PromptLayerReadonlyError: 403,
 }
 
 
@@ -1406,6 +1310,7 @@ def create_app() -> FastAPI:
     # Invalid settings stop startup here, with pydantic's message, instead
     # of surfacing later as failing requests.
     settings = get_settings()
+    settings.require_catalog_folders()
     telemetry.init_telemetry(settings)
     serve_metrics = (
         settings.metrics_prometheus_enabled and telemetry.prometheus_enabled()
@@ -1548,11 +1453,6 @@ def create_app() -> FastAPI:
     _register_exception_handlers(application)
 
     application.mount("/kits", mcp_app)
-
-    # WebDAV authoring endpoint over the kit catalog (Basic + app token,
-    # enforced by JWTAuthMiddleware). Writes land on kits_root and are
-    # visible to the MCP immediately (kit reads are uncached).
-    mount_dav(application)
 
     # Prometheus pull endpoint. Mounted only when this app enables it and the
     # reader installed (the telemetry extra is present). Added before the SPA

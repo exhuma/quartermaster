@@ -7,11 +7,9 @@ import { errorMessage } from '@/api'
 import KitHeader from '@/components/kits/KitHeader.vue'
 import KitOffer from '@/components/kits/KitOffer.vue'
 import KitProvenance from '@/components/kits/KitProvenance.vue'
-import SectionForm from '@/components/kits/SectionForm.vue'
 import MarkdownView from '@/components/MarkdownView.vue'
-import { useDiscardGuard } from '@/composables/useDiscardGuard'
-import { useKitAccess } from '@/composables/useKitAccess'
-import { useKitEditor } from '@/composables/useKitEditor'
+import { useKit } from '@/composables/useKit'
+import { useKitOrigin } from '@/composables/useKitOrigin'
 import { teamKitRoute, useKits } from '@/composables/useKits'
 import { fieldsText } from '@/format'
 import type { KitDetail, KitOutline, SectionContent } from '@/types/kit'
@@ -26,7 +24,7 @@ const props = defineProps<{
 const route = useRoute()
 const router = useRouter()
 const { fetchKits } = useKits()
-const api = useKitEditor(props.name, props.isPrivate)
+const api = useKit(props.name, props.isPrivate)
 
 const detail = ref<KitDetail | null>(null)
 const outline = ref<KitOutline | null>(null)
@@ -34,9 +32,6 @@ const section = ref<SectionContent | null>(null)
 const error = ref('')
 /** What the last change did, for screen readers. */
 const message = ref('')
-/** The section in the form; null while reading. */
-const draft = ref<SectionContent | null>(null)
-useDiscardGuard(computed(() => draft.value !== null))
 
 const shownVersion = computed(
   () => props.version || (detail.value?.latest_version ?? '')
@@ -46,10 +41,7 @@ const sectionId = computed(() =>
     ? String(route.query.section ?? '') || outline.value.sections[0]?.id
     : undefined
 )
-const { text, link, git, readOnlyReason } = useKitAccess(
-  detail,
-  props.isPrivate
-)
+const { text, link, git } = useKitOrigin(detail, props.isPrivate)
 
 async function attempt(work: () => Promise<void>): Promise<void> {
   error.value = ''
@@ -91,23 +83,6 @@ async function subscribed(text: string): Promise<void> {
     if (params.name !== props.name) await router.replace({ params })
   })
 }
-
-function addSection(): void {
-  draft.value = { id: '', title: '', gloss: '', always_load: false, body: '' }
-}
-
-async function saved(content: SectionContent): Promise<void> {
-  draft.value = null
-  section.value = content
-  await attempt(loadOutline)
-  await router.push({ query: { section: content.id } })
-}
-
-async function deleted(): Promise<void> {
-  draft.value = null
-  await attempt(loadOutline)
-  await router.push({ query: {} })
-}
 </script>
 
 <template>
@@ -119,17 +94,7 @@ async function deleted(): Promise<void> {
       :detail="detail"
       :version="shownVersion"
       :is-private="isPrivate"
-      :read-only-reason="readOnlyReason"
-      :editing="!!draft"
-    >
-      <v-btn
-        v-if="section && !readOnlyReason"
-        variant="outlined"
-        @click="draft = section"
-      >
-        Edit section
-      </v-btn>
-    </KitHeader>
+    />
     <p class="summary text-medium-emphasis">
       <MarkdownView :source="outline.summary" inline />
     </p>
@@ -149,31 +114,14 @@ async function deleted(): Promise<void> {
             v-for="s in outline.sections"
             :key="s.id"
             :to="{ query: { section: s.id } }"
-            :active="!draft && s.id === sectionId"
+            :active="s.id === sectionId"
             :title="s.title"
             color="primary"
           />
         </v-list>
-        <v-btn
-          v-if="!readOnlyReason && !draft"
-          color="primary"
-          @click="addSection"
-        >
-          Add section
-        </v-btn>
       </nav>
 
-      <SectionForm
-        v-if="draft"
-        :name="name"
-        :version="shownVersion"
-        :is-private="isPrivate"
-        :section="draft"
-        @saved="saved"
-        @deleted="deleted"
-        @cancel="draft = null"
-      />
-      <article v-else-if="section">
+      <article v-if="section">
         <p v-if="section.always_load" class="text-medium-emphasis">
           Agents always get this section with the kit.
         </p>

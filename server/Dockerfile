@@ -169,8 +169,8 @@ COPY --from=frontend /webui/dist /app/server/webui_dist
 COPY --from=docs /build/docs/_build/html /app/server/docs_dist
 
 # The kit catalog is supplied at runtime via a mounted volume. Create the
-# mount point and make /data writable by the non-root user so the WebDAV
-# authoring endpoint (later phase) and the client registry can write there.
+# mount point and make /data writable by the non-root user so the
+# team rules, the app tokens and the client registry can be written there.
 RUN mkdir -p /data/kits && chown -R appuser:appuser /data
 ENV QM_KITS_ROOT=/data/kits
 ENV QM_CLIENT_REGISTRY_PATH=/data/client_registry.json

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // One line under the description of a kit: where it comes from, who gets it,
-// and where it can be changed.
+// and where that can be changed.
 import type { RouteLocationRaw } from 'vue-router'
 
 import { repositoryName } from '@/format'
@@ -22,8 +22,7 @@ defineProps<{
       {{ link.text }}
     </router-link>
     <template v-if="git"
-      >Managed in git{{
-        git.url ? ': change it in ' : ', so it cannot be changed here.'
+      >Managed in git{{ git.url ? ': change it in ' : '.'
       }}<template v-if="git.url"
         ><a
           :href="git.url"

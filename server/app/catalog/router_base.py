@@ -1,6 +1,6 @@
 """Shared ``APIRouter`` boilerplate for ``/api`` catalog routers.
 
-Every ``/api`` router over a catalog (kit CRUD, kit layers, private kits,
+Every ``/api`` router over a catalog (kits, kit layers, private kits,
 and eventually a second catalog type) repeats the same
 ``default_response_class`` + vendor-``Accept`` dependency + 406 response
 doc wiring. This module centralizes that construction so each router file

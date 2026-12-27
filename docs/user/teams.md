@@ -1,19 +1,23 @@
 # Kits and teams in the web UI
 
-This page is for people who look at kits, change them or decide which ones a
-team uses.
+This page is for people who read kits or decide which ones a team uses.
 Your agents load kits without the web UI.
 You need it only to see or change what they get.
 
 ## What you see
 
-| Kind of kit | Who sees it | Who changes it |
-| --- | --- | --- |
-| Company-wide | Everybody | Admins |
-| Team | Members of the team | Editors in the team |
-| Offered by a team | Everybody, in the web UI only | Editors in the team that owns it |
-| Subscribed to | Members of the team that subscribes | Editors in the team that owns it |
-| Private | Only you | You |
+| Kind of kit | Who sees it |
+| --- | --- |
+| Company-wide | Everybody |
+| Team | Members of the team |
+| Offered by a team | Everybody, in the web UI only |
+| Subscribed to | Members of the team that subscribes |
+| Private | Only you |
+
+The web UI does not change kits.
+[Authoring kits](authoring-kits.md) tells you where they are kept.
+Private kits are files on the server.
+Ask your operator to change or delete one.
 
 A kit that you may not see does not appear anywhere, and a link to it says that
 it does not exist.
@@ -64,36 +68,15 @@ subscribes to.
 The list shows the name that works for you.
 Agents, links and [version pins](version-pins.md) accept both forms.
 
-### Create a kit
-
-Select *New* above the list.
-Enter a name and a summary, and select a place under *Add it to*:
-
-- **a team**: for the members of this team;
-- **Company-wide**: for everybody, if you are an admin;
-- **Only you**: a private kit.
-
-The dialog offers only places that you may change.
-A private kit with the name of a company-wide kit replaces that kit, for you
-alone.
-
-[Authoring kits](authoring-kits.md#write-a-kit-in-the-web-ui) has all steps, from
-the first text to the check.
-
-### Read, change or delete a kit
+### Read a kit
 
 The sections of a kit are on the left.
 If the kit has more than one major version, select one beside the name.
 
-- *Edit section* and *Add section* change the text.
 - *More → Versions and changes* shows the changelog and compares two majors.
 - *More → When agents get it* shows the tools that an agent needs for the kit.
-- *More → Delete kit* removes the kit with all its versions.
-  You cannot undo this.
 
-If you may not change a kit, the page shows *read-only* beside its name.
-Point at the question mark to see the reason.
-Private kits have no *Versions and changes* and no *When agents get it*.
+Private kits do not have this menu.
 
 ## Try what an agent gets
 

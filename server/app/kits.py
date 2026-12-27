@@ -58,7 +58,6 @@ from app.visibility import (
     VisibleCatalog,
     VisibleKit,
     as_caller,
-    shared_view,
 )
 
 logger = logging.getLogger(__name__)
@@ -454,7 +453,7 @@ def _validate_manifest(raw: Any, kit_name: str) -> KitApplicability:
 
     Keys other than :data:`MANIFEST_KEYS` do not fail validation (a catalog
     written for the trait vocabulary still loads); they are returned as
-    ``ignored_keys``. The write path rejects them separately.
+    ``ignored_keys``.
 
     :param raw: Parsed manifest object (e.g. from ``json.loads`` or a
         request body).
@@ -671,27 +670,6 @@ def visible_catalog(subject: Any = CTX_SUBJECT) -> VisibleCatalog:
         _get_effective_layers(get_settings()),
         [private_layer(root) for root in owned_private_roots(caller.subject)],
         _KIT_SOURCE,
-    )
-
-
-def audience_catalog(root: Path) -> VisibleCatalog:
-    """
-    Return the catalog of those a kit written into *root* is meant for.
-
-    :param root: A configured layer's root, or an owner's private root.
-    :returns: The company-wide kits, plus a team's catalog when *root* is
-        its layer, or the private overlay at *root* with the teams of the
-        request's caller.
-    """
-    catalog = visible_catalog(shared_view())
-    target = root.resolve()
-    layer = next(
-        (x for x in catalog.configured if x.path.resolve() == target), None
-    )
-    if layer is not None:
-        return catalog.for_audience_of(layer)
-    return VisibleCatalog(
-        catalog.caller, catalog.configured, [private_layer(root)], _KIT_SOURCE
     )
 
 
@@ -1081,7 +1059,7 @@ def _resolve_kit_version(
     :param version: Major version string, e.g. ``"v1"``.  Defaults to
         the latest available version when omitted.
     :param root: When given, resolve within this specific root only
-        (used by layer-specific read/write operations).  When ``None``,
+        (used by layer-specific reads).  When ``None``,
         use the merged catalog across all configured layers.
     :returns: Tuple of ``(resolved_version, index_toml_path)``.
     :raises KitNotFoundError: If no kit with *name* exists.

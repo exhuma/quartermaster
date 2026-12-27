@@ -25,8 +25,7 @@ Selection matches the caller's context against the domain descriptions
 only (:mod:`app.context_filter`). A tag no ``catalog.toml`` declares
 is ignored there, with one catalog warning; a malformed ``domains`` part
 declares nothing, with a warning of its own.
-``python -m app.catalog_check`` reports both as errors, and the kit write
-path rejects them.
+``python -m app.catalog_check`` reports both as errors.
 """
 
 import logging
@@ -93,22 +92,6 @@ def load_registry(subject: Any) -> tuple[dict[str, Domain], list[str]]:
     return dict(sorted(registry.items())), catalog.problems
 
 
-def load_write_registry(
-    root: Path,
-) -> tuple[dict[str, Domain], list[str]]:
-    """
-    Return the domains a kit written into *root* may be tagged with.
-
-    A write is checked against what those who see the target layer have: the
-    company-wide layers, plus the layer itself when it is a team's or a
-    user's private overlay.
-
-    :param root: The layer root the kit is written into.
-    :returns: As for :func:`load_registry`.
-    """
-    return load_registry(kits_mod.audience_catalog(root))
-
-
 def catalog_warnings(
     problems: list[str], unknown: Mapping[str, set[str]]
 ) -> list[dict[str, str]]:
@@ -141,5 +124,4 @@ __all__ = [
     "Domain",
     "catalog_warnings",
     "load_registry",
-    "load_write_registry",
 ]

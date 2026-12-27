@@ -6,91 +6,26 @@ All kits together, in one folder on the server, are the **kit catalog**.
 
 This page tells you how to write a kit, how to check it and how to change it.
 
-## Choose where to write
+## Where the kits are kept
 
-| Way | Use it for |
-| --- | --- |
-| [Web UI](#write-a-kit-in-the-web-ui) | Small kits, private kits, quick changes |
-| [WebDAV](#write-a-kit-over-webdav) | Work with your own editor or agent |
-| [Catalog repository](#write-a-kit-in-the-catalog-repository) | Catalogs that are kept in git |
+Quartermaster only reads kits.
+You write and change them where your catalog is kept:
 
-You need the right to change the catalog.
-Admins change company-wide kits, and editors change the kits of their teams.
-Everybody can have private kits.
-See [Roles and teams](../operator/teams.md#the-roles).
+- in a git repository, if your operator updates the server from one;
+- in the folder on the server.
 
-Agents get your changes immediately, without a restart of the server.
+You need access to the repository or the folder.
+Ask your operator if you do not know where the catalog is.
+The steps on this page use a git repository.
+In a folder without git, change the files in the same way.
 
-### Write a kit in the web UI
+Agents get your changes as soon as the files on the server change, without a
+restart.
 
-1. Open *Kits* and select *New*.
-2. Enter the *Name*, in lowercase letters, digits and hyphens, such as
-   `event-catering`.
-3. Enter the *Summary*.
-   Agents find the kit by this text, so say when the kit applies.
-4. Under *Add it to*, select the place of the kit: a team, *Company-wide* or
-   *Only you*.
-5. Select *Create*.
-   The kit opens with one section, *Invariants*.
-6. Select *Edit section* and replace the text.
-   Write Markdown, then select *Save*.
-7. For each other subject, select *Add section*:
-   - *Id*: a short name that you cannot change later.
-   - *Title* and *One-line summary*: agents read these to decide whether they
-     need the section.
-   - *Always send this section with the kit*: only for text that every task
-     needs.
-8. If agents need tools for the kit, open *More → When agents get it* and enter
-   the [tool IDs](#applicability-json-optional).
-   Private kits do not have this menu item.
-9. Do [Try what an agent gets](teams.md#try-what-an-agent-gets) with a task that
-   the kit must match.
+## Write a kit
 
-:::{figure} /_static/img/new-kit-dialog.png
-:alt: The dialog New kit, with the fields Name and Summary and the choice Add it to, which offers Design team and Only you.
-:width: 100%
-
-The dialog for a new kit.
-It offers only the places that you can change.
-:::
-
-The web UI does not change the summary, the domains, the changelog or the major
-versions of an existing kit.
-Use WebDAV, the catalog repository or the [REST API](#check-on-write) for these.
-
-### Write a kit over WebDAV
-
-WebDAV shows the kit catalog as a drive on your computer.
-Private kits are not on this drive.
-
-1. Create an [app token](connecting-an-agent.md#app-token).
-2. Open *Connect → Mount kits as a drive* in the web UI and do the steps for
-   your system.
-   Enter any user name, and the app token as the password.
-   With `rclone`, the commands are:
-
-   ```bash
-   rclone config create kits webdav vendor=other url=https://qm.example.com/dav \
-     user=me pass=<app-token>
-   rclone mount kits: /mnt/kits --vfs-cache-mode writes
-   ```
-
-   If the server has teams or more than one layer, each layer has its own
-   address: `https://qm.example.com/dav/<layer>`.
-   `/dav` alone then answers 404.
-   Ask your operator for the names of the layers.
-3. Create the folder `<kit-name>/v1/instructions`.
-4. Write the section files into it, such as `invariant.md`.
-5. Write [`index.toml`](#index-toml) last.
-   The server ignores the folder until this file exists.
-6. Write `CHANGELOG.md` into the folder of the kit.
-7. Open the kit in the web UI.
-   If the list shows *Cannot be loaded*, correct the reason that it gives.
-
-### Write a kit in the catalog repository
-
-Use this way if your catalog is in git.
-The kit page in the web UI then says *Managed in git* and names the repository.
+If your catalog is in git, the kit page in the web UI can show *Managed in git*
+and the name of the repository.
 
 1. Clone the catalog repository and create a branch.
 2. Create the files of the kit.
@@ -242,7 +177,7 @@ If an earlier layer has a `binding` section in the kit, agents get its files
 too, and these win over files with the same name.
 
 The web UI and the REST API do not show the files.
-Change them over WebDAV or in the catalog repository.
+Change them where your catalog is kept.
 
 ### Limits
 
@@ -368,7 +303,7 @@ Decide first whether the change breaks the work of people who use the kit:
 | New or clearer guidance | Edit the major, add a changelog entry |
 | Correction of an error | Edit the major, add a changelog entry |
 
-To add a major version, over WebDAV or in the catalog repository:
+To add a major version:
 
 1. Copy the folder `v1` to `v2`.
 2. Change the files in `v2`.
@@ -498,20 +433,12 @@ Add a step to the GitHub Actions workflow of the catalog repository:
 
 The image is public, so the workflow needs no secret.
 
-### Check on write
+### Kits that do not load
 
-What the server does with an error depends on how you write the kit:
-
-- **Web UI and REST API**: the server checks the change first.
-  If the kit would not load, it keeps the old files and shows the reason.
-- **WebDAV and files on the disk**: the server accepts every file.
-  If the kit does not load, agents do not get it.
-  The web UI shows it as *Cannot be loaded*, with the reason.
-  Teams that subscribe to the kit do not see it until you repair it.
-
-The REST API can also change what the web UI cannot, such as a new major
-version.
-The *REST API* topic on the *Connect* page tells you how to use it.
+The server reads the files as they are.
+If a kit does not load, agents do not get it.
+The web UI shows it as *Cannot be loaded*, with the reason.
+Teams that subscribe to the kit do not see it until you repair it.
 
 ## Evaluate the catalog
 

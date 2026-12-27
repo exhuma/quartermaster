@@ -10,7 +10,7 @@ encrypted blob.
 The owner directory name is a hash of the stable subject, not the subject
 itself: identity providers may hand out subjects that are not filesystem-safe
 (e.g. not UUIDs), so hashing sidesteps every path-escape question and keeps
-the raw subject off disk. Reads/writes still pass through
+the raw subject off disk. Reads still pass through
 :func:`~app.storage.catalog_writes.resolve_within` for defence in depth.
 
 This module is generic over the catalog: callers pass the catalog-specific

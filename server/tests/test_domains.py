@@ -1,7 +1,6 @@
 """
 Tests for catalog domains (``app.domains``): the layered registry, kit
-domain tags at serve time, the kit write path that checks them, and
-matching a caller's context against the domains.
+domain tags at serve time, and matching a caller's context against the domains.
 
 All run over small synthetic layered catalogs and stub embedders.
 """
@@ -15,10 +14,8 @@ from app import retrieval_index
 from app.config import KitLayerConfig
 from app.domain_matching import MatchRule, match_domains
 from app.domains import Domain, load_registry
-from app.kits import KitValidationError, read_kit_outline
 from app.private_kits import private_root_for
 from app.retrieval_documents import build_documents
-from app.services import kit_service
 from tests.word_embedder import WordEmbedder
 
 
@@ -101,61 +98,6 @@ def test_selection_ignores_bad_domain_data_with_warnings(layers) -> None:
     first, second = (w["error"] for w in warnings)
     assert first.startswith("catalog.toml of layer 'overlay' ignores 'domains'")
     assert "(net-kit)" in second and ": baking;" in second
-
-
-def test_section_write_keeps_declared_domain_tags(layers) -> None:
-    """
-    Ensure rewriting a kit's index for a section write keeps its domains.
-    """
-    _write_domains(layers.overlay, {"networks": "Networks."})
-    _write_kit(layers.overlay, "net-kit", 'domains = ["networks"]')
-
-    kit_service.put_section(
-        "net-kit",
-        "v1",
-        "extra",
-        "Extra",
-        "More",
-        False,
-        "",
-        root=layers.overlay,
-    )
-
-    assert read_kit_outline("net-kit", "v1", subject=None)["domains"] == [
-        "networks"
-    ]
-
-
-@pytest.mark.parametrize(
-    "domains_line",
-    ['domains = ["baking"]', 'domains = "networks"'],
-    ids=["undeclared", "malformed"],
-)
-def test_section_write_rejects_bad_domain_tags(
-    layers, domains_line: str
-) -> None:
-    """
-    Ensure a section write to a kit naming an undeclared domain, or with a
-    malformed domains value, is refused and changes nothing.
-    """
-    _write_domains(layers.overlay, {"networks": "Networks."})
-    instr = _write_kit(layers.overlay, "net-kit", domains_line)
-    before = (instr / "index.toml").read_text()
-
-    with pytest.raises(KitValidationError, match="domain"):
-        kit_service.put_section(
-            "net-kit",
-            "v1",
-            "extra",
-            "Extra",
-            "More",
-            False,
-            "",
-            root=layers.overlay,
-        )
-
-    assert (instr / "index.toml").read_text() == before
-    assert not (instr / "extra.md").exists()
 
 
 _DOMAINS = [

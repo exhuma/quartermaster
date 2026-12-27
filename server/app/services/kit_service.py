@@ -1,42 +1,33 @@
 """
-Kit CRUD business logic (validate-before-commit).
-
-Every mutation here assembles the *proposed* end-state in a staging area,
-validates it with the very same loaders the read path uses
-(:func:`app.kits._load_kit_index`, :func:`app.kits._validate_manifest`),
-and only then atomically commits it to the catalog. A write that would
-leave the catalog unable to load is rejected with
-:class:`~app.kits.KitValidationError` and the on-disk state is untouched.
+Kit business logic: what the REST routes read, and how the import writes.
 
 The layer reuses ``app.kits`` for all reads and path resolution so there is
-a single source of truth for both discovery and validation. It obtains the
-kits root via ``app.kits.get_settings`` (the same indirection reads use),
-so tests that monkeypatch that callable affect writes too.
+a single source of truth for discovery.
 
-Reads and writes of one layer get its *root*. Without one, a read works on the
+Reads of one layer get its *root*. Without one, a read works on the
 request caller's shared view (:func:`app.visibility.shared_view`): the kits as
 they are served to the caller, without their private ones, which must not
-stand in for the shared one they work on. A write always names its root; the
-routers get it, with the caller's right to change it, from
-:mod:`app.services.kit_access`.
+stand in for the shared one they work on.
+
+:func:`create_kit` and :func:`create_version` are for the import of a skill
+folder (:mod:`app.skills_import`), a command that authors run on their own
+catalog; the running server never calls them. They assemble the new content in
+a staging area, validate it with the loaders the read path uses
+(:func:`app.kits._load_kit_index`, :func:`app.kits._validate_manifest`) and
+only then move it into place, so a catalog is never left unable to load.
 """
 
 from __future__ import annotations
 
 import json
-import shutil
+import os
 import tempfile
-from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from app import domains as domains_mod
 from app import kits as kits_mod
 from app.catalog.layering import PRIVATE_LAYER_NAME
-from app.catalog_files import clipped, parse_toml, read_text
-from app.catalog_rules import CATALOG_FILENAME
-from app.domain_ids import coerce_domain_ids
 from app.kits import (
     KitConflictError,
     KitNotFoundError,
@@ -55,16 +46,11 @@ __all__ = [
     "list_layers",
     "get_kit_detail",
     "create_kit",
-    "delete_kit",
     "get_applicability",
     "get_changelog",
-    "replace_applicability",
     "list_versions",
     "create_version",
-    "delete_version",
     "get_section",
-    "put_section",
-    "delete_section",
 ]
 
 
@@ -109,34 +95,22 @@ def _toml_basic_string(value: str) -> str:
     return f'"{escaped}"'
 
 
-def _render_index_toml(
-    summary: str, sections: list[dict[str, Any]], domains: Sequence[str]
-) -> str:
+def _render_index_toml(summary: str, sections: list[SectionInput]) -> str:
     """
     Render an ``index.toml`` document from a summary and section list.
 
     :param summary: Kit version summary.
-    :param sections: Ordered section dicts with keys ``file``, ``title``
-        and optionally ``gloss``, ``always_load``, ``binding``.
-    :param domains: The version's domain tags; none renders no
-        ``domains`` key.
-    :returns: TOML text with a ``summary``, the ``domains`` and ordered
-        ``[[sections]]``.
+    :param sections: Sections, in document order.
+    :returns: TOML text with a ``summary`` and ordered ``[[sections]]``.
     """
-    lines = [f"summary = {_toml_basic_string(summary)}"]
-    if domains:
-        tags = ", ".join(_toml_basic_string(d) for d in domains)
-        lines.append(f"domains = [{tags}]")
-    lines.append("")
+    lines = [f"summary = {_toml_basic_string(summary)}", ""]
     for section in sections:
         lines.append("[[sections]]")
-        lines.append(f"file = {_toml_basic_string(section['file'])}")
-        lines.append(f"title = {_toml_basic_string(section['title'])}")
-        lines.append(f"gloss = {_toml_basic_string(section.get('gloss', ''))}")
-        flag = "true" if section.get("always_load") else "false"
+        lines.append(f"file = {_toml_basic_string(section.file)}")
+        lines.append(f"title = {_toml_basic_string(section.title)}")
+        lines.append(f"gloss = {_toml_basic_string(section.gloss)}")
+        flag = "true" if section.always_load else "false"
         lines.append(f"always_load = {flag}")
-        if section.get("binding"):
-            lines.append("binding = true")
         lines.append("")
     return "\n".join(lines).rstrip("\n") + "\n"
 
@@ -155,49 +129,23 @@ def _populate_instructions(
     for section in sections:
         writes.validate_section_file(section.file)
         writes.atomic_write_text(instr_dir / section.file, section.body)
-    index_text = _render_index_toml(
-        summary,
-        [
-            {
-                "file": s.file,
-                "title": s.title,
-                "gloss": s.gloss,
-                "always_load": s.always_load,
-            }
-            for s in sections
-        ],
-        (),
+    writes.atomic_write_text(
+        instr_dir / "index.toml", _render_index_toml(summary, sections)
     )
-    writes.atomic_write_text(instr_dir / "index.toml", index_text)
 
 
-def _validate_instructions(instr_dir: Path, name: str, root: Path) -> None:
+def _validate_instructions(instr_dir: Path, name: str) -> None:
     """
     Validate a staged ``instructions/`` directory, raising on failure.
 
-    Stricter than a read: a domain tag that the catalog the kit is written
-    into does not declare (:func:`app.domains.load_write_registry`) is
-    rejected here, where a read ignores it.
-
     :param instr_dir: Staged directory containing ``index.toml``.
     :param name: Kit name (for error messages).
-    :param root: The layer root the kit is written into.
-    :raises KitValidationError: If the index or its sections are invalid,
-        or the index names an undeclared domain.
+    :raises KitValidationError: If the index or its sections are invalid.
     """
     try:
-        index = kits_mod._load_kit_index(instr_dir / "index.toml", name)
+        kits_mod._load_kit_index(instr_dir / "index.toml", name)
     except (ValueError, FileNotFoundError) as exc:
         raise KitValidationError(str(exc)) from exc
-    if not index.domains:
-        return
-    registry, _problems = domains_mod.load_write_registry(root)
-    unknown = [tag for tag in index.domains if tag not in registry]
-    if unknown:
-        raise KitValidationError(
-            f"Index for kit {name!r} names domains no "
-            f"{CATALOG_FILENAME} declares: {', '.join(unknown)}"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +169,7 @@ def list_kits() -> list[dict[str, Any]]:
     :returns: List of ``{name, description, versions, latest_version,
         source_layer, broken, error}`` and the facts of
         :func:`app.services.kit_facts.kit_facts` (``source``, ``mandatory``,
-        ``mandatory_by``, ``editable``, ``editable_here``).
+        ``mandatory_by``).
         *name* is the kit's address for the caller: ``team/name`` when
         another kit holds the bare name.
     """
@@ -303,7 +251,7 @@ def list_layers() -> list[dict[str, Any]]:
     """
     Return metadata for the kit layers the caller may see as a whole.
 
-    :returns: List of ``{name, readonly, rest_readonly, webdav_readonly}``
+    :returns: List of ``{name, readonly, rest_readonly}``
         dicts, ordered base → overlay.
     """
     layers = kits_mod.visible_catalog(shared_view()).layers
@@ -318,7 +266,7 @@ def get_kit_detail(name: str, root: Path | None = None) -> dict[str, Any]:
     :param root: When given, read from this root only (layer-specific).
     :returns: ``{name, versions, latest_version, source_layer, applicability}``
         and the facts of :func:`app.services.kit_facts.kit_facts` (``source``,
-        ``mandatory``, ``mandatory_by``, ``editable``, ``editable_here``),
+        ``mandatory``, ``mandatory_by``),
         plus *offer*: what other teams get of it, see
         :func:`app.services.offer_service.offer_of`. *latest_version* is the
         newest major the caller is served; of another team's kit there may be
@@ -409,28 +357,6 @@ def get_applicability(name: str, root: Path | None = None) -> dict[str, Any]:
     return kits_mod.read_manifest(root, name)
 
 
-def _validate_new_manifest(applicability: dict[str, Any], name: str) -> None:
-    """
-    Validate a manifest about to be written.
-
-    Stricter than the read path: keys without an effect (those of the
-    removed trait vocabulary, or unknown ones) are rejected, so a write
-    never leaves one behind.
-
-    :raises KitValidationError: If the manifest is invalid.
-    """
-    try:
-        manifest = kits_mod._validate_manifest(applicability, name)
-    except ValueError as exc:
-        raise KitValidationError(str(exc)) from exc
-    if manifest.ignored_keys:
-        raise KitValidationError(
-            f"Manifest for kit {name!r} has keys with no effect: "
-            f"{', '.join(manifest.ignored_keys)}; allowed keys are "
-            f"{', '.join(sorted(kits_mod.MANIFEST_KEYS))}"
-        )
-
-
 def get_changelog(name: str, root: Path | None = None) -> str:
     """
     Return a kit's raw ``CHANGELOG.md`` text (empty if none on disk).
@@ -479,7 +405,7 @@ def get_section(
 
 
 # ---------------------------------------------------------------------------
-# Writes (validate-before-commit)
+# Writes of the skill import (validate-before-commit)
 # ---------------------------------------------------------------------------
 
 
@@ -490,7 +416,6 @@ def create_kit(
     sections: list[SectionInput],
     *,
     root: Path,
-    changelog: str | None = None,
     version: str = "v1",
 ) -> dict[str, Any]:
     """
@@ -506,7 +431,6 @@ def create_kit(
     :param summary: Initial version summary (``index.toml`` summary), the
         kit's description for selection.
     :param sections: Initial sections (at least one required).
-    :param changelog: Optional initial ``CHANGELOG.md`` text.
     :param version: Initial version label (default ``"v1"``).
     :param root: The layer root to write.
     :returns: Kit detail (see :func:`get_kit_detail`).
@@ -522,7 +446,10 @@ def create_kit(
         raise KitValidationError(
             f"Kit {name!r} must define at least one section"
         )
-    _validate_new_manifest(applicability, name)
+    try:
+        kits_mod._validate_manifest(applicability, name)
+    except ValueError as exc:
+        raise KitValidationError(str(exc)) from exc
 
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -535,52 +462,13 @@ def create_kit(
                 staging / "applicability.json",
                 json.dumps(applicability, indent=2) + "\n",
             )
-        default_changelog = (
-            f"# Changelog\n\n## {version}.0.0\n\nInitial release.\n"
-        )
         writes.atomic_write_text(
-            staging / "CHANGELOG.md", changelog or default_changelog
+            staging / "CHANGELOG.md",
+            f"# Changelog\n\n## {version}.0.0\n\nInitial release.\n",
         )
-        _validate_instructions(staging / version / "instructions", name, root)
-        writes.replace_dir(staging, kit_dir)
+        _validate_instructions(staging / version / "instructions", name)
+        os.replace(staging, kit_dir)
     return get_kit_detail(name, root=root)
-
-
-def delete_kit(name: str, root: Path) -> None:
-    """
-    Delete a kit and all its versions. Idempotent.
-
-    :param name: Kit name (no error if it does not exist).
-    :param root: The layer root to write.
-    """
-    writes.validate_kit_name(name)
-    kit_dir = writes.resolve_within(root, name)
-    writes.remove_path(kit_dir)
-
-
-def replace_applicability(
-    name: str, applicability: dict[str, Any], root: Path
-) -> dict[str, Any]:
-    """
-    Replace a kit's ``applicability.json`` (idempotent PUT).
-
-    :param name: Kit name (must already exist in the target root).
-    :param applicability: New manifest content; ``{}`` removes the file.
-    :param root: The layer root to write.
-    :returns: The stored manifest.
-    :raises KitNotFoundError: If the kit does not exist in the target root.
-    :raises KitValidationError: If the manifest is invalid.
-    """
-    _require_kit(name, root=root)
-    _validate_new_manifest(applicability, name)
-    manifest_file = writes.resolve_within(root, name, "applicability.json")
-    if applicability:
-        writes.atomic_write_text(
-            manifest_file, json.dumps(applicability, indent=2) + "\n"
-        )
-    else:
-        writes.remove_path(manifest_file)
-    return get_applicability(name, root=root)
 
 
 def create_version(
@@ -619,173 +507,7 @@ def create_version(
     with tempfile.TemporaryDirectory(dir=kit_dir) as tmp:
         staging = Path(tmp) / "instructions"
         _populate_instructions(staging, summary, sections)
-        _validate_instructions(staging, name, root)
-        version_dir.mkdir(parents=True, exist_ok=True)
-        writes.replace_dir(staging, version_dir / "instructions")
+        _validate_instructions(staging, name)
+        version_dir.mkdir()
+        os.replace(staging, version_dir / "instructions")
     return list_versions(name, root=root)
-
-
-def delete_version(name: str, version: str, root: Path) -> list[str]:
-    """
-    Delete one major version of a kit. Idempotent.
-
-    :param name: Kit name (must exist).
-    :param version: Version label to remove (no error if absent).
-    :param root: The layer root to write.
-    :returns: Updated version list.
-    :raises KitNotFoundError: If the kit does not exist.
-    """
-    _require_kit(name, root=root)
-    writes.validate_version(version)
-    version_dir = writes.resolve_within(root, name, version)
-    writes.remove_path(version_dir)
-    return list_versions(name, root=root)
-
-
-def _rewrite_instructions(
-    name: str,
-    version: str,
-    transform: Callable[[Path], None],
-    root: Path,
-) -> None:
-    """
-    Apply *transform* to a staged copy of a version's instructions.
-
-    Copies the live ``instructions/`` directory into a staging area,
-    lets *transform* mutate it, validates the result, then atomically
-    swaps it into place. The live directory is never partially modified.
-
-    :param name: Kit name.
-    :param version: Version label.
-    :param transform: Callable receiving the staging ``Path`` to mutate.
-    :param root: The layer root to write.
-    :raises KitNotFoundError / KitVersionNotFoundError: If unresolved.
-    :raises KitValidationError: If the transformed index is invalid.
-    """
-    _, index_path = kits_mod._resolve_kit_version(name, version, root=root)
-    instr_dir = index_path.parent
-    with tempfile.TemporaryDirectory(dir=instr_dir.parent) as tmp:
-        staging = Path(tmp) / "instructions"
-        shutil.copytree(instr_dir, staging)
-        transform(staging)
-        _validate_instructions(staging, name, root)
-        writes.replace_dir(staging, instr_dir)
-
-
-def _read_index_sections(
-    instr_dir: Path, name: str
-) -> tuple[str, list[dict[str, Any]], tuple[str, ...]]:
-    """
-    Return ``(summary, sections, domains)`` parsed from a staged index.toml.
-
-    :param instr_dir: The staged ``instructions/`` directory.
-    :param name: Kit name (for error messages).
-    :raises KitValidationError: If the index cannot be parsed or its
-        ``domains`` is malformed, so a rewrite never drops or silently
-        repairs the tags.
-    """
-    try:
-        raw = parse_toml(read_text(instr_dir / "index.toml"))
-        summary = str(raw.get("summary", ""))
-        sections = [dict(s) for s in raw.get("sections", [])]
-        domains = coerce_domain_ids(raw.get("domains", []), kit_name=name)
-    except (ValueError, TypeError) as exc:
-        raise KitValidationError(
-            f"Index for kit {name!r}: {clipped(str(exc))}"
-        ) from exc
-    return summary, sections, domains
-
-
-def put_section(
-    name: str,
-    version: str,
-    section_id: str,
-    title: str,
-    gloss: str,
-    always_load: bool,
-    body: str,
-    root: Path,
-) -> dict[str, Any]:
-    """
-    Create or replace a section (idempotent PUT).
-
-    The section file is ``<section_id>.md``. When the id already exists
-    its metadata and body are updated in place (document order
-    preserved); otherwise it is appended.
-
-    :param name: Kit name.
-    :param version: Version label.
-    :param section_id: Section id (file stem).
-    :param title: Section title.
-    :param gloss: One-line outline summary.
-    :param always_load: Always-load flag.
-    :param body: Markdown body.
-    :param root: The layer root to write.
-    :returns: The stored section (see :func:`get_section`).
-    :raises KitNotFoundError / KitVersionNotFoundError: If unresolved.
-    :raises KitLayerReadonlyError: If the target layer is readonly.
-    :raises KitValidationError: If the result is invalid.
-    """
-    file = f"{section_id}.md"
-    try:
-        writes.validate_section_file(file)
-    except ValueError as exc:
-        raise KitValidationError(str(exc)) from exc
-
-    def _transform(staging: Path) -> None:
-        writes.atomic_write_text(staging / file, body)
-        summary, sections, domains = _read_index_sections(staging, name)
-        entry = {
-            "file": file,
-            "title": title,
-            "gloss": gloss,
-            "always_load": always_load,
-        }
-        for existing in sections:
-            if existing.get("file") == file:
-                existing.update(entry)
-                break
-        else:
-            sections.append(entry)
-        writes.atomic_write_text(
-            staging / "index.toml",
-            _render_index_toml(summary, sections, domains),
-        )
-
-    _rewrite_instructions(name, version, _transform, root=root)
-    return get_section(name, version, section_id, root=root)
-
-
-def delete_section(
-    name: str, version: str, section_id: str, root: Path
-) -> list[str]:
-    """
-    Delete a section from a version. Idempotent for an absent section.
-
-    :param name: Kit name.
-    :param version: Version label.
-    :param section_id: Section id to remove.
-    :param root: The layer root to write.
-    :returns: Remaining section ids in document order.
-    :raises KitNotFoundError / KitVersionNotFoundError: If unresolved.
-    :raises KitLayerReadonlyError: If the target layer is readonly.
-    :raises KitValidationError: If removal would empty the index.
-    """
-    file = f"{section_id}.md"
-
-    def _transform(staging: Path) -> None:
-        summary, sections, domains = _read_index_sections(staging, name)
-        remaining = [s for s in sections if s.get("file") != file]
-        if len(remaining) == len(sections):
-            return  # absent: no-op
-        writes.remove_path(staging / file)
-        writes.atomic_write_text(
-            staging / "index.toml",
-            _render_index_toml(summary, remaining, domains),
-        )
-
-    _rewrite_instructions(name, version, _transform, root=root)
-    outline = kits_mod.read_kit_outline(
-        name, version, root=root, subject=shared_view()
-    )
-    return [s["id"] for s in outline["sections"]]

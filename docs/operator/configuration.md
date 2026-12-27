@@ -121,12 +121,13 @@ The server does not start without these settings.
 
 `QM_ADMIN_ROLE`
 : Optional, default `ai-skill-admin`.
-  The role that may change the company-wide kits and the shared prompts, and
-  that may revoke all app tokens.
+  The role that may choose the kits that are mandatory for everybody, and that
+  may revoke all app tokens.
 
 `QM_EDITOR_ROLE`
 : Optional, default `ai-skill-editor`.
-  The role that may change the kits of the teams of the user.
+  The role that may change the mandatory kits, offers and subscriptions of the
+  teams of the user.
 
 `QM_ROLE_CLAIMS`
 : Optional, default
@@ -140,7 +141,8 @@ The server does not start without these settings.
 : Optional, default `/data/kits`.
   The folder of the kit catalog.
   The image contains no kits: mount your catalog at this path.
-  If the folder does not exist, the server does not start.
+  If the folder does not exist, the server has no kits and `/readyz` answers
+  503.
 
 `QM_KIT_LAYERS_FILE`
 : Optional, default unset.
@@ -406,14 +408,6 @@ See [Let agents request kits](operations.md#let-agents-request-kits).
   Keep the text below 4096 characters: Claude Code cuts a longer text.
   If agents can request kits, tell them about it in your text.
   If the file is missing or empty, the server does not start.
-
-## WebDAV
-
-`QM_DAV_REQUIRE_TLS`
-: Optional, default `true`.
-  Refuses `/dav` requests that did not arrive over HTTPS at the proxy.
-  Set it to `false` for a local test only.
-  WebDAV sends the app token with every request.
 
 ## Metrics and traces
 

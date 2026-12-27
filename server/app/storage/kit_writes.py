@@ -7,7 +7,7 @@ logic, no validation of kit *content* (that is the service layer's job).
 Every mutation is atomic where possible and confined to the kits root so
 a malformed name can never escape the catalog directory.
 
-The generic primitives (path confinement, atomic writes, directory swaps)
+The generic primitives (path confinement, atomic writes)
 live in :mod:`app.storage.catalog_writes`; this module binds them to
 kit-specific name/version/section validators and re-exports them under
 their original names so existing call sites are unaffected.
@@ -22,8 +22,6 @@ from app.storage import catalog_writes
 from app.storage.catalog_writes import (
     CatalogPathError,
     atomic_write_text,
-    remove_path,
-    replace_dir,
     validate_name,
 )
 
@@ -34,8 +32,6 @@ __all__ = [
     "validate_section_file",
     "resolve_within",
     "atomic_write_text",
-    "remove_path",
-    "replace_dir",
 ]
 
 # Kit directory names: lowercase words joined by single hyphens, matching

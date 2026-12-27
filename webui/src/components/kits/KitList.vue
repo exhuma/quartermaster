@@ -33,10 +33,6 @@ const props = defineProps<{
   /** The open kit, if any: its group is opened. */
   current: Pick<KitInfo, 'name' | 'private'> | null
 }>()
-const emit = defineEmits<{
-  /** The user wants to add a kit. */
-  create: []
-}>()
 const search = defineModel<string>('search', { required: true })
 
 const { teams } = useTeams()
@@ -125,12 +121,7 @@ const announcement = computed(() => {
 </script>
 
 <template>
-  <CatalogHead
-    v-model:search="search"
-    :count="entries.length"
-    noun="kits"
-    @create="emit('create')"
-  />
+  <CatalogHead v-model:search="search" :count="entries.length" noun="kits" />
   <p class="d-sr-only" role="status">{{ announcement }}</p>
 
   <p v-if="loaded && !entries.length" class="px-4 text-medium-emphasis">

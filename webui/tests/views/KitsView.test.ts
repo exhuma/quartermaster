@@ -41,7 +41,7 @@ async function open() {
   const wrapper = mount(KitsView, {
     global: {
       plugins: [router],
-      stubs: { KitList: true, KitFinder: true, NewKitDialog: true },
+      stubs: { KitList: true, KitFinder: true },
     },
   })
   await flushPromises()
