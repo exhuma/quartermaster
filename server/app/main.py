@@ -1352,7 +1352,7 @@ def create_app() -> FastAPI:
             app_tokens_store.start_absence_period(
                 get_settings().app_tokens_path
             )
-        except (OSError, ValueError):
+        except OSError, ValueError:
             logger.exception(
                 "Could not update the app tokens; older ones stay rejected"
             )

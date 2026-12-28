@@ -80,7 +80,7 @@ def _vector_key(model_id: str, text: str) -> str:
 def _read_vector(path: Path) -> list[float] | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     return data if isinstance(data, list) else None
 

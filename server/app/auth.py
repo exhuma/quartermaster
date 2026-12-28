@@ -113,7 +113,7 @@ def _issued_at(claims: Mapping[str, Any]) -> float | None:
     """Return a token's ``iat``, ``None`` when it has no usable one."""
     try:
         issued = float(claims["iat"])
-    except (KeyError, TypeError, ValueError, OverflowError):
+    except KeyError, TypeError, ValueError, OverflowError:
         return None
     return issued if math.isfinite(issued) else None
 
@@ -494,7 +494,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 roles,
                 issued,
             )
-        except (OSError, ValueError):
+        except OSError, ValueError:
             logger.exception("Could not record the login of sub=%s", sub)
 
     def _verify_app_token(self, token: str) -> dict | None:
@@ -556,7 +556,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             raw = base64.b64decode(header.split(" ", 1)[1].strip()).decode(
                 "utf-8"
             )
-        except (IndexError, binascii.Error, UnicodeDecodeError):
+        except IndexError, binascii.Error, UnicodeDecodeError:
             return None
         _, sep, password = raw.partition(":")
         return password if sep else None

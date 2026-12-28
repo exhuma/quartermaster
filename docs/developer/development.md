@@ -6,15 +6,10 @@ it, and how to write its documentation and changelog.
 ## Prerequisites
 
 - **[uv](https://docs.astral.sh/uv/)** for the backend.
-- **Python 3.12 or 3.13.**
-  The image uses 3.12.
+- **Python 3.14.**
+  `server/.python-version` selects it, and uv downloads it if it is missing.
+  The image uses the same version.
   The locked dependencies do not install on Python 3.15.
-  If uv selects another version, set `UV_PYTHON=3.13`:
-
-  ```bash
-  export UV_PYTHON=3.13
-  ```
-
 - **Node 22 and npm** for the web UI.
 - **[Task](https://taskfile.dev)** for the shortcuts in `Taskfile.yaml`.
   `task --list` shows them.

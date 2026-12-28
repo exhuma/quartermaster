@@ -204,7 +204,7 @@ def warmup_thread_niceness() -> int | None:
         return None
     try:
         return os.getpriority(os.PRIO_PROCESS, _warmup_thread_native_id)
-    except (AttributeError, OSError):
+    except AttributeError, OSError:
         return None
 
 

@@ -53,7 +53,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Stage 2 — Python dependency installation
 # ---------------------------------------------------------------------------
-FROM python:3.12-slim AS builder
+FROM python:3.14-slim AS builder
 
 WORKDIR /build
 
@@ -141,7 +141,7 @@ RUN /app/.venv/bin/sphinx-build -W -b html docs docs/_build/html
 # ---------------------------------------------------------------------------
 # Stage 3 — runtime image
 # ---------------------------------------------------------------------------
-FROM python:3.12-slim AS final
+FROM python:3.14-slim AS final
 
 # Run as a non-root user for defence-in-depth. Give it a real home directory:
 # libraries that cache under $HOME (notably huggingface_hub and its xet

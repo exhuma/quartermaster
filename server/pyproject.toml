@@ -7,7 +7,7 @@ name = "quartermaster"
 version = "0.1.0"
 description = "OIDC-protected MCP server that serves AI instruction kits."
 license = "MIT"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 dependencies = [
     "bm25s>=0.3",
     "fastapi>=0.115",
@@ -105,7 +105,7 @@ markers = [
 # 80-character limit per the module-code-style-python / stack-fastapi-vuetify
 # kits. Enforced here so the rule is not merely aspirational.
 line-length = 80
-target-version = "py312"
+target-version = "py314"
 
 [tool.ruff.lint]
 # E (pycodestyle, incl. E501 line length), F (pyflakes), W (warnings),
@@ -120,7 +120,7 @@ select = ["E", "F", "W", "I", "UP"]
 "app/main.py" = ["E402"]
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.14"
 files = ["app"]
 ignore_missing_imports = true
 warn_unused_ignores = false
