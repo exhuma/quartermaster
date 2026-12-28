@@ -8,7 +8,8 @@ The code follows these instruction kits: `stack-fastapi-vuetify`,
 `module-fastapi`, `module-api-design`, `module-auth-oidc`,
 `module-auth-oidc-python`, `module-auth-oidc-vue` and `module-vue-vuetify`.
 The sign-in comes from the library
-[turnstile](https://github.com/exhuma/turnstile).
+[turnstile](https://github.com/exhuma/turnstile), and spaces from the library
+[purveyor](https://github.com/exhuma/purveyor).
 
 ## Configuration
 
@@ -40,15 +41,16 @@ The web UI learns two things about the configuration at runtime:
 
 ## Database
 
-One SQLite file has the state of the sign-in (`QM_DATABASE_PATH`).
-The library turnstile owns its tables, which start with `turnstile_`, and brings
-their migrations.
+One SQLite file has the state of the sign-in and the spaces
+(`QM_DATABASE_PATH`).
+The libraries turnstile and purveyor own their tables, which start with
+`turnstile_` and `purveyor_`, and bring their migrations.
 The server runs them at startup, before it answers the first request
 (`app.database`).
 A failed migration stops the startup.
 
 `QM_ENCRYPTION_KEY` protects the secrets in the database.
-Each user of the key gets its own key, derived from it (`app.keys`).
+Each library gets its own key, derived from it (`app.keys`).
 
 ## Kit version resolution
 
@@ -176,6 +178,48 @@ Examples are a malformed `index.toml` or `applicability.json`, one of more than
 Callers who see the layer get the kit in lists, with `broken` and the reason,
 and 409 for its content.
 For other teams, the kit does not exist.
+
+## Spaces
+
+A space is a group of people and what they share.
+The library purveyor has the rules (`app.spaces`).
+Kits and prompts do not come from spaces yet.
+
+**Permissions.**
+A person has them as a member, through a linked role of the identity provider,
+or both.
+
+- `read`: the kits and prompts of the space reach the agents of this person.
+- `manage`: change the space and its people.
+  It does not include `read`.
+
+An admin has no permission in a space because of being an admin.
+A space that the caller has no permission in answers exactly like one that does
+not exist.
+
+**Who may do what.**
+
+- Everybody who is signed in creates spaces, unless `QM_SPACE_CREATOR_ROLES`
+  limits it to some roles.
+  The creator gets both permissions.
+- Managers invite people.
+  An invitation works once, for seven days, and gives its permissions only when
+  the person accepts it.
+- **Only an admin who also manages the space links a role**, or changes or
+  removes a link.
+  A linked role puts the kits of the space into the agents of people who never
+  agreed to that.
+  Everybody who manages the space sees the links.
+- A space always keeps a manager.
+  If none of them signed in for `QM_APP_TOKEN_MAX_ABSENCE_DAYS`, an admin can
+  appoint another user, who gets `manage` only.
+- Agents see the spaces of their user and the members.
+  They change nothing.
+
+The token of an invitation is a secret.
+It is in the body of requests, and in the part of the link after `#`, which
+browsers do not send.
+So it is never in an address that a server logs.
 
 ## Caller context
 
@@ -361,9 +405,10 @@ Both are public.
   Collections and resources alternate, without verbs and file extensions.
 - **`POST`** that creates a resource answers 201, with its address in
   `Location`.
-  `POST /api/kit-suggestions` creates nothing and answers 200.
-  It takes the context in the body, because the context must not get into
-  addresses and logs.
+  `POST /api/kit-suggestions` and `POST /api/invitation-previews` create nothing
+  and answer 200.
+  They take the context and the token of the invitation in the body, because
+  these must not get into addresses and logs.
 - **`DELETE`** answers 204 without a body, also if the resource does not exist.
 - **Lists of a team.**
   The mandatory kits, offers and subscriptions of `/api/teams/{id}`, and the
@@ -371,6 +416,9 @@ Both are public.
   `PUT` answers 201 if it changed the list, else 200.
   `DELETE` answers 200.
   Both return the new state of the page.
+- **Linked roles** of a space have the address
+  `/api/spaces/{space}/roles?role=<name>`, because the name of a role can contain
+  slashes.
 - **`PATCH`** does not exist.
   If you add it, use JSON Merge Patch (RFC 7386) with the vendor media type, and
   write the decision here first.
@@ -385,6 +433,7 @@ Both are public.
   403 means that the caller sees the resource but may not change it.
   404 means that the resource does not exist or that the caller may not see it,
   also for a write.
+  `DELETE` in a space answers 204 in this case.
 - **Client identification.**
   The `User-Agent` of a client that is not a browser must be registered.
   A person does that on the *Connect* page.

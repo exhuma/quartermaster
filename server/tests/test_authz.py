@@ -24,11 +24,14 @@ OPEN_TO_AGENTS = (
     "/api/kit-suggestions",  # a preview; POST only carries a private body
     "/api/eval/resolution",
 )
-# Any other of the routes for people needs an admin.
 OPEN_TO_PEOPLE = (
     "/api/teams",  # a team's editors, see test_team_api
     "/api/clients",
+    "/api/spaces",  # the managers of a space, see test_spaces
+    "/api/invitation-previews",
+    "/api/memberships",
 )
+ONLY_FOR_ADMINS = ("/api/company-catalog", "/api/unmanaged-spaces")
 
 
 @pytest.fixture()
@@ -69,10 +72,16 @@ def test_me_reports_the_rights_of_the_token(
     person = _person(client, provider, *roles)
     body = client.get("/api/me", headers=person).json()
     assert body.pop("sub")
-    assert body == {"label": "ada", "admin": admin, "editor": editor}
+    assert body == {
+        "label": "ada",
+        "admin": admin,
+        "editor": editor,
+        "may_create_spaces": True,
+    }
 
     agent = client.get("/api/me", headers=_agent(provider, *roles)).json()
-    assert (agent["admin"], agent["editor"]) == (False, False)
+    rights = (agent["admin"], agent["editor"], agent["may_create_spaces"])
+    assert rights == (False, False, False)
 
 
 def test_agents_manage_nothing_and_editors_only_their_teams(
@@ -98,13 +107,13 @@ def test_agents_manage_nothing_and_editors_only_their_teams(
         # A team that does not exist, or that they are not in.
         hidden = path.startswith("/api/teams/")
         assert refused.status_code == (404 if hidden else 403), (method, path)
-    company = [r for r in routes if r[1].startswith("/api/company-catalog")]
-    assert company == [
+    for_admins = [r for r in routes if r[1].startswith(ONLY_FOR_ADMINS)]
+    assert for_admins == [
         r
         for r in routes
         if r[1].startswith("/api/") and not r[1].startswith(OPEN_TO_PEOPLE)
     ]
-    for method, path in company:
+    for method, path in for_admins:
         denied = client.request(method, path, headers=editor)
         assert denied.status_code == 403, (method, path)
         assert ADMIN in denied.json()["detail"]

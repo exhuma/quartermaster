@@ -503,6 +503,9 @@ class Settings(BaseSettings):
     :param admin_role: Role that lets a person change the company-wide
         catalogs and manage everybody's app tokens (``QM_ADMIN_ROLE``, default
         ``ai-skill-admin``).
+    :param space_creator_roles: Roles that may create spaces
+        (``QM_SPACE_CREATOR_ROLES``, comma-separated). Without any, everybody
+        who is signed in may.
     :param encryption_key: Key that encrypts the secrets in the database, such
         as the provider's tokens of a browser session
         (``QM_ENCRYPTION_KEY``): 32 bytes in url-safe Base64. Required to
@@ -767,6 +770,7 @@ class Settings(BaseSettings):
     )
     editor_role: str = Field(default="ai-skill-editor", min_length=1)
     admin_role: str = Field(default="ai-skill-admin", min_length=1)
+    space_creator_roles: Annotated[frozenset[str], NoDecode] = frozenset()
     # Owner-only private kits live under a per-owner subtree of this root
     # (never the public catalog), so a missed enumeration path cannot leak
     # them. In production, point this at a writable data volume.
@@ -895,7 +899,9 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("role_claims", "extra_ca_certs", mode="before")
+    @field_validator(
+        "role_claims", "extra_ca_certs", "space_creator_roles", mode="before"
+    )
     @classmethod
     def _split_comma_separated(cls, value: object) -> object:
         """Accept a comma-separated list in addition to a JSON array."""
@@ -1044,10 +1050,12 @@ class Settings(BaseSettings):
 
         The user of a server without sign-in holds them all.
 
-        :returns: The editor and admin role and the roles of all teams.
+        :returns: The editor and admin role, the roles that may create
+            spaces and the roles of all teams.
         """
         teams = {layer.role for layer in self.effective_layers if layer.role}
-        return frozenset({self.editor_role, self.admin_role, *teams})
+        named = {self.editor_role, self.admin_role}
+        return frozenset(named | self.space_creator_roles | teams)
 
     @property
     def effective_prompt_layers(self) -> list[KitLayerConfig]:

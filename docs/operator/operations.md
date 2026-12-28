@@ -52,7 +52,7 @@ It reads the kit catalog from `/data/kits`.
 | `/data/private-kits` | Private kits of the users |
 | `/data/private-prompts` | Private prompts of the users |
 | `/data/client_registry.json` | Registered API clients |
-| `/data/quartermaster.db` | Users, sessions and app tokens |
+| `/data/quartermaster.db` | Users, sessions, app tokens and spaces |
 | `/data/metrics.db` | Figures of the *Metrics* page |
 
 :::{important}

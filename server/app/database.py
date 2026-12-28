@@ -2,7 +2,8 @@
 The application's SQLite database (``QM_DATABASE_PATH``).
 
 It holds what must outlive a restart and is not a kit: today the tables of
-the sign-in library (``turnstile_*``), which it creates and migrates itself.
+the libraries ``turnstile`` (sign-in) and ``purveyor`` (spaces), which create
+and migrate them themselves.
 The figures of the Metrics page have a file of their own
 (:mod:`app.observability.local_store`).
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+import purveyor.migrate
 import turnstile.migrate
 from sqlalchemy import Engine
 from turnstile.database import make_engine
@@ -37,3 +39,4 @@ def prepare_database(path: Path) -> None:
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     turnstile.migrate.upgrade(get_engine(path))
+    purveyor.migrate.upgrade(get_engine(path))

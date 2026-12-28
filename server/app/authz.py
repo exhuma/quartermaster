@@ -86,6 +86,25 @@ def require_person() -> None:
         )
 
 
+def may_create_spaces() -> bool:
+    """Return whether the caller is a person who may create spaces: with one
+    of the roles in ``QM_SPACE_CREATOR_ROLES``, or anybody if it is empty."""
+    wanted = get_settings().space_creator_roles
+    return is_person() and (
+        not wanted or not wanted.isdisjoint(current_roles())
+    )
+
+
+def require_space_creator() -> None:
+    """FastAPI dependency letting only those through who may create spaces.
+
+    :raises AccessDeniedError: When the caller may not (→ 403).
+    """
+    require_person()
+    if not may_create_spaces():
+        raise AccessDeniedError("Your roles do not let you create spaces.")
+
+
 def require_admin() -> None:
     """FastAPI dependency letting only admins through.
 

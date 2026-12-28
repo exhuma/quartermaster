@@ -51,6 +51,7 @@ KIT = f"{MARK}-kit"
 #: Held by the company-wide layer and, with other content, by the hidden one.
 TWIN = "base-kit"
 
+NO_ID = "00000000-0000-0000-0000-000000000000"
 NO_TRANSIT = "Planning dinners for a private household."
 
 MEMBER = (f"{MARK}-role", EDITOR)
@@ -81,6 +82,11 @@ PARAMETERS: dict[str, tuple[str, ...]] = {
     "client_id": (KIT,),
     "job_id": ("{job_id}",),
     "path": (KIT,),
+    # A space holds no kits of a layer: what it may show is in test_spaces.py.
+    "space": (LAYER,),
+    "user_id": (KIT,),
+    "role": (MEMBER[0],),
+    "invitation_id": (NO_ID,),
 }
 
 #: A body for each route taking one, by method and the end of its path.
@@ -92,6 +98,19 @@ BODIES: dict[tuple[str, str], Any] = {
         "context": NO_TRANSIT,
     },
     ("POST", "/clients"): {"user_agent": KIT},
+    # No valid short name: the two servers share a database.
+    ("POST", "/spaces"): {"slug": f"-{LAYER}", "name": LAYER},
+    ("PUT", "/spaces/{space}"): {
+        "name": LAYER,
+        "description": "",
+        "accepts_shared_runners": True,
+    },
+    ("PUT", "/members/{user_id}"): {"permissions": ["read"]},
+    ("PUT", "/roles"): {"permissions": ["read"]},
+    ("POST", "/invitations"): {"permissions": ["read"]},
+    ("POST", "/invitation-previews"): {"token": KIT},
+    ("POST", "/memberships"): {"token": KIT},
+    ("PUT", "/manager"): {"user_id": KIT},
 }
 
 #: Figures over everybody's use of the server. They count what the hidden

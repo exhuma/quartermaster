@@ -52,6 +52,7 @@ from fastapi.responses import JSONResponse
 from fastmcp import Context, FastMCP
 from fastmcp.skills.provider import SkillCatalogProvider
 from mcp.types import ToolAnnotations
+from purveyor import errors as space_errors
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 from turnstile.web import add_error_handler
@@ -152,6 +153,9 @@ from app.routers import (
 )
 from app.routers import (
     search as search_router,
+)
+from app.routers import (
+    spaces as spaces_router,
 )
 from app.routers import (
     teams as teams_router,
@@ -1274,6 +1278,10 @@ _EXCEPTION_STATUS: dict[type[Exception], int] = {
     PromptNotFoundError: 404,
     PromptLayerNotFoundError: 404,
     PromptValidationError: 422,
+    space_errors.NotFoundError: 404,
+    space_errors.ForbiddenError: 403,
+    space_errors.ConflictError: 409,
+    space_errors.InvalidError: 422,
 }
 
 
@@ -1420,6 +1428,7 @@ def create_app() -> FastAPI:
     application.include_router(search_router.router)
     application.include_router(teams_router.router)
     application.include_router(offers_router.router)
+    application.include_router(spaces_router.router)
 
     add_error_handler(application)
     _register_exception_handlers(application)

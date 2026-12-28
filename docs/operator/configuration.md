@@ -102,6 +102,8 @@ The server does not start without these settings.
 : Optional, default `30`, at least `1`.
   The number of days without a sign-in after which the
   [app tokens](authentication.md#app-tokens) of a user stop.
+  If no manager of a space signed in for this time, an admin can appoint another
+  one.
 
 `QM_EXTRA_CA_CERTS`
 : Optional, default unset.
@@ -132,6 +134,12 @@ The server does not start without these settings.
 : Optional, default `ai-skill-editor`.
   The role that may change the mandatory kits, offers and subscriptions of the
   teams of the user.
+
+`QM_SPACE_CREATOR_ROLES`
+: Optional, default unset.
+  The roles that may create [spaces](../developer/contract.md#spaces), separated by
+  commas.
+  Without this setting, everybody who is signed in may create one.
 
 `QM_ROLE_CLAIMS`
 : Optional, default
@@ -208,7 +216,8 @@ Private prompts work without it.
 
 `QM_DATABASE_PATH`
 : Optional, default `/data/quartermaster.db`.
-  The SQLite database with the users, their sessions and the app tokens.
+  The SQLite database with the users, their sessions, the app tokens and the
+  spaces.
   The server creates it at the first start, and updates it when a new release
   needs that.
   It contains hashes of the app tokens, not the tokens.
