@@ -118,7 +118,19 @@ Do these steps before you start the new release:
 
    **Check:** after the start, you can sign in to the web UI and create an app
    token.
-9. **Ask users to remove the network drive** from their computers.
+9. **Decide where spaces may read from.**
+   The new release starts a [runner](operator/sources.md) that reads the git
+   repositories people add to their spaces, from every server that Quartermaster
+   can reach.
+   Everybody who is signed in can create a space.
+   If that is too much, use one of these:
+
+   - `QM_RUNNER_CONFIG` with the section `[hosts]` limits the servers.
+   - `QM_SPACE_CREATOR_ROLES` limits who can create a space.
+   - `QM_BUILT_IN_RUNNER=false` turns the runner off.
+
+   **Check:** `docker compose config` shows your choice.
+10. **Ask users to remove the network drive** from their computers.
 
 After the start:
 

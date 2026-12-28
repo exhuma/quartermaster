@@ -30,12 +30,6 @@ BOTH = ["manage", "read"]
 NO_ID = "00000000-0000-0000-0000-000000000000"
 
 
-@pytest.fixture()
-def person(full_app: FastAPI, provider: Any) -> Callable[..., Person]:
-    """``person(name, *roles)`` signs somebody in."""
-    return lambda name, *roles: Person(full_app, provider, name, *roles)
-
-
 def _leave_for(days: int, user: Person) -> None:
     """Make *user* somebody who last signed in *days* ago."""
     engine = get_engine(get_settings().database_path)
@@ -65,6 +59,9 @@ def test_a_hidden_space_answers_like_a_missing_one(
         "accepts_shared_runners": True,
         "permissions": READ,
         "user_id": root.id,
+        "adapter": "folder",
+        "settings": {"folder": "x"},
+        "order": [],
     }
     routes = [
         (method, re.sub(r"\{\w+_id\}", NO_ID, route.path), route)
@@ -73,7 +70,7 @@ def test_a_hidden_space_answers_like_a_missing_one(
         and "{space}" in route.path
         for method in route.methods - {"HEAD"}
     ]
-    assert len(routes) >= 12
+    assert len(routes) >= 20
     for method, path, route in routes:
         fields = (
             route.body_field.field_info.annotation if route.body_field else None

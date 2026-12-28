@@ -87,6 +87,8 @@ PARAMETERS: dict[str, tuple[str, ...]] = {
     "user_id": (KIT,),
     "role": (MEMBER[0],),
     "invitation_id": (NO_ID,),
+    "source_id": (NO_ID,),
+    "runner_id": (NO_ID,),
 }
 
 #: A body for each route taking one, by method and the end of its path.
@@ -98,7 +100,7 @@ BODIES: dict[tuple[str, str], Any] = {
         "context": NO_TRANSIT,
     },
     ("POST", "/clients"): {"user_agent": KIT},
-    # No valid short name: the two servers share a database.
+    # No valid names: the two servers share a database.
     ("POST", "/spaces"): {"slug": f"-{LAYER}", "name": LAYER},
     ("PUT", "/spaces/{space}"): {
         "name": LAYER,
@@ -111,6 +113,18 @@ BODIES: dict[tuple[str, str], Any] = {
     ("POST", "/invitation-previews"): {"token": KIT},
     ("POST", "/memberships"): {"token": KIT},
     ("PUT", "/manager"): {"user_id": KIT},
+    ("POST", "/sources"): {
+        "name": LAYER,
+        "adapter": "folder",
+        "settings": {"folder": KIT},
+    },
+    ("PUT", "/sources/{source_id}"): {
+        "name": LAYER,
+        "settings": {"folder": KIT},
+    },
+    ("PUT", "/source-order"): {"order": []},
+    ("POST", "/runners"): {"name": LAYER},
+    ("POST", "/shared-runners"): {"name": ""},
 }
 
 #: Figures over everybody's use of the server. They count what the hidden
@@ -119,6 +133,7 @@ TOTALS = ("/api/metrics/overview", "/metrics")
 
 OTHER_ROUTES = (
     "/kits",
+    "/api/runner",  # knows spaces and their sources only
     "/api/openapi.json",
     "/api/docs",
     "/docs/oauth2-redirect",

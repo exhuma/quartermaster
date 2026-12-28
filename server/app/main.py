@@ -48,6 +48,7 @@ from app.logging_config import configure_logging
 configure_logging()
 
 from fastapi import FastAPI, Request, Response
+from fastapi.concurrency import contextmanager_in_threadpool
 from fastapi.responses import JSONResponse
 from fastmcp import Context, FastMCP
 from fastmcp.skills.provider import SkillCatalogProvider
@@ -152,7 +153,13 @@ from app.routers import (
     private_prompts as private_prompts_router,
 )
 from app.routers import (
+    runners as runners_router,
+)
+from app.routers import (
     search as search_router,
+)
+from app.routers import (
+    sources as sources_router,
 )
 from app.routers import (
     spaces as spaces_router,
@@ -164,6 +171,8 @@ from app.sign_in import build_sign_in
 from app.skills.catalog import link_search_results
 from app.skills.guide import guide_skill
 from app.skills.provider import KitSkillProvider
+from app.spaces import RUNNER_PREFIX
+from app.spaces.runners import built_in_runner, runner_app
 from app.storage.kit_writes import KitPathError
 from app.telemetry import ContextSource
 from app.templating import load_asset
@@ -1344,6 +1353,9 @@ def create_app() -> FastAPI:
         ``resolve_kits`` selects by keyword only until warmup finishes in
         the background, then picks up embeddings automatically
         (``app.embeddings.is_ready``).
+
+        The built-in runner is a process of its own. It asks this server for
+        work as soon as the socket is open, and stops with it.
         """
         await run_in_threadpool(prepare_database, settings.database_path)
         try:
@@ -1351,7 +1363,10 @@ def create_app() -> FastAPI:
         except Exception:  # noqa: BLE001 - metrics must not block startup
             logger.warning("local metrics store init skipped", exc_info=True)
         _start_embeddings_warmup()
-        async with mcp_app.lifespan(app):
+        async with (
+            contextmanager_in_threadpool(built_in_runner(settings)),
+            mcp_app.lifespan(app),
+        ):
             yield
 
     # Swagger docs are enabled so the vendor media-type contract is
@@ -1429,6 +1444,10 @@ def create_app() -> FastAPI:
     application.include_router(teams_router.router)
     application.include_router(offers_router.router)
     application.include_router(spaces_router.router)
+    application.include_router(sources_router.router)
+    application.include_router(runners_router.router)
+    # Programs with tokens of their own call it, in a format of its own.
+    application.mount(RUNNER_PREFIX, runner_app(settings))
 
     add_error_handler(application)
     _register_exception_handlers(application)

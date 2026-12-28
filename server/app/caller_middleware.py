@@ -34,6 +34,7 @@ from turnstile.web import SignIn
 
 from app.config import Settings
 from app.identity import reset_caller, set_caller
+from app.spaces import is_runner_path
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,9 @@ _BASIC_CHALLENGE = 'Basic realm="Instructions metrics"'
 
 def _is_protected(path: str) -> bool:
     """Return whether *path* belongs to the REST API or the MCP mount."""
-    return path not in _PUBLIC and any(
+    if path in _PUBLIC or is_runner_path(path):
+        return False
+    return any(
         path == prefix or path.startswith(f"{prefix}/") for prefix in _PROTECTED
     )
 

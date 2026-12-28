@@ -7,7 +7,7 @@ import json
 import os
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.database import prepare_database
+from tests.space_people import Person
 
 # The kit catalog is external and QM_KITS_ROOT is required (no in-repo
 # fallback). app.main builds the app, which
@@ -43,6 +44,8 @@ os.environ.setdefault(
     "QM_DATABASE_PATH", f"{tempfile.mkdtemp(prefix='quartermaster-test-')}/db"
 )
 os.environ.setdefault("QM_RESOURCE_BASE_URL", "http://localhost:8000")
+# It is a process of its own, and asks a port that no test serves.
+os.environ.setdefault("QM_BUILT_IN_RUNNER", "false")
 
 
 _SIGNING_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -221,3 +224,9 @@ def full_app(
     get_settings.cache_clear()
     yield create_app()
     get_settings.cache_clear()
+
+
+@pytest.fixture()
+def person(full_app: FastAPI, provider: Any) -> Callable[..., Person]:
+    """``person(name, *roles)`` signs somebody in."""
+    return lambda name, *roles: Person(full_app, provider, name, *roles)

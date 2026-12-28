@@ -52,7 +52,7 @@ It reads the kit catalog from `/data/kits`.
 | `/data/private-kits` | Private kits of the users |
 | `/data/private-prompts` | Private prompts of the users |
 | `/data/client_registry.json` | Registered API clients |
-| `/data/quartermaster.db` | Users, sessions, app tokens and spaces |
+| `/data/quartermaster.db` | Users, sessions, app tokens, and spaces with the files of their sources |
 | `/data/metrics.db` | Figures of the *Metrics* page |
 
 :::{important}
@@ -152,6 +152,8 @@ They are lost when you replace it.
   Traefik does both by default.
   Otherwise the provider refuses the redirect address of the sign-in, or the
   server refuses every change in the web UI.
+- Allow requests of 30 seconds and bodies of 16 MB for `/api/runner/`, if you use
+  [runners on other machines](sources.md#a-runner-on-another-machine).
 - If the server is reachable from the internet, limit how often one address may
   call `/auth/login`.
   Each call stores a small record for ten minutes.
@@ -181,6 +183,7 @@ These addresses need a sign-in:
 | --- | --- | --- |
 | `/kits/mcp` | MCP server | Access token or app token |
 | `/api/` | REST API | Session of the web UI, access token or app token |
+| `/api/runner/` | [Runners](sources.md) get work and deliver files | Token of the runner |
 | `/metrics` | Prometheus metrics, if switched on | App token |
 
 The page at `/api/docs` loads its scripts from `cdn.jsdelivr.net`.
@@ -188,7 +191,7 @@ If you do not want public documentation, block `/docs/`, `/api/docs` and
 `/api/openapi.json` at the proxy.
 
 REST clients other than browsers must also register their User-Agent.
-This applies to `/api/` only.
+This applies to `/api/` only, and not to runners.
 *Connect → REST API* in the web UI has the steps.
 
 ## Check the installation

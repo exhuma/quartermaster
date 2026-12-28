@@ -116,7 +116,8 @@ uv sync --all-extras
    file, and the startup fails.
 
    ```bash
-   uv run uvicorn app.main:app --reload --env-file .env
+   uv run uvicorn app.main:app --reload --env-file .env \
+     --timeout-graceful-shutdown 1
    ```
 
 The server listens on <http://localhost:8000>.

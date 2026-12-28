@@ -14,8 +14,11 @@ from collections.abc import Collection, Iterator
 from typing import Annotated
 
 from fastapi import Depends
+from purveyor.cipher import Cipher
 from purveyor.errors import NotFoundError
 from purveyor.identity import Principal
+from purveyor.runners.service import RunnerService
+from purveyor.sources.service import SourceService
 from purveyor.spaces.models import RoleGrant
 from purveyor.spaces.service import SpacePolicy, SpaceService
 from sqlalchemy.orm import Session, sessionmaker
@@ -24,6 +27,7 @@ from app import authz
 from app.config import get_settings
 from app.database import get_engine
 from app.identity import current_caller
+from app.spaces.runners import space_cipher
 
 #: The kits and prompts of the space reach the agents of whoever has it. The
 #: library adds a permission of its own, to manage the space.
@@ -35,12 +39,15 @@ POLICY = SpacePolicy(permissions=frozenset({READ}))
 class Library:
     """The services over one session, whose transaction the caller ends."""
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, cipher: Cipher) -> None:
         """
         :param session: What the services read from and write to.
+        :param cipher: Encrypts the access tokens of sources.
         """
         self.session = session
         self.spaces = SpaceService(session, POLICY)
+        self.sources = SourceService(session, self.spaces, cipher)
+        self.runners = RunnerService(session, self.spaces)
 
     def link_role(
         self,
@@ -82,9 +89,10 @@ def open_library() -> Iterator[Library]:
     FastAPI dependency: the services, in a transaction that ends with the
     route. An error undoes everything.
     """
-    engine = get_engine(get_settings().database_path)
+    settings = get_settings()
+    engine = get_engine(settings.database_path)
     with sessionmaker(engine).begin() as session:
-        yield Library(session)
+        yield Library(session, space_cipher(settings))
 
 
 def _caller() -> Principal:

@@ -31,7 +31,11 @@ OPEN_TO_PEOPLE = (
     "/api/invitation-previews",
     "/api/memberships",
 )
-ONLY_FOR_ADMINS = ("/api/company-catalog", "/api/unmanaged-spaces")
+ONLY_FOR_ADMINS = (
+    "/api/company-catalog",
+    "/api/unmanaged-spaces",
+    "/api/shared-runners",
+)
 
 
 @pytest.fixture()

@@ -10,6 +10,8 @@ You use the published container image and do not build it.
   as Keycloak or Microsoft Entra ID, and register the clients.
 - **[Roles and teams](teams.md)**: decide who sees which kits, and who
   chooses the mandatory ones.
+- **[Sources and runners](sources.md)**: where the content of spaces comes from,
+  and what their managers can read from.
 - **[Kit layers](kit-layers.md)**: combine kits from several folders.
 - **[Observability](observability.md)**: metrics, traces and the dashboard for
   Grafana.
@@ -24,6 +26,7 @@ operations
 configuration
 authentication
 teams
+sources
 kit-layers
 observability
 ```

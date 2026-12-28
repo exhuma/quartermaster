@@ -11,8 +11,8 @@ Every authenticated request must come from an identifiable client:
   An unregistered one is refused with **403** and a pointer to that page.
 
 The gate covers **only the REST API** (``/api``). The MCP endpoint, the
-health probe, the OAuth well-known documents and the Swagger docs are all
-exempt. This uniquely identifies REST
+health probe, the OAuth well-known documents, the Swagger docs and the
+interface for runners are all exempt. This uniquely identifies REST
 clients; it is not a strong security gate (a client may spoof a browser
 ``User-Agent``).
 """
@@ -30,6 +30,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from app.config import get_settings
+from app.spaces import is_runner_path
 from app.storage import client_registry
 
 logger = logging.getLogger(__name__)
@@ -51,12 +52,17 @@ def _is_exempt(path: str) -> bool:
     Return whether a request bypasses the User-Agent gate.
 
     The gate covers only the REST API, so anything outside ``/api`` (the
-    MCP mount, health, well-known docs) is exempt, as are the Swagger docs.
+    MCP mount, health, well-known docs) is exempt, as are the Swagger docs
+    and the interface for runners, which have tokens of their own.
 
     :param path: Request path.
     :returns: ``True`` if the request bypasses the gate.
     """
-    return not path.startswith("/api/") or path in _SWAGGER_PATHS
+    return (
+        not path.startswith("/api/")
+        or path in _SWAGGER_PATHS
+        or is_runner_path(path)
+    )
 
 
 class UserAgentMiddleware(BaseHTTPMiddleware):

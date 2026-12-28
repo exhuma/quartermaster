@@ -49,7 +49,8 @@ The server runs them at startup, before it answers the first request
 (`app.database`).
 A failed migration stops the startup.
 
-`QM_ENCRYPTION_KEY` protects the secrets in the database.
+`QM_ENCRYPTION_KEY` protects the secrets in the database, such as sessions and
+the access tokens of sources.
 Each library gets its own key, derived from it (`app.keys`).
 
 ## Kit version resolution
@@ -183,7 +184,7 @@ For other teams, the kit does not exist.
 
 A space is a group of people and what they share.
 The library purveyor has the rules (`app.spaces`).
-Kits and prompts do not come from spaces yet.
+Its kits and prompts come from sources, but no agent gets them from there yet.
 
 **Permissions.**
 A person has them as a member, through a linked role of the identity provider,
@@ -210,6 +211,9 @@ not exist.
   A linked role puts the kits of the space into the agents of people who never
   agreed to that.
   Everybody who manages the space sees the links.
+- Managers add sources, and runners for the space.
+  Admins manage the shared runners, which work for every space that accepts
+  them.
 - A space always keeps a manager.
   If none of them signed in for `QM_APP_TOKEN_MAX_ABSENCE_DAYS`, an admin can
   appoint another user, who gets `manage` only.
@@ -220,6 +224,24 @@ The token of an invitation is a secret.
 It is in the body of requests, and in the part of the link after `#`, which
 browsers do not send.
 So it is never in an address that a server logs.
+
+**Sources and runners.**
+A source is a git repository, a GitLab server or a folder.
+Runners are programs that read sources and deliver their files, which the
+database keeps.
+They ask the server for work below `/api/runner`; the server never connects to
+them.
+[Sources and runners](docs/operator/sources.md) has the configuration.
+
+- Only the files that kits and prompts consist of arrive
+  (`app.spaces.runners.KIT_FILES`).
+- The API never returns the access token of a source.
+  It returns the token of a runner once, when a person creates it.
+- A space sees of a shared runner only what the space may use.
+- The server starts a runner of its own as a separate process, unless
+  `QM_BUILT_IN_RUNNER=false`.
+  With several worker processes, each starts one.
+  They are the same runner and share the work.
 
 ## Caller context
 
@@ -389,6 +411,10 @@ The server announces the extension and the `resources` capability.
 `GET /api/openapi.json` is the OpenAPI document, and `/api/docs` shows it.
 Both are public.
 
+- **Runners.**
+  `/api/runner` is the interface of purveyor for runners, with its own media
+  type, errors and version.
+  Nothing else in this section applies to it.
 - **Media type.**
   Each request must send `Accept: application/vnd.instructions+json; v=1`.
   The server answers 406 to a request without it, also for `application/json`
@@ -419,6 +445,8 @@ Both are public.
 - **Linked roles** of a space have the address
   `/api/spaces/{space}/roles?role=<name>`, because the name of a role can contain
   slashes.
+- **Order of sources.**
+  `PUT /api/spaces/{space}/source-order` replaces it as a whole.
 - **`PATCH`** does not exist.
   If you add it, use JSON Merge Patch (RFC 7386) with the vendor media type, and
   write the decision here first.
@@ -429,6 +457,8 @@ Both are public.
   job is complete.
   Jobs are in the memory of one process.
   They do not survive a restart.
+  `POST /api/spaces/{space}/sources/{id}/syncs` answers 202 with the source.
+  Its `activity` and `last_status` show the progress.
 - **Rights.**
   403 means that the caller sees the resource but may not change it.
   404 means that the resource does not exist or that the caller may not see it,
@@ -468,6 +498,8 @@ Both are public.
   There is no code for one provider only.
 - **Protected paths.**
   `/api` and `/kits` need a credential.
+  Below `/api/runner`, this is the token of a runner, which purveyor checks.
+  This token opens nothing else, and no other credential opens `/api/runner`.
   `/metrics` needs an app token, unless `QM_METRICS_ALLOW_ANONYMOUS=true`.
   These paths are public: the web UI, `/auth`, `/changelog.json`, `/docs`,
   `/api/docs`, `/api/openapi.json`, the health probes and `/.well-known/`.

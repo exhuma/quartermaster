@@ -506,6 +506,13 @@ class Settings(BaseSettings):
     :param space_creator_roles: Roles that may create spaces
         (``QM_SPACE_CREATOR_ROLES``, comma-separated). Without any, everybody
         who is signed in may.
+    :param built_in_runner: Whether the server starts a runner of its own,
+        which reads the sources of the spaces that accept shared runners
+        (``QM_BUILT_IN_RUNNER``, default on).
+    :param runner_config: Configuration file of that runner, for folders,
+        access tokens and the hosts it may read from (``QM_RUNNER_CONFIG``).
+    :param serve_port: Port on which this server listens (``QM_SERVE_PORT``),
+        where the built-in runner asks for work. It does not change the port.
     :param encryption_key: Key that encrypts the secrets in the database, such
         as the provider's tokens of a browser session
         (``QM_ENCRYPTION_KEY``): 32 bytes in url-safe Base64. Required to
@@ -520,7 +527,7 @@ class Settings(BaseSettings):
         sign-in, however active it is (``QM_SESSION_MAX_HOURS``).
     :param extra_ca_certs: PEM files, and folders with ``*.pem`` and ``*.crt``
         files, whose certificate authorities the server trusts besides the
-        usual ones when it calls the identity provider
+        usual ones when it calls the identity provider or reads a source
         (``QM_EXTRA_CA_CERTS``, comma-separated).
     :param kits_root: Path to a single-root kit catalog directory.
         Single-root option; set ``QM_KITS_ROOT`` when you have one catalog.
@@ -771,6 +778,10 @@ class Settings(BaseSettings):
     editor_role: str = Field(default="ai-skill-editor", min_length=1)
     admin_role: str = Field(default="ai-skill-admin", min_length=1)
     space_creator_roles: Annotated[frozenset[str], NoDecode] = frozenset()
+    # Runners read the sources of spaces (app/spaces/runners.py).
+    built_in_runner: bool = True
+    runner_config: Path | None = None
+    serve_port: int = Field(default=8000, ge=1, le=65535)
     # Owner-only private kits live under a per-owner subtree of this root
     # (never the public catalog), so a missed enumeration path cannot leak
     # them. In production, point this at a writable data volume.
@@ -885,6 +896,7 @@ class Settings(BaseSettings):
         "version_policy_file",
         "known_tools_file",
         "mcp_instructions_file",
+        "runner_config",
         mode="before",
     )
     @classmethod

@@ -28,6 +28,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.logging_config import clear_correlation_id, set_correlation_id
+from app.spaces import is_runner_path
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,12 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             )
             clear_correlation_id()
             raise
-        logger.info(
+        # A runner asks for work twice a minute, all day.
+        routine = (
+            is_runner_path(request.url.path) and response.status_code < 400
+        )
+        logger.log(
+            logging.DEBUG if routine else logging.INFO,
             "%s %s from %s -> %d (%.1f ms)",
             request.method,
             request.url.path,

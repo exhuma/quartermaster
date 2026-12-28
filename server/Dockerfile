@@ -148,6 +148,13 @@ RUN /app/.venv/bin/sphinx-build -W -b html docs docs/_build/html
 # ---------------------------------------------------------------------------
 FROM python:3.14-slim AS final
 
+# The built-in runner reads the sources of spaces with git, which needs ssh for
+# addresses that start with ssh://.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends \
+       ca-certificates git openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+
 # Run as a non-root user for defence-in-depth. Give it a real home directory:
 # libraries that cache under $HOME (notably huggingface_hub and its xet
 # downloader, which write chunk caches + logs to ~/.cache/huggingface
@@ -215,5 +222,9 @@ EXPOSE 8000
 
 VOLUME ["/data/kits"]
 
+# A runner always keeps a request open while it waits for work. Without a limit,
+# stopping would take until this ends, and Docker kills the server after ten
+# seconds.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", \
-     "--proxy-headers", "--forwarded-allow-ips=*"]
+     "--proxy-headers", "--forwarded-allow-ips=*", \
+     "--timeout-graceful-shutdown", "5"]

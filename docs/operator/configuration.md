@@ -63,7 +63,8 @@ The server does not start without these settings.
   The key that encrypts the secrets in the [database](#files-with-state): 32
   bytes in url-safe Base64.
   Create one with `openssl rand -base64 32 | tr '+/' '-_'`.
-  If you change it, everybody must sign in again.
+  If you change it, everybody must sign in again, and the
+  [access tokens](sources.md#access-tokens) of sources must be entered again.
 
 ## Sign-in
 
@@ -108,8 +109,9 @@ The server does not start without these settings.
 `QM_EXTRA_CA_CERTS`
 : Optional, default unset.
   Certificate authorities that the server trusts besides the usual ones when it
-  connects to the identity provider.
-  Set it if the provider uses an internal certificate authority.
+  connects to the identity provider, and when the
+  [built-in runner](sources.md#the-built-in-runner) reads a source.
+  Set it if one of them uses an internal certificate authority.
   Give the paths of PEM files, or of folders with `.pem` and `.crt` files,
   separated by commas.
   If a path does not exist, the server does not start.
@@ -208,6 +210,28 @@ Private prompts work without it.
   The default is inside the container, and its content is lost when you replace
   the container.
 
+## Sources of spaces
+
+[Sources and runners](sources.md) describes them.
+
+`QM_BUILT_IN_RUNNER`
+: Optional, default `true`.
+  `false` turns off the runner that comes with the server.
+  Then only runners on other machines read sources.
+
+`QM_RUNNER_CONFIG`
+: Optional, default unset.
+  The configuration file of the built-in runner: folders, access tokens and the
+  servers it may read from.
+  Without it, the runner reads from every server, and offers no folders.
+  If the file has a mistake, the server does not start.
+
+`QM_SERVE_PORT`
+: Optional, default `8000`.
+  The port at which the built-in runner finds this server on the same machine.
+  Set it only if you start the server on another port.
+  It does not change the port of the server.
+
 ## Files with state
 
 `QM_CLIENT_REGISTRY_PATH`
@@ -216,8 +240,8 @@ Private prompts work without it.
 
 `QM_DATABASE_PATH`
 : Optional, default `/data/quartermaster.db`.
-  The SQLite database with the users, their sessions, the app tokens and the
-  spaces.
+  The SQLite database with the users, their sessions, the app tokens, and the
+  spaces with the files of their sources.
   The server creates it at the first start, and updates it when a new release
   needs that.
   It contains hashes of the app tokens, not the tokens.
