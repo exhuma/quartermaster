@@ -49,7 +49,13 @@ const entries = computed(() => [
   {
     title: 'Spaces',
     to: { name: 'spaces' },
-    pages: ['spaces', 'space', 'unmanaged-spaces', 'invitation'],
+    pages: [
+      'spaces',
+      'space',
+      'shared-runners',
+      'unmanaged-spaces',
+      'invitation',
+    ],
   },
   {
     title: 'Prompts',

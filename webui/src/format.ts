@@ -13,6 +13,15 @@ export function formatDate(iso: string | null | undefined): string {
   })
 }
 
+/** Return an ISO timestamp as a short local date and time. */
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return ''
+  return new Date(iso).toLocaleString(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  })
+}
+
 /** Return names as one phrase, cut to *max*: "Legal, Events and 3 more". */
 export function inShort(names: string[], max = 3): string {
   const shown = names.slice(0, max)

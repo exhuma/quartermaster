@@ -77,8 +77,8 @@ describes the complete format.
 3. Create the container again.
    A mistake in the file stops the startup.
 
-**Check:** an admin sees the runner `built-in` as online, with the names of the
-folders and tokens, in the answer of `GET /api/shared-runners`.
+**Check:** an admin opens *Spaces* → *Shared runners* and sees `built-in` as
+online, with the names of the folders and tokens.
 
 :::{warning}
 The built-in runner is in the network of the server.
@@ -92,7 +92,7 @@ a runner in another network.
 The built-in runner is *shared*: it works for every space, except those whose
 managers refuse shared runners.
 Set `QM_BUILT_IN_RUNNER=false` to turn it off.
-After that, an admin can delete it from the list of shared runners.
+After that, an admin can delete it under *Shared runners*.
 
 ## A runner on another machine
 
@@ -102,8 +102,9 @@ The runner connects to Quartermaster, never the other way round.
 
 1. Create the runner and copy its token.
    The server shows it only once.
-   An admin creates a shared runner, and a manager one for a single space.
-2. Start the runner:
+   An admin creates a shared runner under *Spaces* → *Shared runners*, and a
+   manager one for a single space on the page of the space.
+2. Start the runner with the command that the page shows:
 
    ```bash
    docker run --detach --restart unless-stopped --name runner \
@@ -112,7 +113,8 @@ The runner connects to Quartermaster, never the other way round.
      ghcr.io/exhuma/purveyor-runner:0.2.0
    ```
 
-**Check:** the log of the runner shows `Registered`.
+**Check:** the log of the runner shows `Registered`, and the page shows the
+runner as online.
 
 The reverse proxy must let `/api/runner/` through without a sign-in of its own,
 and allow requests that stay open for 30 seconds.

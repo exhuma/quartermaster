@@ -48,7 +48,8 @@ onUnmounted(() => {
     @update:model-value="emit('close')"
   >
     <v-card tag="form" :title="title" @submit.prevent="send">
-      <v-card-text class="d-flex flex-column ga-4">
+      <!-- The padding keeps the label of the first field from being cut. -->
+      <v-card-text class="d-flex flex-column ga-4 pt-2">
         <slot />
         <p v-if="error" class="text-error" role="alert">{{ error }}</p>
       </v-card-text>

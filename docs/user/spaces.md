@@ -74,6 +74,57 @@ Nobody is asked, so only an admin who also manages the space can link, change
 or unlink a role.
 Every manager sees the linked roles.
 
+## Add a source
+
+A *source* is where the kits and prompts of the space are kept: a git
+repository, groups and projects of a GitLab server, or a folder.
+You change the kits there, not in Quartermaster.
+
+1. Open the space and select *Add a source*.
+2. Select the kind of source, and enter a name and the address.
+3. If not everybody can read the source, select an *Access token*:
+   - *A token that a runner has* is set up by your operator, who gives you its
+     name.
+   - *A token that I enter* is stored encrypted.
+     Use one that can only read.
+4. Select *Add source*.
+
+**Check:** after a short time, the source shows how many files were read.
+
+The menu *Change* of a source has more:
+
+- *Read now* does not wait for the next time.
+- *Settings* changes the address, the token and how often the source is read.
+- *Move up* and *Move down* change the order of the sources.
+- *Remove* also removes the kits of this source from the space.
+
+If something is wrong, the source shows the problems.
+If the whole source cannot be read, the files from the last time stay.
+
+:::{warning}
+Other managers of the space can get a token that you enter, with a runner of
+their own.
+Do not enter a token that they must not have.
+:::
+
+## Runners
+
+A *runner* is the program that reads the sources.
+Usually you need nothing here: the server has a shared runner.
+Add your own if the shared runner cannot reach a source:
+
+1. Select *New runner* and enter a name.
+2. Copy the command and run it on a machine that reaches the source and
+   Quartermaster.
+   The page shows the token only once.
+
+**Check:** the runner is shown as online.
+
+Your own runner needs a [configuration](../operator/sources.md#the-built-in-runner)
+for folders and access tokens.
+If shared runners must not read the sources of the space, turn them off in the
+*Settings* of the space.
+
 ## For admins
 
 - **Being an admin gives you no access** to a space.
@@ -83,3 +134,5 @@ Every manager sees the linked roles.
   Select *Appoint* and enter the user id of the new manager.
   Everybody finds their own user id in the menu with their name.
   The new manager does not get the kits.
+- *Shared runners* lists the runners that work for all spaces that accept them.
+  [Sources and runners](../operator/sources.md) describes how to set them up.

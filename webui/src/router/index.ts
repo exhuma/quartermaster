@@ -68,6 +68,12 @@ const router = createRouter({
     },
     {
       // Not below `/spaces`, where every name may be a space.
+      path: '/admin/shared-runners',
+      name: 'shared-runners',
+      component: () => import('@/views/SpacesView.vue'),
+      meta: requiresAuth,
+    },
+    {
       path: '/admin/unmanaged-spaces',
       name: 'unmanaged-spaces',
       component: () => import('@/views/SpacesView.vue'),

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import RunnersSection from '@/components/spaces/RunnersSection.vue'
 import SpaceDialog from '@/components/spaces/SpaceDialog.vue'
 import SpaceList from '@/components/spaces/SpaceList.vue'
 import SpacePane from '@/components/spaces/SpacePane.vue'
@@ -41,6 +42,13 @@ onMounted(fetchSpaces)
 
     <v-alert v-if="error" type="error" class="mb-4" :text="error" />
     <UnmanagedSpaces v-if="route.name === 'unmanaged-spaces'" />
+    <div v-else-if="route.name === 'shared-runners'" class="runners">
+      <h1 class="mb-4">Shared runners</h1>
+      <RunnersSection
+        :space="null"
+        note="They read the sources of every space that accepts shared runners."
+      />
+    </div>
     <SpacePane v-else-if="slug" :key="slug" :slug="slug" />
     <p v-else class="intro text-medium-emphasis">
       A space is a group of people who share kits and prompts. They come from
@@ -52,6 +60,10 @@ onMounted(fetchSpaces)
 </template>
 
 <style scoped>
+.runners {
+  max-width: 1100px;
+}
+
 .intro {
   max-width: 640px;
 }

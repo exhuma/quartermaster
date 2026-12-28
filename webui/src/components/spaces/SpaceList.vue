@@ -45,6 +45,11 @@ const emit = defineEmits<{
   <v-list v-if="admin" aria-labelledby="admin-heading" role="group">
     <v-list-subheader id="admin-heading">For admins</v-list-subheader>
     <v-list-item
+      :to="{ name: 'shared-runners' }"
+      title="Shared runners"
+      color="primary"
+    />
+    <v-list-item
       :to="{ name: 'unmanaged-spaces' }"
       title="Spaces without a manager"
       color="primary"

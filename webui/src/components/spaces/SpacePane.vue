@@ -9,6 +9,8 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import InvitationsSection from '@/components/spaces/InvitationsSection.vue'
 import MembersSection from '@/components/spaces/MembersSection.vue'
 import RolesSection from '@/components/spaces/RolesSection.vue'
+import RunnersSection from '@/components/spaces/RunnersSection.vue'
+import SourcesSection from '@/components/spaces/SourcesSection.vue'
 import SpaceDialog from '@/components/spaces/SpaceDialog.vue'
 import { useSpace } from '@/composables/useSpace'
 import { useSpaces } from '@/composables/useSpaces'
@@ -90,7 +92,8 @@ async function remove(): Promise<void> {
       {{ own }} Short name: <code>{{ space.slug }}</code>
     </p>
 
-    <div class="mt-6">
+    <div v-if="manages" class="mt-6"><SourcesSection :space="space" /></div>
+    <div :class="manages ? 'mt-8' : 'mt-6'">
       <MembersSection
         :space="space"
         :manages="manages"
@@ -101,6 +104,16 @@ async function remove(): Promise<void> {
       <div class="mt-8"><InvitationsSection :space="space" /></div>
       <div class="mt-8">
         <RolesSection :space="space" @own-permissions="reload" />
+      </div>
+      <div class="mt-8">
+        <!-- Changing the settings changes which runners there are. -->
+        <RunnersSection
+          :key="String(space.accepts_shared_runners)"
+          :space="space.slug"
+          :note="`They read the sources. This space ${
+            space.accepts_shared_runners ? 'accepts' : 'does not accept'
+          } shared runners, which you can change in its settings.`"
+        />
       </div>
     </template>
 
