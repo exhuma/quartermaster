@@ -405,6 +405,7 @@ Both are public.
 | 409 | Conflict, a broken kit or a malformed `catalog.toml` |
 | 422 | Invalid content |
 | 429 | Too many requests |
+| 503 | The identity provider does not answer |
 
 ## Authentication
 
@@ -424,8 +425,9 @@ Both are public.
   provider changes them.
   A token must have the correct `iss` and `aud`, a valid `exp` and the user id
   claim.
-  If the provider does not answer and the server cannot check a token, it
-  rejects the token.
+  If the server cannot check a token because the provider does not answer, it
+  answers 503.
+  A 401 would tell the client to sign in again, which does not help.
 - **Why middleware.**
   The MCP endpoint is a mounted ASGI application, not a FastAPI route.
   Therefore a route dependency cannot protect it.

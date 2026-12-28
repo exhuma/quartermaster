@@ -13,6 +13,7 @@ import binascii
 import logging
 import math
 from collections.abc import Awaitable, Callable, Collection, Mapping
+from http.client import HTTPException
 from typing import Any
 
 import httpx
@@ -118,6 +119,7 @@ def _issued_at(claims: Mapping[str, Any]) -> float | None:
     return issued if math.isfinite(issued) else None
 
 
+_IDP_UNAVAILABLE = "Authentication service temporarily unavailable"
 _COPILOT_CLIENT_ID_HEADER = "X-Client-Id"
 _COPILOT_CLIENT_SECRET_HEADER = "X-Client-Secret"
 
@@ -254,7 +256,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         """
-        Authenticate the request and pass it through, or return 401.
+        Authenticate the request and pass it through, or return an error.
 
         :param request: Incoming HTTP request.
         :param call_next: Next middleware or route handler.
@@ -279,13 +281,12 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         """
-        Validate the bearer token and pass the request through, or
-        return 401.
+        Validate the credential and pass the request through, or return
+        401, or 503 when the identity provider is needed but unavailable.
 
         :param request: Incoming HTTP request.
         :param call_next: Next middleware or route handler.
-        :returns: The downstream response, or a 401 JSON response on
-            authentication failure.
+        :returns: The downstream response, or a JSON error response.
         :raises OwnerAbsentError: For an app token of an absent owner.
         """
         logger.debug(
@@ -363,17 +364,11 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 return self._unauthorized(
                     "Invalid token", self._www_authenticate
                 )
-            except Exception as exc:  # noqa: BLE001
-                # Discovery and JWKS failures (network errors, unexpected
-                # provider responses) must not silently pass.
-                logger.warning(
-                    "Token validation failed (identity provider): %s",
-                    exc,
-                    exc_info=True,
-                )
-                return self._unauthorized(
-                    "Token validation failed", self._www_authenticate
-                )
+            except IDPUnavailableError as exc:
+                # Not a 401: that would tell clients to sign in again,
+                # although nothing is known to be wrong with the token.
+                logger.warning("Cannot check a bearer token: %s", exc)
+                return self._service_unavailable(_IDP_UNAVAILABLE)
 
             # Expose the caller identity to routes (e.g. app-token minting)
             # and, via scope["state"], to IdentityMiddleware. Ownership keys
@@ -415,9 +410,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                         )
                         return await call_next(request)
                 except IDPUnavailableError:
-                    return self._service_unavailable(
-                        "Authentication service temporarily unavailable"
-                    )
+                    return self._service_unavailable(_IDP_UNAVAILABLE)
                 return self._unauthorized(
                     "Invalid Copilot header credentials",
                     self._www_authenticate,
@@ -588,7 +581,8 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         :param token: Raw bearer token value.
         :returns: Decoded JWT claims, including a usable user id.
         :raises jwt.PyJWTError: If token validation fails.
-        :raises IDPUnavailableError: If the provider's metadata is missing.
+        :raises IDPUnavailableError: If the provider's metadata or signing
+            keys cannot be loaded.
         """
         if _select_token_validation_mode(token, self._settings) == (
             "dev-shared-secret"
@@ -597,7 +591,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         else:
             claims = jwt.decode(
                 token,
-                self._signing_keys().get_signing_key_from_jwt(token).key,
+                self._signing_key(token),
                 algorithms=["RS256", "ES256"],
                 issuer=self._settings.oidc_issuer,
                 audience=self._settings.oidc_audience,
@@ -610,6 +604,35 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 f"(QM_OIDC_USER_ID_CLAIM)"
             )
         return claims
+
+    def _signing_key(self, token: str) -> Any:
+        """
+        Return the provider's key that a token names in its header.
+
+        :param token: Raw bearer token value.
+        :returns: The public key.
+        :raises jwt.PyJWTError: If the provider has no such key.
+        :raises IDPUnavailableError: If the provider's metadata or signing
+            keys cannot be loaded.
+        """
+        client = self._signing_keys()
+        try:
+            return client.get_signing_key_from_jwt(token).key
+        except (
+            # PyJWT counts these two among the errors of an invalid token.
+            jwt.PyJWKClientConnectionError,
+            jwt.PyJWKSetError,
+            # It lets a broken connection or a body that is not JSON through.
+            OSError,
+            HTTPException,
+            ValueError,
+        ) as exc:
+            # PyJWT keeps an unusable answer as long as a good one.
+            if client.jwk_set_cache:
+                client.jwk_set_cache.put(None)  # type: ignore[arg-type]
+            raise IDPUnavailableError(
+                f"Cannot read the signing keys at {client.uri}: {exc}"
+            ) from exc
 
     def _signing_keys(self) -> PyJWKClient:
         """
