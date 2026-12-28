@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The kits of other teams a team subscribes to.
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
-import TeamRow from '@/components/teams/TeamRow.vue'
-import TeamSection from '@/components/teams/TeamSection.vue'
+import ListRow from '@/components/ListRow.vue'
+import ListSection from '@/components/ListSection.vue'
 import { teamKitRoute } from '@/composables/useKits'
 import { useRowRemoval } from '@/composables/useRowRemoval'
 import { useTeamCatalog } from '@/composables/useTeamCatalog'
@@ -54,7 +54,7 @@ function unsubscribe({ address }: Subscription): Promise<void> {
 </script>
 
 <template>
-  <TeamSection
+  <ListSection
     :heading-id="HEADING"
     title="Kits from other teams"
     :count="page.subscriptions.length"
@@ -64,7 +64,7 @@ function unsubscribe({ address }: Subscription): Promise<void> {
       <v-btn color="primary" :to="{ name: 'offers' }">See all offers</v-btn>
     </template>
 
-    <TeamRow
+    <ListRow
       v-for="subscription in page.subscriptions"
       :id="`subscription-${subscription.address}`"
       :key="subscription.address"
@@ -102,9 +102,9 @@ function unsubscribe({ address }: Subscription): Promise<void> {
           Unsubscribe
         </v-btn>
       </template>
-    </TeamRow>
-    <TeamRow v-if="!page.subscriptions.length" title="No subscription yet." />
-  </TeamSection>
+    </ListRow>
+    <ListRow v-if="!page.subscriptions.length" title="No subscription yet." />
+  </ListSection>
 
   <ConfirmDialog
     :model-value="!!asking"

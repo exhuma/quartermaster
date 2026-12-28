@@ -1,4 +1,4 @@
-// Taking a row off a list on a team's page: ask first, then change it on the
+// Taking a row off a `ListSection`: ask first, then change it on the
 // server, and show why when that fails.
 
 import { nextTick, ref } from 'vue'

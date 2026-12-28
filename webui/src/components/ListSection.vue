@@ -1,10 +1,10 @@
 <script setup lang="ts">
-// A titled list of rows on a team's page, with one action beside the title.
+// A titled list of rows, with one action beside the title.
 defineProps<{
   /** The id of the title, which takes the focus when a row is gone. */
   headingId: string
   title: string
-  /** How many kits the section is about. */
+  /** How many entries the section is about. */
   count: number
   /** One sentence below the title. */
   note: string
@@ -12,7 +12,7 @@ defineProps<{
 defineSlots<{
   /** The button beside the title. */
   action(): unknown
-  /** The rows, each a `TeamRow`. */
+  /** The rows, each a `ListRow`. */
   default(): unknown
 }>()
 </script>

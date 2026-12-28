@@ -6,10 +6,10 @@ import { computed, nextTick, ref } from 'vue'
 
 import { errorMessage } from '@/api'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import ListRow from '@/components/ListRow.vue'
+import ListSection from '@/components/ListSection.vue'
 import AddMandatoryDialog from '@/components/teams/AddMandatoryDialog.vue'
 import MandatoryState from '@/components/teams/MandatoryState.vue'
-import TeamRow from '@/components/teams/TeamRow.vue'
-import TeamSection from '@/components/teams/TeamSection.vue'
 import { teamKitRoute } from '@/composables/useKits'
 import { useTeamCatalog } from '@/composables/useTeamCatalog'
 import type { MandatoryKit, TeamPage, UnseenEntry } from '@/types/team'
@@ -156,7 +156,7 @@ function onRemove(row: Row): void {
 </script>
 
 <template>
-  <TeamSection
+  <ListSection
     :heading-id="HEADING"
     title="What agents get"
     :count="gets.mandatory.length + gets.other_kits"
@@ -173,7 +173,7 @@ function onRemove(row: Row): void {
       </v-btn>
     </template>
 
-    <TeamRow
+    <ListRow
       v-for="row in rows"
       :id="rowId(row.address)"
       :key="row.address"
@@ -215,16 +215,16 @@ function onRemove(row: Row): void {
           Remove
         </v-btn>
       </template>
-    </TeamRow>
-    <TeamRow v-if="!rows.length" title="No kit is mandatory yet." />
-    <TeamRow v-if="gets.other_kits" :title="others">
+    </ListRow>
+    <ListRow v-if="!rows.length" title="No kit is mandatory yet." />
+    <ListRow v-if="gets.other_kits" :title="others">
       {{ gets.other_kits === 1 ? 'when it matches' : 'when they match' }} the
       task
       <template #action>
         <v-btn color="primary" :to="{ name: 'kits' }">Browse kits</v-btn>
       </template>
-    </TeamRow>
-  </TeamSection>
+    </ListRow>
+  </ListSection>
 
   <AddMandatoryDialog
     v-if="adding"

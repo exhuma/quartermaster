@@ -3,10 +3,10 @@
 import { ref } from 'vue'
 
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import ListRow from '@/components/ListRow.vue'
+import ListSection from '@/components/ListSection.vue'
 import OfferDialog from '@/components/teams/OfferDialog.vue'
 import TeamChips from '@/components/teams/TeamChips.vue'
-import TeamRow from '@/components/teams/TeamRow.vue'
-import TeamSection from '@/components/teams/TeamSection.vue'
 import { teamKitRoute } from '@/composables/useKits'
 import { focusOn, useRowRemoval } from '@/composables/useRowRemoval'
 import { useTeamCatalog } from '@/composables/useTeamCatalog'
@@ -56,7 +56,7 @@ function withdraw({ kit }: TeamOffer): Promise<void> {
 </script>
 
 <template>
-  <TeamSection
+  <ListSection
     :heading-id="HEADING"
     :title="`Kits ${page.title} offers`"
     :count="page.offers.length"
@@ -73,7 +73,7 @@ function withdraw({ kit }: TeamOffer): Promise<void> {
       </v-btn>
     </template>
 
-    <TeamRow
+    <ListRow
       v-for="offer in page.offers"
       :id="rowId(offer.kit)"
       :key="offer.kit"
@@ -101,9 +101,9 @@ function withdraw({ kit }: TeamOffer): Promise<void> {
           Withdraw
         </v-btn>
       </template>
-    </TeamRow>
-    <TeamRow v-if="!page.offers.length" title="No kit is offered yet." />
-  </TeamSection>
+    </ListRow>
+    <ListRow v-if="!page.offers.length" title="No kit is offered yet." />
+  </ListSection>
 
   <OfferDialog v-if="adding" :page="page" @offered="offered" @close="close" />
   <ConfirmDialog

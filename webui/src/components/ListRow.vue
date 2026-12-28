@@ -1,10 +1,10 @@
 <script setup lang="ts">
-// One row on a team's page: a kit, what holds for it, and what can be done.
+// One row of a `ListSection`: a thing, what holds for it, and what can be done.
 import type { RouteLocationRaw } from 'vue-router'
 
 defineProps<{
   title: string
-  /** The kit's page; none for something that cannot be opened. */
+  /** Its page; none for something that cannot be opened. */
   to?: RouteLocationRaw
   /** Shown on hover. */
   description?: string
@@ -12,7 +12,7 @@ defineProps<{
   error?: string
 }>()
 defineSlots<{
-  /** What holds for the kit. */
+  /** What holds for it. */
   default(): unknown
   /** The button of the row. */
   action?(): unknown
