@@ -45,6 +45,16 @@ describe('agentGuides', () => {
     expect(snippets('claude-chat', 'qm-cli')).toContain('qm-cli')
   })
 
+  it('gives VS Code the portable file with the client id', () => {
+    const [file, block] = snippets('vs-code', 'qm-cli').split('\n##')
+    expect(block).toBeDefined()
+    expect(JSON.parse(file)).toEqual({
+      mcpServers: {
+        [MCP_SERVER_NAME]: { type: 'http', url, oauthClientId: 'qm-cli' },
+      },
+    })
+  })
+
   it('gives Copilot on GitHub an app token from a secret it can read', () => {
     const { mcpServers } = JSON.parse(snippets('copilot').split('\n##')[0])
     expect(mcpServers[MCP_SERVER_NAME]).toMatchObject({

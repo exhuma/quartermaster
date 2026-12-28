@@ -123,19 +123,22 @@ function claudeChat(url: string, clientId: string | null): GuideStep[] {
   ]
 }
 
+// `.mcp.json` in the root of the project, which other agents read as well.
 function vsCode(url: string, clientId: string | null): GuideStep {
   const server = {
     type: 'http',
     url,
-    ...(clientId ? { oauth: { clientId } } : {}),
+    ...(clientId ? { oauthClientId: clientId } : {}),
   }
   return {
     title: 'Add the server',
-    text: 'VS Code opens the browser to sign you in.',
+    text:
+      'Create this file in the root of your project. VS Code opens the ' +
+      'browser to sign you in. The file has no secrets, so you can commit it.',
     snippets: [
       {
-        file: '.vscode/mcp.json',
-        code: json({ servers: { [MCP_SERVER_NAME]: server } }),
+        file: '.mcp.json',
+        code: json({ mcpServers: { [MCP_SERVER_NAME]: server } }),
       },
     ],
   }

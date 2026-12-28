@@ -173,11 +173,11 @@ Context for Quartermaster: Planning meals and shopping for a private household.
 
 ## VS Code
 
-1. Create the file `.vscode/mcp.json` in your project:
+1. Create the file `.mcp.json` in the root of your project:
 
    ```json
    {
-     "servers": {
+     "mcpServers": {
        "quartermaster": {
          "type": "http",
          "url": "https://qm.example.com/kits/mcp"
@@ -190,13 +190,11 @@ Context for Quartermaster: Planning meals and shopping for a private household.
 
    ```json
    {
-     "servers": {
+     "mcpServers": {
        "quartermaster": {
          "type": "http",
          "url": "https://qm.example.com/kits/mcp",
-         "oauth": {
-           "clientId": "<client-id>"
-         }
+         "oauthClientId": "<client-id>"
        }
      }
    }
@@ -205,37 +203,12 @@ Context for Quartermaster: Planning meals and shopping for a private household.
 2. Start the server in VS Code.
    VS Code opens the browser to sign you in.
 
-To use an [app token](#app-token) instead, let VS Code ask for it:
+You can commit this file, because it contains no secret.
 
-```json
-{
-  "inputs": [
-    {
-      "type": "promptString",
-      "id": "quartermaster-token",
-      "description": "Quartermaster app token",
-      "password": true
-    }
-  ],
-  "servers": {
-    "quartermaster": {
-      "type": "http",
-      "url": "https://qm.example.com/kits/mcp",
-      "headers": {
-        "Authorization": "Bearer ${input:quartermaster-token}"
-      }
-    }
-  }
-}
-```
-
-You can commit these files, because they contain no secret.
-
-The Copilot harness of VS Code reads another file, `.mcp.json` in the root of
-the project.
-See the
-[MCP configuration reference](https://code.visualstudio.com/docs/copilot/reference/mcp-configuration)
-of VS Code for its format.
+:::{note}
+VS Code also reads `.vscode/mcp.json`, which has another format.
+From February 2027 on it no longer does.
+:::
 
 ## opencode
 

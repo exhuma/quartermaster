@@ -128,6 +128,10 @@ After the start:
   need an app token.
   [Connect your agent](user/connecting-an-agent.md#copilot-coding-agent) has the
   configuration.
+- **VS Code:** move the server from `.vscode/mcp.json` to `.mcp.json` in the root
+  of the project before February 2027.
+  VS Code then stops reading the old file.
+  [Connect your agent](user/connecting-an-agent.md#vs-code) has the new format.
 - **Private kits and private prompts** are in the folders `QM_PRIVATE_KITS_ROOT`
   and `QM_PRIVATE_PROMPTS_ROOT`.
   Each owner has a folder there.
