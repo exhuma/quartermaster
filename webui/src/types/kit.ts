@@ -151,14 +151,15 @@ export interface VersionCompare {
 
 export interface AppToken {
   id: string
-  user: string
-  user_label: string
-  label: string
-  created: string
-  last_login: string
+  name: string
+  owner_id: string
+  owner_name: string
+  created_at: string
 }
 
-export interface MintedToken extends AppToken {
+export interface MintedToken {
+  id: string
+  name: string
   token: string
 }
 
@@ -167,11 +168,8 @@ export interface IntegrationInfo {
   server_origin: string
   mcp_url: string
   oidc_issuer: string
-  webui_client_id: string
   mcp_client_id: string | null
   oauth_scopes: string[]
   oauth_metadata_url: string
-  copilot_auth_enabled: boolean
   api_media_type: string
-  client_registration_url: string
 }

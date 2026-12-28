@@ -1,14 +1,14 @@
 # Quartermaster contract
 
 This page has the decisions that concern the server and the web UI together.
-Read it before you change the API, the authentication, the runtime
-configuration or the shared data types.
+Read it before you change the API, the authentication or the shared data types.
 If a change breaks a decision, update this page in the same pull request.
 
 The code follows these instruction kits: `stack-fastapi-vuetify`,
 `module-fastapi`, `module-api-design`, `module-auth-oidc`,
-`module-auth-oidc-python`, `module-auth-oidc-vue`, `module-vue-vuetify`,
-`module-runtime-config-spa` and `module-dev-auth-bypass`.
+`module-auth-oidc-python`, `module-auth-oidc-vue` and `module-vue-vuetify`.
+The sign-in comes from the library
+[turnstile](https://github.com/exhuma/turnstile).
 
 ## Configuration
 
@@ -21,32 +21,34 @@ This section has only the rules that the code must follow.
   Invalid settings stop the startup.
 - OpenTelemetry reads its standard `OTEL_*` variables itself.
 - Some code runs before `Settings` exists, or without it.
-  It reads the environment directly: `QM_AUTH_DISABLED`, `QM_DEV_AUTH_ENABLED`,
-  `QM_WEBUI_DIST`, `QM_DOCS_DIST`, `QM_LOG_LEVEL`, `QM_LOG_CONFIG`,
-  `QM_APP_VERSION` and `QM_APP_CHANNEL`.
+  It reads the environment directly: `QM_WEBUI_DIST`, `QM_DOCS_DIST`,
+  `QM_LOG_LEVEL`, `QM_LOG_CONFIG`, `QM_APP_VERSION` and `QM_APP_CHANNEL`.
   `Settings` also reads `server/.env`, but this code does not.
   Start the server with `--env-file .env`, as in
   [Development](docs/developer/development.md#backend).
-- The build of the web UI reads variables with the prefix `VITE_`.
-  The server never reads them.
+- The build of the web UI reads variables with the prefix `VITE_`, only for its
+  version and the link to the source code.
+  One build runs with any configuration of the server.
 
-These settings concern the server and the web UI.
-The server puts them into `/config.js` ([Runtime config](#runtime-config-spa))
-or returns them from `GET /api/integration`:
+The web UI learns two things about the configuration at runtime:
 
-- `QM_RESOURCE_BASE_URL`: the public origin of the server.
-  The redirect addresses of the web UI, the OAuth metadata and the MCP address
-  come from it.
-- `QM_OIDC_ISSUER`: the identity provider that the web UI signs in at.
-  The server accepts only the tokens of this provider.
-- `QM_WEBUI_OIDC_CLIENT_ID` and `QM_MCP_CLIENT_ID`: the public client ids of the
-  web UI and of MCP clients.
-- `QM_OAUTH_SCOPES`: the scopes that the web UI requests, and that the server
-  tells MCP clients to request.
-- `QM_AUTH_DISABLED`: the web UI does not sign in, and the server accepts every
-  request.
-- `QM_COPILOT_AUTH_ENABLED`: the *Connect* page shows a guide for clients with
-  fixed headers.
+- `GET /auth/session` says whether somebody is signed in, and whether the server
+  runs without a sign-in (`fixed_user`).
+- `GET /api/integration` has the values for the setup of agents:
+  `QM_RESOURCE_BASE_URL`, `QM_OIDC_ISSUER`, `QM_MCP_CLIENT_ID` and
+  `QM_OAUTH_SCOPES`.
+
+## Database
+
+One SQLite file has the state of the sign-in (`QM_DATABASE_PATH`).
+The library turnstile owns its tables, which start with `turnstile_`, and brings
+their migrations.
+The server runs them at startup, before it answers the first request
+(`app.database`).
+A failed migration stops the startup.
+
+`QM_ENCRYPTION_KEY` protects the secrets in the database.
+Each user of the key gets its own key, derived from it (`app.keys`).
 
 ## Kit version resolution
 
@@ -74,18 +76,22 @@ The first rule that applies selects it (`app.kits.resolve_effective_version`):
 
 Pin profiles match the claims that `app.identity.current_claims()` returns:
 
-- for an access token: all claims
-- for a client with fixed headers: the user id claim and `azp`, both with the
-  client id
-- for an app token: the user id claim only
-- without authentication: `sub`
+- for an access token of the identity provider: all claims
+- for an app token, for the web UI and without a sign-in: none
 
 ## Roles, teams and visibility
 
-**Roles** come from the caller's access token (`app.roles`).
+**Roles** come from the claims of the identity provider.
 `QM_ROLE_CLAIMS` lists the claim paths.
-The server stores roles only with app tokens.
-`app.authz` decides what a role allows:
+The database keeps the roles of the latest sign-in, for app tokens.
+`app.authz` decides what a role allows.
+
+**Agents manage nothing.**
+Whoever sends a bearer token is an agent, whatever roles its user has.
+What changes something needs a person who is signed in to the web UI.
+What a kit or a prompt shows depends on the user and not on this difference.
+
+The roles allow this:
 
 - `QM_ADMIN_ROLE`: change the `catalog.toml` of company-wide kit layers, and list
   and revoke all app tokens.
@@ -97,9 +103,7 @@ The server stores roles only with app tokens.
 - No roles, or malformed roles: read company-wide kits only.
 - With `QM_AUTH_DISABLED=true`, the local user has every role.
 
-App tokens have the roles that their owner had at the latest sign-in, by the
-`iat` claim.
-A record without roles gives no rights.
+App tokens have the roles that their owner had at the latest sign-in.
 
 **Teams.**
 A kit layer with a `role` belongs to a team.
@@ -382,16 +386,16 @@ Both are public.
   404 means that the resource does not exist or that the caller may not see it,
   also for a write.
 - **Client identification.**
-  A client that is not a browser must register its `User-Agent` with
-  `POST /api/clients`.
-  Without it, `/api` answers 403 and names this route.
+  The `User-Agent` of a client that is not a browser must be registered.
+  A person does that on the *Connect* page.
+  Without it, `/api` answers 403 and names this page.
   This identifies clients.
   It is not access control.
 - **Limits.**
-  A caller can create 10 app tokens in one minute, and an address can register
-  20 clients in one minute.
+  An address can register 20 clients in one minute.
   More requests get 429 with `Retry-After`.
-- **Errors** are `{"detail": "..."}`.
+- **Errors** are `{"detail": "..."}`, and `{"code": "...", "message": "..."}`
+  below `/auth`.
   If the request does not match the schema, the server answers 422 and `detail`
   is a list.
 
@@ -399,7 +403,7 @@ Both are public.
 | --- | --- |
 | 400 | An invalid name in the address |
 | 401 | No valid credential |
-| 403 | No right, a read-only layer or an unknown client |
+| 403 | No right, an agent, a request of another website, a read-only layer or an unknown client |
 | 404 | Does not exist, or is hidden from the caller |
 | 406 | The media type is missing |
 | 409 | Conflict, a broken kit or a malformed `catalog.toml` |
@@ -412,59 +416,58 @@ Both are public.
 - **Provider.**
   The server accepts any OpenID Connect provider with a discovery document and
   JWT access tokens.
-  There is no `/auth/exchange` endpoint and no code for one provider only.
+  There is no code for one provider only.
 - **Protected paths.**
   `/api` and `/kits` need a credential.
   `/metrics` needs an app token, unless `QM_METRICS_ALLOW_ANONYMOUS=true`.
-  These paths are public: the web UI, `/config.js`, `/changelog.json`, `/docs`,
+  These paths are public: the web UI, `/auth`, `/changelog.json`, `/docs`,
   `/api/docs`, `/api/openapi.json`, the health probes and `/.well-known/`.
-- **Access tokens.**
-  `JWTAuthMiddleware` checks RS256 and ES256 tokens with the signing keys of the
-  provider.
-  It finds the keys through the discovery document and loads new keys when the
-  provider changes them.
-  A token must have the correct `iss` and `aud`, a valid `exp` and the user id
-  claim.
-  If the server cannot check a token because the provider does not answer, it
-  answers 503.
+- **One place for all callers.**
+  `CallerMiddleware` asks the library who sends a request, and puts the answer
+  into the context (`app.identity`).
+  REST routes and MCP tools read it from there.
+  The MCP endpoint is a mounted ASGI application, so a dependency of a FastAPI
+  route cannot protect it.
+- **Web UI.**
+  The server signs the user in with the authorization code flow and PKCE, as a
+  confidential client.
+  The browser gets the cookie of a session and never sees a token.
+  The routes are below `/auth`.
+- **Requests that change something** need the header `X-CSRF-Protection: 1` and
+  must come from the server's own web UI.
+  Otherwise the server answers 403.
+- **End of a session.**
+  A 401 means that the session is over: the web UI asks the user to sign in
+  again.
+  A 503 means that the provider does not answer: the web UI offers to try again
+  and signs nobody out.
+- **Agents** send `Authorization: Bearer` with an access token of the provider or
+  with an app token.
+  An access token must have the correct `iss` and `aud`, a valid `exp` and the
+  user id claim.
+  The 401 of `/kits` and `/api` names the discovery document for MCP clients
+  (`resource_metadata`).
+- **Provider outage.**
+  If the server cannot check an access token because the provider does not
+  answer, it answers 503.
   A 401 would tell the client to sign in again, which does not help.
-- **Why middleware.**
-  The MCP endpoint is a mounted ASGI application, not a FastAPI route.
-  Therefore a route dependency cannot protect it.
-- **Fixed headers.**
-  With `QM_COPILOT_AUTH_ENABLED=true`, the server also accepts `X-Client-Id` and
-  `X-Client-Secret`.
-  It checks them at the provider with the `client_credentials` grant.
-  If the provider does not answer, the server answers 503.
-- **Sign-in in the web UI.**
-  The browser uses the authorization code flow with PKCE (S256).
-  The client is public and never has a client secret.
-- **Tokens in the web UI.**
-  `oidc-client-ts` keeps the tokens in `sessionStorage`.
-  They end with the browser tab, and tabs do not share them.
-  This is a decision: a short life of the tokens is more important than one
-  sign-in for all tabs.
-  The web UI renews its token without a new sign-in.
-  After a 401, it sends the user to the provider once.
-  If the next answer is also 401, it shows an error, so that it cannot redirect
-  forever.
 - **App tokens.**
-  The server creates them, stores only their hash and binds them to the user.
-  They are the password for HTTP Basic on `/metrics`, with any username.
-  They are also bearer tokens for `/api` and `/kits`.
+  A person creates them in the web UI.
+  The server stores only their hash.
+  They are also the password for HTTP Basic on `/metrics`, with any username.
   The server rejects an app token when its owner did not sign in for
   `QM_APP_TOKEN_MAX_ABSENCE_DAYS`.
-  An app token cannot create another app token.
-  Admins list and revoke all app tokens with `GET /api/admin/app-tokens` and
-  `DELETE /api/admin/app-tokens/{id}`.
-- **Bypass for development.**
-  Two settings control it, and both are off by default.
-  `QM_DEV_SHARED_SECRET` makes the server accept HS256 tokens.
-  `QM_DEV_AUTH_ENABLED` adds the routes `/auth/dev/*` that create them.
-  Never set them in production.
-- **No authentication.**
-  `QM_AUTH_DISABLED=true` removes all checks, also the client identification.
-  Every caller is the user `local` with every role.
+  Admins list and revoke all app tokens.
+- **Users** have an id of the server.
+  It belongs to the pair of `QM_OIDC_ISSUER` and the user id claim.
+  Private kits and prompts belong to this id.
+- **No sign-in.**
+  With `QM_AUTH_DISABLED=true`, everybody is the user `turnstile:fixed-user`
+  with every role, and clients need no registration.
+  Agents still manage nothing.
+  The server answers only under `localhost` and the host name in
+  `QM_RESOURCE_BASE_URL`, so that another website cannot reach it through the
+  browser of a user.
 
 ## Shared data types
 
@@ -475,19 +478,3 @@ object.
 Therefore, change the interface and the server in the same pull request.
 Do not generate types from the OpenAPI document before the server declares its
 response models.
-
-(runtime-config-spa)=
-## Runtime config (SPA)
-
-One build of the web UI runs with any configuration.
-The server creates `/config.js` from `Settings`, and this file sets
-`window.__APP_CONFIG__`.
-In development the file is empty, and the web UI uses the `VITE_*` values of the
-build.
-
-`/config.js` contains only public values: the address of the provider, the
-client id, the redirect addresses, the scopes, the base address of the API, and
-`authDisabled`.
-The bypass for development is not in it.
-Only a build with the Vite development server can use this bypass, so the
-runtime configuration cannot turn it on.

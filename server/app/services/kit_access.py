@@ -23,7 +23,6 @@ from typing import NamedTuple
 from app import authz
 from app import kits as kits_mod
 from app.config import KitLayerConfig
-from app.identity import current_roles
 from app.services.catalog_service import last_writable
 from app.visibility import VisibleCatalog, browsing_view
 
@@ -84,7 +83,8 @@ def readable_kit(layer_id: str, name: str) -> KitPlace:
 
 def _check_write(layer: KitLayerConfig) -> KitLayerConfig:
     """Return *layer* if the caller may change its rules over REST."""
-    if not authz.may_edit_layer(current_roles(), layer):
+    authz.require_person()
+    if not authz.may_edit_layer(layer):
         raise authz.layer_right_required(layer)
     if layer.rest_readonly:
         raise kits_mod.KitLayerReadonlyError(layer.name)
@@ -112,7 +112,8 @@ def writable_team(team_id: str) -> KitLayerConfig:
 
     :param team_id: Team id (layer name).
     :raises TeamNotFoundError: If the caller is in no such team.
-    :raises AccessDeniedError: If the caller lacks the editor role.
+    :raises AccessDeniedError: If the caller is an agent or lacks the editor
+        role.
     :raises KitLayerReadonlyError: If the catalog is managed in git.
     """
     return _check_write(visible_team(team_id))

@@ -25,8 +25,9 @@ These problems are of special interest:
 - A user sees a kit of a team that they are not in, or a private kit or prompt of
   another user.
 - A user without the necessary role changes a `catalog.toml`.
-- The sign-in bypass for development works in a production build, or on a server
-  that has neither `QM_DEV_AUTH_ENABLED` nor `QM_DEV_SHARED_SECRET`.
+- An agent changes something, or gets rights of an admin.
+- A token of the identity provider reaches the browser, a log or an answer of the
+  API.
 - A write through the API reaches a file that it must not change.
 
 These points are not in scope:

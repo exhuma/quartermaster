@@ -28,7 +28,7 @@ The [contract](../contract.md) describes its endpoints.
 ## Roles, teams and visibility
 
 ```{eval-rst}
-.. automodule:: app.roles
+.. automodule:: app.sign_in
 ```
 
 ```{eval-rst}

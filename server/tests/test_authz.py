@@ -10,25 +10,24 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 
 from app.authz import may_edit_layer
 from app.config import KitLayerConfig, get_settings
 from app.media_types import VENDOR_MEDIA_TYPE
-from tests.team_catalogs import write_kit
+from tests.callers import ADMIN, EDITOR, reset_identity, set_identity
+from tests.team_catalogs import signed_in, write_kit
 
-ADMIN = "ai-skill-admin"
-EDITOR = "ai-skill-editor"
-
-# Every caller may change these: what they own, or what only tells the server
-# about their client. Any other route that changes something is for admins.
-OPEN_TO_ALL = (
-    "/api/teams",  # a team's editors, see test_team_api
+# These change nothing. Any other route that is no GET needs a person.
+OPEN_TO_AGENTS = (
     "/api/kit-suggestions",  # a preview; POST only carries a private body
-    "/api/app-tokens",
+    "/api/eval/resolution",
+)
+# Any other of the routes for people needs an admin.
+OPEN_TO_PEOPLE = (
+    "/api/teams",  # a team's editors, see test_team_api
     "/api/clients",
-    "/api/eval/",
 )
 
 
@@ -40,9 +39,13 @@ def client(full_app: FastAPI) -> TestClient:
     )
 
 
-def _as(provider: Any, *roles: str) -> dict[str, str]:
+def _agent(provider: Any, *roles: str) -> dict[str, str]:
     token = provider.keycloak_token(realm_access={"roles": list(roles)})
     return {"Authorization": f"Bearer {token}"}
+
+
+def _person(client: TestClient, provider: Any, *roles: str) -> dict[str, str]:
+    return provider.person(client, realm_access={"roles": list(roles)})
 
 
 @pytest.mark.parametrize(
@@ -61,32 +64,47 @@ def test_me_reports_the_rights_of_the_token(
     admin: bool,
     editor: bool,
 ) -> None:
-    """Ensure the web UI learns the caller and which rights they hold."""
-    body = client.get("/api/me", headers=_as(provider, *roles)).json()
-    assert body == {
-        "sub": "5f0d2f0e-9c3f-4f5e-8f43-0c6b0f2f9a11",
-        "label": "ada",
-        "admin": admin,
-        "editor": editor,
-    }
+    """Ensure the web UI learns the caller and which rights they hold, and
+    that their agents hold none of them."""
+    person = _person(client, provider, *roles)
+    body = client.get("/api/me", headers=person).json()
+    assert body.pop("sub")
+    assert body == {"label": "ada", "admin": admin, "editor": editor}
+
+    agent = client.get("/api/me", headers=_agent(provider, *roles)).json()
+    assert (agent["admin"], agent["editor"]) == (False, False)
 
 
-def test_only_admins_reach_routes_that_change_shared_things(
+def test_agents_manage_nothing_and_editors_only_their_teams(
     full_app: FastAPI, client: TestClient, provider: Any
 ) -> None:
-    """Ensure editors get 403 where admins do, on each such route."""
-    editor, admin = _as(provider, EDITOR), _as(provider, ADMIN)
+    """Ensure each route that changes something refuses an admin's agent, and
+    an editor where it is for admins."""
+    agent = _agent(provider, ADMIN, EDITOR)
+    editor = _person(client, provider, EDITOR)
+    admin = _person(client, provider, ADMIN)
     routes = [
         (method, re.sub(r"\{[\w:]+\}", "x", route.path))
-        for route in full_app.routes
-        if isinstance(route, APIRoute)
+        for route in iter_route_contexts(full_app.routes)
+        if isinstance(route.original_route, APIRoute)
         and route.path.startswith("/api/")
-        and not route.path.startswith(OPEN_TO_ALL)
+        and route.path not in OPEN_TO_AGENTS
         for method in route.methods - {"GET", "HEAD"}
     ]
-    assert len(routes) >= 3
-    routes.append(("GET", "/api/admin/app-tokens"))
+    routes.append(("GET", "/auth/tokens"))
+    assert len(routes) >= 11
     for method, path in routes:
+        refused = client.request(method, path, headers=agent)
+        # A team that does not exist, or that they are not in.
+        hidden = path.startswith("/api/teams/")
+        assert refused.status_code == (404 if hidden else 403), (method, path)
+    company = [r for r in routes if r[1].startswith("/api/company-catalog")]
+    assert company == [
+        r
+        for r in routes
+        if r[1].startswith("/api/") and not r[1].startswith(OPEN_TO_PEOPLE)
+    ]
+    for method, path in company:
         denied = client.request(method, path, headers=editor)
         assert denied.status_code == 403, (method, path)
         assert ADMIN in denied.json()["detail"]
@@ -94,13 +112,31 @@ def test_only_admins_reach_routes_that_change_shared_things(
         assert allowed.status_code != 403, (method, path)
 
 
+def test_a_person_lets_a_script_in(
+    full_app: FastAPI, client: TestClient, provider: Any
+) -> None:
+    """Ensure a User-Agent that a person registers is let in from then on."""
+    script = {**_agent(provider), "User-Agent": "script/1"}
+    refused = client.post(
+        "/api/clients", headers=script, json={"user_agent": "script/1"}
+    )
+    assert refused.status_code == 403
+    client.post(
+        "/api/clients",
+        headers=_person(client, provider),
+        json={"user_agent": "script/1"},
+    ).raise_for_status()
+    assert client.get("/api/me", headers=script).status_code == 200
+
+
 def test_no_route_changes_kits_or_prompts(full_app: FastAPI) -> None:
     """Ensure the API only reads kits and prompts, private ones included."""
     catalogs = ("/api/kits", "/api/prompts", "/api/private-")
     methods = {
         route.path: route.methods - {"GET", "HEAD"}
-        for route in full_app.routes
-        if isinstance(route, APIRoute) and route.path.startswith(catalogs)
+        for route in iter_route_contexts(full_app.routes)
+        if isinstance(route.original_route, APIRoute)
+        and route.path.startswith(catalogs)
     }
     assert {"/api/kits/{name}", "/api/private-prompts/{name}"} <= set(methods)
     assert not any(methods.values()), methods
@@ -122,7 +158,18 @@ def test_who_may_edit_a_layer(
 ) -> None:
     """Ensure admins edit company-wide layers and team editors their team's."""
     layer = KitLayerConfig(name="x", path=Path("/x"), role=role)
-    assert may_edit_layer(roles, layer) is allowed
+    with signed_in(*roles):
+        assert may_edit_layer(layer) is allowed
+
+
+def test_an_agent_of_a_team_editor_may_not_edit() -> None:
+    """Ensure the roles of the owner are not enough for an agent."""
+    layer = KitLayerConfig(name="x", path=Path("/x"), role="design")
+    token = set_identity("a", roles={EDITOR, "design"}, in_person=False)
+    try:
+        assert may_edit_layer(layer) is False
+    finally:
+        reset_identity(token)
 
 
 @pytest.fixture()
@@ -135,16 +182,30 @@ def authless(
     get_settings.cache_clear()
     from app.main import create_app
 
-    yield TestClient(create_app(), headers={"Accept": VENDOR_MEDIA_TYPE})
+    yield TestClient(
+        create_app(),
+        base_url="http://localhost:8000",
+        headers={"Accept": VENDOR_MEDIA_TYPE},
+    )
     get_settings.cache_clear()
 
 
-def test_local_operator_of_an_authless_server_may_edit(
+def test_everybody_has_all_rights_on_a_server_without_sign_in(
     authless: TestClient, tmp_path: Path
 ) -> None:
-    """Ensure the rules are writable without a sign-in."""
+    """Ensure the web UI may change the rules, and agents still may not."""
     write_kit(tmp_path, "tone", "answer letters")
     me = authless.get("/api/me").json()
     assert (me["admin"], me["editor"]) == (True, True)
-    mandatory = authless.put("/api/company-catalog/mandatory/tone")
-    assert mandatory.status_code == 201
+    url = "/api/company-catalog/mandatory/tone"
+    assert authless.put(url).status_code == 403
+    browser = {"X-CSRF-Protection": "1"}
+    assert authless.put(url, headers=browser).status_code == 201
+
+
+def test_a_server_without_sign_in_answers_only_under_its_own_names(
+    authless: TestClient,
+) -> None:
+    """Ensure a website cannot reach it by pointing a name at this machine."""
+    refused = authless.get("/api/me", headers={"Host": "evil.example"})
+    assert refused.status_code == 403

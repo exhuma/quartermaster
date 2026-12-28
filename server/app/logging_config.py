@@ -20,6 +20,7 @@ a TOML config via dictConfig's ``()`` factory key (see
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -67,6 +68,34 @@ class CorrelationIdFilter(logging.Filter):
         return True
 
 
+def _attributes(record: logging.LogRecord) -> dict[str, str]:
+    """Return the details a library passed as ``extra``.
+
+    The sign-in library names them like OpenTelemetry does, with dots, for
+    example ``turnstile.reason``.
+    """
+    return {k: str(v) for k, v in sorted(vars(record).items()) if "." in k}
+
+
+class AttributesFilter(logging.Filter):
+    """Append the attributes of a record to its message.
+
+    A plain-text format shows only the message, and "Sign-in failed" helps
+    nobody without the reason.
+    """
+
+    def filter(self, record: logging.LogRecord) -> logging.LogRecord:
+        """Return a changed copy: other handlers get the same record."""
+        attributes = _attributes(record)
+        if not attributes:
+            return record
+        details = ", ".join(f"{k}={v}" for k, v in attributes.items())
+        changed = copy.copy(record)
+        changed.msg = f"{record.getMessage()} ({details})"
+        changed.args = None
+        return changed
+
+
 class JsonLinesFormatter(logging.Formatter):
     """Render each log record as a single-line JSON object.
 
@@ -88,6 +117,8 @@ class JsonLinesFormatter(logging.Formatter):
             "cid": getattr(record, "correlation_id", "-"),
             "message": record.getMessage(),
         }
+        if attributes := _attributes(record):
+            payload["attributes"] = attributes
         if record.exc_info:
             payload["exc"] = self.formatException(record.exc_info)
         return json.dumps(payload, ensure_ascii=False)
@@ -105,10 +136,11 @@ def _configure_default_logging() -> None:
     root = logging.getLogger()
     root.setLevel(level)
     # Stamp the correlation ID onto every record passing through the root
-    # handlers (idempotent — never add the filter twice).
+    # handlers, and show its details (idempotent — never add a filter twice).
     for handler in root.handlers:
         if not any(isinstance(f, CorrelationIdFilter) for f in handler.filters):
             handler.addFilter(CorrelationIdFilter())
+            handler.addFilter(AttributesFilter())
     # Tame the very chatty SSE keep-alive logger; only meaningful for the
     # default config (a full dictConfig is respected verbatim).
     logging.getLogger("sse_starlette").setLevel(logging.INFO)

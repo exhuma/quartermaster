@@ -24,6 +24,18 @@ catalog.
 WebDAV, the editors of the web UI, and the routes and tools that changed kits or
 prompts are gone.
 
+The server now signs the users of the web UI in itself, and keeps users, sessions
+and app tokens in a database.
+Therefore it needs new settings, and a client with a secret at the identity
+provider.
+Users, app tokens, private kits and private prompts are **not** taken over:
+
+- Everybody signs in once and is a new user.
+- App tokens stop working.
+  Users create new ones.
+- Private kits and private prompts are no longer visible, until you rename their
+  folders.
+
 Do these steps before you start the new release:
 
 1. **Make sure that the authors can change the files.**
@@ -58,21 +70,83 @@ Do these steps before you start the new release:
 
    **Check:** `docker compose exec quartermaster ls /data/prompts` shows no
    error. Use your own path if it is different.
-5. **Ask users to remove the network drive** from their computers.
-   App tokens for agents and Prometheus keep working.
+5. **Change the client of the web UI at the identity provider.**
+   It needs a client secret, the redirect address
+   `https://qm.example.com/auth/callback`, the address `https://qm.example.com/`
+   after the sign-out, and the scope `offline_access`.
+   For Keycloak, turn *Client authentication* on in the client that you have, or
+   create the client `quartermaster-web`.
+   For Entra ID, add the *Web* platform and a client secret to the API
+   registration.
+   The separate registration of the web UI is no longer used.
+   [Authentication](operator/authentication.md) has the steps.
+
+   **Check:** you have the id and the secret of the client.
+6. **Add the new required settings:**
+
+   ```bash
+   QM_OIDC_CLIENT_ID=quartermaster-web
+   QM_OIDC_CLIENT_SECRET=<client-secret>
+   QM_ENCRYPTION_KEY=<encryption-key>
+   ```
+
+   `openssl rand -base64 32 | tr '+/' '-_'` creates the key.
+   It is also necessary with `QM_AUTH_DISABLED=true`.
+   For Entra ID, also set `QM_OIDC_SCOPE`: it needs `offline_access` and the
+   scope of the API registration.
+
+   **Check:** `docker compose config` shows the three settings.
+7. **Remove the settings that are gone.**
+   A `.env` file that the server reads itself stops the startup if it contains
+   one of them.
+
+   | Removed | Use instead |
+   | --- | --- |
+   | `QM_WEBUI_OIDC_CLIENT_ID` | `QM_OIDC_CLIENT_ID` |
+   | `QM_TLS_CA_BUNDLE` | `QM_EXTRA_CA_CERTS` |
+   | `QM_TLS_INSECURE_SKIP_VERIFY` | `QM_EXTRA_CA_CERTS`, with your certificate authority |
+   | `QM_APP_TOKENS_PATH` | `QM_DATABASE_PATH`, default `/data/quartermaster.db` |
+   | `QM_COPILOT_AUTH_ENABLED`, `QM_COPILOT_AUTH_TIMEOUT_SECONDS`, `QM_COPILOT_AUTH_SCOPE` | App tokens |
+   | `QM_DEV_AUTH_ENABLED`, `QM_DEV_SHARED_SECRET`, `QM_DEV_ROLES` | The identity provider in `deploy/dev`, only for development |
+
+   **Check:** `docker compose config` shows none of them.
+8. **Check the reverse proxy.**
+   It must use HTTPS, pass the `Host` header on unchanged and send
+   `X-Forwarded-Proto: https`.
+   Traefik does this by default.
+   Limit how often one address may call `/auth/login`.
+
+   **Check:** after the start, you can sign in to the web UI and create an app
+   token.
+9. **Ask users to remove the network drive** from their computers.
 
 After the start:
 
-- **Private kits and private prompts** that exist stay readable for their
-  owners.
-  To change or delete one, change its files on the server, in the folders
-  `QM_PRIVATE_KITS_ROOT` and `QM_PRIVATE_PROMPTS_ROOT`.
+- **App tokens:** create new ones for Prometheus and for agents that use one.
+  Delete the file `/data/app_tokens.json`.
+- **Copilot on GitHub:** agents that sent `X-Client-Id` and `X-Client-Secret`
+  need an app token.
+  [Connect your agent](user/connecting-an-agent.md#copilot-coding-agent) has the
+  configuration.
+- **Private kits and private prompts** are in the folders `QM_PRIVATE_KITS_ROOT`
+  and `QM_PRIVATE_PROMPTS_ROOT`.
   Each owner has a folder there.
-  Its name is the start of the SHA-256 hash of the user id:
+  Its name is the start of the SHA-256 hash of the user id, and all users have a
+  new id.
+  To give a folder back to its owner, rename it:
+
+  1. The old name comes from the value of the user id claim, for example `sub`,
+     at the identity provider.
+  2. The new name comes from `sub` in the answer of `GET /api/me`, after the user
+     signed in.
+     [Check what a user has](operator/teams.md#check-what-a-user-has) shows how
+     to see it.
 
   ```bash
   printf %s "<user-id>" | sha256sum | cut -c1-16
   ```
+
+  To change or delete a kit or a prompt, change its files in this folder.
 
 - **The roles** `QM_ADMIN_ROLE` and `QM_EDITOR_ROLE` stay necessary for the
   mandatory kits, offers and subscriptions on the *Teams* page.
@@ -86,6 +160,14 @@ Agents and scripts must stop using these parts:
 | `POST`, `PUT` and `DELETE` below `/api/kits`, `/api/prompts`, `/api/private-kits` and `/api/private-prompts` | The files of the catalog |
 | The address `/dav/` | The files of the catalog |
 | `editable` and `editable_here` of a kit, `webdav_readonly` of a layer | None |
+| `/api/app-tokens` and `/api/admin/app-tokens` | The web UI |
+| `/config.js` | None |
+| `webui_client_id`, `copilot_auth_enabled` and `client_registration_url` of `GET /api/integration` | None |
+
+Changes with an access token or an app token are refused with 403.
+This concerns `POST` and `DELETE` of `/api/clients`, and the changes to mandatory
+kits, offers and subscriptions.
+A person does them in the web UI.
 
 **Check:** `GET /readyz` answers 200, and the *Kits* page lists all kits.
 

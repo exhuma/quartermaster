@@ -5,11 +5,11 @@ import { onMounted, ref } from 'vue'
 import { errorMessage } from '@/api'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ShortId from '@/components/ShortId.vue'
-import { useAllAppTokens } from '@/composables/useAllAppTokens'
+import { useAppTokens } from '@/composables/useAppTokens'
 import { formatDate } from '@/format'
 import type { AppToken } from '@/types/kit'
 
-const { tokens, fetchTokens, revoke } = useAllAppTokens()
+const { tokens, fetchTokens, revoke } = useAppTokens({ everyone: true })
 
 const revoking = ref<AppToken | null>(null)
 const error = ref('')
@@ -30,7 +30,8 @@ onMounted(() => attempt(fetchTokens))
   <div class="page">
     <h1>App tokens</h1>
     <p class="mb-4 text-medium-emphasis">
-      The app tokens of all users. Each works with the rights of its owner.
+      The app tokens of all users. An agent with a token sees what its owner
+      sees.
     </p>
     <v-alert v-if="error" type="error" class="mb-4" :text="error" />
     <v-table v-if="tokens.length">
@@ -39,19 +40,17 @@ onMounted(() => attempt(fetchTokens))
           <th>Owner</th>
           <th>Token</th>
           <th>Created</th>
-          <th>Owner last signed in</th>
           <th></th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="token in tokens" :key="token.id">
           <td>
-            <template v-if="token.user_label">{{ token.user_label }}</template>
-            <ShortId v-else :id="token.user" />
+            <template v-if="token.owner_name">{{ token.owner_name }}</template>
+            <ShortId v-else :id="token.owner_id" />
           </td>
-          <td>{{ token.label || 'No label' }}</td>
-          <td>{{ formatDate(token.created) }}</td>
-          <td>{{ formatDate(token.last_login) }}</td>
+          <td>{{ token.name }}</td>
+          <td>{{ formatDate(token.created_at) }}</td>
           <td class="text-right">
             <v-btn color="error" @click="revoking = token">Revoke</v-btn>
           </td>
@@ -63,7 +62,7 @@ onMounted(() => attempt(fetchTokens))
     <ConfirmDialog
       :model-value="!!revoking"
       title="Revoke this token?"
-      :text="`Whatever uses “${revoking?.label || 'this token'}” loses access at once.`"
+      :text="`Whatever uses “${revoking?.name}” loses access at once.`"
       action="Revoke"
       @update:model-value="revoking = null"
       @confirm="revoking && attempt(() => revoke(revoking!.id))"

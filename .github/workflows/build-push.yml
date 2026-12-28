@@ -25,8 +25,7 @@ jobs:
   build-push:
     name: Build and push Docker image
     runs-on: ubuntu-latest
-    # Never publish unless the backend + web-UI tests (and the dev-auth
-    # dead-code-elimination guard) pass first.
+    # Never publish unless the backend + web-UI tests pass first.
     needs: test
     permissions:
       contents: read

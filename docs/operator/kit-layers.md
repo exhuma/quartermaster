@@ -70,8 +70,7 @@ Startup stops with a message when:
 
 ```bash
 docker run -d --name quartermaster -p 8000:8000 \
-  -e QM_OIDC_ISSUER=https://auth.example.com/realms/company \
-  -e QM_OIDC_AUDIENCE=quartermaster \
+  --env-file .env \
   -e QM_RESOURCE_BASE_URL=https://qm.example.com \
   -e QM_KIT_LAYERS_FILE=/data/layers.toml \
   -e QM_PRIVATE_KITS_ROOT=/data/private-kits \

@@ -56,7 +56,7 @@ services:
       - "traefik.http.services.quartermaster\
          .loadbalancer.server.port=8000"
     # No Traefik authentication middleware — auth terminates inside the
-    # application via JWTAuthMiddleware. The single router above already
+    # application. The single router above already
     # covers every path on the host, including the web UI, /api and the MCP
     # mount.
 

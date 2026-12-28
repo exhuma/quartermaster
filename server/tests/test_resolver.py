@@ -19,8 +19,8 @@ import pytest
 from app import resolver, session_ledger
 from app.config import PinProfile
 from app.context_filter import ContextFilter
-from app.identity import reset_identity, set_identity
 from app.retrieval import CallerScope
+from tests.callers import reset_identity, set_identity
 
 
 def _write_kit_version(

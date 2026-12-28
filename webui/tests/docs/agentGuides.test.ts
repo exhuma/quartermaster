@@ -11,7 +11,6 @@ function snippets(id: string, clientId: string | null = null): string {
   const guides = agentGuides({
     mcp_url: url,
     mcp_client_id: clientId,
-    copilot_auth_enabled: false,
     agents_md_block: block,
   })
   const steps = guides.find((guide) => guide.id === id)?.steps ?? []
@@ -35,7 +34,6 @@ describe('agentGuides', () => {
     const ids = agentGuides({
       mcp_url: url,
       mcp_client_id: null,
-      copilot_auth_enabled: false,
       agents_md_block: block,
     }).map((guide) => guide.id)
     expect(ids.indexOf('claude-chat')).toBe(ids.indexOf('claude-code') + 1)
@@ -45,6 +43,14 @@ describe('agentGuides', () => {
       'Context for Quartermaster: Planning meals'
     )
     expect(snippets('claude-chat', 'qm-cli')).toContain('qm-cli')
+  })
+
+  it('gives Copilot on GitHub an app token from a secret it can read', () => {
+    const { mcpServers } = JSON.parse(snippets('copilot').split('\n##')[0])
+    expect(mcpServers[MCP_SERVER_NAME]).toMatchObject({
+      url,
+      headers: { Authorization: 'Bearer $COPILOT_MCP_QUARTERMASTER_TOKEN' },
+    })
   })
 
   it.each(['claude-code', 'vs-code', 'opencode'])(

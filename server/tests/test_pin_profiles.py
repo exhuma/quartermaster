@@ -15,8 +15,8 @@ from typing import Any
 import pytest
 
 from app.config import PinProfile, Settings, load_pin_profiles_from_toml
-from app.identity import reset_identity, set_identity
 from app.kits import resolve_effective_version
+from tests.callers import reset_identity, set_identity
 
 _PLATFORM_CLAIMS = {"sub": "svc-1", "azp": "assistant-platform"}
 

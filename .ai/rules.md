@@ -39,12 +39,10 @@ Web UI commands run from `webui/` (npm):
 npm install
 npm run test                 # vitest
 npm run build                # type-check + production build
-npm run check:no-dev-auth    # guard: no dev-auth code in the production bundle
 ```
 
-- The dev-auth bypass (`QM_DEV_AUTH_ENABLED` / `QM_DEV_SHARED_SECRET`, and the
-  frontend `VITE_DEV_AUTH`) is **dev-only** and must stay inert in
-  production. Never commit a `QM_DEV_SHARED_SECRET` value.
+- `deploy/dev` holds a local identity provider with public passwords. It is
+  **dev-only**: never use its secrets or its key anywhere else.
 - `QM_KITS_ROOT` or `QM_KIT_LAYERS_FILE` is required — there is no in-repo
   fallback catalog. Tests that need a real catalog skip cleanly when one is absent.
 - See [`AGENTS.md`](../AGENTS.md) for the detailed server architecture.

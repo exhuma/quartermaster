@@ -10,6 +10,7 @@ license = "MIT"
 requires-python = ">=3.14"
 dependencies = [
     "bm25s>=0.3",
+    "cryptography>=50.0.2",
     "fastapi>=0.115",
     # <4.3: app/skills/provider.py overrides private SkillManifestProvider
     # internals (see AGENTS.md); re-check them before widening.
@@ -18,9 +19,10 @@ dependencies = [
     "httpx>=0.28",
     "limits>=3.13",
     "pydantic-settings>=2.7",
-    "pyjwt[crypto]>=2.10",
     "rich>=14",
+    "sqlalchemy>=2.1.5",
     "tomlkit>=0.15.3",
+    "turnstile @ git+https://github.com/exhuma/turnstile@v0.1.0",
     "uvicorn[standard]>=0.34",
 ]
 
@@ -50,6 +52,8 @@ telemetry = [
 
 [dependency-groups]
 dev = [
+    # Signs the tokens of the tests' identity provider.
+    "pyjwt[crypto]>=2.15.1",
     "pytest>=8",
     "ruff>=0.6",
     "mypy>=1.11",

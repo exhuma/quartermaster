@@ -1,9 +1,9 @@
 name: Tests
 
-# Backend (ruff, mypy, pytest) and web-UI (vitest + build + the dev-auth
-# dead-code-elimination guard). Runs on every pull request to main, and is
-# called by the release workflow via `workflow_call` + `needs:` so the image
-# is never published unless this passes.
+# Backend (ruff, mypy, pytest) and web-UI (vitest + build). Runs on every
+# pull request to main, and is called by the release workflow via
+# `workflow_call` + `needs:` so the image is never published unless this
+# passes.
 on:
   pull_request:
     branches:
@@ -70,13 +70,6 @@ jobs:
       - name: Production build (type-check + bundle)
         working-directory: webui
         run: npm run build
-
-      # Security gate: the dev-only auth bypass must be dead-code-eliminated
-      # from the production bundle. Fails the build if any dev-auth code
-      # leaked into dist/.
-      - name: Assert no dev-auth in the production bundle
-        working-directory: webui
-        run: npm run check:no-dev-auth
 
   docs:
     name: Docs (sphinx-build -W)

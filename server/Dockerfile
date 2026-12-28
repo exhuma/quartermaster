@@ -36,8 +36,8 @@ WORKDIR /webui
 COPY webui/package.json webui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-# Build the static SPA. Runtime config is injected by the server at
-# /config.js, so the build is environment-agnostic — EXCEPT build identity
+# Build the static SPA. It asks the server for everything it must know, so the
+# build is environment-agnostic — EXCEPT build identity
 # (repo link + commit + build time), which is necessarily baked at build time
 # (module-github-link, module-release-metadata). Vite picks up VITE_* ARGs
 # automatically; each is optional and its UI element is hidden when unset.
@@ -59,6 +59,11 @@ WORKDIR /build
 
 # Install uv for fast, reproducible dependency resolution.
 RUN pip install --no-cache-dir uv==0.6.*
+
+# uv fetches the dependencies that are pinned to a git tag with git.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates git \
+    && rm -rf /var/lib/apt/lists/*
 
 # Copy only the dependency manifests first so Docker can cache this layer
 # independently of application code changes.
@@ -170,11 +175,11 @@ COPY --from=docs /build/docs/_build/html /app/server/docs_dist
 
 # The kit catalog is supplied at runtime via a mounted volume. Create the
 # mount point and make /data writable by the non-root user so the
-# team rules, the app tokens and the client registry can be written there.
+# team rules, the database and the client registry can be written there.
 RUN mkdir -p /data/kits && chown -R appuser:appuser /data
 ENV QM_KITS_ROOT=/data/kits
 ENV QM_CLIENT_REGISTRY_PATH=/data/client_registry.json
-ENV QM_APP_TOKENS_PATH=/data/app_tokens.json
+ENV QM_DATABASE_PATH=/data/quartermaster.db
 # Local metrics store (in-app dashboard, independent of OTEL) on the /data
 # volume so its rolling window survives container restarts.
 ENV QM_METRICS_LOCAL_DB_PATH=/data/metrics.db

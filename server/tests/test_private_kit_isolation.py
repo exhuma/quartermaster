@@ -21,9 +21,9 @@ from types import SimpleNamespace
 import pytest
 
 from app import kits as kits_mod
-from app.identity import reset_identity, set_identity
 from app.private_kits import private_root_for
 from app.services import kit_service
+from tests.callers import reset_identity, set_identity
 
 
 def _write_kit(base: Path, kit: str, summary: str, *, ver: str = "v1") -> None:

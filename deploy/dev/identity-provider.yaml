@@ -1,0 +1,75 @@
+# Identity provider for development ONLY.
+#
+# NEVER use this file in production: its client secrets and the passwords of
+# its users are public. Production connects your own identity provider
+# (docs/operator/authentication.md).
+#
+# Configuration of Dex (https://dexidp.io) with four test users, whose groups
+# are the roles that Quartermaster reads. Everybody's password is `password`:
+#
+#   reader@example.com   no role
+#   member@example.com   the role team-design
+#   editor@example.com   the roles ai-skill-editor and team-design
+#   admin@example.com    the role ai-skill-admin
+
+# The browser and Quartermaster have to reach the provider at this address.
+issuer: http://localhost:5556/dex
+
+storage:
+  type: memory
+
+web:
+  http: 0.0.0.0:5556
+
+oauth2:
+  skipApprovalScreen: true
+
+expiry:
+  # Short, so that sessions are renewed while you try things out.
+  idTokens: 10m
+
+staticClients:
+  # Exists only to be the audience of the access tokens.
+  - id: quartermaster
+    name: Quartermaster API
+    secret: dev-only-audience-without-sign-in
+    trustedPeers: [quartermaster-web, quartermaster-cli]
+  - id: quartermaster-web
+    name: Quartermaster (development)
+    secret: dev-only-secret
+    # Dex accepts exactly these: add yours when you change a port.
+    redirectURIs:
+      - http://localhost:5173/auth/callback # Vite dev server
+      - http://localhost:8000/auth/callback # web UI served by the backend
+  # Agents on this machine. Dex lets a public client without redirect URIs use
+  # every port of localhost.
+  - id: quartermaster-cli
+    name: Quartermaster agents (development)
+    public: true
+
+enablePasswordDB: true
+staticPasswords:
+  - email: reader@example.com
+    name: Rita Reader
+    preferredUsername: reader
+    userID: dev-reader
+    groups: []
+    hash: &password "$2a$10$Jt6CfIa0qmfRiD3nxdl3LO8VMPTlRmQA7N1KhlGt4DecwSGXEWAEq"
+  - email: member@example.com
+    name: Mia Member
+    preferredUsername: member
+    userID: dev-member
+    groups: [team-design]
+    hash: *password
+  - email: editor@example.com
+    name: Eli Editor
+    preferredUsername: editor
+    userID: dev-editor
+    groups: [ai-skill-editor, team-design]
+    hash: *password
+  - email: admin@example.com
+    name: Ada Admin
+    preferredUsername: admin
+    userID: dev-admin
+    groups: [ai-skill-admin]
+    hash: *password

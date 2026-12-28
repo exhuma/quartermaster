@@ -24,8 +24,8 @@ from app.resolver import resolve_kits
 from app.services import kit_access, kit_service
 from app.skills import catalog as skills_catalog
 from app.visibility import Caller, VisibleCatalog
+from tests.callers import EDITOR
 from tests.team_catalogs import (
-    EDITOR,
     configure_layers,
     signed_in,
     write_kit,

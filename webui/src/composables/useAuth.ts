@@ -1,80 +1,108 @@
-// Authentication state singleton (module-vue-vuetify: state-management).
-// Wraps the oidc-client-ts UserManager; the module-scope refs are the
-// single source of truth for the current user across the app.
+// Authentication state singleton. The server signs the user in and keeps the
+// tokens; the browser only has a session cookie that scripts cannot read. So
+// "am I signed in?" is a question to the server, asked on every page load.
 
-import { computed, ref } from 'vue'
-import type { User } from 'oidc-client-ts'
+import { computed, readonly, ref } from 'vue'
 
-import { userManager } from '@/auth/oidc'
-import { authDisabled } from '@/config'
+import { api, setAuthSuccessHandler, setUnauthorizedHandler } from '@/api'
+import {
+  authError,
+  handleUnauthorized,
+  notifyAuthSuccess,
+} from '@/auth/reauthGuard'
+import { accountError, useMe, type AccountError } from './useMe'
 
-// Label shown for the single synthetic caller in auth-less mode.
-const ANONYMOUS_LABEL = 'local'
+/** What this module uses of `GET /auth/session`. */
+interface SessionStatus {
+  signed_in: boolean
+  /** The server runs without a sign-in: everybody is the same user. */
+  fixed_user: boolean
+}
 
-const user = ref<User | null>(null)
-const ready = ref(false)
-// Dev-only bypass session (module-dev-auth-bypass). In production this is
-// never set — the dev-login helper that sets it is dead-code-eliminated —
-// so it is inert dead weight, not a bypass on its own.
-const devName = ref<string | null>(null)
+const { me, error: meError, fetchMe, clearMe } = useMe()
+
+// False until the first check has ended, so that the sign-in screen does not
+// flash for somebody who is signed in.
+const checked = ref(false)
+const hasSession = ref(false)
+const fixedUser = ref(false)
+const sessionError = ref<AccountError | null>(null)
+
+/** Ask the server who is signed in. Never throws. */
+async function restoreSession(): Promise<void> {
+  sessionError.value = null
+  try {
+    const status = await api.get<SessionStatus>('/auth/session', {
+      trackAuth: false,
+    })
+    fixedUser.value = status.fixed_user
+    hasSession.value = status.signed_in
+    if (status.signed_in) {
+      await fetchMe()
+    } else {
+      clearMe()
+    }
+  } catch (err) {
+    hasSession.value = false
+    clearMe()
+    sessionError.value = accountError(err)
+  }
+  checked.value = true
+}
+
+/** Leave for the identity provider, and come back to the current page. */
+function signIn(): void {
+  const here = window.location.pathname + window.location.search
+  window.location.assign(`/auth/login?return_to=${encodeURIComponent(here)}`)
+}
+
+/** End the session here and, if it offers that, at the identity provider. */
+async function signOut(): Promise<void> {
+  let signOutUrl: string | null = null
+  try {
+    const result = await api.post<{ sign_out_url: string | null }>(
+      '/auth/logout',
+      undefined,
+      { trackAuth: false }
+    )
+    signOutUrl = result.sign_out_url
+  } catch (err) {
+    // The session may still be there, so do not pretend that it is not.
+    sessionError.value = accountError(err)
+    if (sessionError.value) {
+      clearMe()
+      return
+    }
+  }
+  hasSession.value = false
+  clearMe()
+  notifyAuthSuccess()
+  if (signOutUrl) {
+    window.location.assign(signOutUrl)
+  }
+}
+
+/** Handle the end of a session, and check for one. Called once at boot. */
+export function initAuth(): Promise<void> {
+  setUnauthorizedHandler(() =>
+    handleUnauthorized({ signedIn: () => hasSession.value, signIn })
+  )
+  setAuthSuccessHandler(notifyAuthSuccess)
+  return restoreSession()
+}
 
 export function useAuth() {
-  // Auth-less mode: the app is always "authenticated" as the synthetic local
-  // caller. No OIDC session, no expiry, no token — the backend enforces nothing.
-  const isAuthenticated = computed(
-    () =>
-      authDisabled || !!devName.value || (!!user.value && !user.value.expired)
-  )
-  const displayName = computed(() =>
-    authDisabled
-      ? ANONYMOUS_LABEL
-      : (devName.value ??
-        user.value?.profile.name ??
-        user.value?.profile.email ??
-        '')
-  )
-
-  function enterDevSession(name: string): void {
-    devName.value = name
-    ready.value = true
-  }
-
-  async function refresh(): Promise<void> {
-    if (authDisabled || devName.value) {
-      // No OIDC session to load in auth-less/dev mode; mark ready immediately.
-      ready.value = true
-      return
-    }
-    user.value = await userManager.getUser()
-    ready.value = true
-  }
-
-  async function login(returnTo?: string): Promise<void> {
-    // No IdP to redirect to when auth is disabled; a stray call is a no-op.
-    if (authDisabled) {
-      return
-    }
-    await userManager.signinRedirect({
-      state: returnTo ?? window.location.pathname,
-    })
-  }
-
-  async function logout(): Promise<void> {
-    if (authDisabled || devName.value) {
-      devName.value = null
-      return
-    }
-    await userManager.signoutRedirect()
-  }
-
   return {
-    user,
-    ready,
-    isAuthenticated,
-    displayName,
-    enterDevSession,
-    refresh,
-    login,
-    logout,
+    checked: readonly(checked),
+    fixedUser: readonly(fixedUser),
+    isAuthenticated: computed(() => me.value !== null),
+    displayName: computed(() => me.value?.label ?? ''),
+    /** Refused right after a sign-in, so another one would not help. */
+    authError: readonly(authError),
+    /** Why the app cannot tell who is signed in. */
+    error: computed(() => sessionError.value ?? meError.value),
+    restoreSession,
+    signIn,
+    signOut,
   }
 }

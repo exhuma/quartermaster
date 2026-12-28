@@ -24,7 +24,6 @@ from app import authz
 from app import kits as kits_mod
 from app.catalog_rules import CATALOG_FILENAME
 from app.config import KitLayerConfig
-from app.identity import current_roles
 from app.mandatory import mandatory_layers, unseen_entries
 from app.services import kit_facts as facts
 from app.visibility import (
@@ -54,7 +53,7 @@ def _team_summary(layer: KitLayerConfig) -> dict[str, Any]:
     return {
         "id": layer.name,
         "title": facts.team_title(layer),
-        "may_edit": authz.may_edit_layer(current_roles(), layer),
+        "may_edit": authz.may_edit_layer(layer),
         "editable_here": not layer.rest_readonly,
         "git": _git([layer]),
     }
@@ -65,8 +64,8 @@ def list_teams() -> list[dict[str, Any]]:
     List the caller's own teams.
 
     :returns: ``[{id, title, may_edit, editable_here, git}]`` in config
-        order. *may_edit*: the caller holds the editor role (they are a
-        member by being listed). *editable_here*: the catalog is not
+        order. *may_edit*: the caller is a person with the editor role
+        (they are a member by being listed). *editable_here*: the catalog is not
         read-only over REST. *git*: ``None``, or ``{source_url, rules_file}``
         for a catalog managed in git (*source_url* may be ``None``).
     """
@@ -106,7 +105,7 @@ def get_company() -> dict[str, Any]:
     """
     catalog = _catalog()
     company = list(catalog.company)
-    admin = authz.is_admin(current_roles())
+    admin = authz.is_admin()
     by_name = {x.name: x for x in company}
 
     def removable(made_by: tuple[str, ...]) -> bool:

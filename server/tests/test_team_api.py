@@ -1,7 +1,7 @@
 """The team pages, what they change and the kit finder, over REST.
 
 The whole application runs against a local identity provider; every caller is
-a token with roles.
+a person with roles.
 """
 
 import logging
@@ -17,7 +17,8 @@ from app import retrieval_index
 from app.config import get_settings
 from app.main import create_app
 from app.media_types import VENDOR_MEDIA_TYPE
-from tests.team_catalogs import ADMIN, EDITOR, configure_layers, write_kit
+from tests.callers import ADMIN, EDITOR
+from tests.team_catalogs import configure_layers, write_kit
 from tests.word_embedder import WordEmbedder
 
 DESIGN = ("r-design",)
@@ -67,7 +68,6 @@ def layers(
         OIDC_AUDIENCE="quartermaster",
         PROMPTS_ROOT=str(tmp_path / "prompts"),
         PRIVATE_PROMPTS_ROOT=str(tmp_path / "private-prompts"),
-        APP_TOKENS_PATH=str(tmp_path / "tokens.json"),
         METRICS_LOCAL_DB_PATH=str(tmp_path / "metrics.db"),
         WEBUI_DIST="/nonexistent",
         EMBEDDINGS_CACHE_DIR=str(tmp_path / "embeddings"),
@@ -95,16 +95,16 @@ def _sender(provider: Any) -> Callable[..., Any]:
         headers={"User-Agent": "Mozilla/5.0", "Accept": VENDOR_MEDIA_TYPE},
     )
 
+    people: dict[tuple[str, ...], dict[str, str]] = {}
+
     def send(
         roles: tuple[str, ...], method: str, url: str, json: Any = None
     ) -> Any:
-        token = provider.keycloak_token(realm_access={"roles": list(roles)})
-        return client.request(
-            method,
-            url,
-            headers={"Authorization": f"Bearer {token}"},
-            json=json,
-        )
+        if roles not in people:
+            people[roles] = provider.person(
+                client, realm_access={"roles": list(roles)}
+            )
+        return client.request(method, url, headers=people[roles], json=json)
 
     return send
 
@@ -618,7 +618,6 @@ def test_company_wide_changes_are_the_admins_and_go_to_the_last_open_layer(
         OIDC_ISSUER=provider.keycloak,
         OIDC_AUDIENCE="quartermaster",
         PROMPTS_ROOT=str(tmp_path / "prompts"),
-        APP_TOKENS_PATH=str(tmp_path / "tokens.json"),
         METRICS_LOCAL_DB_PATH=str(tmp_path / "metrics.db"),
         WEBUI_DIST="/nonexistent",
     )

@@ -131,9 +131,7 @@ The pins of the caller come before the pins of a profile.
 :::{important}
 A profile that matches `azp` or `groups` does not apply to a caller with an app
 token.
-The server knows only the user id of that caller.
-For clients that send `X-Client-Id` and `X-Client-Secret`, the server knows the
-user id and `azp`.
+Only a token of the identity provider has claims.
 :::
 
 If the file is missing or not valid, the server does not start.

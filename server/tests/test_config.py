@@ -1,9 +1,4 @@
-"""Tests for Settings validation, focused on auth-less mode.
-
-``QM_AUTH_DISABLED`` relaxes the otherwise-required identity provider settings
-so a trusted deployment can run without an IdP. With auth on (the default),
-missing settings are a loud startup error.
-"""
+"""Tests for the validation of the settings."""
 
 from __future__ import annotations
 
@@ -13,13 +8,6 @@ import pytest
 from pydantic import ValidationError
 
 from app.config import Settings
-
-
-@pytest.fixture(autouse=True)
-def _no_session_idp_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Drop conftest's session-wide IdP defaults; each test sets its own."""
-    for name in ("QM_OIDC_ISSUER", "QM_OIDC_AUDIENCE"):
-        monkeypatch.delenv(name, raising=False)
 
 
 def _settings(**overrides: object) -> Settings:
@@ -33,28 +21,6 @@ def _settings(**overrides: object) -> Settings:
     return Settings(**base)  # type: ignore[arg-type]
 
 
-def test_auth_disabled_allows_missing_provider() -> None:
-    """Ensure a trusted auth-less deployment needs no identity provider."""
-    settings = _settings(auth_disabled=True)
-    assert settings.oidc_issuer == ""
-
-
-@pytest.mark.parametrize(
-    "present",
-    [
-        {},
-        {"oidc_issuer": "https://auth.example.com"},
-        {"oidc_audience": "quartermaster"},
-    ],
-)
-def test_auth_enabled_requires_issuer_and_audience(
-    present: dict[str, str],
-) -> None:
-    """Ensure neither the issuer nor the audience can be left out."""
-    with pytest.raises(ValidationError, match="QM_OIDC_ISSUER.*_AUDIENCE"):
-        _settings(**present)
-
-
 def test_old_keycloak_environment_names_the_new_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -63,14 +29,6 @@ def test_old_keycloak_environment_names_the_new_settings(
     monkeypatch.setenv("QM_KEYCLOAK_REALM", "master")
     with pytest.raises(ValidationError, match="QM_OIDC_ISSUER"):
         _settings()
-
-
-def test_old_setting_in_env_file_names_the_new_one(tmp_path: Path) -> None:
-    """Ensure an old key left in a ``.env`` file names its replacement."""
-    env_file = tmp_path / ".env"
-    env_file.write_text("QM_WEBUI_KEYCLOAK_CLIENT_ID=ui\n", encoding="utf-8")
-    with pytest.raises(ValidationError, match="QM_WEBUI_OIDC_CLIENT_ID"):
-        _settings(_env_file=env_file)
 
 
 @pytest.mark.parametrize("source", ["environment", "env file"])
@@ -96,7 +54,7 @@ def test_removed_role_setting_names_the_new_one(
     else:
         env_file.write_text(f"{removed}=x\n", encoding="utf-8")
     with pytest.raises(ValidationError, match=replacement):
-        _settings(auth_disabled=True, _env_file=env_file)
+        _settings(_env_file=env_file)
 
 
 @pytest.mark.parametrize(
@@ -107,16 +65,8 @@ def test_oauth_scopes_accept_spaces_or_json(
 ) -> None:
     """Ensure the documented space-separated form works, and JSON still does."""
     monkeypatch.setenv("QM_OAUTH_SCOPES", value)
-    settings = _settings(auth_disabled=True)
+    settings = _settings()
     assert settings.oauth_scopes == ["openid", "api://qm/use"]
-
-
-def test_auth_disabled_defaults_off() -> None:
-    settings = _settings(
-        oidc_issuer="https://auth.example.com/realms/master",
-        oidc_audience="quartermaster",
-    )
-    assert settings.auth_disabled is False
 
 
 @pytest.mark.parametrize(
@@ -130,7 +80,7 @@ def test_auth_disabled_defaults_off() -> None:
 )
 def test_blank_optional_path_is_unset(field: str) -> None:
     """Ensure an empty ``QM_*_FILE=`` value means unset, not the cwd."""
-    settings = _settings(auth_disabled=True, **{field: ""})
+    settings = _settings(**{field: ""})
     assert getattr(settings, field) is None
 
 
@@ -138,16 +88,31 @@ def test_known_tools_file_is_parsed_at_startup(tmp_path: Path) -> None:
     """Ensure the known-tools file lists IDs, skipping comments and blanks."""
     path = tmp_path / "tools.txt"
     path.write_text("# mail\nmail.send\n\n  files/read  \n", encoding="utf-8")
-    settings = _settings(auth_disabled=True, known_tools_file=path)
+    settings = _settings(known_tools_file=path)
     assert settings.known_tools == frozenset({"mail.send", "files/read"})
 
 
 def test_known_tools_is_none_when_unset() -> None:
     """Ensure no file means no check."""
-    assert _settings(auth_disabled=True).known_tools is None
+    assert _settings().known_tools is None
 
 
 def test_missing_known_tools_file_stops_startup(tmp_path: Path) -> None:
     """Ensure a missing known-tools file fails settings validation."""
     with pytest.raises(ValueError, match="QM_KNOWN_TOOLS_FILE"):
-        _settings(auth_disabled=True, known_tools_file=tmp_path / "nope.txt")
+        _settings(known_tools_file=tmp_path / "nope.txt")
+
+
+@pytest.mark.parametrize("value", ["", "a.pem, b.pem"])
+def test_missing_ca_certificates_stop_startup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """Ensure a wrong path is named, and an empty value means none."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "a.pem").touch()
+    monkeypatch.setenv("QM_EXTRA_CA_CERTS", value)
+    if value:
+        with pytest.raises(ValidationError, match="does not exist: b.pem"):
+            _settings()
+    else:
+        assert _settings().extra_ca_certs == ()

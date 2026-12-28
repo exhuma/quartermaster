@@ -10,7 +10,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.media_types import VENDOR_MEDIA_TYPE
 from app.storage import client_registry
 from app.user_agent import UserAgentMiddleware
 
@@ -83,10 +82,6 @@ def ua_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     def kits() -> dict:
         return {"kits": []}
 
-    @app.post("/api/clients")
-    def register() -> dict:
-        return {"id": "x"}
-
     @app.get("/kits/mcp")
     def mcp() -> dict:
         return {"mcp": True}
@@ -105,7 +100,7 @@ def test_browser_ua_allowed(ua_client: TestClient) -> None:
 def test_custom_ua_unregistered_is_403(ua_client: TestClient) -> None:
     resp = ua_client.get("/api/kits", headers={"User-Agent": CUSTOM_UA})
     assert resp.status_code == 403
-    assert "/api/clients" in resp.json()["detail"]
+    assert "https://example.com/connect" in resp.json()["detail"]
 
 
 def test_custom_ua_registered_allowed(ua_client: TestClient) -> None:
@@ -130,63 +125,7 @@ def test_swagger_paths_exempt_from_ua_gate() -> None:
     # and OpenAPI generators fetch the schema without a browser User-Agent).
     from app.user_agent import _is_exempt
 
-    assert _is_exempt("GET", "/api/docs") is True
-    assert _is_exempt("GET", "/api/openapi.json") is True
+    assert _is_exempt("/api/docs") is True
+    assert _is_exempt("/api/openapi.json") is True
     # A regular /api path is still gated.
-    assert _is_exempt("GET", "/api/kits") is False
-
-
-def test_registration_route_exempt_from_ua_gate(
-    ua_client: TestClient,
-) -> None:
-    # A brand-new custom client can self-register without being known yet.
-    resp = ua_client.post("/api/clients", headers={"User-Agent": CUSTOM_UA})
-    assert resp.status_code == 200
-
-
-def test_clients_router_register_and_gate_end_to_end(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The real clients router + gate together: register via the API, then
-    # the previously-refused User-Agent gets through.
-    registry = tmp_path / "clients.json"
-    fake = type(
-        "S",
-        (),
-        {
-            "client_registry_path": registry,
-            "server_origin": "https://example.com",
-        },
-    )()
-    monkeypatch.setattr("app.user_agent.get_settings", lambda: fake)
-    monkeypatch.setattr("app.routers.clients.get_settings", lambda: fake)
-
-    from app.routers import clients as clients_router
-
-    app = FastAPI()
-    app.include_router(clients_router.router)
-
-    @app.get("/api/kits")
-    def kits() -> dict:
-        return {"kits": []}
-
-    app.add_middleware(UserAgentMiddleware)
-    http = TestClient(app, headers={"Accept": VENDOR_MEDIA_TYPE})
-
-    # Before registration: refused.
-    assert (
-        http.get("/api/kits", headers={"User-Agent": CUSTOM_UA}).status_code
-        == 403
-    )
-    # Register (the POST route is gate-exempt).
-    reg = http.post(
-        "/api/clients",
-        headers={"User-Agent": CUSTOM_UA},
-        json={"user_agent": CUSTOM_UA, "label": "agent"},
-    )
-    assert reg.status_code == 201
-    # After registration: allowed.
-    assert (
-        http.get("/api/kits", headers={"User-Agent": CUSTOM_UA}).status_code
-        == 200
-    )
+    assert _is_exempt("/api/kits") is False

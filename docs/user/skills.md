@@ -134,7 +134,7 @@ You need a source checkout of the server and the folder of your kit catalog.
 
    ```bash
    export QM_KITS_ROOT=/path/to/kits
-   export QM_RESOURCE_BASE_URL=http://localhost QM_AUTH_DISABLED=true
+   export QM_RESOURCE_BASE_URL=http://localhost
    uv run python -m app.skills_import /path/to/release-notes \
      --kits-root "$QM_KITS_ROOT"
    ```

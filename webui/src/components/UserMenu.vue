@@ -3,9 +3,8 @@
 import BuildMeta from '@/components/BuildMeta.vue'
 import { useAuth } from '@/composables/useAuth'
 import { useThemeMode, type ThemeMode } from '@/composables/useThemeMode'
-import { authDisabled } from '@/config'
 
-const { displayName, logout } = useAuth()
+const { displayName, fixedUser, signOut } = useAuth()
 const { mode, setMode } = useThemeMode()
 
 const schemes: { value: ThemeMode; title: string }[] = [
@@ -37,7 +36,7 @@ const schemes: { value: ThemeMode; title: string }[] = [
         @click="setMode(scheme.value)"
       />
       <v-divider class="my-1" />
-      <v-list-item v-if="!authDisabled" title="Sign out" @click="logout()" />
+      <v-list-item v-if="!fixedUser" title="Sign out" @click="signOut" />
       <BuildMeta class="px-4 py-2" />
     </v-list>
   </v-menu>

@@ -10,10 +10,7 @@ from pathlib import Path
 import pytest
 
 from app.config import get_settings
-from app.identity import reset_identity, set_identity
-
-ADMIN = "ai-skill-admin"
-EDITOR = "ai-skill-editor"
+from tests.callers import reset_identity, set_identity
 
 #: The day the offers of :func:`write_rules` were made.
 OFFERED = "2026-12-01"

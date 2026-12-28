@@ -1,18 +1,25 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
-import { authError, retryAuthentication } from '@/auth/reauthGuard'
+import AuthScreen from '@/components/AuthScreen.vue'
 import MainNav from '@/components/MainNav.vue'
 import UserMenu from '@/components/UserMenu.vue'
 import { useAuth } from '@/composables/useAuth'
 import { useLoading } from '@/composables/useLoading'
 import { useMe } from '@/composables/useMe'
 import { useTeams } from '@/composables/useTeams'
-import { authDisabled } from '@/config'
 
-const { isAuthenticated, refresh, login, logout } = useAuth()
+const {
+  authError,
+  checked,
+  error,
+  isAuthenticated,
+  restoreSession,
+  signIn,
+  signOut,
+} = useAuth()
 const { isLoading } = useLoading()
-const { isAdmin, fetchMe } = useMe()
+const { isAdmin } = useMe()
 const { teams, fetchTeams } = useTeams()
 
 // The entries depend on both, and must not move once they are on show.
@@ -57,13 +64,17 @@ const entries = computed(() => [
     : []),
 ])
 
-onMounted(refresh)
+const ERROR_TITLES = {
+  forbidden: 'You cannot use Quartermaster',
+  unavailable: 'Sign-in is not available',
+  unknown: 'Quartermaster does not answer',
+}
 
 watch(
   isAuthenticated,
   async (signedIn) => {
     if (!signedIn) return
-    await Promise.all([fetchMe(), fetchTeams()])
+    await fetchTeams()
     rightsKnown.value = true
   },
   { immediate: true }
@@ -98,7 +109,7 @@ watch(
         </v-list>
       </v-menu>
       <UserMenu v-if="isAuthenticated" />
-      <v-btn v-else @click="login('/')">Sign in</v-btn>
+      <v-btn v-else-if="checked && !error" @click="signIn">Sign in</v-btn>
 
       <v-progress-linear
         :active="isLoading"
@@ -110,26 +121,38 @@ watch(
     </v-app-bar>
 
     <v-main>
-      <router-view />
+      <AuthScreen
+        v-if="authError"
+        title="Sign-in failed"
+        :text="authError"
+        problem
+      >
+        <v-btn color="primary" variant="flat" @click="signOut">
+          Sign out and try again
+        </v-btn>
+      </AuthScreen>
+      <router-view v-else-if="!$route.meta.requiresAuth || isAuthenticated" />
+      <p v-else-if="!checked" class="page text-medium-emphasis" role="status">
+        Checking your session…
+      </p>
+      <AuthScreen
+        v-else-if="error"
+        :title="ERROR_TITLES[error.kind]"
+        :text="error.text"
+        problem
+      >
+        <v-btn color="primary" variant="flat" @click="restoreSession">
+          Check again
+        </v-btn>
+      </AuthScreen>
+      <AuthScreen
+        v-else
+        title="Sign in to Quartermaster"
+        text="The kits, prompts and settings are for signed-in users."
+      >
+        <v-btn color="primary" variant="flat" @click="signIn">Sign in</v-btn>
+      </AuthScreen>
     </v-main>
-
-    <!-- A fresh token is still rejected: say so instead of redirecting again. -->
-    <v-dialog
-      :model-value="!authDisabled && authError !== null"
-      persistent
-      max-width="480"
-    >
-      <v-card title="Sign-in failed">
-        <v-card-text>{{ authError }}</v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn @click="logout()">Sign out</v-btn>
-          <v-btn color="primary" variant="flat" @click="retryAuthentication()">
-            Sign in again
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
   </v-app>
 </template>
 

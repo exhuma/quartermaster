@@ -16,8 +16,8 @@ from types import SimpleNamespace
 import pytest
 
 from app import main as main_module
-from app.identity import reset_identity, set_identity
 from app.private_prompts import private_root_for
+from tests.callers import reset_identity, set_identity
 
 
 @pytest.fixture()

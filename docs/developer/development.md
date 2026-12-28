@@ -13,11 +13,10 @@ it, and how to write its documentation and changelog.
 - **Node 22 and npm** for the web UI.
 - **[Task](https://taskfile.dev)** for the shortcuts in `Taskfile.yaml`.
   `task --list` shows them.
-- **Docker**, only to build the image.
+- **Docker**, for the local identity provider and to build the image.
 
-You do not need an identity provider.
-[The sign-in bypass](#dev-auth-bypass-no-identity-provider) replaces it for
-local work.
+You do not need your own identity provider.
+[A local one with test users](#sign-in-during-development) runs in a container.
 
 ## Repository layout
 
@@ -26,6 +25,7 @@ local work.
 | `server/` | Backend: MCP endpoint, REST API |
 | `server/tests/` | Tests of the backend |
 | `webui/` | Web UI: Vue 3 and Vuetify |
+| `deploy/dev/` | Identity provider and settings for development |
 | `docs/` | This documentation |
 | `scripts/` | Script for the release channels |
 
@@ -34,12 +34,12 @@ The kit catalog is not in this repository.
 [AGENTS.md](https://github.com/exhuma/quartermaster/blob/main/AGENTS.md)
 describes the modules of the server.
 
-## Fast start (no identity provider)
+## Fast start
 
 Do these steps in the root of the repository.
 
 1. Create a catalog with one kit.
-   `task run` uses the folder `server/var/kits`:
+   The settings for development use the folder `server/var/kits`:
 
    ```bash
    KIT=server/var/kits/hello-kit
@@ -73,21 +73,15 @@ Do these steps in the root of the repository.
    task setup
    ```
 
-3. In `server/.env`, change the address of the server.
-   The web UI shows it on the *Connect* page:
-
-   ```bash
-   QM_RESOURCE_BASE_URL=http://localhost:8000
-   ```
-
-4. Start the backend and the web UI:
+3. Start the identity provider, the backend and the web UI:
 
    ```bash
    task run
    ```
 
-5. Open <http://localhost:5173>.
-   You are signed in, and the *Kits* page shows **hello-kit**.
+4. Open <http://localhost:5173> and select *Sign in*.
+   Use `admin@example.com` with the password `password`.
+   The *Kits* page shows **hello-kit**.
 
 [Authoring kits](../user/authoring-kits.md) describes the files of a kit.
 
@@ -111,21 +105,11 @@ uv sync --all-extras
    ```bash
    cd server
    uv sync --all-extras
-   cp .env.example .env
+   cp ../deploy/dev/server.env .env
    ```
 
-2. Set these values in `server/.env`:
-
-   ```bash
-   QM_OIDC_ISSUER=https://auth.example.com/realms/master
-   QM_OIDC_AUDIENCE=quartermaster
-   QM_RESOURCE_BASE_URL=http://localhost:8000
-   QM_KITS_ROOT=/path/to/your/kit-catalog
-   ```
-
-   The server does not contact the provider at startup, so these example values
-   are sufficient with the [sign-in
-   bypass](#dev-auth-bypass-no-identity-provider).
+2. Set `QM_KITS_ROOT` in `server/.env` to the folder of your kit catalog.
+   The folder must exist.
 
 3. Start the server.
    Keep `--env-file .env`: without it, some parts of the server do not see the
@@ -174,28 +158,21 @@ Use this for work on the web UI.
 The browser shows each change immediately.
 
 1. Start the [backend](#backend).
-2. Create the settings file:
+2. Install the dependencies:
 
    ```bash
    git submodule update --init
    cd webui
    npm ci
-   cp .env.example .env
    ```
 
-3. In `webui/.env`, set `VITE_OIDC_AUTHORITY` to the value of `QM_OIDC_ISSUER`.
-   Set `VITE_OIDC_CLIENT_ID` to the client id of the web UI.
-   Without these values, the web UI does not start.
-   You do not need them with the
-   [sign-in bypass](#dev-auth-bypass-no-identity-provider).
-4. Start the web UI on <http://localhost:5173>:
+3. Start the web UI on <http://localhost:5173>:
 
    ```bash
    npm run dev
    ```
 
-The dev server sends `/api`, `/kits`, `/docs`, `/changelog.json` and
-`/auth/dev` to `http://localhost:8000`.
+The dev server sends `/api`, `/auth`, `/kits`, `/docs` and `/changelog.json` to `http://localhost:8000`.
 
 ### B. Production-style (SPA served by FastAPI)
 
@@ -218,12 +195,6 @@ The backend then serves the web UI, the API and the MCP endpoint at
 
 3. Start the [backend](#start-without-task).
 
-The web UI now gets its configuration from `/config.js`, not from the `VITE_*`
-values.
-The [sign-in bypass](#dev-auth-bypass-no-identity-provider) of the web UI does
-not work here, so you need an [identity provider](#an-oidc-provider-for-the-web-ui).
-Or set `QM_AUTH_DISABLED=true` in `server/.env` to work without sign-in.
-
 ### Checks
 
 ```bash
@@ -231,103 +202,55 @@ cd webui
 npm run test                # unit tests
 npm run type-check          # types only
 npm run build               # types and production build
-npm run check:no-dev-auth   # after a build: the sign-in bypass is not in it
 npm run format              # correct the format
 ```
 
-## Dev auth bypass (no identity provider)
+## Sign-in during development
 
-The bypass lets you work without an identity provider.
-The server creates its own tokens (HS256) and accepts them beside real ones.
-`task run` turns it on.
+`task dev:idp` starts [Dex](https://dexidp.io), a small identity provider, in a
+container on <http://localhost:5556>.
+`task run` does it for you.
+`task dev:idp:down` stops it.
 
 :::{warning}
-Never set these variables in production.
-Everybody who can reach the server could then get every role.
+Never use the files in `deploy/dev` in production.
+Their passwords, secrets and keys are public.
 :::
 
-To turn it on without Task:
+`deploy/dev/identity-provider.yaml` has these users.
+Everybody's password is `password`:
 
-1. Add these lines to `server/.env`:
+| User | Roles |
+| --- | --- |
+| `reader@example.com` | None |
+| `member@example.com` | `team-design` |
+| `editor@example.com` | `ai-skill-editor`, `team-design` |
+| `admin@example.com` | `ai-skill-admin` |
 
-   ```bash
-   QM_DEV_AUTH_ENABLED=true
-   QM_DEV_SHARED_SECRET=replace-this-with-a-long-random-text
-   ```
+- **Teams:** `team-design` has an effect when a layer of `QM_KIT_LAYERS_FILE` has
+  this role.
+- **Other roles or users:** change the file, and start the provider again.
+- **Call the API without the web UI:** create an app token on the *Connect* page,
+  and send it as `Authorization: Bearer <app-token>`.
+- **No sign-in at all:** set `QM_AUTH_DISABLED=true` in `server/.env`.
+  Then you do not need the provider, and you have every role.
 
-2. Add this line to `webui/.env`:
+### Another identity provider
 
-   ```bash
-   VITE_DEV_AUTH=true
-   ```
-
-3. Start the backend with `--env-file .env`, and the web UI with `npm run dev`.
-
-- **Turn it off for one run:** `VITE_DEV_AUTH=false task run`.
-  The web UI then uses the identity provider in `webui/.env`.
-- **Token for a script:** `GET /auth/dev/token` returns one.
-  This command prints one without a running server:
-
-  ```bash
-  cd server
-  uv run python -m app.dev_auth
-  ```
-
-- **Roles:** the tokens have every role that is configured.
-  To test fewer rights, set `QM_DEV_ROLES` in `server/.env`, for example
-  `QM_DEV_ROLES=ai-skill-editor,team-design`.
-  An empty value means no roles.
-
-These parts keep the bypass out of production:
-
-- Without `QM_DEV_SHARED_SECRET`, the server rejects HS256 tokens.
-- Without `QM_DEV_AUTH_ENABLED`, the routes `/auth/dev/*` do not exist.
-- `npm run build` removes the code from the web UI.
-  `npm run check:no-dev-auth` checks this, also in CI.
-
-## An OIDC provider for the web UI
-
-To work with real sign-in, you need a public client at your provider.
+Put its values into `server/.env`, and start `task backend` and `task frontend`
+instead of `task run`.
 [Authentication](../operator/authentication.md) has the steps for Keycloak and
 Microsoft Entra ID.
-For local work, the client needs these values:
 
-Client id
-: `quartermaster-webui`.
-  For another id, set `VITE_OIDC_CLIENT_ID` for the Vite dev server and
-  `QM_WEBUI_OIDC_CLIENT_ID` for the backend.
+The client of the web UI needs these redirect addresses:
 
-Client type
-: Public, without a client secret.
+- `http://localhost:5173/auth/callback` for the Vite dev server
+- `http://localhost:8000/auth/callback` for the production style
 
-Flow
-: Authorization code with PKCE, method `S256`.
-
-Redirect addresses
-: `http://localhost:5173/auth/callback` for the Vite dev server.
-  `http://localhost:8000/auth/callback` for the production style.
-
-Web origins
-: `http://localhost:5173` and `http://localhost:8000`.
-
-To call the API without the web UI, get a token as described in
-[Clients without a browser](../operator/authentication.md#clients-without-a-browser).
-
-### Behind a port-forward or reverse proxy
-
-In production style, the redirect address is
-`<QM_RESOURCE_BASE_URL>/auth/callback`.
-If you open the server at another address, set `QM_RESOURCE_BASE_URL` to the
-address in the browser.
-For example, for a port forward from 50007 to 8000:
-
-```bash
-QM_RESOURCE_BASE_URL=http://localhost:50007
-```
-
-Then add the new redirect address and the new web origin to the client at the
-provider.
-The Vite dev server uses its own address and needs no change.
+The server takes the redirect address from the address in the browser.
+If you use a port forward, for example from 50007 to 8000, also add
+`http://localhost:50007/auth/callback`, and set `QM_RESOURCE_BASE_URL` to
+`http://localhost:50007` for the addresses on the *Connect* page.
 
 ## Documentation
 

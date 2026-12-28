@@ -24,14 +24,11 @@ from datetime import UTC, datetime
 import httpx
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from turnstile.tls import trust
 
 from app import telemetry
 from app.config import Settings, get_settings
-from app.oidc import (
-    IDPUnavailableError,
-    build_ssl_context,
-    provider_metadata,
-)
+from app.oidc import IDPUnavailableError, provider_metadata
 
 OK = "ok"
 DEGRADED = "degraded"
@@ -91,7 +88,7 @@ def _check_identity_provider(settings: Settings) -> ComponentHealth:
         resp = httpx.get(
             provider_metadata(settings).jwks_uri,
             timeout=_PROVIDER_TIMEOUT_SECONDS,
-            verify=build_ssl_context(settings) or True,
+            verify=trust(settings.extra_ca_certs),
         )
         if resp.status_code == 200:
             status, reason = OK, "ok"

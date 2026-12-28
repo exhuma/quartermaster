@@ -24,8 +24,8 @@ is a template for such a file.
 
 :::{important}
 Keep files with secrets out of version control.
-The settings with secrets are `QM_LLM_API_KEY`, `QM_GITHUB_TOKEN`,
-`QM_GITLAB_TOKEN` and `QM_DEV_SHARED_SECRET`.
+The settings with secrets are `QM_OIDC_CLIENT_SECRET`, `QM_ENCRYPTION_KEY`,
+`QM_LLM_API_KEY`, `QM_GITHUB_TOKEN` and `QM_GITLAB_TOKEN`.
 :::
 
 ## Required settings
@@ -37,8 +37,7 @@ The server does not start without these settings.
   The public address of the server, as a browser reaches it: scheme, host and
   port if it is not the standard one, for example `https://qm.example.com`.
   Do not add a path.
-  The sign-in addresses of the web UI and the discovery documents for MCP
-  clients come from this value.
+  The discovery documents for MCP clients come from this value.
 
 `QM_OIDC_ISSUER`
 : Required, unless `QM_AUTH_DISABLED=true`.
@@ -51,18 +50,36 @@ The server does not start without these settings.
   The value that the `aud` claim of every access token must contain.
   It keeps out tokens for other applications.
 
+`QM_OIDC_CLIENT_ID`
+: Required, unless `QM_AUTH_DISABLED=true`.
+  The id of the confidential client that signs in the users of the web UI.
+
+`QM_OIDC_CLIENT_SECRET`
+: Required, unless `QM_AUTH_DISABLED=true`.
+  The secret of this client.
+
+`QM_ENCRYPTION_KEY`
+: Required.
+  The key that encrypts the secrets in the [database](#files-with-state): 32
+  bytes in url-safe Base64.
+  Create one with `openssl rand -base64 32 | tr '+/' '-_'`.
+  If you change it, everybody must sign in again.
+
 ## Sign-in
+
+`QM_OIDC_SCOPE`
+: Optional, default `openid profile email offline_access`.
+  The scopes that the server requests when it signs in a user of the web UI,
+  separated by spaces.
+  Without `offline_access`, a session ends with its first access token.
 
 `QM_OIDC_USER_ID_CLAIM`
 : Optional, default `sub`.
   The claim that identifies a user permanently.
   Use `oid` for Microsoft Entra ID.
   Choose it before the first users sign in.
-  Private kits, private prompts and app tokens belong to its value.
-
-`QM_WEBUI_OIDC_CLIENT_ID`
-: Optional, default `quartermaster-webui`.
-  The public client id of the web UI.
+  With another claim, everybody is a new user without private kits, private
+  prompts and app tokens.
 
 `QM_MCP_CLIENT_ID`
 : Optional, default unset.
@@ -71,49 +88,36 @@ The server does not start without these settings.
 
 `QM_OAUTH_SCOPES`
 : Optional, default `openid profile email`.
-  The scopes that the web UI and MCP clients request, separated by spaces.
+  The scopes that the server tells MCP clients to request, separated by spaces.
+
+`QM_SESSION_IDLE_MINUTES`
+: Optional, default `480`, at least `1`.
+  A session in the web UI ends after this many minutes without a request.
+
+`QM_SESSION_MAX_HOURS`
+: Optional, default `24`, at least `1`.
+  A session in the web UI ends this many hours after the sign-in.
 
 `QM_APP_TOKEN_MAX_ABSENCE_DAYS`
 : Optional, default `30`, at least `1`.
   The number of days without a sign-in after which the
   [app tokens](authentication.md#app-tokens) of a user stop.
 
-`QM_TLS_CA_BUNDLE`
+`QM_EXTRA_CA_CERTS`
 : Optional, default unset.
-  The path of a PEM file with the certificate authorities for the connection to
-  the identity provider.
+  Certificate authorities that the server trusts besides the usual ones when it
+  connects to the identity provider.
   Set it if the provider uses an internal certificate authority.
-  Without it, the server uses the certificate authorities of the image.
-
-`QM_TLS_INSECURE_SKIP_VERIFY`
-: Optional, default `false`.
-  `true` turns off all certificate checks for the identity provider, also when
-  `QM_TLS_CA_BUNDLE` is set.
-  Use it for a short test only.
-  It lets an attacker on the network act as the identity provider.
-
-`QM_COPILOT_AUTH_ENABLED`
-: Optional, default `false`.
-  `true` accepts the fixed headers `X-Client-Id` and `X-Client-Secret` from
-  clients that cannot send a token.
-  See
-  [Clients without a browser](authentication.md#clients-without-a-browser).
-
-`QM_COPILOT_AUTH_TIMEOUT_SECONDS`
-: Optional, default `3.0`.
-  The time limit for the token request that checks these headers.
-
-`QM_COPILOT_AUTH_SCOPE`
-: Optional, default unset.
-  The scope of that token request.
-  Microsoft Entra ID needs `api://<api-client-id>/.default`.
+  Give the paths of PEM files, or of folders with `.pem` and `.crt` files,
+  separated by commas.
+  If a path does not exist, the server does not start.
 
 `QM_AUTH_DISABLED`
 : Optional, default `false`.
-  `true` turns off all sign-in and access control.
+  `true` turns off the sign-in: everybody who reaches the server is one user with
+  all rights.
   See
   [Running without authentication](operations.md#running-without-authentication-trusted-environments-only).
-  Use exactly the value `true`.
 
 ## Roles
 
@@ -202,10 +206,12 @@ Private prompts work without it.
 : Optional, default `/data/client_registry.json`.
   The file with the registered clients of the API.
 
-`QM_APP_TOKENS_PATH`
-: Optional, default `/data/app_tokens.json`.
-  The file with the app tokens.
-  It contains hashes, not the tokens.
+`QM_DATABASE_PATH`
+: Optional, default `/data/quartermaster.db`.
+  The SQLite database with the users, their sessions and the app tokens.
+  The server creates it at the first start, and updates it when a new release
+  needs that.
+  It contains hashes of the app tokens, not the tokens.
 
 The Metrics page has a [database of its own](#metrics-and-traces).
 
@@ -491,24 +497,3 @@ Do not change them.
 `TIKTOKEN_CACHE_DIR`
 : Optional, default a folder inside the image.
   The vocabulary that the server uses to count tokens without a network.
-
-## Development only
-
-:::{danger}
-Do not set these variables on a server that other people can reach.
-With them, a caller can create a valid token without the identity provider.
-:::
-
-`QM_DEV_AUTH_ENABLED`
-: Optional, default `false`.
-  `true` adds addresses that give a token to every caller.
-
-`QM_DEV_SHARED_SECRET`
-: Optional, default unset.
-  The secret that signs these tokens.
-  Without it, the server refuses them.
-
-`QM_DEV_ROLES`
-: Optional, default unset (all roles from the settings).
-  The roles in these tokens, separated by commas.
-  An empty value gives no role.

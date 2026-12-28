@@ -40,14 +40,9 @@ import os
 import sys
 from pathlib import Path
 
-# The eval only needs a kit root; Settings still requires these auth/server
-# values. Default them to inert placeholders so the CLI runs standalone with
-# nothing but a kit folder. Real deployments set them for real.
-_PLACEHOLDER_ENV = {
-    "QM_OIDC_ISSUER": "https://placeholder.invalid",
-    "QM_OIDC_AUDIENCE": "placeholder",
-    "QM_RESOURCE_BASE_URL": "http://localhost",
-}
+# The eval only needs a kit root, but Settings requires the address of a
+# server. This placeholder lets the CLI run with nothing but a kit folder.
+_PLACEHOLDER_ENV = {"QM_RESOURCE_BASE_URL": "http://localhost"}
 
 
 def _prepare_env(kits_root: str | None) -> None:

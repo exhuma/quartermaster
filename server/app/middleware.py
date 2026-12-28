@@ -6,7 +6,7 @@ Three dedicated middlewares applied to every request/response:
   contextvar, emits one structured log line per request, echoes the ID back,
   and clears it in all code paths.
 - :class:`SecurityHeadersMiddleware` — sets the three mandatory security
-  headers on every response.
+  headers on every response, and keeps answers of the REST API out of caches.
 - :class:`VersionHeaderMiddleware` — stamps ``X-Quartermaster-Version`` (the
   version is injected at construction, never read from global state here).
 
@@ -79,7 +79,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers.setdefault(
+            "Referrer-Policy", "strict-origin-when-cross-origin"
+        )
+        if request.url.path.startswith("/api/"):
+            # The session cookie decides what these answers contain.
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
 

@@ -22,6 +22,9 @@ Connect the provider first: see [Authentication](authentication.md).
   role.
 - **Without a role**, a signed-in user reads the company-wide kits.
 
+The rights of admins and editors count only in the web UI.
+Agents cannot change anything, whatever roles their user has.
+
 If nobody has the admin role, nobody can change the company-wide list in the web
 UI.
 You can always edit [`catalog.toml`](#mandatory-kits-offers-and-domains).
@@ -79,7 +82,7 @@ They apply to the whole realm.
    To give a role to many people, assign it to a group instead: *Groups → the
    group → Role mapping*.
 3. Check that the clients pass the roles on.
-   For `quartermaster-webui` and `quartermaster-cli`, open *Clients → the
+   For `quartermaster-web` and `quartermaster-cli`, open *Clients → the
    client → Client scopes → `<client-id>-dedicated` → Scope*.
    With *Full scope allowed* on, the token lists all roles of the user.
    With it off, assign the Quartermaster roles there: a role that is not
@@ -96,19 +99,18 @@ Quartermaster reads them only from the client whose id equals
 3. Assign them as above.
    The dialog of *Assign role* lists client roles separately from realm roles.
 
-**Check:** open *Clients → quartermaster-webui → Client scopes → Evaluate*,
+**Check:** open *Clients → quartermaster-web → Client scopes → Evaluate*,
 select the user and open *Generated access token*.
 `realm_access.roles`, or `resource_access.quartermaster.roles`, lists the
 roles.
 
 ## Create the roles in Microsoft Entra ID
 
-Use **app roles**, and create them in the **API registration**, not in the
-client registration.
+Use **app roles**, and create them in the **Quartermaster registration**, not in
+the registration for MCP clients.
 Only then does the access token for Quartermaster carry them.
 
-1. *Entra ID → App registrations → Quartermaster API → App roles → Create app
-   role*:
+1. *Entra ID → App registrations → Quartermaster → App roles → Create app role*:
    - *Display name*: any text, for example `Quartermaster admin`.
    - *Allowed member types*: *Users/Groups*.
      Choose *Both* if service accounts need the role too.
@@ -117,10 +119,10 @@ Only then does the access token for Quartermaster carry them.
    - *Do you want to enable this app role?*: checked.
 
    Do the same for `ai-skill-editor` and for one role per team.
-2. *Entra ID → Enterprise apps → Quartermaster API → Users and groups → Add
+2. *Entra ID → Enterprise apps → Quartermaster → Users and groups → Add
    user/group*: choose people or groups, then *Select a role*, and *Assign*.
 3. For a service account, open its own registration: *API permissions → Add a
-   permission → My APIs → Quartermaster API → Application permissions*, check
+   permission → My APIs → Quartermaster → Application permissions*, check
    the role, then *Grant admin consent*.
 
 :::{note}
@@ -346,8 +348,8 @@ A role counts for as long as a token carries it.
   after `QM_APP_TOKEN_MAX_ABSENCE_DAYS` days without a sign-in (30 by
   default).
 
-A sign-in is any request with a token of the identity provider: opening the
-web UI, or an agent that signs in through the provider.
+A sign-in is any use of the web UI, or a request of an agent that signs in through
+the provider.
 
 To end the access at once:
 

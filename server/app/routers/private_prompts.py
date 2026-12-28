@@ -13,9 +13,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import HTTPException, Request, status
+from fastapi import HTTPException, status
 
 from app.catalog.router_base import new_api_router
+from app.identity import current_sub
 from app.private_prompts import private_root_for
 from app.prompt_catalog import list_private_prompts
 from app.services import prompt_catalog_service as svc
@@ -23,9 +24,9 @@ from app.services import prompt_catalog_service as svc
 router = new_api_router(prefix="/api/private-prompts", tags=["private-prompts"])
 
 
-def _subject(request: Request) -> str:
+def _subject() -> str:
     """Return the authenticated caller's stable subject, or 401."""
-    sub = getattr(request.state, "auth_sub", "") or ""
+    sub = current_sub()
     if not sub:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -34,15 +35,15 @@ def _subject(request: Request) -> str:
     return sub
 
 
-def _root(request: Request) -> Path:
+def _root() -> Path:
     """Return the caller's owner-scoped private-prompt root."""
-    return private_root_for(_subject(request))
+    return private_root_for(_subject())
 
 
 @router.get("")
-def list_own_private_prompts(request: Request) -> list[dict[str, Any]]:
+def list_own_private_prompts() -> list[dict[str, Any]]:
     """List the caller's own private prompts (never anyone else's)."""
-    prompts = list_private_prompts(_subject(request))
+    prompts = list_private_prompts(_subject())
     return [
         {
             "name": p.name,
@@ -56,6 +57,6 @@ def list_own_private_prompts(request: Request) -> list[dict[str, Any]]:
 
 
 @router.get("/{name}")
-def get_private_prompt(name: str, request: Request) -> dict[str, Any]:
+def get_private_prompt(name: str) -> dict[str, Any]:
     """Return detail for one of the caller's private prompts (404 otherwise)."""
-    return svc.get_prompt_detail(name, root=_root(request))
+    return svc.get_prompt_detail(name, root=_root())

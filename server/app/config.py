@@ -19,6 +19,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
+    SecretStr,
     StringConstraints,
     ValidationError,
     computed_field,
@@ -28,7 +29,6 @@ from pydantic import (
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.catalog_rules import validate_team_id
-from app.roles import parse_claim_path
 
 
 class KitLayerConfig(BaseModel):
@@ -424,7 +424,7 @@ def load_pin_profiles_from_toml(file_path: Path) -> list[PinProfile]:
 # Server package root (server/), used for dev-only default data paths.
 _SERVER_ROOT = Path(__file__).resolve().parents[1]
 _CLIENT_REGISTRY_DEFAULT = _SERVER_ROOT / "var" / "client_registry.json"
-_APP_TOKENS_DEFAULT = _SERVER_ROOT / "var" / "app_tokens.json"
+_DATABASE_DEFAULT = _SERVER_ROOT / "var" / "quartermaster.db"
 # Built web-UI assets. Empty/missing → the SPA is simply not served (the
 # API and MCP still work); the Docker image points this at the built dist.
 _WEBUI_DIST_DEFAULT = _SERVER_ROOT / "webui_dist"
@@ -437,13 +437,12 @@ _METRICS_LOCAL_DB_DEFAULT = _SERVER_ROOT / "var" / "metrics.db"
 _PRIVATE_KITS_DEFAULT = _SERVER_ROOT / "var" / "private-kits"
 _PRIVATE_PROMPTS_DEFAULT = _SERVER_ROOT / "var" / "private-prompts"
 
-# Settings of older releases, and what replaces them. The first four belong to
+# Settings of older releases, and what replaces them. The first three belong to
 # releases that only supported Keycloak.
 _REPLACED_SETTINGS = {
     "QM_KEYCLOAK_URL": "QM_OIDC_ISSUER",
     "QM_KEYCLOAK_REALM": "QM_OIDC_ISSUER",
     "QM_KEYCLOAK_AUDIENCE": "QM_OIDC_AUDIENCE",
-    "QM_WEBUI_KEYCLOAK_CLIENT_ID": "QM_WEBUI_OIDC_CLIENT_ID",
     "QM_INITIAL_EDITORS": (
         "QM_ADMIN_ROLE, a role that the identity provider grants"
     ),
@@ -461,46 +460,65 @@ class Settings(BaseSettings):
     Required variables must be present; optional variables fall back to
     the declared default.
 
-    :param auth_disabled: When true, run fully auth-less (all authentication
-        and authorization off) for trusted environments — the JWT middleware
-        and User-Agent gate are not installed, every caller is a single
-        synthetic local operator with full access, and the OIDC well-known
-        routes are not served.
-        Makes ``oidc_issuer``/``oidc_audience`` optional. **Never enable in
-        production.** Defaults false; logs a loud startup warning when on.
+    :param auth_disabled: When true, run without any sign-in, for trusted
+        environments (``QM_AUTH_DISABLED``): whoever reaches the server is one
+        and the same user with all rights, the User-Agent gate is off, and the
+        OAuth discovery documents are not served. The server then answers only
+        under ``localhost`` and the host name in ``resource_base_url``. No
+        identity provider is needed. **Never enable in production.** Logs a
+        loud startup warning when on.
     :param oidc_issuer: Issuer URL of the OpenID Connect provider
         (``QM_OIDC_ISSUER``), exactly as its discovery document and the
         ``iss`` claim of its tokens state it. The endpoints and signing keys
-        are discovered from it (:mod:`app.oidc`).  Required unless
-        ``auth_disabled`` is true.
+        are discovered from it. This and the next three settings are required
+        to start the server, unless ``auth_disabled`` is true
+        (:mod:`app.sign_in`).
     :param oidc_audience: Value the ``aud`` claim of an access token must
         contain (``QM_OIDC_AUDIENCE``), so that tokens issued for other
-        applications are rejected.  Required unless ``auth_disabled`` is true.
+        applications are rejected.
+    :param oidc_client_id: Client id of this server at the provider
+        (``QM_OIDC_CLIENT_ID``), with which it signs in the users of the web
+        UI.
+    :param oidc_client_secret: Secret of that client
+        (``QM_OIDC_CLIENT_SECRET``). Never logged or served.
+    :param oidc_scope: Whitespace-separated scopes the server requests when it
+        signs in a user of the web UI (``QM_OIDC_SCOPE``). ``offline_access``
+        asks for a refresh token; without one a session ends with its first
+        access token.
     :param oidc_user_id_claim: Token claim that identifies a user for good
-        (``QM_OIDC_USER_ID_CLAIM``, default ``sub``). Private kits, app
-        tokens and metrics are keyed on its value, so changing it on a running
-        deployment detaches users from what they own.
+        (``QM_OIDC_USER_ID_CLAIM``, default ``sub``). Users are recognised by
+        its value, so changing it on a running deployment makes everybody a
+        new user.
     :param role_claims: Where an access token lists the caller's roles
-        (``QM_ROLE_CLAIMS``), as claim paths whose values are merged; the
-        syntax is described in :mod:`app.roles`. A claim holds a list of role
+        (``QM_ROLE_CLAIMS``), as claim paths whose values are merged. A path
+        lists the keys down to the claim, separated by dots; a dot that
+        belongs to a key is written ``\\.``. ``{audience}`` stands for
+        ``oidc_audience`` and never splits a key. A claim holds a list of role
         names or a single one. The default covers Keycloak (realm roles, and
         roles of this server's own client) and Entra ID (``roles``). Give a
         comma-separated list or a JSON array.
     :param editor_role: Role that lets a member of a team change which kits
         the team gets and offers (``QM_EDITOR_ROLE``, default
         ``ai-skill-editor``).
-    :param admin_role: Role that lets a caller change the company-wide
+    :param admin_role: Role that lets a person change the company-wide
         catalogs and manage everybody's app tokens (``QM_ADMIN_ROLE``, default
         ``ai-skill-admin``).
-    :param tls_ca_bundle: Optional path to a PEM CA bundle used to verify
-        the identity provider's TLS certificate on outbound calls.  Set this
-        when the provider is served by a private/internal CA that is not in
-        the system trust store.  Ignored when ``tls_insecure_skip_verify`` is
-        true.
-    :param tls_insecure_skip_verify: When true, disables TLS certificate
-        and hostname verification for outbound identity provider calls.
-        **For quick POC/testing only — never use in production.**  Takes
-        precedence over ``tls_ca_bundle``.
+    :param encryption_key: Key that encrypts the secrets in the database, such
+        as the provider's tokens of a browser session
+        (``QM_ENCRYPTION_KEY``): 32 bytes in url-safe Base64. Required to
+        start the server.
+    :param database_path: The SQLite database of the application
+        (``QM_DATABASE_PATH``; :mod:`app.database`). Defaults to a dev-only
+        path under ``server/var/``; the Docker image sets
+        ``/data/quartermaster.db``.
+    :param session_idle_minutes: A browser session ends after this many
+        minutes without a request (``QM_SESSION_IDLE_MINUTES``).
+    :param session_max_hours: A browser session ends this many hours after the
+        sign-in, however active it is (``QM_SESSION_MAX_HOURS``).
+    :param extra_ca_certs: PEM files, and folders with ``*.pem`` and ``*.crt``
+        files, whose certificate authorities the server trusts besides the
+        usual ones when it calls the identity provider
+        (``QM_EXTRA_CA_CERTS``, comma-separated).
     :param kits_root: Path to a single-root kit catalog directory.
         Single-root option; set ``QM_KITS_ROOT`` when you have one catalog.
         Superseded by ``kit_layers_file`` / ``QM_KIT_LAYERS_FILE`` for
@@ -520,9 +538,6 @@ class Settings(BaseSettings):
 
         Relative layer ``path`` values are resolved against the file's own
         directory.  If set, ``kits_root`` is ignored.
-    :param webui_oidc_client_id: Public client id used by the browser web UI for
-        the OIDC authorization-code + PKCE flow.  Advertised to the SPA via
-        runtime config.
     :param mcp_client_id: Public client id that MCP clients sign in with
         (``QM_MCP_CLIENT_ID``), shown in the setup snippets of the Connect
         page. Set it when the provider does not let clients register
@@ -540,45 +555,19 @@ class Settings(BaseSettings):
         ``/docs``. When it does not exist the docs site is simply not mounted
         (the API and MCP are unaffected). The Docker image points this at the
         HTML produced by the docs build stage.
-    :param app_tokens_path: Path to the JSON file storing hashed per-user
-        app tokens. Defaults to a dev-only path under ``server/var/``;
-        set to a writable data-volume path in production.
-    :param app_token_max_absence_days: Days without a login at the identity
-        provider after which a user's app tokens are rejected
-        (``QM_APP_TOKEN_MAX_ABSENCE_DAYS``, default 30). The next login
-        reactivates them.
+    :param app_token_max_absence_days: Days without a sign-in after which a
+        user's app tokens are rejected (``QM_APP_TOKEN_MAX_ABSENCE_DAYS``,
+        default 30). The next sign-in reactivates them.
     :param resource_base_url: Public origin (scheme + host, no path) of
         this server, e.g. ``https://instructions.example.com``.  Used
         to construct the OAuth metadata URLs and ``WWW-Authenticate``
         headers that enable OAuth-aware clients to discover the identity
         provider automatically.  Must not include a trailing slash or path.
-    :param oauth_scopes: Whitespace-separated list of OAuth scopes the web UI
-        requests and the well-known documents advertise, so that OAuth
-        clients (e.g. VS Code) request the same ones.  Some providers only
-        issue a token for this server when one of its own scopes is
+    :param oauth_scopes: Whitespace-separated list of OAuth scopes that the
+        well-known documents tell MCP clients to request.  Some providers
+        only issue a token for this server when one of its own scopes is
         requested (Entra ID: ``api://<client id>/<scope>``).  Defaults to
         ``openid profile email``.
-    :param dev_auth_enabled: Dev-only gate. When true, the ``/auth/dev/*``
-        token-minting router is mounted so the app can run locally without
-        an IdP. **Must be unset/false in production** (deploy invariant);
-        when false the dev routes are a plain 404, not merely rejected.
-    :param dev_shared_secret: Dev-only HS256 signing secret. When set, the
-        middleware accepts self-minted HS256 dev tokens (still enforcing the
-        same ``iss``/``aud`` as real tokens); when unset, HS256 tokens are
-        rejected outright — which is the safe default. **Never commit a
-        value and never set it in production.**
-    :param dev_roles: Dev-only. Roles that dev tokens carry
-        (``QM_DEV_ROLES``, comma-separated or a JSON array). Unset: every
-        configured role; empty: none.
-    :param copilot_auth_enabled: When true, allow fixed-header
-        authentication for clients that cannot present a bearer token.
-        Header credentials are validated against the IDP token
-        endpoint. This supplements (but does not replace) JWT bearer
-        validation.
-    :param copilot_auth_timeout_seconds: Timeout for token-endpoint
-        requests used for fixed-header validation.
-    :param copilot_auth_scope: ``scope`` sent with those requests. Unset by
-        default; Entra ID requires one (``api://<client id>/.default``).
     :param github_owner: Optional GitHub repository owner used when
         materializing kit extension requests as repository issues.
     :param github_repo: Optional GitHub repository name used when
@@ -676,7 +665,7 @@ class Settings(BaseSettings):
         push is configured separately via the standard ``OTEL_*`` env vars
         and needs no Quartermaster toggle. Default false.
     :param metrics_allow_anonymous: When false (default), the ``/metrics``
-        endpoint requires app-token HTTP Basic auth
+        endpoint requires an app token as the HTTP Basic password
         (Prometheus supports this via ``basic_auth``). Set true only
         when ``/metrics`` is isolated at the network layer (internal
         interface, firewall, or reverse-proxy auth).
@@ -747,25 +736,27 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
     )
 
-    # The issuer and audience are required for the normal (authenticated)
-    # deployment, but optional when auth is disabled (``auth_disabled`` below).
-    # The ``_validate_auth_config`` model validator enforces them only when
-    # auth is on, so a trusted no-auth deployment needs no IdP at all.
+    # What the sign-in needs is optional here, so that offline commands work
+    # without it; the server checks it when it starts (app.sign_in).
     oidc_issuer: str = ""
     oidc_audience: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: SecretStr = SecretStr("")
+    oidc_scope: str = "openid profile email offline_access"
     oidc_user_id_claim: str = Field(default="sub", min_length=1)
-    tls_ca_bundle: Path | None = None
-    tls_insecure_skip_verify: bool = False
+    extra_ca_certs: Annotated[tuple[Path, ...], NoDecode] = ()
+    encryption_key: SecretStr = SecretStr("")
+    database_path: Path = _DATABASE_DEFAULT
+    session_idle_minutes: int = Field(default=480, ge=1)
+    session_max_hours: int = Field(default=24, ge=1)
     kits_root: Path | None = None
     kit_layers_file: Path | None = None
     resource_base_url: str
-    webui_oidc_client_id: str = "quartermaster-webui"
     mcp_client_id: str | None = None
     client_registry_path: Path = _CLIENT_REGISTRY_DEFAULT
-    app_tokens_path: Path = _APP_TOKENS_DEFAULT
     app_token_max_absence_days: int = Field(default=30, ge=1)
     # Authorization: which token claims list roles, and which roles matter
-    # (see app.roles and app.authz).
+    # (see app.sign_in and app.authz).
     role_claims: Annotated[list[str], NoDecode] = Field(
         default=[
             "realm_access.roles",
@@ -788,28 +779,14 @@ class Settings(BaseSettings):
     private_prompts_root: Path = _PRIVATE_PROMPTS_DEFAULT
     webui_dist: Path = _WEBUI_DIST_DEFAULT
     docs_dist: Path = _DOCS_DIST_DEFAULT
-    # Fully auth-less mode for trusted environments. When true, ALL
-    # authentication and authorization are turned off: the JWT middleware and
-    # the User-Agent gate are not installed, every caller is treated as a
-    # single synthetic local operator, and the OIDC well-known routes are not
-    # served. The OIDC config becomes optional (see the validator). Defaults
-    # off; the app logs a loud warning at startup when it is on. **For trusted
-    # environments only — never enable in production.**
+    # No sign-in at all: whoever reaches the server is the same user with all
+    # rights. **For trusted environments only — never enable in production.**
     auth_disabled: bool = False
-    # Dev-only auth bypass (module-dev-auth-bypass). Both default off; never
-    # set in production. dev_shared_secret has NO default — an unset secret
-    # is what makes HS256 rejection the safe default.
-    dev_auth_enabled: bool = False
-    dev_shared_secret: str | None = None
-    dev_roles: Annotated[list[str] | None, NoDecode] = None
     oauth_scopes: Annotated[list[str], NoDecode] = [
         "openid",
         "profile",
         "email",
     ]
-    copilot_auth_enabled: bool = False
-    copilot_auth_timeout_seconds: float = 3.0
-    copilot_auth_scope: str | None = None
     github_owner: str | None = None
     github_repo: str | None = None
     github_token: str | None = None
@@ -896,7 +873,6 @@ class Settings(BaseSettings):
     _prompt_file_layers: list[KitLayerConfig] | None = PrivateAttr(default=None)
 
     @field_validator(
-        "tls_ca_bundle",
         "kits_root",
         "kit_layers_file",
         "prompts_root",
@@ -919,7 +895,7 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("role_claims", "dev_roles", mode="before")
+    @field_validator("role_claims", "extra_ca_certs", mode="before")
     @classmethod
     def _split_comma_separated(cls, value: object) -> object:
         """Accept a comma-separated list in addition to a JSON array."""
@@ -933,12 +909,13 @@ class Settings(BaseSettings):
             return [s.strip() for s in stripped.split(",") if s.strip()]
         return value
 
-    @field_validator("role_claims")
+    @field_validator("extra_ca_certs")
     @classmethod
-    def _check_claim_paths(cls, value: list[str]) -> list[str]:
-        """Refuse a malformed claim path at startup."""
-        for path in value:
-            parse_claim_path(path, audience="audience")
+    def _check_ca_certs_exist(cls, value: tuple[Path, ...]) -> tuple[Path, ...]:
+        """Refuse a path that does not exist; the files are read later."""
+        missing = [str(path) for path in value if not path.exists()]
+        if missing:
+            raise ValueError(f"does not exist: {', '.join(missing)}")
         return value
 
     @field_validator("oauth_scopes", mode="before")
@@ -964,20 +941,6 @@ class Settings(BaseSettings):
             if old.lower() in names:
                 raise ValueError(f"{old} was replaced by {new}.")
         return data
-
-    @model_validator(mode="after")
-    def _validate_auth_config(self) -> Settings:
-        """Require the provider's issuer and an audience unless auth is off."""
-        if not self.auth_disabled and not (
-            self.oidc_issuer and self.oidc_audience
-        ):
-            raise ValueError(
-                "QM_OIDC_ISSUER and QM_OIDC_AUDIENCE are required (they "
-                "replace QM_KEYCLOAK_URL, QM_KEYCLOAK_REALM and "
-                "QM_KEYCLOAK_AUDIENCE), unless QM_AUTH_DISABLED=true "
-                "(auth-less mode for trusted environments only)."
-            )
-        return self
 
     @model_validator(mode="after")
     def _validate_kit_config(self) -> Settings:
@@ -1079,8 +1042,7 @@ class Settings(BaseSettings):
         """
         Return every role this deployment gives a meaning to.
 
-        The local operator of an auth-less server holds them all, as do dev
-        tokens by default.
+        The user of a server without sign-in holds them all.
 
         :returns: The editor and admin role and the roles of all teams.
         """

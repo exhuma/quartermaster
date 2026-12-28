@@ -1,85 +1,67 @@
 """
-Tests for the Prometheus ``/metrics`` pull endpoint and its auth posture.
-
-``/metrics`` is authenticated with app-token HTTP Basic by default (Prometheus
-cannot run an OIDC flow), and public only when ``QM_METRICS_ALLOW_ANONYMOUS``
-is set. It is exempt from the User-Agent gate (it lives outside ``/api``).
+Tests for who may read the Prometheus ``/metrics`` endpoint.
 """
 
 from __future__ import annotations
 
-import base64
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.config import get_settings
-from app.storage import app_tokens
 
 
-def _make_client(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    *,
-    allow_anonymous: bool,
-) -> TestClient:
-    kits = tmp_path / "kits"
-    kits.mkdir()
-    env = {
-        "OIDC_ISSUER": "https://auth.example.com/realms/master",
-        "OIDC_AUDIENCE": "quartermaster",
-        "RESOURCE_BASE_URL": "https://x.example.com",
-        "KITS_ROOT": str(kits),
-        "WEBUI_DIST": "/nonexistent",
-        "APP_TOKENS_PATH": str(tmp_path / "app_tokens.json"),
-        "METRICS_PROMETHEUS_ENABLED": "true",
-    }
-    if allow_anonymous:
-        env["METRICS_ALLOW_ANONYMOUS"] = "true"
-    for key, value in env.items():
-        monkeypatch.setenv(f"QM_{key}", value)
+@pytest.fixture()
+def start(
+    tmp_path: Path, provider: Any, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Callable[..., TestClient]]:
+    """``start(**settings)`` returns a client of a server with metrics."""
+
+    def _start(**settings: str) -> TestClient:
+        for key, value in {
+            "OIDC_ISSUER": provider.keycloak,
+            "OIDC_AUDIENCE": "quartermaster",
+            "KITS_ROOT": str(tmp_path),
+            "WEBUI_DIST": "/nonexistent",
+            "METRICS_PROMETHEUS_ENABLED": "true",
+            **settings,
+        }.items():
+            monkeypatch.setenv(f"QM_{key}", value)
+        get_settings.cache_clear()
+        from app.main import create_app
+
+        return TestClient(create_app())
+
+    yield _start
     get_settings.cache_clear()
-    from app.main import create_app
-
-    return TestClient(create_app())
 
 
-def _basic(user: str, token: str) -> str:
-    raw = base64.b64encode(f"{user}:{token}".encode()).decode()
-    return f"Basic {raw}"
+def test_metrics_take_an_agent_token_as_the_password(
+    start: Callable[..., TestClient], provider: Any
+) -> None:
+    """Ensure Prometheus gets in with a token, and nobody without one."""
+    client = start()
+    token = client.post(
+        "/auth/tokens",
+        json={"name": "prometheus"},
+        headers=provider.person(client),
+    ).json()["token"]
+
+    metrics = client.get("/metrics", auth=("any", token))
+    assert metrics.status_code == 200
+    assert "text/plain" in metrics.headers["content-type"]
+    for login in (None, ("any", "agent_nope"), ("any", "")):
+        refused = client.get("/metrics", auth=login)
+        assert refused.status_code == 401
+        assert refused.headers["WWW-Authenticate"].startswith("Basic ")
 
 
-def test_metrics_requires_auth_by_default(monkeypatch, tmp_path) -> None:
-    client = _make_client(monkeypatch, tmp_path, allow_anonymous=False)
-    resp = client.get("/metrics")
-    assert resp.status_code == 401
-
-
-def test_metrics_served_with_app_token(monkeypatch, tmp_path) -> None:
-    client = _make_client(monkeypatch, tmp_path, allow_anonymous=False)
-    # Mint a valid app token bound to a user in the configured store.
-    _public, token = app_tokens.mint(
-        get_settings().app_tokens_path, "alice", "prometheus"
-    )
-    resp = client.get(
-        "/metrics", headers={"Authorization": _basic("scraper", token)}
-    )
-    assert resp.status_code == 200
-    assert "text/plain" in resp.headers["content-type"]
-
-
-def test_metrics_rejects_bad_app_token(monkeypatch, tmp_path) -> None:
-    client = _make_client(monkeypatch, tmp_path, allow_anonymous=False)
-    resp = client.get(
-        "/metrics", headers={"Authorization": _basic("scraper", "nope")}
-    )
-    assert resp.status_code == 401
-
-
-def test_metrics_anonymous_when_allowed(monkeypatch, tmp_path) -> None:
-    client = _make_client(monkeypatch, tmp_path, allow_anonymous=True)
-    # No Authorization header, and no User-Agent registration required.
-    resp = client.get("/metrics")
-    assert resp.status_code == 200
-    assert "text/plain" in resp.headers["content-type"]
+def test_metrics_are_open_when_the_operator_says_so(
+    start: Callable[..., TestClient],
+) -> None:
+    """Ensure a scraper needs neither a token nor a registered User-Agent."""
+    client = start(METRICS_ALLOW_ANONYMOUS="true")
+    assert client.get("/metrics").status_code == 200

@@ -42,7 +42,6 @@ The hooks on the *Connect* page find the tools of the server by this name.
 | Sign-in in the browser | Agents that can open a browser |
 | App token | Agents that cannot sign in by themselves |
 | Token of a service account | Jobs that belong to no person |
-| Fixed headers | Agents that can only send fixed headers |
 
 If the operator set `QM_AUTH_DISABLED`, the server accepts every request
 without a credential.
@@ -62,11 +61,12 @@ provider.
 ### App token
 
 An app token is a password for one agent.
-It acts as you, with the roles that you had at your latest sign-in.
+The agent gets the kits that you can see, with the roles that you had at your
+latest sign-in.
+It cannot change anything.
 
 1. Open *Connect → App tokens* in the web UI.
 2. Enter what the token is for.
-   This text is optional.
 3. Select *Create token*.
 4. Copy the token.
    The web UI shows it only once.
@@ -85,7 +85,7 @@ The agent loses access immediately.
 
 :::{warning}
 Do not commit an app token.
-Everybody who has it can act as you.
+Everybody who has it can read your kits and prompts.
 Keep it in an environment variable or in the secret store of your agent.
 :::
 
@@ -296,10 +296,11 @@ See the [opencode documentation](https://opencode.ai/docs/mcp-servers/).
 
 This is the agent that works on GitHub itself.
 GitHub also calls it Copilot cloud agent.
-It cannot sign in to an MCP server, so it sends headers.
+It cannot open a browser, so it needs an [app token](#app-token).
 
-1. In the repository on GitHub, open *Settings → Copilot → MCP servers*.
-2. Enter this configuration:
+1. Create an app token.
+2. In the repository on GitHub, open *Settings → Copilot → MCP servers*.
+3. Enter this configuration:
 
    ```json
    {
@@ -309,32 +310,20 @@ It cannot sign in to an MCP server, so it sends headers.
          "url": "https://qm.example.com/kits/mcp",
          "tools": ["resolve_kits", "get_kit"],
          "headers": {
-           "X-Client-Id": "$COPILOT_MCP_CLIENT_ID",
-           "X-Client-Secret": "$COPILOT_MCP_CLIENT_SECRET"
+           "Authorization": "Bearer $COPILOT_MCP_QUARTERMASTER_TOKEN"
          }
        }
      }
    }
    ```
 
-3. Create the secrets `COPILOT_MCP_CLIENT_ID` and `COPILOT_MCP_CLIENT_SECRET`
-   for the agent.
+4. Create the secret `COPILOT_MCP_QUARTERMASTER_TOKEN` for the agent.
+   Its value is the app token.
    GitHub passes only names that start with `COPILOT_MCP_`.
    See [Configure MCP servers for your repository](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/configure-mcp-servers)
    for the place of the secrets.
 
-Your operator gives you the client id and the secret.
-The two headers work only if the operator set `QM_COPILOT_AUTH_ENABLED`.
-The *Connect* page shows *Copilot* only in that case.
-
-Without that setting, send an [app token](#app-token) instead.
-Replace the two headers with this one:
-
-```json
-"Authorization": "Bearer $COPILOT_MCP_QUARTERMASTER_TOKEN"
-```
-
-The agent then acts as the owner of the token.
+The agent acts as the owner of the token, whoever gave it the task.
 
 ## Cursor
 
@@ -377,11 +366,11 @@ works.
 
 | Answer of the server | What to do |
 | --- | --- |
-| `Token has expired` | Sign in again, or get a new token. |
-| `This app token is inactive: …` | Sign in to the web UI. |
-| `Invalid token audience` | Ask your operator to check the client. |
-| `Invalid token` | Check that you copied the whole token. |
-| `Missing or malformed Authorization header` | Check the name and the form of the header. |
+| `the token has expired` | Sign in again, or get a new token. |
+| `this token rests because …` | Sign in to the web UI. |
+| `this token does not exist` | Check that you copied the whole token, or create a new one. |
+| `the token is not valid` | Ask your operator to check the client. |
+| `sign in first`, `a bearer token is needed` | Check the name and the form of the header. |
 
 If the sign-in fails before you see one of these answers, ask your operator to
 check the client id and the redirect address.

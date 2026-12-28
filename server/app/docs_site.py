@@ -8,7 +8,7 @@ and served here as plain static files — like the SPA (``app.webui``), it is
 never runtime-volume content.
 
 ``/docs`` is public: it is not under the auth-gated prefixes
-(``app.auth._PROTECTED_PREFIXES``), so anyone reaching the instance can read
+(:mod:`app.caller_middleware`), so anyone reaching the instance can read
 the docs. When ``settings.docs_dist`` does not exist (local dev, tests) nothing
 is mounted and the API/MCP are unaffected.
 

@@ -26,11 +26,11 @@ from fastmcp.skills.client import SkillsClientExtension
 from mcp.shared.exceptions import MCPError
 
 from app import resolver, selection_metrics, session_ledger
-from app.identity import reset_identity, set_identity
 from app.main import mcp
 from app.observability import local_store
 from app.private_kits import private_root_for
 from app.skills import catalog as skills_catalog
+from tests.callers import reset_identity, set_identity
 
 _FIXTURES = Path(__file__).parent / "fixtures"
 GUIDE_URI = "skill://using-quartermaster/SKILL.md"

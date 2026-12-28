@@ -16,9 +16,9 @@ from types import SimpleNamespace
 import pytest
 
 from app.config import KitLayerConfig
-from app.identity import reset_identity, set_identity
 from app.main import mcp
 from app.private_prompts import private_root_for
+from tests.callers import reset_identity, set_identity
 
 
 @pytest.fixture()

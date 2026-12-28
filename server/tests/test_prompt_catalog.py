@@ -15,8 +15,8 @@ import pytest
 
 from app import prompt_catalog as pc
 from app.config import KitLayerConfig
-from app.identity import reset_identity, set_identity
 from app.private_prompts import private_root_for
+from tests.callers import reset_identity, set_identity
 
 
 def _write_prompt(

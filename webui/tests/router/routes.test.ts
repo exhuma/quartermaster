@@ -1,14 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
-
-// Importing the real router runs `router.beforeEach(authGuard)`, which pulls in
-// the OIDC user manager. Stub it (mirrors tests/router/guard.test.ts) so the
-// route table can be inspected without a live IdP.
-vi.mock('@/auth/oidc', () => ({
-  userManager: {
-    getUser: vi.fn(),
-    signinRedirect: vi.fn().mockResolvedValue(undefined),
-  },
-}))
+import { describe, expect, it } from 'vitest'
 
 import router from '@/router'
 

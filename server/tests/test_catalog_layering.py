@@ -18,7 +18,7 @@ from app.catalog.layering import (
     resolve_subject,
 )
 from app.config import KitLayerConfig
-from app.identity import reset_identity, set_identity
+from tests.callers import reset_identity, set_identity
 
 
 def test_resolve_subject_passes_through_explicit_values() -> None:

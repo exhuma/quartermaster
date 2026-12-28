@@ -4,7 +4,6 @@ import {
   api,
   ApiError,
   setAuthSuccessHandler,
-  setTokenProvider,
   setUnauthorizedHandler,
   VENDOR_MEDIA_TYPE,
 } from '@/api'
@@ -21,7 +20,6 @@ let fetchMock: ReturnType<typeof vi.fn>
 beforeEach(() => {
   fetchMock = vi.fn()
   vi.stubGlobal('fetch', fetchMock)
-  setTokenProvider({ getToken: () => null })
   setUnauthorizedHandler(() => {})
   setAuthSuccessHandler(() => {})
 })
@@ -30,15 +28,26 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/** The headers of the latest request. */
+function sentHeaders(): Record<string, string> {
+  return fetchMock.mock.lastCall![1].headers
+}
+
 describe('api client', () => {
-  it('sends the vendor Accept type and bearer token', async () => {
-    setTokenProvider({ getToken: () => 'tok-123' })
+  it('sends the vendor Accept type', async () => {
     fetchMock.mockResolvedValue(jsonResponse([]))
     await api.get('/api/kits')
-    const init = fetchMock.mock.calls[0][1] as RequestInit
-    const headers = init.headers as Record<string, string>
-    expect(headers.Accept).toBe(VENDOR_MEDIA_TYPE)
-    expect(headers.Authorization).toBe('Bearer tok-123')
+    expect(sentHeaders().Accept).toBe(VENDOR_MEDIA_TYPE)
+  })
+
+  it('sends the CSRF header with changes only', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({}))
+    await api.get('/api/kits')
+    expect(sentHeaders()['X-CSRF-Protection']).toBeUndefined()
+    for (const change of [api.post, api.put, api.delete]) {
+      await change('/api/kits')
+      expect(sentHeaders()['X-CSRF-Protection']).toBe('1')
+    }
   })
 
   it('sets the vendor Content-Type only when a body is sent', async () => {
@@ -50,13 +59,16 @@ describe('api client', () => {
     expect(init.body).toBe(JSON.stringify({ a: 1 }))
   })
 
-  it('throws ApiError carrying status and detail', async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ detail: 'nope' }, 422))
-    await expect(api.post('/api/kits', {})).rejects.toMatchObject({
-      status: 422,
-      message: 'nope',
-    })
-  })
+  it.each([{ detail: 'nope' }, { code: 'refused', message: 'nope' }])(
+    'throws ApiError with the status and the text of %j',
+    async (body) => {
+      fetchMock.mockResolvedValue(jsonResponse(body, 422))
+      await expect(api.post('/api/kits', {})).rejects.toMatchObject({
+        status: 422,
+        message: 'nope',
+      })
+    }
+  )
 
   it('invokes the unauthorized handler on 401', async () => {
     const handler = vi.fn()

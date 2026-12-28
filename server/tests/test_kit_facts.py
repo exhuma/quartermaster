@@ -8,8 +8,8 @@ import pytest
 
 from app.config import get_settings
 from app.services import kit_service as svc
+from tests.callers import ADMIN
 from tests.team_catalogs import (
-    ADMIN,
     configure_layers,
     signed_in,
     write_kit,

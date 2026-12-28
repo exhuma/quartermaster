@@ -30,15 +30,13 @@ Run the checks that CI runs.
 task check
 
 # Web UI
-(cd webui && npm run test && npm run build && npm run check:no-dev-auth)
+(cd webui && npm run test && npm run build)
 
 # Documentation
 task docs
 ```
 
 All checks must pass.
-`check:no-dev-auth` makes sure that the sign-in bypass for development is not in
-the production build.
 
 ## Rules
 

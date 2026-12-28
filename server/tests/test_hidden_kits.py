@@ -24,13 +24,13 @@ import re
 import shutil
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from fastmcp import Client
 from fastmcp.skills.client import SkillsClientExtension
@@ -41,13 +41,8 @@ from app.main import create_app, mcp
 from app.media_types import VENDOR_MEDIA_TYPE
 from app.observability import local_store
 from app.skills import catalog as skills_catalog
-from tests.team_catalogs import (
-    ADMIN,
-    EDITOR,
-    configure_layers,
-    signed_in,
-    write_kit,
-)
+from tests.callers import ADMIN, EDITOR
+from tests.team_catalogs import configure_layers, signed_in, write_kit
 from tests.word_embedder import WordEmbedder
 
 MARK = "qzxhidden"
@@ -84,7 +79,6 @@ PARAMETERS: dict[str, tuple[str, ...]] = {
     "q": (f"always {MARK}", KIT),
     "task": (f"always {MARK} when you prepare a base", f"use {LAYER}/{KIT}"),
     "client_id": (KIT,),
-    "token_id": (KIT,),
     "job_id": ("{job_id}",),
     "path": (KIT,),
 }
@@ -98,7 +92,6 @@ BODIES: dict[tuple[str, str], Any] = {
         "context": NO_TRANSIT,
     },
     ("POST", "/clients"): {"user_agent": KIT},
-    ("POST", "/app-tokens"): {"label": KIT},
 }
 
 #: Figures over everybody's use of the server. They count what the hidden
@@ -165,6 +158,7 @@ class Server:
     root: Path
     provider: Any
     job_id: str = ""
+    people: dict[tuple[str, ...], dict[str, str]] = field(default_factory=dict)
 
     def text(self, value: Any) -> str:
         """Return *value* as comparable text."""
@@ -191,15 +185,18 @@ class Server:
     def rest(self, roles: tuple[str, ...], method: str, url: str) -> Any:
         """Send one REST request as a caller holding *roles*."""
         return self.client.request(
-            method, url, headers=self.bearer(roles), json=_body(method, url)
+            method, url, headers=self.person(roles), json=_body(method, url)
         )
 
-    def bearer(self, roles: tuple[str, ...]) -> dict[str, str]:
-        sub = "-".join(["user", *roles])
-        token = self.provider.keycloak_token(
-            sub=sub, realm_access={"roles": list(roles)}
-        )
-        return {"Authorization": f"Bearer {token}"}
+    def person(self, roles: tuple[str, ...]) -> dict[str, str]:
+        """Sign somebody with *roles* in, once."""
+        if roles not in self.people:
+            self.people[roles] = self.provider.person(
+                self.client,
+                sub="-".join(["user", *roles]),
+                realm_access={"roles": list(roles)},
+            )
+        return self.people[roles]
 
 
 def _write_catalogs(layers: dict[str, Path]) -> None:
@@ -265,7 +262,6 @@ def start(
             OIDC_AUDIENCE="quartermaster",
             PROMPTS_ROOT=str(root / "prompts"),
             PRIVATE_PROMPTS_ROOT=str(root / "private-prompts"),
-            APP_TOKENS_PATH=str(root / "tokens.json"),
             CLIENT_REGISTRY_PATH=str(root / "clients.json"),
             METRICS_LOCAL_DB_PATH=str(root / "metrics.db"),
             METRICS_PROMETHEUS_ENABLED="true",
@@ -338,12 +334,14 @@ def _requests(app: FastAPI) -> list[tuple[str, str, str]]:
     Fails for a route with a parameter or a body it does not know.
     """
     found: list[tuple[str, str, str]] = []
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
+    for route in iter_route_contexts(app.routes):
+        if not isinstance(route.original_route, APIRoute):
             # The MCP app is asked below; the rest serve documentation.
             path = getattr(route, "path", "?")
             assert path in OTHER_ROUTES, f"say how to ask {path}"
             continue
+        if route.path.startswith("/auth/"):
+            continue  # The sign-in knows nothing of kits.
         names = _parameters(route.dependant)
         unknown = set(names) - set(PARAMETERS)
         assert not unknown, f"{route.path}: add {unknown} to PARAMETERS"

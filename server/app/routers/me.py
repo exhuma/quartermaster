@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from app.authz import is_admin, is_editor
-from app.identity import current_label, current_roles, current_sub
+from app.identity import current_label, current_sub
 from app.media_types import VendorJSONResponse, require_vendor_accept
 
 router = APIRouter(
@@ -31,12 +31,11 @@ def get_me() -> dict[str, Any]:
 
     ``admin`` allows changing what belongs to everybody. ``editor`` allows
     changing the rules of the caller's own teams, and nothing without a
-    team.
+    team. Both are false for an agent, whatever its owner may do.
     """
-    roles = current_roles()
     return {
         "sub": current_sub() or "",
         "label": current_label() or "",
-        "admin": is_admin(roles),
-        "editor": is_editor(roles),
+        "admin": is_admin(),
+        "editor": is_editor(),
     }

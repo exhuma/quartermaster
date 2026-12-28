@@ -18,9 +18,9 @@ Outer FastAPI application that:
   catalog prompts as native MCP prompts. The mount ships server-level
   ``instructions`` (see :data:`MCP_INSTRUCTIONS`); clients receive them in
   the MCP ``initialize`` response.
-- Applies :class:`~app.auth.JWTAuthMiddleware` to every request,
-  protecting the ``/kits/mcp`` mount while leaving the public endpoints
-  open.
+- Serves the sign-in of the web UI below ``/auth`` (:mod:`app.sign_in`).
+- Applies :class:`~app.caller_middleware.CallerMiddleware` to every request,
+  protecting ``/api`` and ``/kits`` while leaving the public endpoints open.
 
 Start the server from the ``server/`` directory:
 
@@ -35,7 +35,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
@@ -54,13 +53,15 @@ from fastmcp import Context, FastMCP
 from fastmcp.skills.provider import SkillCatalogProvider
 from mcp.types import ToolAnnotations
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+from turnstile.web import add_error_handler
 
 logger = logging.getLogger(__name__)
 
 from app import conversation, selection_metrics, telemetry
 from app import health as health_probes
-from app.auth import JWTAuthMiddleware, NoAuthMiddleware
 from app.authz import AccessDeniedError, PrivateKitAccessError
+from app.caller_middleware import CallerMiddleware
 from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
 from app.changelog import load_changelog_json
 from app.clarification import (
@@ -69,10 +70,10 @@ from app.clarification import (
     no_kit_matched,
 )
 from app.config import Settings, get_settings
+from app.database import prepare_database
 from app.docs_site import mount_docs
 from app.eval.jobs import EvalJobNotFoundError
 from app.identity import current_sub
-from app.identity_middleware import IdentityMiddleware
 from app.kits import (
     BrokenKitError,
     CatalogRulesWriteError,
@@ -124,7 +125,6 @@ from app.resolver import (
 )
 from app.resolver import resolve_kits as _resolve_kits
 from app.routers import (
-    app_tokens,
     clients,
     integration,
     kits_admin,
@@ -156,10 +156,10 @@ from app.routers import (
 from app.routers import (
     teams as teams_router,
 )
+from app.sign_in import build_sign_in
 from app.skills.catalog import link_search_results
 from app.skills.guide import guide_skill
 from app.skills.provider import KitSkillProvider
-from app.storage import app_tokens as app_tokens_store
 from app.storage.kit_writes import KitPathError
 from app.telemetry import ContextSource
 from app.templating import load_asset
@@ -1138,8 +1138,8 @@ async def metrics_endpoint() -> Response:
     Serves the OpenTelemetry metrics in Prometheus exposition format. Mounted
     only when ``QM_METRICS_PROMETHEUS_ENABLED`` is set and the Prometheus
     reader is available. Secured by app-token HTTP Basic in
-    :class:`~app.auth.JWTAuthMiddleware` unless ``QM_METRICS_ALLOW_ANONYMOUS``
-    is set.
+    :class:`~app.caller_middleware.CallerMiddleware` unless
+    ``QM_METRICS_ALLOW_ANONYMOUS`` is set.
 
     :returns: Prometheus exposition response.
     """
@@ -1300,10 +1300,9 @@ def create_app() -> FastAPI:
     """
     Build and return the outer FastAPI application.
 
-    Wires the public health/well-known endpoints and the ``/api`` admin
+    Wires the public health/well-known endpoints, the sign-in and the ``/api``
     routers, mounts the FastMCP streamable-HTTP app at ``/kits/mcp``, and
-    applies :class:`~app.auth.JWTAuthMiddleware` last so it wraps every
-    route.
+    adds the middleware last so it wraps every route.
 
     :returns: Fully assembled FastAPI application.
     """
@@ -1311,6 +1310,7 @@ def create_app() -> FastAPI:
     # of surfacing later as failing requests.
     settings = get_settings()
     settings.require_catalog_folders()
+    sign_in = build_sign_in(settings)
     telemetry.init_telemetry(settings)
     serve_metrics = (
         settings.metrics_prometheus_enabled and telemetry.prometheus_enabled()
@@ -1319,21 +1319,14 @@ def create_app() -> FastAPI:
         settings, gap_enabled=_GAP_TOOLS_ENABLED
     )
 
-    # Auth-less mode gate (QM_AUTH_DISABLED). Read from the environment directly
-    # — like the dev-auth gate below — so the decision never depends on a fully
-    # validated Settings object (which is exactly what auth-less mode relaxes).
-    auth_disabled = os.environ.get("QM_AUTH_DISABLED", "").lower() in (
-        "1",
-        "true",
-        "yes",
-    )
-
     mcp_app = mcp.http_app(path="/mcp")
 
     @contextlib.asynccontextmanager
     async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
-        """Init the local metrics store, warm embeddings, run FastMCP lifespan.
+        """Prepare the databases, warm embeddings, run FastMCP lifespan.
 
+        The application's database comes first: without it nobody could sign
+        in, so a failure there stops the server before it serves anything.
         Composed (not replacing) so the OTEL-independent dashboard store is
         opened once at startup; a failure here never blocks the app (init is
         itself best-effort). The embedding warmup runs on a dedicated
@@ -1344,18 +1337,11 @@ def create_app() -> FastAPI:
         the background, then picks up embeddings automatically
         (``app.embeddings.is_ready``).
         """
+        await run_in_threadpool(prepare_database, settings.database_path)
         try:
             local_store.init(get_settings())
         except Exception:  # noqa: BLE001 - metrics must not block startup
             logger.warning("local metrics store init skipped", exc_info=True)
-        try:
-            app_tokens_store.start_absence_period(
-                get_settings().app_tokens_path
-            )
-        except OSError, ValueError:
-            logger.exception(
-                "Could not update the app tokens; older ones stay rejected"
-            )
         _start_embeddings_warmup()
         async with mcp_app.lifespan(app):
             yield
@@ -1363,7 +1349,7 @@ def create_app() -> FastAPI:
     # Swagger docs are enabled so the vendor media-type contract is
     # discoverable. They live under ``/api`` so the root ``/docs`` path is free
     # for the rendered documentation site (see ``app.docs_site``); both Swagger
-    # paths are re-exempted from auth (``app.auth._PUBLIC_PATHS``) and the
+    # paths are exempted from auth (``app.caller_middleware``) and the
     # User-Agent gate so they stay publicly loadable in a browser as before.
     application = FastAPI(
         title="Quartermaster MCP",
@@ -1380,7 +1366,7 @@ def create_app() -> FastAPI:
     # (before ``mount_webui``) so it beats the SPA history fallback; the
     # ``.json`` suffix keeps it distinct from the client-side ``/changelog``
     # route. It is public by virtue of sitting outside the protected prefixes
-    # (see app.auth).
+    # (see app.caller_middleware).
     application.add_api_route(
         "/changelog.json", changelog_json, methods=["GET"]
     )
@@ -1390,10 +1376,9 @@ def create_app() -> FastAPI:
         "/healthz", health_probes.healthz, methods=["GET"]
     )
     # OAuth discovery docs describe how to authenticate against the identity
-    # provider, so they are meaningless (and read now-optional OIDC config) in
-    # auth-less mode — skip registering them so they 404 like any other unknown
-    # path.
-    if not auth_disabled:
+    # provider, so without a sign-in they are not registered and 404 like any
+    # other unknown path.
+    if not settings.auth_disabled:
         application.add_api_route(
             "/.well-known/oauth-protected-resource",
             oauth_protected_resource_metadata,
@@ -1410,8 +1395,12 @@ def create_app() -> FastAPI:
             methods=["GET"],
         )
 
+    # The sign-in of the web UI and the agent tokens. Its routes check their
+    # callers themselves.
+    application.include_router(sign_in.router(), prefix="/auth")
+
     # /api admin + integration + client-registration routers (protected
-    # by the JWT + User-Agent middleware).
+    # by the caller + User-Agent middleware).
     # kits_layers must be registered before kits_admin so that the more-specific
     # /api/kits/layers/* paths are matched before /api/kits/{name}.
     application.include_router(kits_layers.router)
@@ -1424,7 +1413,6 @@ def create_app() -> FastAPI:
     application.include_router(integration.router)
     application.include_router(eval_router.router)
     application.include_router(clients.router)
-    application.include_router(app_tokens.router)
     application.include_router(metrics_router.router)
     application.include_router(me_router.router)
     application.include_router(private_kits_router.router)
@@ -1433,23 +1421,7 @@ def create_app() -> FastAPI:
     application.include_router(teams_router.router)
     application.include_router(offers_router.router)
 
-    # Dev-only auth bypass: the token-minting router is imported and mounted
-    # ONLY when explicitly enabled, so /auth/dev/* is a plain 404 in
-    # production. Read from the environment directly so app construction does
-    # not require a fully-validated Settings object.
-    if os.environ.get("QM_DEV_AUTH_ENABLED", "").lower() in (
-        "1",
-        "true",
-        "yes",
-    ):
-        from app.routers import auth_dev
-
-        application.include_router(auth_dev.router)
-        logger.warning(
-            "DEV AUTH ENABLED: /auth/dev/* mounted. Never set "
-            "QM_DEV_AUTH_ENABLED in production."
-        )
-
+    add_error_handler(application)
     _register_exception_handlers(application)
 
     application.mount("/kits", mcp_app)
@@ -1457,7 +1429,7 @@ def create_app() -> FastAPI:
     # Prometheus pull endpoint. Mounted only when this app enables it and the
     # reader installed (the telemetry extra is present). Added before the SPA
     # fallback so it is never shadowed; secured (or left anonymous) by
-    # JWTAuthMiddleware per QM_METRICS_ALLOW_ANONYMOUS.
+    # CallerMiddleware per QM_METRICS_ALLOW_ANONYMOUS.
     if serve_metrics:
         application.add_api_route("/metrics", metrics_endpoint, methods=["GET"])
 
@@ -1466,8 +1438,8 @@ def create_app() -> FastAPI:
     # the SPA history fallback's catch-all route.
     mount_docs(application)
 
-    # Serve the built SPA + /config.js (no-op when there is no build). The
-    # SPA fallback route is added last so it never shadows /api, /kits, the
+    # Serve the built SPA (no-op when there is no build). The SPA fallback
+    # route is added last so it never shadows /api, /auth, /kits, the
     # well-known docs, Swagger, or the /docs site.
     mount_webui(application)
 
@@ -1481,27 +1453,23 @@ def create_app() -> FastAPI:
     #                      even 401/403 responses carry them.
     #   UserAgent        - rejects unregistered non-browser clients before any
     #                      token work (clear pointer to the registration route).
-    #   JWTAuth          - validates the bearer token.
-    #   Identity         - innermost: binds the caller JWTAuth found to context
-    #                      variables, in the task that runs the application
-    #                      (see app.identity_middleware).
+    #   Caller           - innermost: finds out who sends the request and binds
+    #                      them to a context variable, in the task that runs
+    #                      the application (see app.caller_middleware).
     #
-    # Auth-less mode (QM_AUTH_DISABLED) swaps the JWT middleware for
-    # NoAuthMiddleware (which stamps a synthetic local operator holding every
-    # role and does no token work) and drops the User-Agent gate entirely —
-    # the two auth/auth surfaces a trusted environment wants off. Everything
-    # outside stays identical.
-    application.add_middleware(IdentityMiddleware)
-    if auth_disabled:
+    # Without a sign-in (QM_AUTH_DISABLED) every caller is the same user, and
+    # the User-Agent gate is off as well.
+    application.add_middleware(
+        CallerMiddleware, sign_in=sign_in, settings=settings
+    )
+    if settings.auth_disabled:
         logger.warning(
             "AUTH DISABLED: all authentication and authorization are OFF "
             "(QM_AUTH_DISABLED). Every caller has full access. "
             "For trusted environments only — never set QM_AUTH_DISABLED in "
             "production."
         )
-        application.add_middleware(NoAuthMiddleware)
     else:
-        application.add_middleware(JWTAuthMiddleware)
         application.add_middleware(UserAgentMiddleware)
     application.add_middleware(SecurityHeadersMiddleware)
     application.add_middleware(VersionHeaderMiddleware, version=app_version())

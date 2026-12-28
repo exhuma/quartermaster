@@ -1,33 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import type { RouteLocationNormalized } from 'vue-router'
 
-import { userManager } from '@/auth/oidc'
-import { authDisabled, devAuth } from '@/config'
-
-// Protected routes require a live OIDC session. Store the target path as
-// `state` so the callback can return the user there after login. Exported
-// so it can be unit-tested without driving a full navigation.
-export async function authGuard(to: RouteLocationNormalized): Promise<boolean> {
-  if (to.meta.requiresAuth) {
-    // Auth-less mode: no OIDC session exists and none is needed, so every
-    // protected route is freely navigable (the backend enforces nothing).
-    if (authDisabled) {
-      return true
-    }
-    // Dev-only bypass: `devAuth` folds to literal `false` in production, so
-    // this short-circuit is removed from the production build entirely.
-    if (devAuth) {
-      return true
-    }
-    const user = await userManager.getUser()
-    if (!user || user.expired) {
-      await userManager.signinRedirect({ state: to.fullPath })
-      return false
-    }
-  }
-  return true
-}
-
+// Without a session, the app shell shows the sign-in instead of these pages.
 const requiresAuth = { requiresAuth: true }
 
 const router = createRouter({
@@ -121,15 +94,8 @@ const router = createRouter({
       name: 'changelog',
       component: () => import('@/views/ChangelogView.vue'),
     },
-    {
-      path: '/auth/callback',
-      name: 'auth-callback',
-      component: () => import('@/views/AuthCallbackView.vue'),
-    },
     { path: '/:unknown(.*)*', redirect: { name: 'kits' } },
   ],
 })
-
-router.beforeEach(authGuard)
 
 export default router

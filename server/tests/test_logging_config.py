@@ -98,3 +98,23 @@ def test_bad_log_config_falls_back_without_raising(
     configure_logging()
 
     assert logging.getLogger().level == logging.ERROR
+
+
+def test_reason_of_a_refused_sign_in_is_logged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Ensure the details the sign-in library adds reach every format."""
+    monkeypatch.delenv("QM_LOG_CONFIG", raising=False)
+    configure_logging()
+    record = _make_record(msg="Token refused", args=())
+    record.__dict__["turnstile.reason"] = "wrong audience"
+
+    payload = json.loads(JsonLinesFormatter().format(record))
+    assert payload["attributes"] == {"turnstile.reason": "wrong audience"}
+
+    handler = logging.FileHandler(tmp_path / "log")
+    monkeypatch.setattr(logging.getLogger(), "handlers", [handler, handler])
+    configure_logging()
+    logging.getLogger().handle(record)
+    line = "Token refused (turnstile.reason=wrong audience)"
+    assert (tmp_path / "log").read_text().splitlines() == [line, line]

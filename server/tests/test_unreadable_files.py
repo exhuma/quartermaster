@@ -25,8 +25,8 @@ from app.main import create_app, mcp
 from app.media_types import VENDOR_MEDIA_TYPE
 from app.skills import catalog as skills_catalog
 from app.visibility import Caller
+from tests.callers import EDITOR
 from tests.team_catalogs import (
-    EDITOR,
     configure_layers,
     signed_in,
     write_kit,
@@ -64,7 +64,6 @@ def layers(
         {"company": None, "alpha": "alpha-role", "beta": "beta-role"},
         OIDC_ISSUER=provider.keycloak,
         OIDC_AUDIENCE="quartermaster",
-        APP_TOKENS_PATH=str(tmp_path / "tokens.json"),
         METRICS_LOCAL_DB_PATH=str(tmp_path / "metrics.db"),
         WEBUI_DIST="/nonexistent",
     )

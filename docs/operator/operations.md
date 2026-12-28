@@ -52,7 +52,7 @@ It reads the kit catalog from `/data/kits`.
 | `/data/private-kits` | Private kits of the users |
 | `/data/private-prompts` | Private prompts of the users |
 | `/data/client_registry.json` | Registered API clients |
-| `/data/app_tokens.json` | App tokens, as hashes |
+| `/data/quartermaster.db` | Users, sessions and app tokens |
 | `/data/metrics.db` | Figures of the *Metrics* page |
 
 :::{important}
@@ -118,12 +118,17 @@ This example needs a Traefik v3 proxy on the same host with:
    QM_RESOURCE_BASE_URL=https://qm.example.com
    QM_OIDC_ISSUER=https://auth.example.com/realms/company
    QM_OIDC_AUDIENCE=quartermaster
+   QM_OIDC_CLIENT_ID=quartermaster-web
+   QM_OIDC_CLIENT_SECRET=<client-secret>
+   QM_ENCRYPTION_KEY=<encryption-key>
    QM_MCP_CLIENT_ID=quartermaster-cli
    QM_PRIVATE_KITS_ROOT=/data/private-kits
    QM_PRIVATE_PROMPTS_ROOT=/data/private-prompts
    ```
 
 3. Replace the names in both files with your own.
+   `openssl rand -base64 32 | tr '+/' '-_'` creates the encryption key.
+   [Authentication](authentication.md) has the steps for the other values.
 4. Start the server:
 
    ```bash
@@ -140,8 +145,16 @@ They are lost when you replace it.
 
 - Do not add a sign-in at the proxy.
   Quartermaster does the sign-in itself, and agents cannot pass a second one.
-- Send `X-Forwarded-Proto: https` to the container.
-  Traefik does this by default.
+- Use HTTPS.
+  Browsers accept the session cookie over plain HTTP only from `localhost`.
+- Pass the `Host` header on unchanged, and send `X-Forwarded-Proto: https` to
+  the container.
+  Traefik does both by default.
+  Otherwise the provider refuses the redirect address of the sign-in, or the
+  server refuses every change in the web UI.
+- If the server is reachable from the internet, limit how often one address may
+  call `/auth/login`.
+  Each call stores a small record for ten minutes.
 - Do not publish port 8000 of the container in an untrusted network.
   The container trusts the `X-Forwarded-*` headers of every sender.
 - Run one container for each `/data` volume.
@@ -157,7 +170,8 @@ These addresses work without a sign-in:
 | `/` | Web UI, without any kits before the sign-in |
 | `/docs/` | This documentation |
 | `/api/docs`, `/api/openapi.json` | Description of the REST API |
-| `/config.js`, `/changelog.json` | Public settings and release notes |
+| `/auth/` | Sign-in of the web UI |
+| `/changelog.json` | Release notes |
 | `/.well-known/oauth-*` | Discovery documents for MCP clients |
 | `/livez`, `/health`, `/readyz`, `/healthz` | [Health checks](#check-the-health) |
 
@@ -166,7 +180,7 @@ These addresses need a sign-in:
 | Address | Content | Sign-in |
 | --- | --- | --- |
 | `/kits/mcp` | MCP server | Access token or app token |
-| `/api/` | REST API | Access token or app token |
+| `/api/` | REST API | Session of the web UI, access token or app token |
 | `/metrics` | Prometheus metrics, if switched on | App token |
 
 The page at `/api/docs` loads its scripts from `cdn.jsdelivr.net`.
@@ -216,8 +230,9 @@ everybody.
 
 ## Upgrade
 
-The container has no migration step.
-It reads the state in `/data` as it is.
+The server updates its database at the start.
+There is no separate migration step, but an older release may not be able to read
+the updated database.
 
 1. Read [Upgrading](../upgrading.md) for all releases between your version and
    the target version.
@@ -243,7 +258,7 @@ It reads the state in `/data` as it is.
 
 :::{danger}
 Do not use `docker compose down -v` for an upgrade.
-It deletes the volume with the private kits and the app tokens.
+It deletes the volume with the private kits, the users and the app tokens.
 :::
 
 To go back, stop the server, set the old version, restore the backup and start
@@ -499,7 +514,8 @@ handlers = ["console"]
 4. Create the container again.
 
 Each line has the keys `ts`, `level`, `logger`, `cid` and `message`.
-Errors also have `exc`.
+Errors also have `exc`, and messages about the sign-in have `attributes`, for
+example `turnstile.reason`.
 `cid` identifies the request.
 The server returns the same value in the header `X-Correlation-ID`.
 The access log lines of the web server stay plain text.
@@ -534,6 +550,7 @@ provider:
 ```bash
 docker run -d --name quartermaster -p 127.0.0.1:8000:8000 \
   -e QM_AUTH_DISABLED=true \
+  -e QM_ENCRYPTION_KEY="$(openssl rand -base64 32 | tr '+/' '-_')" \
   -e QM_RESOURCE_BASE_URL=http://localhost:8000 \
   -e QM_PRIVATE_KITS_ROOT=/data/private-kits \
   -e QM_PRIVATE_PROMPTS_ROOT=/data/private-prompts \
@@ -544,6 +561,11 @@ docker run -d --name quartermaster -p 127.0.0.1:8000:8000 \
 
 - Every request comes from one local user with all roles and all teams.
 - The web UI opens without a sign-in.
+- Agents cannot change anything, as on a server with sign-in.
+- The server answers only under `localhost`, `127.0.0.1` and the host name in
+  `QM_RESOURCE_BASE_URL`.
+  Under any other name it answers 403.
+- `QM_ENCRYPTION_KEY` is required here, too.
 - The log shows the warning `AUTH DISABLED` at startup.
 
 **Check:** open `http://localhost:8000`.
@@ -557,7 +579,7 @@ Look at the logs first: `docker compose logs quartermaster`.
 
 The last lines of the log name the setting or the file.
 
-`resource_base_url`, `QM_OIDC_ISSUER` or `QM_OIDC_AUDIENCE` in the message
+`resource_base_url`, `QM_OIDC_…` or `QM_ENCRYPTION_KEY` in the message
 : Cause: a [required setting](configuration.md#required-settings) is missing.
   Check: `docker compose config` shows the values that the container gets.
 
@@ -576,25 +598,36 @@ A number setting in the message
 ### Users cannot sign in, or get status 401 or 503
 
 The provider shows an error for the redirect URI
-: Cause: `QM_RESOURCE_BASE_URL` is not the address in the browser, or the
-  provider does not know the redirect URI.
-  Check: the provider allows `https://qm.example.com/auth/callback`.
+: Cause: the provider does not know the redirect URI, or the proxy changes the
+  `Host` header or does not send `X-Forwarded-Proto`.
+  Check: the provider allows `https://qm.example.com/auth/callback`, and the
+  address in its error message is the same.
 
-`Invalid token issuer`
-: Cause: `QM_OIDC_ISSUER` differs from the issuer in the token.
-  Check: compare it with `issuer` in the discovery document of the provider.
+`Sign-in failed`
+: Cause: the provider or the server refused the sign-in.
+  Check: the log has the message `Sign-in failed` with the reason.
 
-`Invalid token audience`
-: Cause: the token is not for Quartermaster.
-  Check: the claim `aud` of the token contains the value of
-  `QM_OIDC_AUDIENCE`.
+The web UI asks for a sign-in again and again
+: Cause: the browser does not keep the session cookie, because the server is not
+  reached over HTTPS.
+  Check: the address in the browser starts with `https://`, or is `localhost`.
 
-`Authentication service temporarily unavailable`
+`the request must come from this website`
+: Cause: the proxy changes the `Host` header or does not send
+  `X-Forwarded-Proto`, so the server does not recognise its own web UI.
+  Check: [the rules for the proxy](#rules-for-the-proxy).
+
+`the token is not valid`
+: Cause: the token is not for Quartermaster, or is from another provider.
+  Check: the claim `aud` of the token contains the value of `QM_OIDC_AUDIENCE`,
+  and `iss` is the value of `QM_OIDC_ISSUER`.
+
+Status 503
 : Cause: the server does not reach the provider, does not trust its
   certificate, or `QM_OIDC_ISSUER` differs from the issuer in the discovery
   document.
   Check: `/healthz` shows `degraded`, and the log of the server has the reason.
-  If your provider has an internal certificate, set `QM_TLS_CA_BUNDLE`.
+  If your provider has an internal certificate, set `QM_EXTRA_CA_CERTS`.
 
 An app token does not work
 : Cause: the token was revoked, or its owner did not sign in for a long time.
@@ -604,7 +637,7 @@ An app token does not work
 ### Status 403 or 406
 
 `403 Unrecognised client`
-: Cause: a REST client did not register its User-Agent.
+: Cause: nobody registered the User-Agent of a REST client.
   Check: the web UI describes the registration under *Connect → REST API*.
 
 `406` from an `/api/` address

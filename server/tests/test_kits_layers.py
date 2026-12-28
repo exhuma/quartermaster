@@ -22,7 +22,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import KitLayerConfig, Settings, load_layers_from_toml
-from app.identity import reset_identity, set_identity
 from app.kits import (
     KitLayerNotFoundError,
     KitLayerReadonlyError,
@@ -37,6 +36,7 @@ from app.services.kit_access import (
     readable_layer,
     writable_company_layer,
 )
+from tests.callers import reset_identity, set_identity
 
 # ---------------------------------------------------------------------------
 # Helpers

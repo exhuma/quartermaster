@@ -6,12 +6,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.main import _register_exception_handlers
 from app.media_types import VENDOR_MEDIA_TYPE
 from app.private_prompts import private_root_for
+from tests.callers import ActingAs
 
 
 @pytest.fixture()
@@ -27,11 +28,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
     app = FastAPI()
 
-    @app.middleware("http")
-    async def _stamp_identity(request: Request, call_next):  # noqa: ANN001
-        request.state.auth_sub = request.headers.get("X-Test-Sub", "")
-        return await call_next(request)
-
+    app.add_middleware(ActingAs)
     app.include_router(private_prompts.router)
     _register_exception_handlers(app)
     yield TestClient(app, headers={"Accept": VENDOR_MEDIA_TYPE})

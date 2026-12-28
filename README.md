@@ -37,6 +37,7 @@ provider.
    ```bash
    docker run --rm --name quartermaster -p 127.0.0.1:8000:8000 \
      -e QM_AUTH_DISABLED=true \
+     -e QM_ENCRYPTION_KEY="$(openssl rand -base64 32 | tr '+/' '-_')" \
      -e QM_RESOURCE_BASE_URL=http://localhost:8000 \
      -e QM_PRIVATE_KITS_ROOT=/data/private-kits \
      -e QM_PRIVATE_PROMPTS_ROOT=/data/private-prompts \
@@ -68,7 +69,7 @@ server in production, with an identity provider.
 [Connect your agent](docs/user/connecting-an-agent.md) has the steps for other
 agents.
 To run the server from the source code, see
-[Development](docs/developer/development.md#fast-start-no-identity-provider).
+[Development](docs/developer/development.md#fast-start).
 
 ## How agents use it
 
