@@ -1,0 +1,152 @@
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+
+vi.mock('@/api', async (original) => ({
+  ...(await original<typeof import('@/api')>()),
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
+}))
+vi.mock('@/composables/useMe')
+
+import { api } from '@/api'
+import SpacePane from '@/components/spaces/SpacePane.vue'
+import { useMe } from '@/composables/useMe'
+import type { Permission } from '@/types/space'
+
+const page = { template: '<div />' }
+const router = createRouter({
+  history: createMemoryHistory(),
+  routes: [
+    { path: '/spaces', name: 'spaces', component: page },
+    { path: '/spaces/:slug', name: 'space', component: page },
+  ],
+})
+
+let wrapper: VueWrapper
+let answers: Record<string, unknown>
+
+/** Show `crew` to Ada, who has *permissions* there. */
+async function show(permissions: Permission[], isAdmin = false) {
+  vi.mocked(useMe).mockReturnValue({
+    me: ref({ sub: 'ada', label: 'Ada' }),
+    isAdmin: ref(isAdmin),
+  } as unknown as ReturnType<typeof useMe>)
+  const space = { slug: 'crew', name: 'Crew', description: '', permissions }
+  const people = [
+    { user_id: 'ada', display_name: 'Ada', permissions },
+    { user_id: 'bob', display_name: 'Bob', permissions: ['read'] },
+  ]
+  answers = {
+    '/api/spaces': [space],
+    '/api/spaces/crew': space,
+    '/api/spaces/crew/members': people,
+    '/api/spaces/crew/roles': [{ role: 'cooks', permissions: ['read'] }],
+    '/api/spaces/crew/invitations': [],
+  }
+  vi.mocked(api.get).mockImplementation(
+    async (path) => (answers[path] ?? []) as never
+  )
+  await router.push('/spaces/crew')
+  wrapper = mount(SpacePane, {
+    props: { slug: 'crew' },
+    global: { plugins: [router] },
+    attachTo: document.body,
+  })
+  await flushPromises()
+}
+
+const labels = () =>
+  wrapper.findAll('button').map((b) => b.attributes('aria-label') ?? b.text())
+
+/** Click a button of the page or of a dialog, by its label or name. */
+async function press(label: string) {
+  const button = [...document.querySelectorAll('button')]
+    .reverse()
+    .find(
+      (b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === label
+    )
+  expect(button, label).toBeDefined()
+  button!.click()
+  await flushPromises()
+}
+
+beforeEach(() => vi.clearAllMocks())
+afterEach(() => {
+  wrapper.unmount()
+  document.body.innerHTML = ''
+})
+
+describe('SpacePane', () => {
+  it('offers readers only to leave, and asks for nothing they may not see', async () => {
+    await show(['read'])
+    expect(wrapper.text()).toContain('Your agents get the kits and prompts')
+    expect(labels()).toEqual(['Leave the space'])
+    expect(vi.mocked(api.get).mock.calls.flat()).toEqual([
+      '/api/spaces/crew',
+      '/api/spaces/crew/members',
+    ])
+  })
+
+  it('shows managers the linked roles, which only admins change', async () => {
+    await show(['manage'])
+    expect(wrapper.text()).toContain('Its kits do not reach your agents.')
+    expect(wrapper.text()).toContain('cooks')
+    expect(wrapper.text()).toContain('Only an admin who manages this space')
+    expect(labels()).toContain('Invite somebody')
+    expect(labels()).not.toContain('Link a role')
+    expect(labels()).not.toContain('Unlink the role cooks')
+    wrapper.unmount()
+
+    await show(['manage'], true)
+    expect(labels()).toContain('Link a role')
+    await press('Unlink the role cooks')
+    await press('Unlink')
+    expect(api.delete).toHaveBeenCalledWith('/api/spaces/crew/roles?role=cooks')
+  })
+
+  it('shows the link of a new invitation once, with the token after #', async () => {
+    await show(['manage'])
+    vi.mocked(api.post).mockResolvedValue({ id: '1', token: 'inv_secret' })
+    await press('Invite somebody')
+    await press('Create link')
+    expect(api.post).toHaveBeenCalledWith('/api/spaces/crew/invitations', {
+      permissions: ['read'],
+      note: '',
+    })
+    expect(wrapper.text()).toContain(
+      `${window.location.origin}/invitation#inv_secret`
+    )
+  })
+
+  it('takes back what the page offers when managers give up managing', async () => {
+    await show(['manage', 'read'])
+    vi.mocked(api.put).mockImplementation(async () => {
+      answers['/api/spaces/crew'] = {
+        ...(answers['/api/spaces/crew'] as object),
+        permissions: ['read'],
+      }
+      return null as never
+    })
+    await press('Change what Ada may do')
+    const boxes = document.querySelectorAll<HTMLInputElement>(
+      '.v-dialog input[type="checkbox"]'
+    )
+    boxes[1].click()
+    await flushPromises()
+    await press('Save')
+    expect(api.put).toHaveBeenCalledWith('/api/spaces/crew/members/ada', {
+      permissions: ['read'],
+    })
+    expect(labels()).toEqual(['Leave the space'])
+  })
+
+  it('keeps a member on the list and says why when removing fails', async () => {
+    await show(['manage'])
+    vi.mocked(api.delete).mockRejectedValue(new Error('not now'))
+    await press('Remove Bob')
+    await press('Remove')
+    expect(wrapper.text()).toContain('Bob')
+    expect(wrapper.find('[role="alert"]').text()).toBe('not now')
+  })
+})

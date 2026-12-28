@@ -15,7 +15,7 @@ Connect the provider first: see [Authentication](authentication.md).
 | Team role | `role` in the layers file | See the kits of that team |
 
 - **Admin** also lists and revokes the app tokens of all users.
-  In a [space](../developer/contract.md#spaces) that they manage, admins link
+  In a [space](../user/spaces.md) that they manage, admins link
   roles of the identity provider.
   They appoint a manager for a space whose managers are gone.
   The role gives no view of the teams: an admin sees a team's kits only with

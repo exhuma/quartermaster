@@ -47,6 +47,11 @@ const entries = computed(() => [
   },
   ...(teams.value.length || isAdmin.value ? [teamsEntry.value] : []),
   {
+    title: 'Spaces',
+    to: { name: 'spaces' },
+    pages: ['spaces', 'space', 'unmanaged-spaces', 'invitation'],
+  },
+  {
     title: 'Prompts',
     to: { name: 'prompts' },
     pages: ['prompts', 'prompt', 'private-prompt'],

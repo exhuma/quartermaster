@@ -139,8 +139,7 @@ The server does not start without these settings.
 
 `QM_SPACE_CREATOR_ROLES`
 : Optional, default unset.
-  The roles that may create [spaces](../developer/contract.md#spaces), separated by
-  commas.
+  The roles that may create [spaces](../user/spaces.md), separated by commas.
   Without this setting, everybody who is signed in may create one.
 
 `QM_ROLE_CLAIMS`

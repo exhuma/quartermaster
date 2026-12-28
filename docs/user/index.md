@@ -32,6 +32,8 @@ After you connect an agent, it finds and loads the kits for each task by itself.
 
 ## Write and manage kits and prompts
 
+- **[Spaces](spaces.md)**: share kits and prompts with a group of people, and
+  what accepting an invitation means.
 - **[Kits and teams in the web UI](teams.md)**: who sees which kits, what a
   team uses, and what an agent gets for a task.
 - **[Authoring kits](authoring-kits.md)**: the parts of a kit, and how to write,
@@ -54,6 +56,7 @@ diagnostics
 version-pins
 quartermaster-toml
 skills
+spaces
 teams
 authoring-kits
 evaluating-kits

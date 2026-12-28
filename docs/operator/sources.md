@@ -2,7 +2,7 @@
 
 A *source* is a place with kits and prompts: a git repository, groups and
 projects of a GitLab server, or a folder.
-Each source belongs to one [space](../developer/contract.md#spaces), and the
+Each source belongs to one [space](../user/spaces.md), and the
 managers of the space add, change and remove it.
 A *runner* reads the sources and delivers their files to the server.
 It never writes to a source.

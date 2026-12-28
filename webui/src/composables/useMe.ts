@@ -14,6 +14,7 @@ export interface Me {
   admin: boolean
   /** May change the catalogs of their own teams. */
   editor: boolean
+  may_create_spaces: boolean
 }
 
 /** Why the app cannot tell who the user is. */

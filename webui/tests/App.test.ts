@@ -25,6 +25,7 @@ const router = createRouter({
     'kits',
     'teams',
     'company-catalog',
+    'spaces',
     'prompts',
     'metrics',
     'connect',
@@ -154,7 +155,13 @@ describe('App shell', () => {
     }
     mockAuth(true)
     mockMe(false)
-    expect(await pages()).toEqual(['Kits', 'Prompts', 'Metrics', 'Connect'])
+    expect(await pages()).toEqual([
+      'Kits',
+      'Spaces',
+      'Prompts',
+      'Metrics',
+      'Connect',
+    ])
     mockMe(true)
     expect(await pages()).toContain('App tokens')
   })

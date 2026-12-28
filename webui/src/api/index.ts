@@ -83,7 +83,10 @@ async function request<T>(
 function errorText(data: unknown): string | undefined {
   if (!data || typeof data !== 'object') return undefined
   const { detail, message } = data as { detail?: unknown; message?: unknown }
-  const text = detail ?? message
+  // A list of wrong fields, when a request does not match the schema.
+  const text = Array.isArray(detail)
+    ? detail.map(({ loc, msg }) => `${loc?.at(-1)}: ${msg}`).join('. ')
+    : (detail ?? message)
   return text === undefined ? undefined : String(text)
 }
 

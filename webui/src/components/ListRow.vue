@@ -37,7 +37,7 @@ defineSlots<{
 <style scoped>
 li {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr) 116px;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr) minmax(116px, auto);
   grid-template-areas: 'title about action';
   align-items: center;
   column-gap: 16px;

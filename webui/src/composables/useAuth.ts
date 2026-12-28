@@ -97,6 +97,7 @@ export function useAuth() {
     fixedUser: readonly(fixedUser),
     isAuthenticated: computed(() => me.value !== null),
     displayName: computed(() => me.value?.label ?? ''),
+    userId: computed(() => me.value?.sub ?? ''),
     /** Refused right after a sign-in, so another one would not help. */
     authError: readonly(authError),
     /** Why the app cannot tell who is signed in. */
