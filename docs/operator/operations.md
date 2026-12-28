@@ -573,7 +573,7 @@ A number setting in the message
 : Cause: the value is empty or is not a number.
   Check: remove the line from `.env` to get the default.
 
-### Users cannot sign in, or get status 401
+### Users cannot sign in, or get status 401 or 503
 
 The provider shows an error for the redirect URI
 : Cause: `QM_RESOURCE_BASE_URL` is not the address in the browser, or the
@@ -589,10 +589,11 @@ The provider shows an error for the redirect URI
   Check: the claim `aud` of the token contains the value of
   `QM_OIDC_AUDIENCE`.
 
-`Token validation failed`
-: Cause: the server does not reach the provider, or does not trust its
-  certificate.
-  Check: `/healthz` shows `degraded`.
+`Authentication service temporarily unavailable`
+: Cause: the server does not reach the provider, does not trust its
+  certificate, or `QM_OIDC_ISSUER` differs from the issuer in the discovery
+  document.
+  Check: `/healthz` shows `degraded`, and the log of the server has the reason.
   If your provider has an internal certificate, set `QM_TLS_CA_BUNDLE`.
 
 An app token does not work

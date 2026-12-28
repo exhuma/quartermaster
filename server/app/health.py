@@ -99,7 +99,7 @@ def _check_identity_provider(settings: Settings) -> ComponentHealth:
             status, reason = FAIL, "unexpected_status"
     except httpx.TimeoutException:
         status, reason = UNKNOWN, "timeout"
-    except (httpx.HTTPError, IDPUnavailableError):
+    except httpx.HTTPError, IDPUnavailableError:
         status, reason = FAIL, "unreachable"
     latency = round((time.monotonic() - start) * 1000)
     return ComponentHealth(

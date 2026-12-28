@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI, Request
@@ -132,20 +133,51 @@ def test_metadata_of_another_issuer_is_not_trusted(provider: Any) -> None:
     path = "/realms/acme/.well-known/openid-configuration"
     provider.documents[path]["issuer"] = "https://evil.example.com"
     response = _get(_keycloak(provider), provider.keycloak_token())
-    assert response.status_code == 401
+    assert response.status_code == 503
 
 
-def test_outage_rejects_tokens_until_the_provider_is_back(
-    provider: Any,
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param(
+            "/realms/acme/.well-known/openid-configuration", id="metadata"
+        ),
+        pytest.param(
+            "/realms/acme/protocol/openid-connect/certs", id="signing keys"
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(None, id="error status"),
+        pytest.param({"status": "maintenance"}, id="other document"),
+    ],
+)
+def test_outage_answers_503_until_the_provider_is_back(
+    provider: Any, path: str, answer: dict[str, Any] | None
 ) -> None:
-    """Ensure an outage never admits a token and needs no restart."""
-    path = "/realms/acme/.well-known/openid-configuration"
-    metadata = provider.documents.pop(path)
+    """Ensure an outage admits nobody but does not blame the token."""
+    document = provider.documents[path]
+    provider.documents[path] = answer
     client = _keycloak(provider)
-    assert _get(client, provider.keycloak_token()).status_code == 401
+    response = _get(client, provider.keycloak_token())
+    assert response.status_code == 503
+    assert "WWW-Authenticate" not in response.headers
 
-    provider.documents[path] = metadata
+    provider.documents[path] = document
     assert _get(client, provider.keycloak_token()).status_code == 200
+
+
+def test_token_with_an_unknown_key_id_is_rejected(provider: Any) -> None:
+    """Ensure a key the provider does not publish is the token's fault."""
+    token = jwt.encode(
+        {"iss": provider.keycloak, "aud": "quartermaster", "sub": "mallory"},
+        rsa.generate_private_key(public_exponent=65537, key_size=2048),
+        algorithm="RS256",
+        headers={"kid": "key-2"},
+    )
+    assert _get(_keycloak(provider), token).status_code == 401
 
 
 def test_challenge_names_the_scopes_to_request(provider: Any) -> None:
@@ -180,6 +212,14 @@ def test_fixed_headers_of_another_application_are_rejected(
     provider.token_response = (200, {"access_token": token})
     client = _keycloak(provider, copilot_auth_enabled=True)
     assert _fixed_headers(client).status_code == 401
+
+
+def test_fixed_headers_get_503_without_signing_keys(provider: Any) -> None:
+    """Ensure the issued token is not rejected when it cannot be checked."""
+    provider.token_response = (200, {"access_token": provider.keycloak_token()})
+    del provider.documents["/realms/acme/protocol/openid-connect/certs"]
+    client = _keycloak(provider, copilot_auth_enabled=True)
+    assert _fixed_headers(client).status_code == 503
 
 
 @pytest.fixture

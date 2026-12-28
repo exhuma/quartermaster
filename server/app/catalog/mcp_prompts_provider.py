@@ -53,7 +53,7 @@ class PromptsCatalogProvider(Provider):
                 continue
             try:
                 prompts.append(_to_mcp_prompt(info.name))
-            except (PromptNotFoundError, PromptValidationError):
+            except PromptNotFoundError, PromptValidationError:
                 # Raced with a concurrent delete/edit between the listing
                 # scan and the read below; drop it from this listing rather
                 # than fail the whole call.
@@ -72,7 +72,7 @@ class PromptsCatalogProvider(Provider):
         """
         try:
             return _to_mcp_prompt(name)
-        except (PromptNotFoundError, PromptValidationError):
+        except PromptNotFoundError, PromptValidationError:
             return None
 
 
