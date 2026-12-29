@@ -214,6 +214,11 @@ ENV QM_APP_CHANNEL=$APP_CHANNEL
 
 ENV PATH="/app/.venv/bin:$PATH"
 
+# The kits of a source can be large texts. Give the memory of each back when it
+# goes: by default, glibc keeps it after a few syncs, and the server grows to
+# more than twice what it uses.
+ENV MALLOC_MMAP_THRESHOLD_=1048576
+
 EXPOSE 8000
 
 VOLUME ["/data"]
