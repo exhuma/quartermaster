@@ -30,7 +30,7 @@ MAX_FILE_BYTES = 256 * 1024
 #: Most bytes of TOML, JSON and YAML that a source may have. Parsing takes long
 #: and happens while a sync has the write lock of the database. Hundreds of
 #: kits need less than 1 MB.
-MAX_PARSED_BYTES = 4 * 1024 * 1024
+MAX_PARSED_BYTES = 2 * 1024 * 1024
 
 _PARSED = frozenset(
     {"applicability.json", "catalog.toml", "eval-cases.yaml", "index.toml"}

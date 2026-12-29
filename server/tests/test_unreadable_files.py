@@ -150,7 +150,7 @@ def test_the_parsed_files_of_a_source_have_a_common_limit(
     files = {
         **files_in(tmp_path),
         "b/catalog.toml": TOO_LARGE,  # not parsed, so it does not count
-        **{f"m/{i:02}/scripts/catalog.toml": comment for i in range(15)},
+        **{f"m/{i:02}/scripts/catalog.toml": comment for i in range(7)},
         "m/x/eval-cases.yaml": comment,
         "z/catalog.toml": b'mandatory = ["late-kit"]',
     }
@@ -161,7 +161,7 @@ def test_the_parsed_files_of_a_source_have_a_common_limit(
     assert problems.pop("b/catalog.toml") == (
         "the file is ignored: it is larger than 256 KB"
     )
-    limit = "comes after the first 4 MB of TOML, JSON and YAML in the source"
+    limit = "comes after the first 2 MB of TOML, JSON and YAML in the source"
     assert problems == {
         "m/x/eval-cases.yaml": f"the file is ignored: it {limit}",
         "n/late-kit/v1": f"Index for kit 'late-kit' {limit}",

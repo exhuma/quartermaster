@@ -33,7 +33,7 @@ A kit can be in any folder of the source:
   A larger file is left out, and the managers see a problem.
   A source that is too large as a whole is not updated.
 - The files `catalog.toml`, `index.toml`, `applicability.json` and
-  `eval-cases.yaml` of a source can have 4 MB together.
+  `eval-cases.yaml` of a source can have 2 MB together.
   The server reads them in the order of their paths, up to this limit.
   Kits with a file after it do not work, and the managers see a problem.
 - The runner does not follow symbolic links, and does not read submodules.

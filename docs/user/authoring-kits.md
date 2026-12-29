@@ -168,7 +168,7 @@ Change them where your catalog is kept.
 ### Limits
 
 - `catalog.toml`, `index.toml`, `applicability.json` and `eval-cases.yaml`:
-  256 KB each, and 4 MB for all of them in a source.
+  256 KB each, and 2 MB for all of them in a source.
 - One major version of a kit: 512 files and 16 MiB.
 
 ## How descriptions select a kit

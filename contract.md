@@ -179,7 +179,7 @@ members, problems or sources.
 The server never selects a kit that it cannot load.
 Examples are a malformed `index.toml` or `applicability.json`, one of more than
 256 KB, a missing section file, and a section file that is not UTF-8.
-A source can have 4 MB of `catalog.toml`, `index.toml`, `applicability.json` and
+A source can have 2 MB of `catalog.toml`, `index.toml`, `applicability.json` and
 `eval-cases.yaml` files, in the order of their paths.
 A kit with a file beyond them is broken too, because it would lose its rules.
 Lists contain the kit with the reason in `error`, and its content answers 409.
