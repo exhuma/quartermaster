@@ -28,6 +28,9 @@ from tests.callers import reset_identity, set_identity
 #: Who has every space of :class:`Spaces`, and reads it.
 READER = "ada"
 
+#: The name of a repository and its files.
+type Repository = tuple[str, Mapping[str, bytes]]
+
 
 def write_kit(
     root: Path,
@@ -69,6 +72,15 @@ def write_prompt(root: Path, name: str, text: str = "Do it well.") -> Path:
     return path
 
 
+def files_in(folder: Path) -> dict[str, bytes]:
+    """Return all files below *folder* by their path in it."""
+    return {
+        path.relative_to(folder).as_posix(): path.read_bytes()
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
+
+
 class Spaces:
     """
     Spaces that belong to :data:`READER`.
@@ -95,36 +107,24 @@ class Spaces:
         source: str = "kits",
         *,
         files: Mapping[str, bytes] | None = None,
+        repositories: Sequence[Repository] | None = None,
     ) -> list[dict[str, str]]:
         """
         Deliver the present files of a source, which is created if needed.
 
         :param files: Deliver these instead of those in :meth:`folder`.
+        :param repositories: Deliver these instead of a single one.
         :returns: The problems of the sync.
         """
-        return self.end(self.deliver(space, source, files=files))
-
-    def deliver(
-        self,
-        space: str = "crew",
-        source: str = "kits",
-        *,
-        files: Mapping[str, bytes] | None = None,
-    ) -> uuid.UUID:
-        """Deliver files like :meth:`sync`, and return the job, which
-        :meth:`end` ends."""
-        if files is None:
-            folder = self.folder(space, source)
-            files = {
-                path.relative_to(folder).as_posix(): path.read_bytes()
-                for path in folder.rglob("*")
-                if path.is_file()
-            }
+        if repositories is None:
+            if files is None:
+                files = files_in(self.folder(space, source))
+            repositories = [("kits", files)]
         with transaction() as session:
-            return _deliver(session, _source(session, space, source), files)
-
-    def end(self, job_id: uuid.UUID) -> list[dict[str, str]]:
-        """End a sync whose files have all been delivered."""
+            job_id = _deliver(
+                session, _source(session, space, source), repositories
+            )
+        # A runner ends the sync in a transaction of its own as well.
         with transaction() as session:
             job = session.get_one(Job, job_id)
             runner = session.scalars(select(Runner)).one()
@@ -179,7 +179,7 @@ def _source(session: Session, space: str, name: str) -> Source:
 
 
 def _deliver(
-    session: Session, source: Source, files: Mapping[str, bytes]
+    session: Session, source: Source, repositories: Sequence[Repository]
 ) -> uuid.UUID:
     now = datetime.now(UTC)
     runner = session.scalar(select(Runner))
@@ -199,15 +199,16 @@ def _deliver(
     session.add(job)
     session.flush()
     delivery = Delivery(session, runner, LIMITS)
-    listed = [
-        ListedFile(path=path, version=str(now), size=len(content))
-        for path, content in files.items()
-    ]
-    delivery.list_files(
-        job.id, 1, key="kits", name="kits", revision=str(now), files=listed
-    )
-    for path, content in files.items():
-        delivery.store(job.id, 1, key="kits", path=path, content=content)
+    for key, (name, files) in enumerate(repositories):
+        listed = [
+            ListedFile(path=path, version=str(now), size=len(content))
+            for path, content in files.items()
+        ]
+        delivery.list_files(
+            job.id, 1, key=str(key), name=name, revision=str(now), files=listed
+        )
+        for path, content in files.items():
+            delivery.store(job.id, 1, key=str(key), path=path, content=content)
     return job.id
 
 

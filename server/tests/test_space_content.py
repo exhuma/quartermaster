@@ -21,7 +21,9 @@ from app.spaces import content
 from app.spaces.source_state import source_states
 from app.visibility import visible_catalog
 from tests.catalogs import (
+    Repository,
     Spaces,
+    files_in,
     signed_in,
     transaction,
     write_kit,
@@ -162,11 +164,7 @@ def test_strange_names_stay_inside_and_are_reported(
     """Ensure files whose names cannot all exist together are left out and
     named, the other ones are served, and nothing lands anywhere else."""
     write_kit(spaces.folder(), "tone", "hum")
-    files = {
-        p.relative_to(spaces.folder()).as_posix(): p.read_bytes()
-        for p in spaces.folder().rglob("*")
-        if p.is_file()
-    }
+    files = files_in(spaces.folder())
     strange = {
         "prompts/a.md": b"# A\n\nText.\n",
         "prompts/a.md/v1/instructions/x.md": b"inside a file",
@@ -244,3 +242,43 @@ def test_a_source_shows_what_is_wrong_with_its_files(spaces: Spaces) -> None:
         "kits": alone - {("unknown_kit", "catalog.toml")},
         "more": {("duplicate_kit", "broken")},
     }
+
+
+def test_repositories_of_a_source_are_not_mixed_up(
+    spaces: Spaces, tmp_path: Path
+) -> None:
+    """Ensure each problem names its own repository, and the first of two kits
+    counts, however many repositories come before: without files, with the
+    same name, and new ones."""
+
+    def kit(repository: str, name: str = "tone") -> dict[str, bytes]:
+        write_kit(tmp_path / repository, name, repository)
+        return files_in(tmp_path / repository)
+
+    broken = {"bad/v1/instructions/index.toml": b"nonsense"}
+    repositories: list[Repository] = [
+        ("a-empty", {}),
+        ("b-empty", {}),
+        ("c-kits", {**kit("c-kits"), **broken}),
+        ("twin", broken),
+        ("twin", broken),
+        *((f"y-{n}", {}) for n in range(5)),
+        ("z-late", kit("z-late")),
+    ]
+    expected = [
+        ("broken_kit", "c-kits: bad/v1"),
+        ("broken_kit", "twin: bad/v1"),
+        ("broken_kit", "twin: bad/v1"),
+    ]
+
+    def check() -> None:
+        found = spaces.sync(repositories=repositories)
+        assert [(p["code"], p["subject"]) for p in found] == expected
+        assert "Always c-kits" in _text()
+
+    check()
+    repositories.insert(0, ("0-empty", {}))
+    check()
+    repositories[1] = ("a-empty", kit("a-empty", "first"))
+    check()
+    assert "Always a-empty" in _text("first")

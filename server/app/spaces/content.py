@@ -73,13 +73,14 @@ class SourceContent:
     """
     The present files of a source.
 
-    :param folder: The folder that holds them: one numbered folder for each
-        repository.
-    :param repositories: The names of the repositories, in that order.
+    :param folder: The folder that holds them: one for each repository, named
+        after its place in *collections* (:func:`_listed`).
+    :param collections: The names of the repositories by collection. Some can
+        be without files.
     """
 
     folder: Path
-    repositories: tuple[str, ...]
+    collections: Mapping[uuid.UUID, str]
 
     def located(self, problem: Problem) -> Problem:
         """Return *problem* with the path of its file in the repository, for
@@ -87,8 +88,8 @@ class SourceContent:
         number, _, path = problem.subject.partition("/")
         if not number:
             return problem
-        if len(self.repositories) > 1:
-            path = f"{self.repositories[int(number)]}: {path}"
+        if len(self.collections) > 1:
+            path = f"{list(self.collections.values())[int(number)]}: {path}"
         return Problem(code=problem.code, message=problem.message, subject=path)
 
 
@@ -167,9 +168,10 @@ def _content(
     session: Session, source_id: uuid.UUID, collections: Mapping[uuid.UUID, str]
 ) -> SourceContent:
     folder = _root() / _digest(session, tuple(collections))
+    content = SourceContent(folder, collections)
     if not folder.is_dir():
-        _unpack(session, source_id, folder)
-    return SourceContent(folder, tuple(dict.fromkeys(collections.values())))
+        _unpack(session, source_id, content)
+    return content
 
 
 def take_over(session: Session, source: Source) -> list[Problem]:
@@ -188,7 +190,7 @@ def take_over(session: Session, source: Source) -> list[Problem]:
     if content is None:
         return []
     return [
-        *_not_unpacked(session, source.id, content),
+        *_not_unpacked(session, content),
         *map(content.located, _folder_catalog(content.folder).problems),
     ]
 
@@ -254,7 +256,8 @@ _digests: dict[tuple[uuid.UUID, ...], str] = {}
 
 
 def _digest(session: Session, collection_ids: tuple[uuid.UUID, ...]) -> str:
-    """Return a hash of the names, paths and contents in some collections."""
+    """Return a hash of where the files of some collections go, and of their
+    contents."""
     if collection_ids not in _digests:
         digest = hashlib.sha256()
         for listed in _listed(session, collection_ids):
@@ -268,19 +271,29 @@ def _digest(session: Session, collection_ids: tuple[uuid.UUID, ...]) -> str:
 def _listed(
     session: Session, collection_ids: tuple[uuid.UUID, ...]
 ) -> Iterator[tuple[str, str, str]]:
-    """Yield ``(repository, path, sha256)`` for all files."""
-    for name, path, sha256 in session.execute(
-        select(Collection.name, File.path, File.sha256)
+    """
+    Yield ``(number, path, sha256)`` for all files, in the order of
+    :func:`~purveyor.sync.content.files`.
+
+    This is the only place that decides on the numbers, which name the folder
+    of each repository. They have leading zeros, because folders are read in
+    the order of their names.
+    """
+    numbers = {id_: f"{i:06}" for i, id_ in enumerate(collection_ids)}
+    for collection_id, path, sha256 in session.execute(
+        select(Collection.id, File.path, File.sha256)
         .join(File, File.collection_id == Collection.id)
         .where(Collection.id.in_(collection_ids))
         .order_by(Collection.name, Collection.id, File.path)
     ):
-        yield name, path, sha256 or ""
+        yield numbers[collection_id], path, sha256 or ""
 
 
-def _unpack(session: Session, source_id: uuid.UUID, folder: Path) -> None:
+def _unpack(
+    session: Session, source_id: uuid.UUID, content: SourceContent
+) -> None:
     """
-    Write the present files of a source into the new *folder*.
+    Write the present files of a source into its new folder.
 
     They are other people's files. The library refuses paths that lead out of
     a repository (:func:`~purveyor.paths.checked_path`, asked once more here),
@@ -288,17 +301,18 @@ def _unpack(session: Session, source_id: uuid.UUID, folder: Path) -> None:
     where no link can be in the way. Every transaction has the write lock of
     the database, so nobody else unpacks the same folder at the same time.
     """
-    folder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fresh = Path(tempfile.mkdtemp(prefix="new-", dir=folder.parent))
+    root = content.folder.parent
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fresh = Path(tempfile.mkdtemp(prefix="new-", dir=root))
     try:
-        numbers: dict[str, str] = {}
-        for file in files(session, source_id):
-            number = numbers.setdefault(file.collection, str(len(numbers)))
+        listed = _listed(session, tuple(content.collections))
+        stored = files(session, source_id)
+        for (number, _, _), file in zip(listed, stored, strict=True):
             checked_path(file.path)
             _write(fresh / number / file.path, file.content)
         # Otherwise a power cut could leave the folder with empty files.
         os.sync()
-        fresh.rename(folder)
+        fresh.rename(content.folder)
     except BaseException:
         shutil.rmtree(fresh, ignore_errors=True)
         raise
@@ -315,20 +329,12 @@ def _write(path: Path, content: bytes) -> None:
 
 
 def _not_unpacked(
-    session: Session, source_id: uuid.UUID, content: SourceContent
+    session: Session, content: SourceContent
 ) -> Iterator[Problem]:
     """Yield a problem for each file :func:`_unpack` had to leave out."""
-    collection_ids = tuple(
-        session.scalars(
-            select(Collection.id).where(
-                Collection.source_id == source_id, Collection.job_id.is_(None)
-            )
-        )
-    )
-    for repository, path, _ in _listed(session, collection_ids):
-        number = content.repositories.index(repository)
+    for number, path, _ in _listed(session, tuple(content.collections)):
         with contextlib.suppress(OSError):
-            if (content.folder / str(number) / path).is_file():
+            if (content.folder / number / path).is_file():
                 continue
         yield content.located(
             Problem(
