@@ -27,12 +27,11 @@ from purveyor.spaces.models import Space
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 from turnstile.tls import trust
 
 from app import telemetry
 from app.config import Settings, get_settings
-from app.database import get_engine
+from app.database import reading
 from app.oidc import IDPUnavailableError, provider_metadata
 
 OK = "ok"
@@ -72,7 +71,7 @@ def _check_database(settings: Settings) -> ComponentHealth:
     """Check that the database answers and is prepared."""
     start = time.monotonic()
     try:
-        with Session(get_engine(settings.database_path)) as session:
+        with reading(settings.database_path) as session:
             session.execute(select(Space.id).limit(1))
         ok = True
     except SQLAlchemyError:

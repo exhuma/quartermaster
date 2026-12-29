@@ -16,13 +16,25 @@ it alive by itself.
 Scripts and other files of kits are not in a catalog, which has their hashes
 only. :func:`read_kit_file` gets one when somebody asks for it.
 
-Every transaction has the write lock of the database
-(:mod:`turnstile.database`), so there is one thread at a time in here.
+Requests read at the same time, and beside a transaction that writes
+(:func:`app.database.reading`). One of them can still be in an older state of
+the database than others, so none decides by its own state what is forgotten
+(:func:`_forget_replaced`).
+
+There are two kinds of locks. ``_lock`` guards what this module remembers. A
+lock for each catalog lets the first thread make it while others that need the
+same one wait for it, and nobody else does. They cannot block each other or the
+database: who waits for one of them may have the write lock already
+(:func:`take_over`), but who holds one never waits for the write lock. A thread
+that reads does not need it, and one that writes got it with its first query,
+before it came here. Nobody holds the locks of two catalogs, and nobody waits
+for one while holding ``_lock``.
 """
 
 from __future__ import annotations
 
 import hashlib
+import threading
 import uuid
 from collections import OrderedDict, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
@@ -42,7 +54,7 @@ from sqlalchemy.orm import Session
 from app.catalog.errors import KitChangedError
 from app.catalog_files import read_bytes
 from app.config import get_settings
-from app.database import get_engine
+from app.database import reading
 from app.kit_files import KitFile
 from app.source_catalog import SourceCatalog, SpaceCatalog
 from app.spaces import POLICY, READ
@@ -52,15 +64,23 @@ from app.spaces import POLICY, READ
 #: that was needed last stays even if it is larger.
 _KEPT_BYTES = 256 * 1024 * 1024
 
+#: Hold it to use one of the following. :func:`_forget_replaced` takes it
+#: again when it finds out the hashes.
+_lock = threading.RLock()
+
 #: The catalogs to use again, the one that was needed last at the end.
 _kept: OrderedDict[str, SourceCatalog] = OrderedDict()
-
-#: These, and those that only a request uses.
-_alive: WeakValueDictionary[str, SourceCatalog] = WeakValueDictionary()
 
 #: The hash of the files of some collections. They are never changed, only
 #: replaced by others, so the answer stays right.
 _digests: dict[tuple[uuid.UUID, ...], str] = {}
+
+#: Whoever makes the catalog with this hash holds its lock.
+_making: WeakValueDictionary[str, threading.Lock] = WeakValueDictionary()
+
+#: The kept catalogs, and those that only a request uses. The lock of a catalog
+#: is the one to hold here.
+_alive: WeakValueDictionary[str, SourceCatalog] = WeakValueDictionary()
 
 
 @dataclass(frozen=True)
@@ -106,6 +126,7 @@ def catalogs(
     What of it somebody may see is decided in :mod:`app.visibility` only.
     """
     contents = source_contents(session)
+    _forget_replaced(contents)
     found = {
         space.slug: SpaceCatalog(
             [_catalog(session, content) for content in contents[space.id]]
@@ -135,8 +156,7 @@ def source_contents(
     Return the present files of all sources by space, the first source first.
 
     A source without a successful sync is left out, and a space without
-    sources has an empty list. Catalogs of files that are
-    not among them any more are forgotten.
+    sources has an empty list.
     """
     rows = session.execute(
         select(Source.space_id, Source.id, Collection.id, Collection.name)
@@ -151,35 +171,64 @@ def source_contents(
     for (space_id, source_id), collections in sources.items():
         digest = _digest(session, tuple(collections))
         found[space_id].append(SourceContent(source_id, digest, collections))
-    for old in _digests.keys() - {tuple(c) for c in sources.values()}:
-        del _digests[old]
-    for gone in _kept.keys() - set(_digests.values()):
-        del _kept[gone]
     return found
+
+
+def _forget_replaced(
+    contents: Mapping[uuid.UUID, Sequence[SourceContent]],
+) -> None:
+    """
+    Forget the catalogs of files that no source has any more.
+
+    :param contents: What the caller sees. If there is less than what is kept,
+        the newest state decides: the caller may see an older one, or the
+        changes of its own transaction.
+    """
+    seen = {c.digest for sources in contents.values() for c in sources}
+    with _lock:
+        if _kept.keys() <= seen:
+            return
+        # Opened with the lock, it has all that others can have kept.
+        with reading(get_settings().database_path) as session:
+            newest = [
+                c
+                for sources in source_contents(session).values()
+                for c in sources
+            ]
+        for old in _digests.keys() - {tuple(c.collections) for c in newest}:
+            del _digests[old]
+        for gone in _kept.keys() - {c.digest for c in newest}:
+            del _kept[gone]
 
 
 def _catalog(session: Session, content: SourceContent) -> SourceCatalog:
     """Return the catalog of a source, and keep it for the next request."""
-    catalog = _kept[content.digest] = _made(session, content)
-    _kept.move_to_end(content.digest)
+    catalog = _made(session, content)
+    with _lock:
+        _kept[content.digest] = catalog
+        _kept.move_to_end(content.digest)
     return catalog
 
 
 def _limit_kept() -> None:
     """Forget the catalogs that were not needed for the longest time, if all
     of them are too large together."""
-    size = sum(catalog.size for catalog in _kept.values())
-    while size > _KEPT_BYTES and len(_kept) > 1:
-        size -= _kept.popitem(last=False)[1].size
+    with _lock:
+        size = sum(catalog.size for catalog in _kept.values())
+        while size > _KEPT_BYTES and len(_kept) > 1:
+            size -= _kept.popitem(last=False)[1].size
 
 
 def _made(session: Session, content: SourceContent) -> SourceCatalog:
     """Return the catalog of a source, made anew if there is none."""
-    catalog = _alive.get(content.digest)
-    if catalog is None:
-        catalog = SourceCatalog(_numbered(session, content))
-        _alive[content.digest] = catalog
-    return catalog
+    with _lock:
+        making = _making.setdefault(content.digest, threading.Lock())
+    with making:
+        catalog = _alive.get(content.digest)
+        if catalog is None:
+            catalog = SourceCatalog(_numbered(session, content))
+            _alive[content.digest] = catalog
+        return catalog
 
 
 def take_over(session: Session, source: Source) -> list[Problem]:
@@ -212,7 +261,9 @@ def shared_problems(
     They are found out when they are asked for: a sync of one source can
     cause or solve those of another.
     """
-    contents = source_contents(session)[space_id]
+    present = source_contents(session)
+    _forget_replaced(present)
+    contents = present[space_id]
     catalog = SpaceCatalog([_catalog(session, c) for c in contents])
     _limit_kept()
     return {
@@ -234,7 +285,7 @@ def read_kit_file(space: str, file: KitFile) -> bytes:
         this path any more.
     """
     path = file.path.partition("//")[2]
-    with Session(get_engine(get_settings().database_path)) as session:
+    with reading(get_settings().database_path) as session:
         for source_id in session.scalars(
             select(Source.id).join(Space).where(Space.slug == space)
         ).all():
@@ -245,12 +296,16 @@ def read_kit_file(space: str, file: KitFile) -> bytes:
 
 
 def _digest(session: Session, collection_ids: tuple[uuid.UUID, ...]) -> str:
-    if collection_ids not in _digests:
-        digest = hashlib.sha256()
-        for path, sha256 in _listed(session, collection_ids):
-            digest.update(f"{path}\0{sha256}\0".encode())
+    with _lock:
+        known = _digests.get(collection_ids)
+    if known is not None:
+        return known
+    digest = hashlib.sha256()
+    for path, sha256 in _listed(session, collection_ids):
+        digest.update(f"{path}\0{sha256}\0".encode())
+    with _lock:
         _digests[collection_ids] = digest.hexdigest()
-    return _digests[collection_ids]
+    return digest.hexdigest()
 
 
 def _listed(

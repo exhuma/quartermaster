@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.database import get_engine
+from app.database import reading
 from app.kits import read_kit, usable_kits
 from app.spaces.content import catalog_states, catalogs
 from app.tokens import count_tokens
@@ -86,4 +86,4 @@ def _of_space(space: str) -> VisibleCatalog:
 
 
 def _transaction() -> Session:
-    return Session(get_engine(get_settings().database_path))
+    return reading(get_settings().database_path)

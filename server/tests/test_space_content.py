@@ -14,15 +14,19 @@ import pytest
 from purveyor.sources.models import Source
 from purveyor.spaces.models import Space
 from sqlalchemy import delete, select
+from sqlalchemy.exc import OperationalError
 
 from app.catalog.errors import KitChangedError
 from app.catalog_totals import catalog_totals, each_space
 from app.config import get_settings
+from app.database import reading
+from app.health import readyz
 from app.kit_index import Kit
 from app.kit_search import search_catalog
 from app.kits import read_kit
 from app.resolver import resolve_kits
 from app.skills.catalog import KitSkill, kit_skill
+from app.source_catalog import SourceCatalog
 from app.spaces import content
 from app.spaces.source_state import source_states
 from app.visibility import visible_catalog
@@ -82,6 +86,7 @@ def test_requests_see_one_version_while_syncs_end(spaces: Spaces) -> None:
                 seen.append(
                     found if len(catalog.kits) == len(names) else {"part"}
                 )
+                time.sleep(0.01)  # or the syncs get hardly any time
 
     readers = [threading.Thread(target=read, daemon=True) for _ in range(3)]
     for reader in readers:
@@ -97,6 +102,119 @@ def test_requests_see_one_version_while_syncs_end(spaces: Spaces) -> None:
     for reader in readers:
         reader.join()
     assert all(found in ({v} for v in versions) for found in seen)
+
+
+def test_requests_go_on_while_something_is_written(spaces: Spaces) -> None:
+    """Ensure whatever only reads neither waits for a transaction that writes
+    nor sees any of it, and cannot write by mistake."""
+    _script(write_kit(spaces.folder(), "tone", "hum"), b"x = 1")
+    spaces.sync()
+    answers: list[object] = []
+
+    def ask() -> None:
+        with signed_in():
+            answers.append(
+                (
+                    _text().count("Always hum"),
+                    _skill().read(_SCRIPT),
+                    catalog_totals().kits,
+                    resolve_kits(task="hum a tone")["kits"][0]["name"],
+                    readyz().status_code,
+                )
+            )
+
+    requests = [threading.Thread(target=ask, daemon=True) for _ in range(20)]
+    with transaction() as session:
+        session.execute(delete(Space))
+        for request in requests:
+            request.start()
+        late = time.monotonic() + 8
+        for request in requests:
+            request.join(max(0, late - time.monotonic()))
+        assert answers == [(1, b"x = 1", 1, "tone", 200)] * 20
+    assert visible_catalog().kits == ()
+
+    with (
+        reading(get_settings().database_path) as session,
+        pytest.raises(OperationalError, match="readonly"),
+    ):
+        session.execute(delete(Source))
+
+
+def test_a_catalog_is_made_once_and_blocks_nobody_else(
+    spaces: Spaces, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure two requests and a sync that need the same new catalog wait for
+    the first of them, and a request without it does not."""
+    write_kit(spaces.folder(), "tone", "hum")
+    write_kit(spaces.folder("other"), "voice", "sing")
+    spaces.sync()
+    spaces.sync("other")
+    spaces.let("bob", "other", "read")
+    made: list[str] = []
+    begun, syncing, go = (threading.Event() for _ in range(3))
+
+    def make(files: Any) -> SourceCatalog:
+        catalog = SourceCatalog(files)
+        [name] = [kit.name for kit in catalog.kits]
+        made.append(name)
+        if name == "tone":
+            begun.set()
+            assert go.wait(10)
+        return catalog
+
+    def take_over(*arguments: Any) -> Any:
+        syncing.set()
+        return content.take_over(*arguments)
+
+    def ask() -> None:
+        with signed_in():
+            assert "hum" in _text()
+
+    def sync() -> None:
+        # The same files, so the same catalog.
+        spaces.sync("twin", files=files_in(spaces.folder()))
+
+    monkeypatch.setattr(content, "SourceCatalog", make)
+    monkeypatch.setattr("tests.catalogs.take_over", take_over)
+    threads = [
+        threading.Thread(target=work, daemon=True) for work in (ask, sync, ask)
+    ]
+    threads[0].start()
+    assert begun.wait(10)
+    for thread in threads[1:]:
+        thread.start()
+    assert syncing.wait(10)
+    with signed_in("bob"):
+        assert "sing" in _text("voice")
+    assert any(thread.is_alive() for thread in threads)
+    go.set()
+    for thread in threads:
+        thread.join(10)
+        assert not thread.is_alive()
+    assert sorted(made) == ["tone", "voice"]
+
+
+def test_an_old_request_does_not_harm_new_ones(
+    spaces: Spaces, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure a request that began before a sync gets the old version, and the
+    new one stays in memory for the others."""
+    write_kit(spaces.folder(), "tone", "hum")
+    spaces.sync()
+    with reading(get_settings().database_path) as old:
+        crew = old.scalars(select(Space)).all()
+        write_kit(spaces.folder(), "tone", "sing")
+        spaces.sync()
+        assert "sing" in _text()
+        [kit] = content.catalogs(old, crew)["crew"].kits.values()
+        assert "How to hum" in kit.index(kit.latest).summary
+
+    def make(_files: Any) -> SourceCatalog:
+        raise AssertionError("the new version was forgotten")
+
+    monkeypatch.setattr(content, "SourceCatalog", make)
+    assert "sing" in _text()
 
 
 def test_a_failed_sync_changes_nothing(

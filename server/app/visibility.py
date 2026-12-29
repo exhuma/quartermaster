@@ -44,7 +44,7 @@ from sqlalchemy.orm import Session
 
 from app.catalog.errors import AmbiguousNameError
 from app.config import get_settings
-from app.database import get_engine
+from app.database import reading
 from app.folder_files import folder_files
 from app.identity import current_principal
 from app.kit_index import Kit
@@ -312,7 +312,7 @@ def visible_catalog() -> VisibleCatalog:
     principal = current_principal()
     if principal is None:
         return VisibleCatalog({})
-    with Session(get_engine(get_settings().database_path)) as session:
+    with reading(get_settings().database_path) as session:
         spaces = readable_spaces(session, principal)
         own = catalogs(session, spaces)
         others, through = _subscribed(session, spaces)
@@ -419,7 +419,7 @@ def offered_catalog(space: str) -> VisibleCatalog:
 
     For people only, like :func:`space_offers`.
     """
-    with Session(get_engine(get_settings().database_path)) as session:
+    with reading(get_settings().database_path) as session:
         offer = space_offers(session, [space]).get(space)
     return offer.catalog if offer else VisibleCatalog({})
 
