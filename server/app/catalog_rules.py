@@ -13,8 +13,9 @@ A repository of kits may hold it in any folder::
 
 * ``mandatory``: kits that everybody who gets the catalog's kits must always
   be pointed at.
-* ``offer``: kits that others may take, each with the day it was offered. An
-  offer alone gives nobody the kit.
+* ``offer``: kits that others may take, each with the day it was offered, or
+  ``offer = "all"`` above the tables: every kit of the space, now and later.
+  An offer alone gives nobody the kit.
 * ``domains``: what the kits are made for (:mod:`app.domain_matching`); one
   ``[domains.<id>]`` table with a ``description`` per domain.
 
@@ -45,6 +46,9 @@ CATALOG_FILENAME = "catalog.toml"
 
 _KNOWN_KEYS = frozenset({"mandatory", "offer", "domains"})
 
+#: Offers every kit, in place of a table.
+_ALL = "all"
+
 
 @dataclass(frozen=True)
 class CatalogRules:
@@ -53,6 +57,7 @@ class CatalogRules:
 
     :param mandatory: Kit names, in file order, without duplicates.
     :param offer: Kit name -> the day it was offered (read-only view).
+    :param offers_all: Whether every kit of the space is offered.
     :param domains: Domain id -> description (read-only view).
     """
 
@@ -63,6 +68,7 @@ class CatalogRules:
     domains: Mapping[str, str] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    offers_all: bool = False
 
 
 def read_rules(path: Path) -> tuple[CatalogRules, list[str]]:
@@ -89,15 +95,26 @@ def read_rules(path: Path) -> tuple[CatalogRules, list[str]]:
             return empty
 
     mandatory: tuple[str, ...] = part("mandatory", _parse_mandatory, ())
-    offer: dict[str, date] = part("offer", _parse_offer, {})
+    offers_all = raw.get("offer") == _ALL
+    offer: dict[str, date] = (
+        {} if offers_all else part("offer", _parse_offer, {})
+    )
     domains: dict[str, str] = part("domains", _parse_domains, {})
+    if misplaced := _keys_in_tables(raw.get("domains")):
+        problems.append(
+            f"{', '.join(misplaced)} below a [domains.…] table belongs to "
+            f"this table and has no effect: move it above the first table"
+        )
     unknown = sorted(set(raw) - _KNOWN_KEYS)
     if unknown:
         problems.append(
             clipped(f"unknown keys are ignored: {', '.join(unknown)}")
         )
     rules = CatalogRules(
-        mandatory, MappingProxyType(offer), MappingProxyType(domains)
+        mandatory,
+        MappingProxyType(offer),
+        MappingProxyType(domains),
+        offers_all,
     )
     return rules, problems
 
@@ -112,7 +129,7 @@ def _parse_mandatory(value: Any) -> tuple[str, ...]:
 
 def _parse_offer(value: Any) -> dict[str, date]:
     if not isinstance(value, dict):
-        raise ValueError("it must be a table of kit name = day")
+        raise ValueError('it must be "all" or a table of kit name = day')
     for name, day in value.items():
         _check_kit_name(name)
         if not isinstance(day, date) or isinstance(day, datetime):
@@ -121,6 +138,14 @@ def _parse_offer(value: Any) -> dict[str, date]:
                 f"like 2026-12-23"
             )
     return dict(value)
+
+
+def _keys_in_tables(domains: Any) -> list[str]:
+    """Return the keys for the whole file that somebody wrote below a
+    ``[domains.<id>]`` table, where TOML makes them a part of it."""
+    tables = domains.values() if isinstance(domains, dict) else ()
+    keys = {key for table in tables if isinstance(table, dict) for key in table}
+    return sorted(repr(key) for key in keys & {"mandatory", "offer"})
 
 
 def _check_kit_name(name: Any) -> None:

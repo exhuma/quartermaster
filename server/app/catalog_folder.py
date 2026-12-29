@@ -19,6 +19,7 @@ Nothing here raises for what somebody wrote into a file. It ends up among the
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from datetime import date
 from functools import cached_property
 from pathlib import Path
 
@@ -167,6 +168,18 @@ class SpaceCatalog:
         return frozenset(
             name for _, rules in self._rules for name in rules.mandatory
         ).intersection(self.kits)
+
+    @cached_property
+    def offered(self) -> dict[str, date | None]:
+        """The kits that other spaces may take, with the first day of the
+        offer, ``None`` for one that is offered with everything else."""
+        days: dict[str, date | None] = {}
+        for _, rules in self._rules:
+            if rules.offers_all:
+                days = dict.fromkeys(self.kits) | days
+            for name, day in rules.offer.items():
+                days[name] = min(day, days.get(name) or day)
+        return {name: days[name] for name in self.kits if name in days}
 
     @cached_property
     def domains(self) -> dict[str, str]:

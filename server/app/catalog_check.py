@@ -7,6 +7,7 @@ Meant for catalog authors and their CI, with no Quartermaster environment
     uv run python -m app.catalog_check --kits-root ./kits
     uv run python -m app.catalog_check --kits-root ./kits --json --strict
 
+The report names the kits that the folder offers to other spaces.
 Errors (exit status 1) are the problems the web UI would show at a source with
 these files (:mod:`app.catalog_folder`), such as a kit major that cannot be
 loaded, two kits of one name, a malformed ``catalog.toml`` or one that names
@@ -225,7 +226,8 @@ def check_catalog(
     :param root: The folder.
     :param known_tools: Tool IDs the deployment knows (``None`` = no check).
     :param strict: Report the quality findings as errors.
-    :returns: ``{kits, majors, errors, warnings}``; the last two are lists of
+    :returns: ``{kits, majors, offered, errors, warnings}``; *offered* names
+        the kits that other spaces may subscribe to, the last two are lists of
         :class:`Finding` as dicts.
     """
     catalog = folder_catalog(root)
@@ -245,6 +247,7 @@ def check_catalog(
     return {
         "kits": len(catalog.kits),
         "majors": sum(len(visible.kit.majors) for visible in catalog.kits),
+        "offered": [*catalog.spaces[""].offered],
         "errors": [asdict(f) for f in findings if f.severity == ERROR],
         "warnings": [asdict(f) for f in findings if f.severity == WARNING],
     }
@@ -257,6 +260,8 @@ def _label(f: dict[str, Any]) -> str:
 def format_text(report: dict[str, Any]) -> str:
     """Render the report as plain text, one line per finding."""
     lines = [f"{report['kits']} kits, {report['majors']} majors"]
+    if report["offered"]:
+        lines.append(f"Offered to other spaces: {', '.join(report['offered'])}")
     for title in ("errors", "warnings"):
         lines.append(f"{title.capitalize()}: {len(report[title])}")
         lines += [

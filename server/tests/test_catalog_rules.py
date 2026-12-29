@@ -16,6 +16,7 @@ ux = 2026-12-23
 [domains.web]
 description = " Websites. "
 """
+_DOMAIN = '[domains.web]\ndescription = "Websites."\n'
 
 
 def _read(path: Path, text: str) -> tuple[CatalogRules, list[str]]:
@@ -37,6 +38,20 @@ def test_read_rules_parses_every_part(tmp_path: Path) -> None:
     assert problems == ["unknown keys are ignored: subscribe"]
 
 
+def test_everything_can_be_offered(tmp_path: Path) -> None:
+    """Ensure ``offer = "all"`` is read, and an author who writes it below a
+    domain, where TOML makes it a part of that, is told."""
+    rules, problems = _read(tmp_path, f'offer = "all"\n{_DOMAIN}')
+    assert (rules.offers_all, problems) == (True, [])
+    assert dict(rules.domains) == {"web": "Websites."}
+
+    rules, problems = _read(tmp_path, f'{_DOMAIN}offer = "all"\n')
+    assert not rules.offers_all
+    assert dict(rules.domains) == {"web": "Websites."}
+    assert len(problems) == 1
+    assert problems[0].startswith("'offer' below a [domains.…] table")
+
+
 @pytest.mark.parametrize(
     ("text", "part"),
     [
@@ -44,6 +59,7 @@ def test_read_rules_parses_every_part(tmp_path: Path) -> None:
         ('mandatory = ["space/tone"]', "mandatory"),
         ('mandatory = "tone"', "mandatory"),
         ('[offer]\nux = "all"', "offer"),
+        ('offer = "some"', "offer"),
         ("[offer]\nux = 2026-12-23T10:00:00", "offer"),
         ("[offer]\nUX = 2026-12-23", "offer"),
         ("[domains.Bad]\ndescription = 'x'", "domains"),

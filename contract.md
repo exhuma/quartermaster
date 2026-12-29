@@ -142,6 +142,7 @@ All of these files in a space count together.
 - `mandatory`: names of kits of this space.
   They are mandatory for everybody who has `read`.
 - `[offer]`: a kit of this space, with the day of the offer.
+  `offer = "all"` offers every kit of the space, now and later.
   An offer alone gives nobody the kit.
 - `[domains.<id>]`: a domain with a `description`.
   It belongs to this space: only the kits of this space can use it.

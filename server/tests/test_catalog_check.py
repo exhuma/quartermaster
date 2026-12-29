@@ -153,6 +153,24 @@ def test_rules_problems_are_reported(catalog, capsys) -> None:
     assert "'mandatory' in catalog.toml" in warning["message"]
 
 
+def test_offered_kits_are_named(catalog, capsys) -> None:
+    """
+    Ensure authors see which kits their folder offers, with several files:
+    those with a day, and every kit once one file offers all.
+    """
+    _kit(catalog, "infra", _ALPHA)
+    _kit(catalog, "operators", _BETA)
+    (catalog / "catalog.toml").write_text("[offer]\ninfra = 2026-12-01\n")
+    code, report = _run(catalog, capsys)
+    assert (code, report["offered"]) == (0, ["infra"])
+
+    (catalog / "more").mkdir()
+    (catalog / "more" / "catalog.toml").write_text('offer = "all"\n')
+    main(["--kits-root", str(catalog)])
+    text = capsys.readouterr().out
+    assert "Offered to other spaces: infra, operators" in text
+
+
 def test_unservable_majors_are_errors(catalog, capsys) -> None:
     """
     Ensure invalid skill names, a SKILL section and bad manifests are
