@@ -9,7 +9,7 @@ Meant for catalog authors and their CI, with no Quartermaster environment
 
 The report names the kits that the folder offers to other spaces.
 Errors (exit status 1) are the problems the web UI would show at a source with
-these files (:mod:`app.catalog_folder`), such as a kit major that cannot be
+these files (:mod:`app.source_catalog`), such as a kit major that cannot be
 loaded, two kits of one name, a malformed ``catalog.toml`` or one that names
 kits or domains the folder does not have, and kit majors that cannot be served
 as a skill. Warnings are things worth fixing: manifest keys with no effect,
@@ -36,7 +36,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from app.catalog_folder import CatalogFolder, SpaceCatalog
 from app.config import load_known_tools
 from app.eval.corpus import derive_self_probes
 from app.folder_files import folder_files
@@ -47,6 +46,7 @@ from app.retrieval_documents import build_documents
 from app.retrieval_index import tokenize
 from app.skills.catalog import render_kit_skill
 from app.skills.generate import DESCRIPTION_LIMIT, is_skill_name
+from app.source_catalog import SourceCatalog, SpaceCatalog
 from app.visibility import VisibleCatalog
 
 #: A self-probe must retrieve its kit within this many kits.
@@ -78,7 +78,7 @@ class Finding:
 def _problem_findings(content: SpaceCatalog) -> list[Finding]:
     """Return what the web UI would show at the source."""
     problems = [
-        *(p for folder in content.folders for p in folder.problems),
+        *(p for source in content.sources for p in source.problems),
         *(p for found in content.problems for p in found),
     ]
     return [
@@ -248,7 +248,7 @@ def check_catalog(
         the kits that other spaces may subscribe to, the last two are lists of
         :class:`Finding` as dicts.
     """
-    content = SpaceCatalog([CatalogFolder(folder_files(root))])
+    content = SpaceCatalog([SourceCatalog(folder_files(root))])
     catalog = VisibleCatalog({"": content})
     findings = _problem_findings(content)
     for kit in (visible.kit for visible in catalog.kits):

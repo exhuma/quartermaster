@@ -24,8 +24,8 @@ from typing import Any
 import yaml
 
 from app.catalog_files import read_text
-from app.catalog_folder import CasesFile
 from app.folder_files import FolderFile
+from app.source_catalog import CasesFile
 from app.visibility import VisibleCatalog
 
 logger = logging.getLogger(__name__)
@@ -105,8 +105,8 @@ def load_author_cases(catalog: VisibleCatalog) -> list[Case]:
     """
     cases: list[Case] = []
     for space, content in catalog.spaces.items():
-        for folder in content.folders:
-            for file in folder.cases:
+        for source in content.sources:
+            for file in source.cases:
                 try:
                     found = _parse_file(file)
                 except (ValueError, AttributeError, TypeError) as exc:

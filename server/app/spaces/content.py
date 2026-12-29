@@ -45,9 +45,9 @@ from purveyor.sync.models import Collection, File
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.catalog_folder import CatalogFolder, SpaceCatalog
 from app.config import get_settings
 from app.folder_files import folder_files
+from app.source_catalog import SourceCatalog, SpaceCatalog
 from app.spaces import POLICY, READ
 
 logger = logging.getLogger(__name__)
@@ -127,8 +127,8 @@ def _space_catalog(folders: tuple[Path, ...]) -> SpaceCatalog:
 
 
 @lru_cache(maxsize=1024)
-def _folder_catalog(folder: Path) -> CatalogFolder:
-    return CatalogFolder(folder_files(folder))
+def _folder_catalog(folder: Path) -> SourceCatalog:
+    return SourceCatalog(folder_files(folder))
 
 
 def source_contents(

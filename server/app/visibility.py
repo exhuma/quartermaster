@@ -12,7 +12,7 @@ spaces subscribe to. Being an admin, or managing a space, shows nothing by
 itself.
 
 A subscription gives a kit only while its own space offers it, and nothing
-else of that space (:class:`~app.catalog_folder.SharedCatalog`). One that is
+else of that space (:class:`~app.source_catalog.SharedCatalog`). One that is
 held at a major gives that major alone: for the caller, the kit has no other.
 Who gets a kit in several ways has all the majors of all of them.
 
@@ -43,13 +43,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.catalog.errors import AmbiguousNameError
-from app.catalog_folder import CatalogFolder, SharedCatalog, SpaceCatalog
 from app.config import get_settings
 from app.database import get_engine
 from app.folder_files import folder_files
 from app.identity import current_principal
 from app.kit_index import Kit
 from app.prompt_catalog import PromptFile
+from app.source_catalog import SharedCatalog, SourceCatalog, SpaceCatalog
 from app.spaces.content import catalogs, readable_spaces
 from app.spaces.subscriptions import Subscription
 
@@ -432,7 +432,7 @@ def folder_catalog(path: Path) -> VisibleCatalog:
     bare names only.
     """
     return VisibleCatalog(
-        {"": SpaceCatalog([CatalogFolder(folder_files(path))])}
+        {"": SpaceCatalog([SourceCatalog(folder_files(path))])}
     )
 
 

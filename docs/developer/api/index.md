@@ -18,7 +18,7 @@ The [contract](../contract.md) describes its endpoints.
 ```
 
 ```{eval-rst}
-.. automodule:: app.catalog_folder
+.. automodule:: app.source_catalog
 ```
 
 ```{eval-rst}

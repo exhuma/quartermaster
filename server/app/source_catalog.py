@@ -1,11 +1,10 @@
 """
-The kits and prompts of a folder, and those of a space.
+The kits and prompts of a source, and those of a space.
 
-A :class:`CatalogFolder` is what lies in one folder: kits
+A :class:`SourceCatalog` is what the files of one source make up: kits
 (:mod:`app.kit_index`), prompts (:mod:`app.prompt_catalog`) and the rules of
-its ``catalog.toml`` files (:mod:`app.catalog_rules`), each in any folder
-below. A source of a space is such a folder (:mod:`app.spaces.content`), and
-the tools for kit authors take one from the command line.
+its ``catalog.toml`` files (:mod:`app.catalog_rules`), each in any folder. The
+tools for kit authors build one from a plain folder (:mod:`app.folder_files`).
 
 A space can have several sources. :class:`SpaceCatalog` puts them together:
 of two kits or prompts with the same name the first one counts, and the rules
@@ -84,7 +83,7 @@ def _read_cases(file: SourceFile) -> CasesFile:
         return CasesFile(file.path, None, str(exc))
 
 
-class CatalogFolder:
+class SourceCatalog:
     """
     What the files of one source make up.
 
@@ -151,21 +150,21 @@ class CatalogFolder:
 
 class SpaceCatalog:
     """
-    The kits, prompts and rules of a space, from all its folders.
+    The kits, prompts and rules of a space, from all its sources.
     """
 
-    def __init__(self, folders: Sequence[CatalogFolder]) -> None:
+    def __init__(self, sources: Sequence[SourceCatalog]) -> None:
         """
-        :param folders: The folders of its sources, the first one first.
+        :param sources: Its sources, the first one first.
         """
-        self.folders = tuple(folders)
+        self.sources = tuple(sources)
 
     @cached_property
     def kits(self) -> dict[str, Kit]:
         """The kits by name, sorted; broken ones as well."""
         found: dict[str, Kit] = {}
-        for folder in self.folders:
-            for kit in folder.kits:
+        for source in self.sources:
+            for kit in source.kits:
                 found.setdefault(kit.name, kit)
         return dict(sorted(found.items()))
 
@@ -173,8 +172,8 @@ class SpaceCatalog:
     def prompts(self) -> dict[str, PromptFile]:
         """The prompts by name, sorted; broken ones as well."""
         found: dict[str, PromptFile] = {}
-        for folder in self.folders:
-            for prompt in folder.prompts:
+        for source in self.sources:
+            for prompt in source.prompts:
                 found.setdefault(prompt.name, prompt)
         return dict(sorted(found.items()))
 
@@ -239,20 +238,20 @@ class SpaceCatalog:
 
     @property
     def _rules(self) -> Iterator[tuple[str, CatalogRules]]:
-        for folder in self.folders:
-            yield from folder.rules
+        for source in self.sources:
+            yield from source.rules
 
     @cached_property
     def problems(self) -> tuple[tuple[Problem, ...], ...]:
         """
         What the files of the space have wrong in regard to each other, per
-        folder: names used twice, and rules about what the space doesn't have.
+        source: names used twice, and rules about what the space doesn't have.
         """
-        return tuple(tuple(self._problems(folder)) for folder in self.folders)
+        return tuple(tuple(self._problems(source)) for source in self.sources)
 
-    def _problems(self, folder: CatalogFolder) -> Iterator[Problem]:
-        yield from self._twice(folder)
-        for path, rules in folder.rules:
+    def _problems(self, source: SourceCatalog) -> Iterator[Problem]:
+        yield from self._twice(source)
+        for path, rules in source.rules:
             unknown = [
                 name
                 for name in dict.fromkeys((*rules.mandatory, *rules.offer))
@@ -276,12 +275,12 @@ class SpaceCatalog:
                     f"first and describes {bounded_names(other)} differently",
                     subject=path,
                 )
-        yield from self._without_effect(folder)
+        yield from self._without_effect(source)
 
-    def _twice(self, folder: CatalogFolder) -> Iterator[Problem]:
+    def _twice(self, source: SourceCatalog) -> Iterator[Problem]:
         for kind, items, known in (
-            ("kit", folder.kits, self.kits),
-            ("prompt", folder.prompts, self.prompts),
+            ("kit", source.kits, self.kits),
+            ("prompt", source.prompts, self.prompts),
         ):
             for item in items:
                 if known[item.name] is not item:
@@ -292,12 +291,12 @@ class SpaceCatalog:
                         subject=item.path,
                     )
 
-    def _without_effect(self, folder: CatalogFolder) -> Iterator[Problem]:
-        """Yield one problem for all undeclared domain tags of a folder, and
+    def _without_effect(self, source: SourceCatalog) -> Iterator[Problem]:
+        """Yield one problem for all undeclared domain tags of a source, and
         one for all keys nothing reads."""
         tags: dict[str, set[str]] = {}
         keys: dict[str, set[str]] = {}
-        for kit in folder.kits:
+        for kit in source.kits:
             if kit.error() is not None or self.kits[kit.name] is not kit:
                 continue
             for version in kit.majors:
@@ -335,7 +334,7 @@ class SharedCatalog:
 
     It has the kits, whether the space marks them as mandatory and the domains
     they are made for. Everything else of the space must not be found here:
-    its other kits and domains, its prompts, and its folders, whose further
+    its other kits and domains, its prompts, and its sources, whose further
     files can name any of these.
     """
 
@@ -343,7 +342,7 @@ class SharedCatalog:
     mandatory: frozenset[str]
     domains: Mapping[str, str]
     prompts: Mapping[str, PromptFile] = field(default_factory=dict, init=False)
-    folders: tuple[CatalogFolder, ...] = field(default=(), init=False)
+    sources: tuple[SourceCatalog, ...] = field(default=(), init=False)
 
 
 def _joined(values: dict[str, set[str]]) -> str:
@@ -353,8 +352,8 @@ def _joined(values: dict[str, set[str]]) -> str:
 __all__ = [
     "AUTHOR_CASES_FILENAME",
     "CasesFile",
-    "CatalogFolder",
     "SharedCatalog",
+    "SourceCatalog",
     "SpaceCatalog",
     "bounded_names",
 ]
