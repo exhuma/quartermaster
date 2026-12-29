@@ -15,7 +15,7 @@ This README is a short reference for the code.
 - **catalog:** one self-probe for each major of a kit.
   The task comes from the summary of the major (`corpus.self_probe_text`), and
   the expected kit is the kit itself.
-- **authored:** the optional file `eval-cases.yaml` in the root of the catalog.
+- **authored:** the optional files `eval-cases.yaml` in the catalog.
   Its cases have a `task`, `kits_include` and `kits_forbid`, and an optional
   `context`.
 
@@ -39,7 +39,7 @@ Self-probes have no context.
 rules:
 
 - It uses the default `limit` of `resolve_kits` and the configured rerank.
-- It uses only the shared kits that the caller can see.
+- On a server, it uses only the kits that the caller can see.
 - It does not call `resolve_kits`, so an evaluation does not change the metrics.
 
 `report.py` gives each case a verdict, for example `missing-kit`,
@@ -105,8 +105,8 @@ The contexts of this repository are in
   With `--selection` or `--contexts`, a bad result does not change the exit
   status.
   In a terminal, the CLI shows a progress bar on stderr.
-- **MCP tool:** `evaluate_catalog(cases, limit)` evaluates the catalog of the
-  server and returns the report.
+- **MCP tool:** `evaluate_catalog(cases, limit)` evaluates the kits of the
+  caller's spaces and returns the report.
 - **MCP prompt:** `catalog_evaluation` guides the agent of an author through the
   complete work.
 - **REST job:** `POST /api/eval/resolution` starts a job, and

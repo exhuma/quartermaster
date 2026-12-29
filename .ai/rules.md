@@ -5,12 +5,9 @@ web UI) that serves AI instruction kits to coding agents over an
 authenticated HTTP endpoint. Its consumers are humans running and
 deploying the server, and coding agents working on the server code.
 
-**The kit catalog is not in this repository.** Kits are *data*, served
-from an external catalog supplied at runtime via `QM_KITS_ROOT` or
-`QM_KIT_LAYERS_FILE` (a local checkout in dev, a mounted volume in
-production). Do **not** add a `kits/`
-directory or any `instructions/` kit guide here — kit authoring belongs in
-the separate kit-catalog repository, under its own rules.
+**The kits are not in this repository.** Kits are *data*: people maintain
+them in repositories of their own and add these as sources to a space. Do
+**not** add a `kits/` directory or any `instructions/` kit guide here.
 
 ## Structure
 
@@ -43,14 +40,15 @@ npm run build                # type-check + production build
 
 - `deploy/dev` holds a local identity provider with public passwords. It is
   **dev-only**: never use its secrets or its key anywhere else.
-- `QM_KITS_ROOT` or `QM_KIT_LAYERS_FILE` is required — there is no in-repo
-  fallback catalog. Tests that need a real catalog skip cleanly when one is absent.
+- Tests write the kits they need. One reads a real catalog, if
+  `QM_TEST_CATALOG` names a folder with one.
 - See [`AGENTS.md`](../AGENTS.md) for the detailed server architecture.
 
 ## Non-negotiable rules
 
-- **Never bundle a kit catalog into this repository or the Docker image.**
-  The catalog is external; `.dockerignore` excludes any `kits/` checkout.
+- **Never bundle kits into this repository or the Docker image.**
+  They come from the sources of spaces; `.dockerignore` excludes any `kits/`
+  checkout.
 - Keep secrets out of the repository. `server/.env` / `webui/.env` are
   git-ignored; commit only `.env.example` with placeholder values.
 - Follow the existing 3-layer split in `server/app/` (thin routers →

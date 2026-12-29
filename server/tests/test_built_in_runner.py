@@ -35,7 +35,15 @@ WANTED = {
     "prompts/review.md": b"# Review",
     "kits/web/api/CHANGELOG.md": b"# Changes",
     "kits/web/api/applicability.json": b"{}",
-    "kits/web/api/v1/instructions/index.toml": b'summary = "x"',
+    "kits/web/api/v1/instructions/index.toml": b"""\
+summary = "How to build an API"
+
+[[sections]]
+file = "rules.md"
+title = "Rules"
+gloss = "Always"
+always_load = true
+""",
     "kits/web/api/v1/instructions/rules.md": b"# Rules",
     "kits/web/api/v1/scripts/check.py": b"print()",
     # Larger than what the library accepts by default, and binary.
@@ -112,7 +120,7 @@ def test_the_files_of_kits_arrive(
     server: Any, provider: Any, folder: Path
 ) -> None:
     """Ensure everything a catalog consists of arrives as it is, nothing else
-    does, and a sync takes over what changed."""
+    does, a sync takes over what changed, and the kits are served."""
     ada = Person(server, provider, "ada")
     ada.create_space("crew")
     body = {"name": "Kits", "adapter": "folder", "settings": {"folder": "kits"}}
@@ -129,12 +137,18 @@ def test_the_files_of_kits_arrive(
     assert first["files"] == len(WANTED)
 
     (folder / "prompts/review.md").unlink()
-    (folder / "catalog.toml").write_bytes(b"mandatory = []")
+    (folder / "catalog.toml").write_bytes(b"mandatory = ['none']")
     ada.post(f"/spaces/crew/sources/{source['id']}/syncs")
     _wait(lambda: ended(first["last_sync_at"]))
-    expected = {**WANTED, "catalog.toml": b"mandatory = []"}
+    expected = {**WANTED, "catalog.toml": b"mandatory = ['none']"}
     del expected["prompts/review.md"]
     assert _files() == expected
+    second = ada.get("/spaces/crew/sources").json()[0]
+    assert second["last_status"] == "partial"
+    assert [p["subject"] for p in second["problems"]] == ["catalog.toml"]
+    [kit] = ada.get("/kits").json()
+    assert (kit["name"], kit["latest_version"]) == ("api", "v1")
+    assert ada.get("/prompts").json() == []
 
 
 def test_a_wrong_configuration_stops_the_start(

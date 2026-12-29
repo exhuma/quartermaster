@@ -76,7 +76,7 @@ class CallerMiddleware:
         """
         self.app = app
         self._sign_in = sign_in
-        # Whoever reaches a server without sign-in has the rights of all teams.
+        # Whoever reaches a server without sign-in has all rights.
         self._fixed_roles = (
             settings.all_roles if settings.auth_disabled else None
         )

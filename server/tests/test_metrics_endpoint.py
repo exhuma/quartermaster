@@ -5,7 +5,6 @@ Tests for who may read the Prometheus ``/metrics`` endpoint.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,7 +15,7 @@ from app.config import get_settings
 
 @pytest.fixture()
 def start(
-    tmp_path: Path, provider: Any, monkeypatch: pytest.MonkeyPatch
+    provider: Any, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[Callable[..., TestClient]]:
     """``start(**settings)`` returns a client of a server with metrics."""
 
@@ -24,7 +23,6 @@ def start(
         for key, value in {
             "OIDC_ISSUER": provider.keycloak,
             "OIDC_AUDIENCE": "quartermaster",
-            "KITS_ROOT": str(tmp_path),
             "WEBUI_DIST": "/nonexistent",
             "METRICS_PROMETHEUS_ENABLED": "true",
             **settings,

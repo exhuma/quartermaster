@@ -11,7 +11,7 @@ filter looked at; neither holds the text of a context.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -107,14 +107,15 @@ def empty_context_use() -> dict[str, Any]:
 
 
 def context_use(
-    store: LocalMetricsStore, cutoff: float, domains: Collection[str]
+    store: LocalMetricsStore, cutoff: float, domains: Mapping[str, str]
 ) -> dict[str, Any]:
     """
     Count how often agents gave a context, and what it did.
 
     :param store: The metrics store.
     :param cutoff: Start of the period (Unix time).
-    :param domains: The domains the viewer may know of; others are not named.
+    :param domains: What the viewer calls the domains they may know of, by
+        key; others are not named.
     :returns: ``calls`` in total, of these ``given`` with a context, ``skipped``
         where it could not be judged, ``left_out`` where kits were left out and
         ``asked_again`` that came with another context right after that; and
@@ -137,10 +138,9 @@ def context_use(
         "WHERE ts >= ? GROUP BY domain, outcome ORDER BY domain",
         (cutoff,),
     ):
-        if row["domain"] in domains:
+        if name := domains.get(row["domain"]):
             entry = by_domain.setdefault(
-                row["domain"],
-                {"domain": row["domain"], **dict.fromkeys(OUTCOMES, 0)},
+                name, {"domain": name, **dict.fromkeys(OUTCOMES, 0)}
             )
             entry[row["outcome"]] = row["n"]
     return {**empty_context_use(), **figures, "domains": [*by_domain.values()]}

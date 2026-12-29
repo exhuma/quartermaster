@@ -21,7 +21,7 @@ def is_kit_file(path: str) -> bool:
     Return whether *path*, such as ``scripts/check.py``, can be served.
 
     Markdown is refused: it belongs in a section, and a ``skill://`` address
-    ending in ``scripts/<name>.md`` could also be a team's kit ``scripts``.
+    ending in ``scripts/<name>.md`` could also be a kit ``scripts`` of a space.
     """
     directory, _, name = path.partition("/")
     return (

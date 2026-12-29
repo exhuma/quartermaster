@@ -1,110 +1,27 @@
 """
-Tests for catalog domains (``app.domains``): the layered registry, kit
-domain tags at serve time, and matching a caller's context against the domains.
-
-All run over small synthetic layered catalogs and stub embedders.
+Tests for matching a caller's context against domains, with stub embedders.
 """
 
+from collections.abc import Mapping
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from app import retrieval_index
-from app.config import KitLayerConfig
-from app.domain_matching import MatchRule, match_domains
-from app.domains import Domain, load_registry
-from app.private_kits import private_root_for
-from app.retrieval_documents import build_documents
+from app.domain_matching import DomainMatch, MatchRule, match_domains
+from app.visibility import Domain
 from tests.word_embedder import WordEmbedder
 
 
-def _write_domains(root: Path, descriptions: dict[str, str]) -> None:
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "catalog.toml").write_text(
-        "".join(
-            f'[domains.{domain_id}]\ndescription = "{text}"\n\n'
-            for domain_id, text in descriptions.items()
-        )
-    )
-
-
-def _write_kit(root: Path, name: str, domains_line: str = "") -> Path:
-    instr = root / name / "v1" / "instructions"
-    instr.mkdir(parents=True)
-    (instr / "invariant.md").write_text("## Invariants\n\nRules.\n")
-    (instr / "index.toml").write_text(
-        f'summary = "Rules for {name}."\n{domains_line}\n\n'
-        "[[sections]]\n"
-        'file = "invariant.md"\ntitle = "Invariants"\n'
-        'gloss = "Core rules"\nalways_load = true\n'
-    )
-    (root / name / "CHANGELOG.md").write_text("## v1\n\nInitial.\n")
-    return instr
-
-
-@pytest.fixture()
-def layers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """Two public layers, base then overlay, and a private overlay root."""
-    base, overlay = tmp_path / "base", tmp_path / "overlay"
-    base.mkdir()
-    overlay.mkdir()
-    settings = SimpleNamespace(
-        effective_layers=[
-            KitLayerConfig(name="base", path=base, readonly=False),
-            KitLayerConfig(name="overlay", path=overlay, readonly=False),
-        ],
-        private_kits_root=tmp_path / "private",
-    )
-    monkeypatch.setattr("app.kits.get_settings", lambda: settings)
-    monkeypatch.setattr("app.private_kits.get_settings", lambda: settings)
-    return SimpleNamespace(base=base, overlay=overlay)
-
-
-def test_registry_merges_layers_in_order_private_last(layers) -> None:
-    """
-    Ensure a later layer replaces an earlier layer's description of a
-    domain, and a caller's private overlay adds domains for that caller only.
-    """
-    _write_domains(layers.base, {"networks": "Base.", "transit": "Buses."})
-    _write_domains(layers.overlay, {"networks": "Overlay."})
-    _write_domains(private_root_for("alice"), {"baking": "Bread."})
-
-    alice, problems = load_registry("alice")
-    public, _ = load_registry(None)
-
-    assert alice == {
-        "baking": Domain("baking", "Bread.", private=True),
-        "networks": Domain("networks", "Overlay."),
-        "transit": Domain("transit", "Buses."),
-    }
-    assert problems == []
-    assert sorted(public) == ["networks", "transit"]
-
-
-def test_selection_ignores_bad_domain_data_with_warnings(layers) -> None:
-    """
-    Ensure a kit naming an undeclared domain is still served without that
-    tag, and a malformed domains table declares nothing, each with a catalog
-    warning.
-    """
-    _write_domains(layers.base, {"networks": "Networks."})
-    (layers.overlay / "catalog.toml").write_text('[domains.Bad]\nx = "y"\n')
-    _write_kit(layers.base, "net-kit", 'domains = ["networks", "baking"]')
-
-    docs, warnings = build_documents(None)
-
-    assert [(d.name, d.domains) for d in docs] == [("net-kit", ("networks",))]
-    first, second = (w["error"] for w in warnings)
-    assert first.startswith("catalog.toml of layer 'overlay' ignores 'domains'")
-    assert "(net-kit)" in second and ": baking;" in second
+def _domain(name: str, description: str, space: str = "crew") -> Domain:
+    return Domain(name, name, space, description)
 
 
 _DOMAINS = [
-    Domain("network-operations", "Customer VPNs, and internet access."),
-    Domain("software-development", "Apps: web APIs, front ends."),
-    Domain("transit-operations", "Bus routes and timetables."),
-    Domain("home-cooking", "Dinner recipes and shopping."),
+    _domain("network-operations", "Customer VPNs, and internet access."),
+    _domain("software-development", "Apps: web APIs, front ends."),
+    _domain("transit-operations", "Bus routes and timetables."),
+    _domain("home-cooking", "Dinner recipes and shopping."),
 ]
 
 
@@ -145,7 +62,7 @@ def test_the_best_phrase_of_a_description_counts(tmp_path: Path) -> None:
     def score(description: str) -> float:
         matched = match_domains(
             "A web API.",
-            [Domain("shop", description)],
+            [_domain("shop", description)],
             rule=MatchRule(0.1, 0.0, 0.1),
             embedder=WordEmbedder(),
             cache_dir=tmp_path,
@@ -154,6 +71,11 @@ def test_the_best_phrase_of_a_description_counts(tmp_path: Path) -> None:
         return matched["shop"].score
 
     assert score("Web APIs.") == score("Bus lines: web APIs, dinner, routers.")
+
+
+def _names(matched: Mapping[str, DomainMatch], *, sure: bool) -> list[str]:
+    """Return the names of the matches that are clear, or not."""
+    return [k for k, m in matched.items() if m.sure is sure]
 
 
 class _Angles:
@@ -201,11 +123,30 @@ def test_the_settings_say_how_close_a_domain_must_be(
     retrieval_index.clear_caches()
     matched = match_domains(
         "context",
-        [Domain("near", "Near."), Domain("far", "Far.")],
+        [_domain("near", "Near."), _domain("far", "Far.")],
         rule=rule,
         embedder=_Angles(),
         cache_dir=tmp_path,
     )
     assert matched is not None
-    assert [i for i, match in matched.items() if match.sure] == sure
-    assert [i for i, match in matched.items() if not match.sure] == unsure
+    assert _names(matched, sure=True) == sure
+    assert _names(matched, sure=False) == unsure
+
+
+def test_a_space_does_not_change_what_fits_another(tmp_path: Path) -> None:
+    """Ensure only the domains of one space are weighed against each other:
+    the closer domain of another space pushes nothing out."""
+    retrieval_index.clear_caches()
+
+    def matched(near_in: str) -> list[str]:
+        found = match_domains(
+            "context",
+            [_domain("near", "Near.", near_in), _domain("far", "Far.")],
+            rule=MatchRule(0.0, 0.15, 0.15),
+            embedder=_Angles(),
+            cache_dir=tmp_path,
+        )
+        return sorted(found or {})
+
+    assert matched("crew") == ["near"]
+    assert matched("other") == ["far", "near"]

@@ -2,11 +2,11 @@
 Reading the small files a kit catalog is described with.
 
 ``catalog.toml``, ``index.toml`` and ``applicability.json`` are written by
-people the server cannot trust with other people's requests: what one team
-writes is read while another team is served. A parser fails in more ways than
-its own error (a deeply nested file exhausts the stack, a number of thousands
-of digits is refused by Python itself), so everything that can go wrong here
-ends in one :class:`UnreadableFileError` with a short message.
+people the server cannot trust with other people's requests: what is in
+one space is read while the people of another are served. A parser fails in
+more ways than its own error (a deeply nested file exhausts the stack, a
+number of thousands of digits is refused by Python itself), so everything that
+can go wrong here ends in one :class:`UnreadableFileError` with a short message.
 """
 
 from __future__ import annotations

@@ -59,11 +59,7 @@ tasks:
     deps:
       - env
     dir: server
-    # The kit catalog lives in a SEPARATE repo and is not bundled here. Point
-    # QM_KITS_ROOT in server/.env at your checkout of it; the development
-    # settings name a local one (server/var/kits — gitignored).
     cmds:
-      - mkdir -p "${QM_KITS_ROOT:-var/kits}"
       # The runner always keeps a request open, and a reload must not wait for it.
       - uv run uvicorn app.main:app --reload --env-file .env --timeout-graceful-shutdown 1
 

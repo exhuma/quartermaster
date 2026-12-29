@@ -1,9 +1,7 @@
 # syntax=docker/dockerfile:1.7-labs
 # Build context is the repository ROOT — the releasable core is the server
-# plus the built web UI. The kit catalog is intentionally NOT copied in (it
-# is excluded by .dockerignore); supply it at runtime via a read/write
-# volume at /data/kits (the default QM_KITS_ROOT). The image can therefore be
-# published independently of any private kit content.
+# plus the built web UI. It contains no kits: they come from the sources of
+# spaces at runtime.
 #
 #   docker build -f server/Dockerfile . -t quartermaster
 #
@@ -180,11 +178,9 @@ COPY server/app/ /app/server/app/
 COPY --from=frontend /webui/dist /app/server/webui_dist
 COPY --from=docs /build/docs/_build/html /app/server/docs_dist
 
-# The kit catalog is supplied at runtime via a mounted volume. Create the
-# mount point and make /data writable by the non-root user so the
-# team rules, the database and the client registry can be written there.
-RUN mkdir -p /data/kits && chown -R appuser:appuser /data
-ENV QM_KITS_ROOT=/data/kits
+# Everything the server keeps, such as the database with the kits of all
+# spaces: the mount point of a volume, writable by the non-root user.
+RUN mkdir -p /data && chown -R appuser:appuser /data
 ENV QM_CLIENT_REGISTRY_PATH=/data/client_registry.json
 ENV QM_DATABASE_PATH=/data/quartermaster.db
 # Local metrics store (in-app dashboard, independent of OTEL) on the /data
@@ -220,7 +216,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 EXPOSE 8000
 
-VOLUME ["/data/kits"]
+VOLUME ["/data"]
 
 # A runner always keeps a request open while it waits for work. Without a limit,
 # stopping would take until this ends, and Docker kills the server after ten

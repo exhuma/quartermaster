@@ -5,29 +5,20 @@ the provider (:mod:`app.sign_in`); this module decides what that allows. It is
 the single place that knows, so all routes share one definition.
 
 **Agents manage nothing**: whatever changes something or shows data of admins
-needs a person, signed in with a browser. Beyond that two roles matter. The
-**admin** role covers what belongs to everybody: the company-wide catalogs and
-the server-wide functions. The **editor** role covers a team's own catalog and
-only counts for members of that team; neither role replaces the other.
+needs a person, signed in with a browser. Beyond that the **admin** role covers
+the server-wide functions. It gives no kits: what somebody may do in a space is
+decided by the space (:mod:`app.spaces.library`), and what they may read by
+:mod:`app.visibility`.
 """
 
 from __future__ import annotations
 
-from app.catalog.errors import CatalogAccessError
-from app.config import KitLayerConfig, get_settings
+from app.config import get_settings
 from app.identity import current_caller, current_roles
 
 
 class AccessDeniedError(Exception):
     """Raised when the caller may not do this (→ 403)."""
-
-
-class PrivateKitAccessError(CatalogAccessError):
-    """Raised when a caller references a private kit they do not own.
-
-    Mapped to **404** (not 403) so the server never confirms that another
-    user's private kit exists.
-    """
 
 
 def is_person() -> bool:
@@ -41,38 +32,6 @@ def is_admin() -> bool:
     ``QM_ADMIN_ROLE``."""
     caller = current_caller()
     return caller is not None and caller.user.is_admin
-
-
-def is_editor() -> bool:
-    """Return whether the caller is a person with the role
-    ``QM_EDITOR_ROLE``.
-
-    This alone allows nothing: see :func:`may_edit_layer`.
-    """
-    return is_person() and get_settings().editor_role in current_roles()
-
-
-def may_edit_layer(layer: KitLayerConfig) -> bool:
-    """Return whether the caller may change *layer*.
-
-    A company-wide layer needs an admin; a team's layer needs an editor who is
-    a member of that team. Whether the layer is read-only is a separate
-    question.
-
-    :param layer: The configured layer to change.
-    """
-    if layer.role is None:
-        return is_admin()
-    return is_editor() and layer.role in current_roles()
-
-
-def layer_right_required(layer: KitLayerConfig) -> AccessDeniedError:
-    """Return the error for a caller who may see a team's *layer* but not
-    change it."""
-    return AccessDeniedError(
-        f"This requires the {get_settings().editor_role!r} role and "
-        f"membership of the team {layer.name!r}."
-    )
 
 
 def require_person() -> None:

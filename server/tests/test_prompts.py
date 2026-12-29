@@ -82,7 +82,7 @@ def test_catalog_evaluation_leads_with_docker_image(
     # No leftover placeholder, and docker precedes the bare-python fallback.
     assert "<quartermaster-image>" not in body
     assert body.index("docker run") < body.index(
-        "QM_KITS_ROOT=<catalog-root> python -m app.eval"
+        "python -m app.eval --kits-root <catalog-root>"
     )
 
 

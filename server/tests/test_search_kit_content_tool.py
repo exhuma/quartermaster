@@ -6,9 +6,8 @@ import asyncio
 import json
 from pathlib import Path
 
-import pytest
-
 from app.main import mcp
+from tests.catalogs import Spaces
 
 
 def _get_tool(name: str):
@@ -42,43 +41,32 @@ def test_search_kit_content_tool_is_registered() -> None:
     assert tool.fn is not None
 
 
-def test_search_kit_content_returns_matching_kit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _write_kit(tmp_path, "kit-gamma", "Gamma kit for widget frobnication.")
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": tmp_path})(),
+def test_search_kit_content_returns_matching_kit(spaces: Spaces) -> None:
+    _write_kit(
+        spaces.folder(), "kit-gamma", "Gamma kit for widget frobnication."
     )
+    spaces.sync()
     tool = _get_tool("search_kit_content")
     result = tool.fn(query="frobnication", limit=5)
     assert result["results"][0]["name"] == "kit-gamma"
 
 
 def test_search_kit_content_never_raises_for_blank_query(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    spaces: Spaces,
 ) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": tmp_path / "empty"})(),
-    )
-    (tmp_path / "empty").mkdir()
     tool = _get_tool("search_kit_content")
     result = tool.fn(query="", limit=5)
     assert result["results"] == []
 
 
-def test_search_kit_content_links_hits_to_skill_files(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_search_kit_content_links_hits_to_skill_files(spaces: Spaces) -> None:
     """
     Ensure each hit names its skill and each section hit its skill file.
     """
-    _write_kit(tmp_path, "kit-gamma", "Gamma kit for widget frobnication.")
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": tmp_path})(),
+    _write_kit(
+        spaces.folder(), "kit-gamma", "Gamma kit for widget frobnication."
     )
+    spaces.sync()
     tool = _get_tool("search_kit_content")
     hit = tool.fn(query="gamma", limit=5)["results"][0]
     assert (hit["skill"], [s["uri"] for s in hit["sections"]]) == (

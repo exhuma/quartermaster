@@ -7,8 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import retrieval_index
 from app.eval.contexts import format_context_text, run_context_eval
+from app.retrieval_index import clear_caches
+from app.visibility import folder_catalog
 from tests.word_embedder import WordEmbedder, match_settings
 
 
@@ -23,14 +24,9 @@ def settings(
         '[domains.transit]\ndescription = "Bus routes."\n\n'
         '[domains.routers]\ndescription = "Networks."\n'
     )
-    settings = SimpleNamespace(
-        kits_root=kits,
-        private_kits_root=tmp_path / "private",
-        **match_settings(tmp_path / "cache"),
-    )
-    monkeypatch.setattr("app.kits.get_settings", lambda: settings)
+    settings = SimpleNamespace(**match_settings(tmp_path / "cache"))
     WordEmbedder.install(monkeypatch)
-    retrieval_index.clear_caches()
+    clear_caches()
     return settings
 
 
@@ -49,7 +45,9 @@ def test_context_eval_counts_both_errors_by_group(
         "- {id: out, kind: b, split: x, domains: [], context: Dinner.}\n"
     )
 
-    report = run_context_eval(cases, settings)
+    report = run_context_eval(
+        folder_catalog(tmp_path / "kits"), cases, settings
+    )
 
     counts = {
         name: (g["contexts"], g["belong"], g["missed"], g["kept"])
@@ -68,4 +66,4 @@ def test_a_case_without_a_key_is_named(
     cases.write_text("cases:\n- {id: bare, domains: [], context: Bus.}\n")
 
     with pytest.raises(ValueError, match="'bare' has no kind, split"):
-        run_context_eval(cases, settings)
+        run_context_eval(folder_catalog(tmp_path / "kits"), cases, settings)

@@ -29,8 +29,7 @@ exported or used as metric labels.
 Kits are recorded under their caller-independent key
 (:attr:`app.visibility.VisibleKit.key`). The local store keeps it; its readers
 name only the kits their viewer may see. The exported metrics go to people who
-are no callers of ours, so they carry the names of company-wide kits only and
-count the others as :data:`TEAM_KIT` or :data:`PRIVATE_KIT`.
+are no callers of ours, so they name no kits at all.
 
 :mod:`app.followups` turns the same events around: of the kits offered, which
 were opened.
@@ -66,19 +65,8 @@ MAX_OFFERS_PER_KEY = 16
 #: Rank label of a mandatory kit appended after the limit cut.
 ALWAYS = "always"
 
-#: Exported label of every team's kit, and of every private one.
-TEAM_KIT = "(team)"
-PRIVATE_KIT = "(private)"
-
 # Who asked: a conversation or session with its caller, or a caller alone.
 _CallerKey = tuple[str, ...]
-
-
-def _exported(key: str) -> str:
-    """Return the metric label for the kit with *key*."""
-    if key.startswith("~"):
-        return PRIVATE_KIT
-    return TEAM_KIT if "/" in key else key
 
 
 class _Offer:
@@ -205,8 +193,8 @@ def record_resolve(
                 "asked_again": asked_again,
             },
             candidates=candidates,
-            offers=[
-                (_exported(kit), ALWAYS if kit in forced else str(rank))
+            ranks=[
+                ALWAYS if kit in forced else str(rank)
                 for kit, rank in ranks.items()
             ],
             response_tokens=response_tokens,
@@ -232,7 +220,6 @@ def record_fetch(
     via: str,
     session_id: str | None,
     conversation: str | None = None,
-    section_ids: list[str] | None = None,
 ) -> None:
     """
     Record a fetch of kit content, linked to the offer that preceded it.
@@ -242,8 +229,6 @@ def record_fetch(
     :param via: ``get_kit``, ``resources/read`` or ``skills/get``.
     :param session_id: The MCP session id, or ``None`` when sessionless.
     :param conversation: The conversation the agent named, if it is known.
-    :param section_ids: Sections the fetch carried, for the opt-in
-        section-level metric.
     """
     try:
         keys = _keys(session_id, conversation)[:1]
@@ -256,14 +241,7 @@ def record_fetch(
             label = ALWAYS
         else:
             label = str(offer.ranks[kit])
-        exported = _exported(kit)
-        telemetry.record_fetch(
-            kit=exported,
-            via=via,
-            offered_rank=label,
-            # Section ids of a kit nobody may be told about stay here too.
-            section_ids=(section_ids or []) if exported == kit else [],
-        )
+        telemetry.record_fetch(via=via, offered_rank=label)
         local_store.record_fetch(
             kit=kit,
             version=version,

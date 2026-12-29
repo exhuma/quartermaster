@@ -33,16 +33,12 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
-from app import domains as domains_mod
 from app import telemetry
 from app.identity import current_sub
 from app.observability import local_store
 
 #: Most conversations followed at once (least recently used dropped).
 MAX_CONVERSATIONS = 2048
-
-#: Exported label of every domain that is not company-wide.
-OTHER_DOMAIN = "(other)"
 
 # Who asked, when a call names no conversation (app.selection_metrics).
 Who = tuple[str, ...]
@@ -215,23 +211,14 @@ def record_context(
             asked_again,
         ),
     )
-    unclear = result.get("unsure_by_context", {}).get("domains", [])
-    outcomes = {d["id"]: "fits" for d in result.get("domains", [])}
-    outcomes |= dict.fromkeys(unclear, "unclear")
-    outcomes |= dict.fromkeys(left_out, "left_out")
+    outcomes = result.get("domain_outcomes", {})
     for domain, outcome in outcomes.items():
         local_store.write(
             "INSERT INTO context_domains (ts, domain, outcome) "
             "VALUES (?, ?, ?)",
             (now, domain, outcome),
         )
-    if outcomes and telemetry.is_enabled():
-        # Those who read the exported metrics are no callers of ours: they
-        # learn the names of company-wide domains only.
-        public, _problems = domains_mod.load_registry(None)
-        for domain, outcome in outcomes.items():
-            label = domain if domain in public else OTHER_DOMAIN
-            telemetry.record_context_domain(label, outcome)
+        telemetry.record_context_domain(outcome)
     return asked_again
 
 

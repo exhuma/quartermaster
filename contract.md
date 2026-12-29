@@ -41,8 +41,8 @@ The web UI learns two things about the configuration at runtime:
 
 ## Database
 
-One SQLite file has the state of the sign-in and the spaces
-(`QM_DATABASE_PATH`).
+One SQLite file has the state of the sign-in, the spaces and the files of all
+kits (`QM_DATABASE_PATH`).
 The libraries turnstile and purveyor own their tables, which start with
 `turnstile_` and `purveyor_`, and bring their migrations.
 The server runs them at startup, before it answers the first request
@@ -70,6 +70,13 @@ The first rule that applies selects it (`app.kits.resolve_effective_version`):
   version does not exist.
 - A pin to a major version that does not exist has no effect: rule 4 applies.
   The `version_note` of the kit names the pin.
+- A pin names a kit as `space/name` or by its bare name.
+  If both fit, `space/name` has priority.
+  A bare name that several visible kits have pins none of them, and `warnings`
+  names the candidates.
+- The files of the operator (`QM_VERSION_POLICY_FILE`, `QM_PIN_PROFILES_FILE`)
+  accept both forms too.
+  There, a bare name means every kit of this name.
 - `min_version` in `QM_VERSION_POLICY_FILE` raises a selection of rule 4 only.
 - In `resolve_kits`, a kit that is not served at its latest major version has a
   `version_note`, with or without a pin.
@@ -82,109 +89,93 @@ Pin profiles match the claims that `app.identity.current_claims()` returns:
 - for an access token of the identity provider: all claims
 - for an app token, for the web UI and without a sign-in: none
 
-## Roles, teams and visibility
+## Roles
 
-**Roles** come from the claims of the identity provider.
+Roles come from the claims of the identity provider.
 `QM_ROLE_CLAIMS` lists the claim paths.
-The database keeps the roles of the latest sign-in, for app tokens.
-`app.authz` decides what a role allows.
+The database keeps the roles of the latest sign-in, for app tokens: these have
+the roles that their owner had then.
+
+- `QM_ADMIN_ROLE`: list and revoke all app tokens, manage the shared runners,
+  and appoint a manager for a space without one.
+  It shows no kits (`app.authz`).
+- `QM_SPACE_CREATOR_ROLES`: create spaces.
+- A role that is linked to a space has the permissions of the link.
+- With `QM_AUTH_DISABLED=true`, the local user is an admin.
 
 **Agents manage nothing.**
 Whoever sends a bearer token is an agent, whatever roles its user has.
 What changes something needs a person who is signed in to the web UI.
 What a kit or a prompt shows depends on the user and not on this difference.
 
-The roles allow this:
+## Kits and prompts of a caller
 
-- `QM_ADMIN_ROLE`: change the `catalog.toml` of company-wide kit layers, and list
-  and revoke all app tokens.
-  This role does not show the kits of teams.
-- `QM_EDITOR_ROLE`: change the `catalog.toml` of the caller's own teams.
-  Without a team, this role allows nothing.
-- The `role` of a layer: membership of that team.
-  It makes the kits of the team visible.
-- No roles, or malformed roles: read company-wide kits only.
-- With `QM_AUTH_DISABLED=true`, the local user has every role.
-
-App tokens have the roles that their owner had at the latest sign-in.
-
-**Teams.**
-A kit layer with a `role` belongs to a team.
-The name of the layer is the team id, in lowercase kebab-case.
-If two company-wide layers have a kit of the same name, the last layer wins.
-The binding sections of the lower layers stay in the kit.
-The server never merges the layer of a team with another layer.
-
-**Visibility.**
-`app.visibility` decides what a caller sees.
-MCP tools, skills, the REST API and the metrics all use it.
-A caller sees these kits:
-
-- the kits of the company-wide layers
-- the kits of their teams
-- the kits that one of their teams subscribes to
-- their own private kits
-
+A caller gets the kits and prompts of the spaces in which they have the
+permission `read` ([Spaces](#spaces)).
+There are no others.
+`app.visibility` is the only place that decides this.
+MCP tools, skills, the REST API, the search, the metrics and the evaluation all
+use it.
 The server answers for a hidden kit exactly as for a kit that does not exist.
+Who has no kits at all gets `no_kits` from `resolve_kits`: a text for the user
+that says why, and what to do.
 
-**Kit addresses.**
-`team/name` always means the kit of that team.
-The name without a team belongs to the first of these kits:
+**Names.**
+`space/name` always means the kit of that space.
+The bare name works while exactly one visible kit has it.
+If several have it, the answer is an error that names the candidates as
+`space/name`: 409 in the REST API, an error in MCP.
+It names only what the caller sees.
+Lists contain the shortest name that works for the caller.
+Tools, pins and skill URIs accept both forms, and prompts have the same rules.
+In the REST API, `/api/kits/{name}?space={space}` is the full name.
 
-1. the caller's private kit
-2. the company-wide kit
-3. the kit of one of the caller's teams, in the order of the layers file
-4. a kit that these teams subscribe to, in the order of the layers file
+**One space, several sources.**
+Two sources of a space can have a kit of the same name.
+Then the first source in the order of the space counts, and the other kit is a
+problem of its source.
 
-A list contains each kit once.
-Tools, pins, skill URIs and the REST API accept both forms.
-The REST routes for shared kits (`/api/kits`) do not include private kits.
-These have their own routes under `/api/private-kits`.
+**`catalog.toml`** has the rules for the kits of a space (`app.catalog_rules`).
+A repository can have it in any folder.
+All of these files in a space count together.
 
-**Offers and subscriptions.**
-When a team offers a kit, nothing changes for the agents of other teams.
-An editor of another team subscribes that team to one major version.
-The members of that team then get this major version.
-This stops when the team unsubscribes or the owner withdraws the offer.
-A subscription to a kit that is not offered has no effect.
-
-Offers are for people, so only the REST API shows them:
-
-- `GET /api/offers`
-- the read routes of one kit under `/api/kits/layers/{team}/{name}`
-- `offers` in the answer of `/api/kit-suggestions`
-- the pages of a team under `/api/teams`
-
-MCP tools, skills and prompts never name an offer.
-
-**`catalog.toml`** at the root of a kit layer (`app.catalog_rules`) has these
-parts:
-
-- `mandatory`: kit addresses, as the audience of the layer sees them.
-- `[offer]`: a kit of the layer, with the day of the offer.
-- `[subscribe]`: `team/name`, with the major version.
+- `mandatory`: names of kits of this space.
+  They are mandatory for everybody who has `read`.
+- `[offer]`: a kit of this space, with the day of the offer.
+  An offer alone gives nobody the kit.
 - `[domains.<id>]`: a domain with a `description`.
+  It belongs to this space: only the kits of this space can use it.
+  Lists contain the bare id, or `space/id` if several visible spaces have it.
 
-`[offer]` and `[subscribe]` have no effect in a company-wide layer.
-The server reads the file for each request.
-A malformed part counts as empty and adds a catalog warning, so a broken file
-offers nothing.
+A malformed part counts as empty.
 The server ignores a file of more than 256 KB.
-Changes through the API keep the comments and the format of the file.
 
 **Broken kits.**
 The server never selects a kit that it cannot load.
 Examples are a malformed `index.toml` or `applicability.json`, one of more than
 256 KB, a missing section file, and a section file that is not UTF-8.
-Callers who see the layer get the kit in lists, with `broken` and the reason,
-and 409 for its content.
-For other teams, the kit does not exist.
+Lists contain the kit with the reason in `error`, and its content answers 409.
+
+**Problems for authors** are shown at the source, to the managers of the space:
+broken kits and prompts, malformed parts of `catalog.toml`, names that a space
+has twice, and names of kits and domains that it does not have.
+Agents get warnings only about what changes their answer.
+
+**From a sync to the agents.**
+A sync takes effect as a whole, for every worker process in the same moment, or
+not at all (`app.spaces.content`).
+A request uses one state of all spaces for its whole answer.
+The files of a source are in the database.
+The server unpacks them into folders next to it, which are only a cache: it
+makes a missing folder again.
 
 ## Spaces
 
 A space is a group of people and what they share.
 The library purveyor has the rules (`app.spaces`).
-Its kits and prompts come from sources, but no agent gets them from there yet.
+Its kits and prompts come from its sources.
+[Kits and prompts of a caller](#kits-and-prompts-of-a-caller) has what an agent
+gets of them.
 
 **Permissions.**
 A person has them as a member, through a linked role of the identity provider,
@@ -252,10 +243,8 @@ them.
 work is about, who it is for and its field.
 A major version of a kit can name domains with `domains = [...]` in
 `instructions/index.toml`.
-The `catalog.toml` files declare these domains.
-The layers merge in order, so a later layer can define a domain again.
-A kit that a team subscribes to brings its own domains.
-It never changes a domain that the caller's own layers declare.
+The `catalog.toml` files of the kit's space declare these domains.
+Another space can have a domain of the same id: this is a different domain.
 
 With a context, the server leaves out the kits that are made only for other
 domains, also mandatory kits.
@@ -267,7 +256,7 @@ These rules decide if a context fits a domain (`app.domain_matching`):
    The list of everyday fields is fixed.
    `QM_DOMAIN_MIN_SCORE` is the limit.
 2. The fit is clear only from `QM_DOMAIN_SURE_SCORE` on.
-3. The fit is also not clear if another domain is closer by more than
+3. The fit is also not clear if another domain of the space is closer by more than
    `QM_DOMAIN_MAX_GAP`.
    Such a distant domain fits only from `QM_DOMAIN_SURE_SCORE` on.
    Its kits come after the other kits, unless an LLM changed the order.
@@ -352,8 +341,9 @@ The server announces the extension and the `resources` capability.
 `resources/read` exists on all protocol versions.
 
 - **URI.**
-  `skill://v<N>/<kit>/<file>`, or `skill://v<N>/<team>/<kit>/<file>` for a kit
-  with the address `team/name`.
+  `skill://v<N>/<kit>/<file>`, or `skill://v<N>/<space>/<kit>/<file>` with
+  the full name.
+  `resolve_kits` and the lists contain the shortest one that works.
   `<file>` is `SKILL.md` or `<section-id>.md`.
   The name of the skill is the name of the kit.
   `skill://v<N>/<kit>/_manifest` is a JSON list of the files, for clients
@@ -365,7 +355,7 @@ The server announces the extension and the `resources` capability.
   Other causes are an invalid `applicability.json`, a section with the id
   `SKILL` that is not `always_load`, more than 512 files, and more than 16 MiB.
 - **`SKILL.md`.**
-  The server generates it from the merged kit, as for `get_kit`.
+  The server generates it from the kit, as for `get_kit`.
   - The frontmatter has this order: `name`, `description`, `metadata.version`
     (`v<N>`) and `metadata.requires-tools`.
     `description` is the summary from `index.toml`, with at most 1024
@@ -384,11 +374,13 @@ The server announces the extension and the `resources` capability.
   The digest of a file is `sha256:<hex>` of its bytes, and the size is their
   number.
   The same content always gives the same digest.
-  The server keeps generated skills in memory until a source file changes, so
-  the next request gets a changed kit.
+  The server keeps generated skills in memory.
+  After a sync, the next request gets the changed kit.
 - **Visibility.**
   A URI of a hidden kit does not exist for the caller: `skills/get` fails with
   `-32602`, and `resources/read` with "Resource not found".
+  A URI with an ambiguous bare name fails with `-32602`, and the message names
+  the candidates.
 - **Lists.**
   With `QM_SKILLS_LISTING=none`, `skills/list` and `resources/list` contain no
   kit.
@@ -439,12 +431,6 @@ Both are public.
   They take the context and the token of the invitation in the body, because
   these must not get into addresses and logs.
 - **`DELETE`** answers 204 without a body, also if the resource does not exist.
-- **Lists of a team.**
-  The mandatory kits, offers and subscriptions of `/api/teams/{id}`, and the
-  mandatory kits of `/api/company-catalog`, use `PUT` and `DELETE`.
-  `PUT` answers 201 if it changed the list, else 200.
-  `DELETE` answers 200.
-  Both return the new state of the page.
 - **Linked roles** of a space have the address
   `/api/spaces/{space}/roles?role=<name>`, because the name of a role can contain
   slashes.
@@ -485,10 +471,10 @@ Both are public.
 | --- | --- |
 | 400 | An invalid name in the address |
 | 401 | No valid credential |
-| 403 | No right, an agent, a request of another website, a read-only layer or an unknown client |
+| 403 | No right, an agent, a request of another website or an unknown client |
 | 404 | Does not exist, or is hidden from the caller |
 | 406 | The media type is missing |
-| 409 | Conflict, a broken kit or a malformed `catalog.toml` |
+| 409 | Conflict, a name that several kits have, or a broken kit |
 | 422 | Invalid content |
 | 429 | Too many requests |
 | 503 | The identity provider does not answer |
@@ -544,10 +530,10 @@ Both are public.
   Admins list and revoke all app tokens.
 - **Users** have an id of the server.
   It belongs to the pair of `QM_OIDC_ISSUER` and the user id claim.
-  Private kits and prompts belong to this id.
+  Memberships in spaces belong to this id.
 - **No sign-in.**
-  With `QM_AUTH_DISABLED=true`, everybody is the user `turnstile:fixed-user`
-  with every role, and clients need no registration.
+  With `QM_AUTH_DISABLED=true`, everybody is the user `turnstile:fixed-user`,
+  an admin, and clients need no registration.
   Agents still manage nothing.
   The server answers only under `localhost` and the host name in
   `QM_RESOURCE_BASE_URL`, so that another website cannot reach it through the

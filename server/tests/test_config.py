@@ -15,7 +15,6 @@ def _settings(**overrides: object) -> Settings:
     base: dict[str, object] = {
         "_env_file": None,
         "resource_base_url": "http://localhost:8000",
-        "kits_root": Path("/tmp"),
     }
     base.update(overrides)
     return Settings(**base)  # type: ignore[arg-type]
@@ -37,16 +36,20 @@ def test_old_keycloak_environment_names_the_new_settings(
     [
         ("QM_INITIAL_EDITORS", "QM_ADMIN_ROLE"),
         ("QM_ROLE_STORE_PATH", "QM_ROLE_CLAIMS"),
+        ("QM_KITS_ROOT", "sources of a space"),
+        ("QM_KIT_LAYERS_FILE", "sources of a space"),
+        ("QM_PROMPTS_ROOT", "sources of a space"),
+        ("QM_PROMPT_LAYERS_FILE", "sources of a space"),
     ],
 )
-def test_removed_role_setting_names_the_new_one(
+def test_a_removed_setting_names_what_replaces_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     source: str,
     removed: str,
     replacement: str,
 ) -> None:
-    """Ensure editors named the old way are not silently locked out."""
+    """Ensure nobody loses rights or kits in silence."""
     env_file = tmp_path / ".env"
     env_file.touch()
     if source == "environment":

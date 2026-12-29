@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from threading import Barrier
 from typing import Any
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.responses import JSONResponse
@@ -16,8 +14,6 @@ from app.caller_middleware import CallerMiddleware
 from app.config import Settings
 from app.identity import current_caller, current_label, current_roles
 from app.media_types import VENDOR_MEDIA_TYPE
-from app.private_kits import private_root_for
-from app.private_prompts import private_root_for as private_prompts_for
 from app.sign_in import build_sign_in
 
 
@@ -100,52 +96,3 @@ def test_sync_rest_route_sees_its_own_caller(
         "bob": ("bob", {"role-of-bob"}),
         "nobody": (None, set()),
     }
-
-
-def _write_entries(kits: Path, prompts: Path, text: str) -> None:
-    """Write a kit and a prompt, both named ``notes``, that say *text*."""
-    instructions = kits / "notes" / "v1" / "instructions"
-    instructions.mkdir(parents=True)
-    (instructions / "index.toml").write_text(
-        f'summary = "{text}"\n[[sections]]\nfile = "core.md"\n'
-        f'title = "Core"\ngloss = "{text}"\nalways_load = true\n'
-    )
-    (instructions / "core.md").write_text(text)
-    (kits / "notes" / "CHANGELOG.md").write_text(f"## v1.1.0\n{text}\n")
-    prompts.mkdir(parents=True, exist_ok=True)
-    (prompts / "notes.md").write_text(text)
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "/api/kits",
-        "/api/kits/notes",
-        "/api/kits/notes/versions/v1/outline",
-        "/api/kits/notes/versions/v1/sections/core",
-        "/api/kits/notes/changelog",
-        "/api/kits/notes/compare?from=v1.0.0&to=v1.1.0",
-        "/api/search?q=text",
-        "/api/prompts",
-        "/api/prompts/notes",
-    ],
-)
-def test_shared_catalog_routes_ignore_private_entries(
-    full_app: FastAPI, tmp_path: Path, provider: Any, path: str
-) -> None:
-    """Ensure an owner's private entry never stands in for the shared one."""
-    _write_entries(tmp_path / "kits", tmp_path / "prompts", "shared text")
-    client = TestClient(full_app)
-    alice = client.get(
-        "/api/me", headers=_headers(provider.keycloak_token(sub="alice"))
-    ).json()["sub"]
-    _write_entries(
-        private_root_for(alice), private_prompts_for(alice), "my text"
-    )
-    answers = [
-        client.get(path, headers=_headers(provider.keycloak_token(sub=sub)))
-        for sub in ("alice", "bob")
-    ]
-    assert [a.status_code for a in answers] == [200, 200]
-    assert any(word in answers[1].text for word in ("shared text", "notes"))
-    assert answers[0].json() == answers[1].json()

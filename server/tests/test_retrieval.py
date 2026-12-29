@@ -18,10 +18,11 @@ import pytest
 from app import resolver, retrieval, retrieval_index, session_ledger
 from app.clarification import needs_clarification
 from app.llm import LLMError
-from app.private_kits import private_root_for
 from app.rerank import rerank
 from app.retrieval import retrieve, select_hybrid
 from app.retrieval_documents import build_documents
+from app.visibility import visible_catalog
+from tests.catalogs import Spaces, signed_in
 
 _VOCAB = ("python", "vue", "database", "release", "docker", "oidc")
 
@@ -84,8 +85,8 @@ def _write_kit(
 
 
 @pytest.fixture()
-def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    public = tmp_path / "kits"
+def catalog(tmp_path: Path, spaces: Spaces) -> SimpleNamespace:
+    public = spaces.folder()
     _write_kit(public, "kit-python", "Python packaging and typing rules.")
     _write_kit(public, "kit-vue", "Vue components and frontend state.")
     _write_kit(
@@ -102,14 +103,12 @@ def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         "Release tagging and changelogs.",
         manifest={"requires_tools": ["git.tag"]},
     )
-    fake = SimpleNamespace(
-        kits_root=public, private_kits_root=tmp_path / "private"
-    )
-    monkeypatch.setattr("app.kits.get_settings", lambda: fake)
-    monkeypatch.setattr("app.private_kits.get_settings", lambda: fake)
+    spaces.sync()
     retrieval_index.clear_caches()
     session_ledger.reset_for_tests()
-    return SimpleNamespace(public=public, cache=tmp_path / "cache")
+    return SimpleNamespace(
+        public=public, cache=tmp_path / "cache", sync=spaces.sync
+    )
 
 
 def _names(hits: list[retrieval.Hit]) -> list[str]:
@@ -118,7 +117,7 @@ def _names(hits: list[retrieval.Hit]) -> list[str]:
 
 def test_documents_hold_name_summary_and_glosses(catalog) -> None:
     """Ensure a document carries the kit name, summary and section glosses."""
-    docs, _ = build_documents(None)
+    docs, _ = build_documents(visible_catalog())
     db = next(d for d in docs if d.name == "kit-db")
     assert db.text.splitlines() == [
         "kit db",
@@ -126,13 +125,13 @@ def test_documents_hold_name_summary_and_glosses(catalog) -> None:
         "Invariants: Core rules",
         "Extra: Docker compose for the database",
     ]
-    bare, _ = build_documents(None, glosses=False)
+    bare, _ = build_documents(visible_catalog(), glosses=False)
     assert "Extra" not in next(d for d in bare if d.name == "kit-db").text
 
 
 def test_bm25_alone_ranks_keyword_matches(catalog) -> None:
     """Ensure without an embedder only keyword matches are returned."""
-    docs, _ = build_documents(None)
+    docs, _ = build_documents(visible_catalog())
     hits = retrieve("write a database migration", docs)
     assert _names(hits) == ["kit-db"]
     assert hits[0].bm25_rank == 1 and hits[0].dense_rank is None
@@ -140,7 +139,7 @@ def test_bm25_alone_ranks_keyword_matches(catalog) -> None:
 
 def test_fusion_adds_reciprocal_ranks(catalog) -> None:
     """Ensure a kit first in both rankings scores 2/(k+1) and leads."""
-    docs, _ = build_documents(None)
+    docs, _ = build_documents(visible_catalog())
     hits = retrieve(
         "python typing",
         docs,
@@ -157,47 +156,48 @@ def test_fusion_adds_reciprocal_ranks(catalog) -> None:
 def test_editing_one_kit_reembeds_only_that_document(catalog) -> None:
     """Ensure the per-document cache re-embeds exactly the edited kit."""
     embedder = _StubEmbedder()
-    docs, _ = build_documents(None)
-    retrieval_index.document_vectors(embedder, docs, catalog.cache)
+    docs, _ = build_documents(visible_catalog())
+    retrieval_index.document_vectors(
+        embedder, [d.text for d in docs], catalog.cache
+    )
     assert len(embedder.encoded) == 5
     assert len(list((catalog.cache / "documents").glob("*.json"))) == 5
 
     index = catalog.public / "kit-vue" / "v1" / "instructions" / "index.toml"
     index.write_text(index.read_text().replace("frontend", "browser"))
+    catalog.sync()
     retrieval_index.clear_caches()  # a new process: only the disk cache is left
     embedder.encoded.clear()
-    docs, _ = build_documents(None)
-    retrieval_index.document_vectors(embedder, docs, catalog.cache)
+    docs, _ = build_documents(visible_catalog())
+    retrieval_index.document_vectors(
+        embedder, [d.text for d in docs], catalog.cache
+    )
     assert len(embedder.encoded) == 1
     assert "browser" in embedder.encoded[0]
 
 
-def test_private_kits_are_visible_to_their_owner_only(catalog) -> None:
-    """Ensure retrieval sees a private kit for its owner, never for others."""
-    _write_kit(private_root_for("alice"), "alice-docker", "Docker secrets.")
+def test_only_visible_kits_are_retrieved(catalog, spaces: Spaces) -> None:
+    """Ensure retrieval, and what it caches, never brings a kit to somebody
+    who does not read its space."""
+    _write_kit(spaces.folder("secret"), "alice-docker", "Docker secrets.")
+    spaces.sync("secret")
+    spaces.let("bob", "crew", "read")
     embedder = _StubEmbedder()
 
-    def names(subject: str | None) -> list[str]:
-        docs, _ = build_documents(subject)
-        hits = retrieve(
-            "docker", docs, embedder=embedder, cache_dir=catalog.cache
+    def names(user: str) -> list[str]:
+        with signed_in(user):
+            docs, _ = build_documents(visible_catalog())
+        return _names(
+            retrieve("docker", docs, embedder=embedder, cache_dir=catalog.cache)
         )
-        return _names(hits)
 
-    assert names("alice")[0] == "alice-docker"
+    assert names("ada")[0] == "alice-docker"
     assert "alice-docker" not in names("bob")
-    assert "alice-docker" not in names(None)
-    # The private document's embedding stays in memory, not on disk.
-    stored = {p.stem for p in (catalog.cache / "documents").glob("*.json")}
-    docs, _ = build_documents("alice")
-    private = next(d for d in docs if d.name == "alice-docker")
-    assert private.private
-    assert retrieval_index._vector_key("stub-model", private.text) not in stored
 
 
 def test_rerank_reorders_and_filters_to_candidate_names(catalog) -> None:
     """Ensure the LLM's order wins and unknown or repeated names are dropped."""
-    docs, _ = build_documents(None)
+    docs, _ = build_documents(visible_catalog())
     hits = retrieve(
         "python vue", docs, embedder=_StubEmbedder(), cache_dir=catalog.cache
     )
@@ -214,14 +214,14 @@ def test_rerank_reorders_and_filters_to_candidate_names(catalog) -> None:
 )
 def test_rerank_failure_returns_none(catalog, reply: Any) -> None:
     """Ensure any failure or unusable reply keeps the fused order."""
-    docs, _ = build_documents(None)
+    docs, _ = build_documents(visible_catalog())
     hits = retrieve("python", docs)
     assert rerank(_Backend(reply), "python", hits, timeout=1.0) is None
 
 
 def test_rerank_may_reject_every_candidate(catalog) -> None:
     """Ensure an explicit empty list means no candidate fits."""
-    docs, _ = build_documents(None)
+    docs, _ = build_documents(visible_catalog())
     hits = retrieve("python", docs)
     assert rerank(_Backend({"kits": []}), "python", hits, timeout=1.0) == []
 
@@ -255,7 +255,7 @@ def test_select_hybrid_appends_mandatory_after_limit(
 ) -> None:
     """Ensure the limit cuts retrieval and mandatory kits come on top."""
     engine, selection = select_hybrid(
-        "python", limit=1, subject=None, settings=hybrid_runtime
+        "python", visible_catalog(), limit=1, settings=hybrid_runtime
     )
     assert engine == "hybrid"
     names = [c["name"] for c in selection["candidates"]]
@@ -269,8 +269,8 @@ def test_select_hybrid_falls_back_to_fused_order_on_llm_failure(
     """Ensure a failing rerank keeps the hybrid engine and order."""
     engine, selection = select_hybrid(
         "python",
+        visible_catalog(),
         limit=2,
-        subject=None,
         settings=hybrid_runtime,
         backend=_Backend(LLMError("down")),
     )
@@ -295,7 +295,7 @@ def test_select_hybrid_reports_the_rerank_outcome(
     gives each kit its place in the reranked order.
     """
     _engine, fused = select_hybrid(
-        "tag a release", limit=5, subject=None, settings=hybrid_runtime
+        "tag a release", visible_catalog(), limit=5, settings=hybrid_runtime
     )
     names = [c["name"] for c in fused["candidates"]]
     assert fused["rerank"] is None
@@ -303,8 +303,8 @@ def test_select_hybrid_reports_the_rerank_outcome(
     backend = _Backend(reply if reply is not None else {"kits": names})
     _engine, selection = select_hybrid(
         "tag a release",
+        visible_catalog(),
         limit=5,
-        subject=None,
         settings=hybrid_runtime,
         backend=backend,
     )
@@ -424,12 +424,13 @@ def test_assemble_inlines_the_requested_number_of_kits(
 ) -> None:
     """Ensure assemble inlines exactly the top *inline_kits* retrieved kits."""
     engine, selection = select_hybrid(
-        "tag a release", limit=3, subject=None, settings=hybrid_runtime
+        "tag a release", visible_catalog(), limit=3, settings=hybrid_runtime
     )
     result = resolver.assemble(
         "tag a release",
         engine,
         selection,
+        catalog=visible_catalog(),
         settings=hybrid_runtime,
         inline_kits=inline_kits,
     )

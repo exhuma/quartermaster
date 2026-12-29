@@ -41,7 +41,7 @@ def start(
             "OIDC_ISSUER": provider.keycloak,
             "OIDC_AUDIENCE": "quartermaster",
             "RESOURCE_BASE_URL": "https://x.example.com",
-            "KITS_ROOT": str(tmp_path),
+            "CLIENT_REGISTRY_PATH": str(tmp_path / "clients.json"),
             "METRICS_LOCAL_DB_PATH": str(tmp_path / "metrics.db"),
             "WEBUI_DIST": "/nonexistent",
             **settings,

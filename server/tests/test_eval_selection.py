@@ -24,6 +24,8 @@ from app.eval.selection import (
     recall_at,
     summarize,
 )
+from app.visibility import folder_catalog
+from tests.catalogs import write_kit
 from tests.word_embedder import WordEmbedder
 
 
@@ -148,31 +150,17 @@ def test_load_cases_file_reads_context(tmp_path: Path) -> None:
     assert cases[0].to_meta()["context"] == "The ISP network team."
 
 
-def _write_kit(base: Path, name: str, summary: str) -> None:
-    instr = base / name / "v1" / "instructions"
-    instr.mkdir(parents=True)
-    (instr / "invariant.md").write_text("## Invariants\n\nRules.\n")
-    (instr / "extra.md").write_text("## Extra\n\nMore.\n")
-    (instr / "index.toml").write_text(
-        f'summary = "{summary}"\n\n'
-        "[[sections]]\n"
-        'file = "invariant.md"\ntitle = "Invariants"\n'
-        'gloss = "Core rules"\nalways_load = true\n\n'
-        "[[sections]]\n"
-        'file = "extra.md"\ntitle = "Extra"\n'
-        'gloss = "More rules"\nalways_load = false\n'
-    )
+@pytest.fixture()
+def kits(tmp_path: Path) -> Path:
+    """Return a folder with two kits."""
+    folder = tmp_path / "kits"
+    write_kit(folder, "mod-py", "guide a Python backend")
+    write_kit(folder, "mod-vue", "guide a Vue frontend")
+    return folder
 
 
 @pytest.fixture()
-def selection_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    kits = tmp_path / "kits"
-    _write_kit(kits, "mod-py", "Python backend guidance.")
-    _write_kit(kits, "mod-vue", "Vue frontend guidance.")
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kits})(),
-    )
+def selection_cases(tmp_path: Path) -> Path:
     cases = tmp_path / "cases.yaml"
     cases.write_text(
         "cases:\n"
@@ -184,24 +172,35 @@ def selection_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_run_selection_eval_rejects_unknown_pipeline(
-    selection_catalog: Path,
+    kits: Path,
+    selection_cases: Path,
 ) -> None:
     """Ensure a typo in a pipeline name fails loudly."""
     with pytest.raises(ValueError, match="unknown pipelines"):
-        run_selection_eval(selection_catalog, pipelines=["nope"])
+        run_selection_eval(
+            folder_catalog(kits), selection_cases, pipelines=["nope"]
+        )
 
 
 def test_cli_selection_prints_json(
-    selection_catalog: Path,
+    kits: Path,
+    selection_cases: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Ensure ``--selection --json`` prints the report and exits 0."""
     from app.eval import __main__ as cli
 
-    monkeypatch.setattr("app.embeddings.warm_up", lambda _settings: False)
+    monkeypatch.setattr("app.embeddings.warm_up", lambda *_args: False)
     code = cli.main(
-        ["--selection", str(selection_catalog), "--json", "--no-self-probes"]
+        [
+            "--kits-root",
+            str(kits),
+            "--selection",
+            str(selection_cases),
+            "--json",
+            "--no-self-probes",
+        ]
     )
     report = json.loads(capsys.readouterr().out)
     assert code == 0
@@ -209,14 +208,17 @@ def test_cli_selection_prints_json(
 
 
 def test_hybrid_pipelines_rank_by_description(
-    selection_catalog: Path,
+    kits: Path,
+    selection_cases: Path,
 ) -> None:
     """Ensure the hybrid pipelines run; the stub rerank keeps the order."""
     from app import retrieval_index
 
     retrieval_index.clear_caches()
     report = run_selection_eval(
-        selection_catalog, pipelines=["hybrid", "hybrid+rerank"]
+        folder_catalog(kits),
+        selection_cases,
+        pipelines=["hybrid", "hybrid+rerank"],
     )
     hybrid = report["pipelines"]["hybrid"]["overall"]
     rerank = report["pipelines"]["hybrid+rerank"]["overall"]
@@ -235,24 +237,16 @@ def test_hybrid_pipelines_rank_by_description(
 
 
 @pytest.fixture()
-def context_cases(selection_catalog: Path) -> Path:
+def context_cases(kits: Path) -> Path:
     """Two kits for one task, tagged with different domains, and the task
     asked by a team of each domain."""
-    kits = selection_catalog.parent / "kits"
-    for kit, domain in (("mod-py", "software"), ("mod-vue", "transit")):
-        index = kits / kit / "v1" / "instructions" / "index.toml"
-        index.write_text(
-            index.read_text().replace(
-                "\n\n[[sections]]",
-                f'\ndomains = ["{domain}"]\n\n[[sections]]',
-                1,
-            )
-        )
+    write_kit(kits, "mod-py", "guide a Python backend", domains=["software"])
+    write_kit(kits, "mod-vue", "guide a Vue frontend", domains=["transit"])
     (kits / "catalog.toml").write_text(
         '[domains.software]\ndescription = "Python backend services."\n\n'
         '[domains.transit]\ndescription = "Bus routes."\n'
     )
-    cases = selection_catalog.parent / "context-cases.yaml"
+    cases = kits.parent / "context-cases.yaml"
     cases.write_text(
         "cases:\n"
         "  - {id: app, task: write the guidance, context: our software,"
@@ -264,7 +258,7 @@ def context_cases(selection_catalog: Path) -> Path:
 
 
 def test_pipelines_select_by_the_case_context(
-    context_cases: Path, monkeypatch: pytest.MonkeyPatch
+    kits: Path, context_cases: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """
     Ensure the eval selects each case in its context: the same task gets
@@ -276,6 +270,7 @@ def test_pipelines_select_by_the_case_context(
     retrieval_index.clear_caches()
     WordEmbedder.install(monkeypatch)
     report = run_selection_eval(
+        folder_catalog(kits),
         context_cases,
         pipelines=["hybrid", "hybrid+rerank"],
         self_probes=False,

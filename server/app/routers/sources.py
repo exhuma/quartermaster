@@ -102,7 +102,7 @@ class CredentialOut(BaseModel):
 
 
 class ProblemOut(BaseModel):
-    """Something the latest sync found."""
+    """Something that is wrong with the files of a source."""
 
     code: str
     subject: str

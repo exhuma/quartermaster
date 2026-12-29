@@ -13,11 +13,9 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 
-from app.authz import may_edit_layer
-from app.config import KitLayerConfig, get_settings
+from app.config import get_settings
 from app.media_types import VENDOR_MEDIA_TYPE
-from tests.callers import ADMIN, EDITOR, reset_identity, set_identity
-from tests.team_catalogs import signed_in, write_kit
+from tests.callers import ADMIN
 
 # These change nothing. Any other route that is no GET needs a person.
 OPEN_TO_AGENTS = (
@@ -25,14 +23,12 @@ OPEN_TO_AGENTS = (
     "/api/eval/resolution",
 )
 OPEN_TO_PEOPLE = (
-    "/api/teams",  # a team's editors, see test_team_api
     "/api/clients",
     "/api/spaces",  # the managers of a space, see test_spaces
     "/api/invitation-previews",
     "/api/memberships",
 )
 ONLY_FOR_ADMINS = (
-    "/api/company-catalog",
     "/api/unmanaged-spaces",
     "/api/shared-runners",
 )
@@ -56,45 +52,34 @@ def _person(client: TestClient, provider: Any, *roles: str) -> dict[str, str]:
 
 
 @pytest.mark.parametrize(
-    ("roles", "admin", "editor"),
+    ("roles", "admin"),
     [
-        pytest.param([], False, False, id="no roles"),
-        pytest.param(["ai-skill", "admin"], False, False, id="other roles"),
-        pytest.param([ADMIN], True, False, id="admin"),
-        pytest.param([EDITOR], False, True, id="editor"),
+        pytest.param([], False, id="no roles"),
+        pytest.param(["ai-skill", "admin"], False, id="other roles"),
+        pytest.param([ADMIN], True, id="admin"),
     ],
 )
 def test_me_reports_the_rights_of_the_token(
-    client: TestClient,
-    provider: Any,
-    roles: list[str],
-    admin: bool,
-    editor: bool,
+    client: TestClient, provider: Any, roles: list[str], admin: bool
 ) -> None:
     """Ensure the web UI learns the caller and which rights they hold, and
     that their agents hold none of them."""
     person = _person(client, provider, *roles)
     body = client.get("/api/me", headers=person).json()
     assert body.pop("sub")
-    assert body == {
-        "label": "ada",
-        "admin": admin,
-        "editor": editor,
-        "may_create_spaces": True,
-    }
+    assert body == {"label": "ada", "admin": admin, "may_create_spaces": True}
 
     agent = client.get("/api/me", headers=_agent(provider, *roles)).json()
-    rights = (agent["admin"], agent["editor"], agent["may_create_spaces"])
-    assert rights == (False, False, False)
+    assert (agent["admin"], agent["may_create_spaces"]) == (False, False)
 
 
-def test_agents_manage_nothing_and_editors_only_their_teams(
+def test_agents_manage_nothing_and_admins_the_server(
     full_app: FastAPI, client: TestClient, provider: Any
 ) -> None:
     """Ensure each route that changes something refuses an admin's agent, and
-    an editor where it is for admins."""
-    agent = _agent(provider, ADMIN, EDITOR)
-    editor = _person(client, provider, EDITOR)
+    other people where it is for admins."""
+    agent = _agent(provider, ADMIN)
+    somebody = _person(client, provider)
     admin = _person(client, provider, ADMIN)
     routes = [
         (method, re.sub(r"\{[\w:]+\}", "x", route.path))
@@ -108,9 +93,7 @@ def test_agents_manage_nothing_and_editors_only_their_teams(
     assert len(routes) >= 11
     for method, path in routes:
         refused = client.request(method, path, headers=agent)
-        # A team that does not exist, or that they are not in.
-        hidden = path.startswith("/api/teams/")
-        assert refused.status_code == (404 if hidden else 403), (method, path)
+        assert refused.status_code == 403, (method, path)
     for_admins = [r for r in routes if r[1].startswith(ONLY_FOR_ADMINS)]
     assert for_admins == [
         r
@@ -118,7 +101,7 @@ def test_agents_manage_nothing_and_editors_only_their_teams(
         if r[1].startswith("/api/") and not r[1].startswith(OPEN_TO_PEOPLE)
     ]
     for method, path in for_admins:
-        denied = client.request(method, path, headers=editor)
+        denied = client.request(method, path, headers=somebody)
         assert denied.status_code == 403, (method, path)
         assert ADMIN in denied.json()["detail"]
         allowed = client.request(method, path, headers=admin)
@@ -143,54 +126,24 @@ def test_a_person_lets_a_script_in(
 
 
 def test_no_route_changes_kits_or_prompts(full_app: FastAPI) -> None:
-    """Ensure the API only reads kits and prompts, private ones included."""
-    catalogs = ("/api/kits", "/api/prompts", "/api/private-")
+    """Ensure the API only reads kits and prompts."""
+    catalogs = ("/api/kits", "/api/prompts")
     methods = {
         route.path: route.methods - {"GET", "HEAD"}
         for route in iter_route_contexts(full_app.routes)
         if isinstance(route.original_route, APIRoute)
         and route.path.startswith(catalogs)
     }
-    assert {"/api/kits/{name}", "/api/private-prompts/{name}"} <= set(methods)
+    assert {"/api/kits/{name}", "/api/prompts/{name}"} <= set(methods)
     assert not any(methods.values()), methods
-
-
-@pytest.mark.parametrize(
-    ("role", "roles", "allowed"),
-    [
-        pytest.param(None, {ADMIN}, True, id="company-wide, admin"),
-        pytest.param(None, {EDITOR}, False, id="company-wide, editor"),
-        pytest.param("design", {EDITOR, "design"}, True, id="team editor"),
-        pytest.param("design", {"design"}, False, id="team member"),
-        pytest.param("design", {EDITOR, "events"}, False, id="other team"),
-        pytest.param("design", {ADMIN}, False, id="admin outside the team"),
-    ],
-)
-def test_who_may_edit_a_layer(
-    role: str | None, roles: set[str], allowed: bool
-) -> None:
-    """Ensure admins edit company-wide layers and team editors their team's."""
-    layer = KitLayerConfig(name="x", path=Path("/x"), role=role)
-    with signed_in(*roles):
-        assert may_edit_layer(layer) is allowed
-
-
-def test_an_agent_of_a_team_editor_may_not_edit() -> None:
-    """Ensure the roles of the owner are not enough for an agent."""
-    layer = KitLayerConfig(name="x", path=Path("/x"), role="design")
-    token = set_identity("a", roles={EDITOR, "design"}, in_person=False)
-    try:
-        assert may_edit_layer(layer) is False
-    finally:
-        reset_identity(token)
 
 
 @pytest.fixture()
 def authless(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[TestClient]:
     monkeypatch.setenv("QM_AUTH_DISABLED", "true")
-    monkeypatch.setenv("QM_KITS_ROOT", str(tmp_path))
+    monkeypatch.setenv("QM_CLIENT_REGISTRY_PATH", str(tmp_path / "clients"))
     monkeypatch.setenv("QM_WEBUI_DIST", "/nonexistent")
     get_settings.cache_clear()
     from app.main import create_app
@@ -204,16 +157,15 @@ def authless(
 
 
 def test_everybody_has_all_rights_on_a_server_without_sign_in(
-    authless: TestClient, tmp_path: Path
+    authless: TestClient,
 ) -> None:
-    """Ensure the web UI may change the rules, and agents still may not."""
-    write_kit(tmp_path, "tone", "answer letters")
-    me = authless.get("/api/me").json()
-    assert (me["admin"], me["editor"]) == (True, True)
-    url = "/api/company-catalog/mandatory/tone"
-    assert authless.put(url).status_code == 403
+    """Ensure the web UI may change things, and agents still may not."""
+    assert authless.get("/api/me").json()["admin"] is True
+    script = {"user_agent": "script/1"}
+    assert authless.post("/api/clients", json=script).status_code == 403
     browser = {"X-CSRF-Protection": "1"}
-    assert authless.put(url, headers=browser).status_code == 201
+    added = authless.post("/api/clients", json=script, headers=browser)
+    assert added.status_code == 201
 
 
 def test_a_server_without_sign_in_answers_only_under_its_own_names(

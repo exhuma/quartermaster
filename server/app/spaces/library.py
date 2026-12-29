@@ -21,20 +21,15 @@ from purveyor.identity import Principal
 from purveyor.runners.service import RunnerService
 from purveyor.sources.service import SourceService
 from purveyor.spaces.models import Member, RoleGrant
-from purveyor.spaces.service import SpacePolicy, SpaceService
+from purveyor.spaces.service import SpaceService
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import authz
 from app.config import get_settings
 from app.database import get_engine
-from app.identity import current_caller
+from app.identity import current_principal
+from app.spaces import POLICY, READ
 from app.spaces.runners import space_cipher
-
-#: The kits and prompts of the space reach the agents of whoever has it. The
-#: library adds a permission of its own, to manage the space.
-READ = "read"
-
-POLICY = SpacePolicy(permissions=frozenset({READ}))
 
 
 class Library:
@@ -130,16 +125,10 @@ def open_library() -> Iterator[Library]:
 
 def _caller() -> Principal:
     """FastAPI dependency: who sends the request, or whose agent does."""
-    caller = current_caller()
-    if caller is None:
+    principal = current_principal()
+    if principal is None:
         raise authz.AccessDeniedError("Sign in first.")
-    user = caller.user
-    return Principal(
-        subject=user.id,
-        display_name=user.display_name,
-        roles=user.roles,
-        is_admin=user.is_admin,
-    )
+    return principal
 
 
 def _person(user: Annotated[Principal, Depends(_caller)]) -> Principal:

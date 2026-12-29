@@ -18,6 +18,7 @@ from contextvars import ContextVar, Token
 from types import MappingProxyType
 from typing import Any
 
+from purveyor.identity import Principal
 from turnstile.identity import Caller
 
 # ``None`` outside an authenticated request: callers MUST treat that as
@@ -45,6 +46,21 @@ def reset_caller(token: Token[Caller | None]) -> None:
 def current_caller() -> Caller | None:
     """Return who sends the request, or ``None`` outside a request."""
     return _caller.get()
+
+
+def current_principal() -> Principal | None:
+    """Return the caller as the library for spaces knows them, or ``None``
+    outside a request."""
+    caller = _caller.get()
+    if caller is None:
+        return None
+    user = caller.user
+    return Principal(
+        subject=user.id,
+        display_name=user.display_name,
+        roles=user.roles,
+        is_admin=user.is_admin,
+    )
 
 
 def current_sub() -> str | None:

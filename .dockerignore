@@ -1,6 +1,6 @@
-# Build context is the repository root. The kit catalog (the data) is never
-# part of this repo or image — it is supplied at runtime via a mounted
-# volume. This entry is a guard in case a catalog is checked out here.
+# Build context is the repository root. Kits are never
+# part of this repo or image: they come from the sources of spaces. This entry
+# is a guard in case some are checked out here.
 kits/
 
 # Never ship local dev artefacts or caches.

@@ -1,186 +1,103 @@
-"""
-Tests for ``app.prompt_catalog``: layering, private-overlay shadowing,
-broken/malformed-content resilience, and frontmatter parsing edge cases.
-
-Mirrors ``tests/test_private_kit_isolation.py``'s style but for the
-sectionless, version-less prompts catalog.
-"""
+"""Tests for the prompts of spaces: their files and how agents get them."""
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from app import prompt_catalog as pc
-from app.config import KitLayerConfig
-from app.private_prompts import private_root_for
-from tests.callers import reset_identity, set_identity
+from app import main
+from app.prompt_catalog import (
+    PromptText,
+    PromptValidationError,
+    _parse_frontmatter,
+    find_prompts,
+)
+from app.prompts import get_canned_prompt
+from tests.catalogs import Spaces, write_prompt
 
 
-def _write_prompt(
-    root: Path,
-    name: str,
-    *,
-    title: str = "",
-    description: str = "",
-    body: str = "Body text.",
-) -> None:
-    root.mkdir(parents=True, exist_ok=True)
-    head = f"---\ntitle: {title}\ndescription: {description}\n---\n"
-    (root / f"{name}.md").write_text(head + body, encoding="utf-8")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "---\nauthor: bob\n---\nBody\n",
+        "---\njust some text\n---\nBody\n",
+        "---\ntitle: X\nBody without closing\n",
+    ],
+    ids=["unknown key", "no colon", "not closed"],
+)
+def test_malformed_frontmatter_is_refused(text: str) -> None:
+    """Ensure nothing an author wrote is dropped in silence."""
+    with pytest.raises(PromptValidationError):
+        _parse_frontmatter(text)
 
 
-@pytest.fixture()
-def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """A shared prompts layer with one prompt, plus a private root config."""
-    shared = tmp_path / "prompts"
-    private = tmp_path / "private-prompts"
-    shared.mkdir()
-    layers = [KitLayerConfig(name="default", path=shared, readonly=False)]
-    settings = SimpleNamespace(
-        effective_prompt_layers=layers, private_prompts_root=private
-    )
-    monkeypatch.setattr(pc, "get_settings", lambda: settings)
-    monkeypatch.setattr("app.private_prompts.get_settings", lambda: settings)
-    _write_prompt(
-        shared,
-        "shared-prompt",
-        title="Shared",
-        description="A shared prompt.",
-        body="Shared body.",
-    )
-    return SimpleNamespace(shared=shared, private=private)
-
-
-def _names(prompts) -> set[str]:
-    return {p.name for p in prompts}
-
-
-# ---------------------------------------------------------------------------
-# Layering / private overlay
-# ---------------------------------------------------------------------------
-
-
-def test_list_all_prompts_returns_shared(catalog) -> None:
-    assert _names(pc.list_all_prompts(subject=None)) == {"shared-prompt"}
-
-
-def test_owner_sees_private_prompt(catalog) -> None:
-    _write_prompt(private_root_for("alice-sub"), "alice-notes", body="Notes.")
-    assert _names(pc.list_all_prompts(subject="alice-sub")) == {
-        "shared-prompt",
-        "alice-notes",
-    }
-
-
-def test_other_user_cannot_see_private_prompt(catalog) -> None:
-    _write_prompt(private_root_for("alice-sub"), "alice-notes", body="Notes.")
-    assert _names(pc.list_all_prompts(subject="bob-sub")) == {"shared-prompt"}
-    assert _names(pc.list_all_prompts(subject=None)) == {"shared-prompt"}
-
-
-def test_list_private_prompts_helper(catalog) -> None:
-    _write_prompt(private_root_for("alice-sub"), "alice-notes", body="Notes.")
-    assert _names(pc.list_private_prompts("alice-sub")) == {"alice-notes"}
-    assert pc.list_private_prompts("bob-sub") == []
-    assert pc.list_private_prompts("") == []
-
-
-def test_private_shadows_shared_for_owner_only(catalog) -> None:
-    _write_prompt(
-        private_root_for("alice-sub"),
-        "shared-prompt",
-        body="Alice's private version.",
-    )
-    mine = pc.read_prompt("shared-prompt", subject="alice-sub")
-    assert mine.body == "Alice's private version."
-    assert mine.source_layer == pc._PRIVATE_LAYER_NAME
-
-    others = pc.read_prompt("shared-prompt", subject="bob-sub")
-    assert others.body == "Shared body."
-    public = pc.read_prompt("shared-prompt", subject=None)
-    assert public.body == "Shared body."
-
-
-def test_read_missing_prompt_raises_not_found(catalog) -> None:
-    with pytest.raises(pc.PromptNotFoundError):
-        pc.read_prompt("nope", subject=None)
-
-
-def test_contextvar_default_subject_is_owner_aware(catalog) -> None:
-    """MCP tools rely on the contextvar: no subject arg → owner-aware."""
-    assert _names(pc.list_all_prompts()) == {"shared-prompt"}
-    tokens = set_identity("alice-sub", "Alice")
-    try:
-        _write_prompt(private_root_for("alice-sub"), "alice-notes", body="x")
-        assert "alice-notes" in _names(pc.list_all_prompts())
-    finally:
-        reset_identity(tokens)
-    assert _names(pc.list_all_prompts()) == {"shared-prompt"}
-
-
-# ---------------------------------------------------------------------------
-# Broken / malformed content resilience
-# ---------------------------------------------------------------------------
-
-
-def test_list_all_prompts_marks_broken_entry(catalog) -> None:
-    (catalog.shared / "broken-prompt.md").write_text(
-        "---\nauthor: nope\n---\nBody\n", encoding="utf-8"
-    )
-    entries = {p.name: p for p in pc.list_all_prompts(subject=None)}
-    assert entries["broken-prompt"].broken is True
-    assert entries["broken-prompt"].error
-    assert entries["shared-prompt"].broken is False
-
-
-def test_read_broken_prompt_raises(catalog) -> None:
-    (catalog.shared / "broken-prompt.md").write_text(
-        "---\nunclosed\nBody\n", encoding="utf-8"
-    )
-    with pytest.raises(pc.PromptValidationError):
-        pc.read_prompt("broken-prompt", subject=None)
-
-
-# ---------------------------------------------------------------------------
-# Frontmatter parsing
-# ---------------------------------------------------------------------------
-
-
-def test_missing_frontmatter_is_valid_body_only() -> None:
-    meta, body = pc._parse_frontmatter("Just a body.\nSecond line.\n")
-    assert meta == {}
-    assert body == "Just a body.\nSecond line.\n"
-
-
-def test_unknown_frontmatter_key_rejected() -> None:
-    with pytest.raises(pc.PromptValidationError):
-        pc._parse_frontmatter("---\nauthor: bob\n---\nBody\n")
-
-
-def test_frontmatter_line_without_colon_rejected() -> None:
-    with pytest.raises(pc.PromptValidationError):
-        pc._parse_frontmatter("---\njust some text\n---\nBody\n")
-
-
-def test_unclosed_frontmatter_block_rejected() -> None:
-    with pytest.raises(pc.PromptValidationError):
-        pc._parse_frontmatter("---\ntitle: X\nBody without closing\n")
-
-
-def test_frontmatter_is_taken_off_the_body() -> None:
-    meta, body = pc._parse_frontmatter(
-        "---\ntitle: My Title\ndescription: My description\n---\nBody.\nMore."
-    )
-    assert meta == {"title": "My Title", "description": "My description"}
+def test_frontmatter_is_optional() -> None:
+    """Ensure it is taken off the body, and a colon may be in a value."""
+    assert _parse_frontmatter("Just\na body.\n") == ({}, "Just\na body.\n")
+    meta, body = _parse_frontmatter("---\ntitle: A: b\n---\nBody.\nMore.")
+    assert meta == {"title": "A: b"}
     assert body == "Body.\nMore."
 
 
-def test_frontmatter_value_may_contain_colon() -> None:
-    meta, body = pc._parse_frontmatter(
-        "---\ntitle: Title: with colon\n---\nBody."
-    )
-    assert meta["title"] == "Title: with colon"
-    assert body == "Body."
+def test_prompts_lie_in_any_prompts_folder(tmp_path: Path) -> None:
+    """Ensure other Markdown files are no prompts, and a broken one is found
+    with its error."""
+    write_prompt(tmp_path, "top", "Do it.")
+    write_prompt(tmp_path / "team" / "docs", "deep")
+    write_prompt(tmp_path, "README")
+    (tmp_path / "top.md").write_text("Not in the folder.")
+    (tmp_path / "prompts" / "bad.md").write_text("---\nauthor: x\n---\n")
+    found = {prompt.name: prompt for prompt in find_prompts(tmp_path)}
+    assert set(found) == {"top", "deep", "bad"}
+    assert "author" in str(found["bad"].error)
+    assert found["top"].text == PromptText("Top", "Do it.", "\nDo it.\n")
+
+
+def _listed() -> set[str]:
+    return {prompt.name for prompt in asyncio.run(main.mcp.list_prompts())}
+
+
+def _rendered(name: str) -> str:
+    async def render() -> str:
+        prompt = await main.mcp.get_prompt(name)
+        assert prompt is not None
+        messages = (await prompt.render({})).messages
+        return "".join(message.content.text for message in messages)
+
+    return asyncio.run(render())
+
+
+def test_agents_get_the_prompts_of_the_present_sync(spaces: Spaces) -> None:
+    """Ensure the tools and MCP's own prompts follow each sync, leave broken
+    prompts out of the way, and the server's own prompts come first."""
+    folder = spaces.folder()
+    file = write_prompt(folder, "notes", "First.")
+    write_prompt(folder, "greet", "Not the server's own.")
+    (folder / "prompts" / "bad.md").write_text("---\nauthor: x\n---\n")
+    spaces.sync()
+
+    assert "notes" in _listed()
+    assert _rendered("notes") == "\nFirst.\n"
+    assert _rendered("greet") == get_canned_prompt("greet")["prompt_template"]
+    assert main.get_catalog_prompt("notes") == {
+        "name": "notes",
+        "title": "Notes",
+        "description": "First.",
+        "body": "\nFirst.\n",
+    }
+    with pytest.raises(ValueError, match="author"):
+        main.get_catalog_prompt("bad")
+
+    write_prompt(folder, "notes", "Second.")
+    spaces.sync()
+    assert _rendered("notes") == "\nSecond.\n"
+
+    file.unlink()
+    spaces.sync()
+    assert "notes" not in _listed()
+    listed = {prompt["name"] for prompt in main.list_catalog_prompts()}
+    assert "notes" not in listed and "greet" in listed
+    with pytest.raises(ValueError, match="not found"):
+        main.get_catalog_prompt("notes")

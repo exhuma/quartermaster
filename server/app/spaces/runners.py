@@ -22,6 +22,7 @@ from purveyor.sources.models import Source
 from purveyor.sync.delivery import Limits, Problem
 from purveyor.web import RunnerApi, add_error_handler, runner_router
 from purveyor.worker.config import ConfigError
+from sqlalchemy import event
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
@@ -29,6 +30,8 @@ from app.database import get_engine
 from app.keys import derived_key
 from app.skills.generate import MAX_SKILL_BYTES
 from app.spaces import RUNNER_PREFIX
+from app.spaces.content import take_over
+from app.spaces.upkeep import start_upkeep
 
 logger = logging.getLogger(__name__)
 
@@ -62,9 +65,13 @@ def space_cipher(settings: Settings) -> Cipher:
     return Cipher(derived_key(settings.encryption_key, "purveyor"))
 
 
-def _on_synced(_session: Session, _source: Source) -> Iterable[Problem]:
-    """Take note of new files. Nothing serves them yet."""
-    return ()
+def _on_synced(session: Session, source: Source) -> Iterable[Problem]:
+    """Serve the new files from the end of the transaction on."""
+    problems = take_over(session, source)
+    event.listen(
+        session, "after_commit", lambda _session: start_upkeep(), once=True
+    )
+    return problems
 
 
 def runner_app(settings: Settings) -> FastAPI:

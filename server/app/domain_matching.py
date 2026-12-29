@@ -1,7 +1,7 @@
 """
 Which catalog domains a caller's context fits.
 
-The domain descriptions (:mod:`app.domains`) are the only thing a catalog
+The domain descriptions in ``catalog.toml`` are the only thing a catalog
 says about what its kits are for, and a cosine similarity between a context
 and a description means little by itself: any two texts have some, and a
 long or a vague text has more of it with everything. So a context is
@@ -18,6 +18,9 @@ as to the closest of those fields, or closer.
   printers. The more distant one is then no clear fit, but it is not ruled
   out as long as it beats the everyday fields clearly.
 
+Only the domains of one space are weighed against each other, so what one
+space declares never changes which kits of another one fit.
+
 ``tests/fixtures/eval/CONTEXT-RESULTS.md`` has the measurements behind this
 rule and the defaults of its settings.
 """
@@ -33,8 +36,8 @@ from typing import Any
 
 import numpy as np
 
-from app.domains import Domain
 from app.retrieval_index import document_vectors
+from app.visibility import Domain
 
 logger = logging.getLogger(__name__)
 
@@ -119,20 +122,12 @@ class DomainMatch:
     distant: bool = False
 
 
-@dataclass(frozen=True)
-class _Text:
-    """A text to embed; a private one never reaches the disk cache."""
-
-    text: str
-    private: bool = False
-
-
-def _phrases(domain: Domain) -> list[_Text]:
+def _phrases(domain: Domain) -> list[str]:
     """Return the phrases of the description, each after the domain's name."""
-    name = domain.id.replace("-", " ")
+    name = domain.name.replace("-", " ")
     description = " ".join(domain.description.split()).rstrip(".")
     texts = [f"{name}: {p}" for p in _PHRASE_END.split(description) if p]
-    return [_Text(text, domain.private) for text in texts or [name]]
+    return texts or [name]
 
 
 def _unit(vectors: Any) -> np.ndarray:
@@ -164,16 +159,17 @@ def match_domains(
     if not domains:
         return {}
     phrases = [_phrases(domain) for domain in domains]
-    fields = [_Text(field) for field in EVERYDAY_FIELDS]
     try:
         query = _unit(embedder.encode([context]))[0]
         vectors = _unit(
-            document_vectors(embedder, [*sum(phrases, []), *fields], cache_dir)
+            document_vectors(
+                embedder, [*sum(phrases, []), *EVERYDAY_FIELDS], cache_dir
+            )
         )
     except Exception as exc:  # noqa: BLE001 - must never break selection
         logger.warning("domain matching failed, nothing is left out: %s", exc)
         return None
-    field_vectors = vectors[-len(fields) :]
+    field_vectors = vectors[-len(EVERYDAY_FIELDS) :]
     to_fields = field_vectors @ query
     similarity: dict[str, float] = {}
     score: dict[str, float] = {}
@@ -185,10 +181,16 @@ def match_domains(
         alike = int((mine @ field_vectors.T).max(axis=0).argmax())
         other = float(np.delete(to_fields, alike).max())
         score[domain.id] = similarity[domain.id] - other
-    closest = max(similarity.values())
+    closest: dict[str, float] = {}
+    for domain in domains:
+        closest[domain.space] = max(
+            similarity[domain.id], closest.get(domain.space, -1.0)
+        )
     judged = {
-        domain_id: rule.judge(score[domain_id], closest - similarity[domain_id])
-        for domain_id in sorted(score, key=lambda i: (-score[i], i))
+        domain.id: rule.judge(
+            score[domain.id], closest[domain.space] - similarity[domain.id]
+        )
+        for domain in sorted(domains, key=lambda d: (-score[d.id], d.id))
     }
     return {i: match for i, match in judged.items() if match is not None}
 

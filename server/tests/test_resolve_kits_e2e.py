@@ -12,9 +12,7 @@ and which has neither.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +21,9 @@ from fastmcp import Client
 from fastmcp.client.elicitation import ElicitResult
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
-from app import resolver, session_ledger
+from app import resolver
 from app.main import mcp
-from tests.team_catalogs import signed_in, write_kit
+from tests.catalogs import Spaces, signed_in, write_kit
 
 _VAGUE_TASK = "make it better somehow"
 
@@ -34,41 +32,21 @@ def _run(coro):
     return asyncio.run(coro)
 
 
-@pytest.fixture()
-def kit_root(tmp_path: Path) -> Path:
-    instr = tmp_path / "kit-alpha" / "v1" / "instructions"
+@pytest.fixture(autouse=True)
+def kit_root(spaces: Spaces, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = spaces.folder()
+    instr = root / "kit-alpha" / "v1" / "instructions"
     instr.mkdir(parents=True)
-    (instr / "invariant.md").write_text(
-        "## Invariants\n\nKeep it layered.\n", encoding="utf-8"
-    )
+    (instr / "invariant.md").write_text("## Invariants\n\nKeep it layered.\n")
     (instr / "index.toml").write_text(
         'summary = "FastAPI backend guidance."\n\n'
         '[[sections]]\nfile = "invariant.md"\n'
-        'title = "Inv"\ngloss = "g"\nalways_load = true\n',
-        encoding="utf-8",
+        'title = "Inv"\ngloss = "g"\nalways_load = true\n'
     )
-    (tmp_path / "kit-alpha" / "applicability.json").write_text(
-        json.dumps({}),
-        encoding="utf-8",
-    )
-    return tmp_path
-
-
-@pytest.fixture(autouse=True)
-def _use_kit_root(kit_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
+    spaces.sync()
     # No embeddings / configured LLM: selection runs on keywords only.
     monkeypatch.setattr(resolver, "_settings_or_none", lambda: None)
-
-
-@pytest.fixture(autouse=True)
-def _no_conversations_yet() -> Iterator[None]:
-    session_ledger.reset_for_tests()
-    yield
-    session_ledger.reset_for_tests()
+    return root
 
 
 async def _call(client: Client, tool: str, **arguments) -> Any:
@@ -299,7 +277,7 @@ def test_a_conversation_gets_a_section_once(mode: str) -> None:
         assert "Keep it layered." in _alpha(fresh)["always_load_markdown"]
 
 
-def test_only_the_callers_own_session_id_is_continued() -> None:
+def test_only_the_callers_own_session_id_is_continued(spaces: Spaces) -> None:
     """
     Ensure an id the server does not know, or gave to somebody else, starts a
     new conversation.
@@ -309,16 +287,20 @@ def test_only_the_callers_own_session_id_is_continued() -> None:
         async with Client(mcp) as client:
             return await _call(client, "resolve_kits", task=_TASK, **known)
 
-    with signed_in(sub="alice"):
+    for user in ("alice", "bob"):
+        spaces.let(user, "crew", "read")
+    with signed_in("alice"):
         hers = _run(_resolve())["session_id"]
-    with signed_in(sub="bob"):
+    with signed_in("bob"):
         for foreign in (hers, "made-up"):
             answer = _run(_resolve(session_id=foreign))
             assert answer["session_id"] != foreign
             assert "Keep it layered." in _alpha(answer)["always_load_markdown"]
 
 
-def test_next_step_names_the_kits_not_loaded_yet(kit_root: Path) -> None:
+def test_next_step_names_the_kits_not_loaded_yet(
+    spaces: Spaces, kit_root: Path
+) -> None:
     """
     Ensure next_step names the kits the agent has to open, mandatory ones
     apart, and drops each once it is opened in this conversation.
@@ -326,6 +308,7 @@ def test_next_step_names_the_kits_not_loaded_yet(kit_root: Path) -> None:
     write_kit(kit_root, "kit-beta", "FastAPI endpoint naming.")
     write_kit(kit_root, "kit-rules", "House rules.")
     (kit_root / "catalog.toml").write_text('mandatory = ["kit-rules"]\n')
+    spaces.sync()
 
     async def _go() -> list[str]:
         steps = []

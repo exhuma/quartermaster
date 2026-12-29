@@ -4,7 +4,7 @@ The optional LLM rerank of the kits :mod:`app.retrieval` fused.
 When an LLM backend is configured (:mod:`app.llm`), it gets the task and the
 fused candidates (name and description) and answers with the names of the
 ones that fit, best first. With a caller context, it also gets the context
-and each candidate's domain tags (:mod:`app.domains`). Its answer is
+and each candidate's domains. Its answer is
 constrained to the candidate names; any failure keeps the fused order.
 """
 
@@ -96,7 +96,7 @@ def rerank(
 def _label(hit: Hit, *, tagged: bool) -> str:
     """Return the kit name, with its domain tags in brackets if *tagged*."""
     if tagged and hit.doc.domains:
-        return f"{hit.doc.name} [{', '.join(hit.doc.domains)}]"
+        return f"{hit.doc.name} [{', '.join(d.id for d in hit.doc.domains)}]"
     return hit.doc.name
 
 

@@ -5,7 +5,7 @@ The context filter (:mod:`app.context_filter`) decides on a context alone,
 so it can be measured without tasks and kits: a file lists contexts with the
 domains each belongs to, and this module runs them through
 :func:`app.domain_matching.match_domains` with the configured settings
-against the domains of the active catalog.
+against the domains of the catalog.
 
 The file is YAML::
 
@@ -16,7 +16,7 @@ The file is YAML::
         domains: [software-development]   # what it belongs to; may be empty
         context: Building a Python web API for a small shop.
 
-A domain the active catalog does not declare is ignored, so one file serves
+A domain the catalog does not declare is ignored, so one file serves
 several catalogs. The two errors are not equal: a context that *misses* its
 domain loses kits it needs, one that is *kept* for a domain it does not
 belong to only gets kits it can ignore. *Unsure* contexts fit no domain
@@ -32,8 +32,7 @@ import yaml
 
 from app import embeddings
 from app.domain_matching import MatchRule, match_domains
-from app.domains import load_registry
-from app.visibility import shared_view
+from app.visibility import VisibleCatalog
 
 #: Lets every domain match, to read the scores.
 _ANY = MatchRule(min_score=-2.0, max_gap=2.0, sure_score=-2.0)
@@ -76,10 +75,14 @@ class ContextCase:
         return max(self.scores.values())
 
 
-def run_context_eval(cases_file: Path | str, settings: Any) -> dict[str, Any]:
+def run_context_eval(
+    catalog: VisibleCatalog, cases_file: Path | str, settings: Any
+) -> dict[str, Any]:
     """
-    Match every context of *cases_file* against the active catalog.
+    Match every context of *cases_file* against the domains of *catalog*.
 
+    :param catalog: The catalog, that of a plain folder: cases name domains
+        by their bare ids.
     :param cases_file: The contexts, see this module.
     :param settings: Application settings (model, cache and match rule).
     :returns: ``{domains, groups, cases}``; a group is ``{contexts, belong,
@@ -88,7 +91,7 @@ def run_context_eval(cases_file: Path | str, settings: Any) -> dict[str, Any]:
     :raises ValueError: If the catalog declares no domain, there is no
         embedding model, or a case lacks a key.
     """
-    registry, _problems = load_registry(shared_view())
+    registry = {domain.id: domain for domain in catalog.domains.values()}
     embedder = embeddings.get_embedder(settings)
     if not registry or embedder is None:
         raise ValueError("needs a catalog with domains and an embedding model")

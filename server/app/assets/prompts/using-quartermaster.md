@@ -19,6 +19,17 @@ cannot read resources, and `get_kit(name, sections=[…])` single sections.
 A `mandatory` kit applies to every task within the context: read it once per
 conversation, unless its `only_for` rules it out.
 
+## Spaces and names
+
+Kits belong to spaces, and you get those of the spaces your user may read. Use
+a kit's `name` as the answers write it. It is a bare name such as
+`module-auth-oidc` as long as only one of these spaces has it, else
+`space/name`, which always works. If a bare name is refused as ambiguous, the
+error lists the names to use instead.
+
+`no_kits` in an answer means that your user's spaces hold none at all. It says
+what your user can do about it: pass that on, then work without kits.
+
 ## What the server remembers
 
 With your `session_id` the server knows what `resolve_kits` and `get_kit` sent
@@ -52,7 +63,8 @@ fixed sentence in its system prompt.
 A kit with a breaking change gets a new major (`v2`) next to the old one. A pin
 says which major you follow. Without a pin you normally get the newest one.
 
-- The server never stores your pins. Pass them on every call:
+- The server never stores your pins. Pass them on every call,
+  by either name of a kit:
   `resolve_kits(task="…", pins={"module-auth-oidc": "v2"})` or
   `get_kit(name, pin="v2")`.
 - They come from your system prompt or, in a repository, from a

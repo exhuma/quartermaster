@@ -2,7 +2,7 @@
 Render one kit major as the files of an Agent Skill.
 
 A kit keeps its own layout on disk (``index.toml`` plus one Markdown file
-per section). This module turns the already-merged content of one kit major
+per section). This module turns the content of one kit major
 into the files a skill consists of:
 
 - ``SKILL.md``: YAML frontmatter (``name``, ``description``, ``metadata``),
@@ -122,7 +122,7 @@ def skill_path(address: str, version: str) -> str:
     """
     Return the skill path a kit major is served under.
 
-    :param address: Kit address, ``name`` or ``team/name``.
+    :param address: Kit address, ``name`` or ``space/name``.
     :param version: Major version label.
     :returns: ``"<version>/<address>"``, e.g. ``"v2/module-fastapi"``.
     """
@@ -133,7 +133,7 @@ def file_uri(address: str, version: str, file: str) -> str:
     """
     Return the ``skill://`` URI of one file of a kit major's skill.
 
-    :param address: Kit address, ``name`` or ``team/name``.
+    :param address: Kit address, ``name`` or ``space/name``.
     :param version: Major version label.
     :param file: File path within the skill, e.g. ``"SKILL.md"``.
     :returns: e.g. ``"skill://v2/module-fastapi/SKILL.md"``.
@@ -149,9 +149,9 @@ def parse_file_uri(uri: str) -> tuple[str, str, str] | None:
         ``skill://v2/programming/code-review/SKILL.md``. Only the files of
         :mod:`app.kit_files` lie in a subdirectory, and none of them ends in
         ``.md`` as all others do, so the two forms stay apart even when a
-        team and a kit share a name.
+        space and a kit share a name.
     :returns: ``(address, version, file)``, or ``None`` when *uri* is not a
-        ``skill://v<N>/[<team>/]<kit>/<file>`` URI with valid names.
+        ``skill://v<N>/[<space>/]<kit>/<file>`` URI with valid names.
     """
     if not uri.startswith(SKILL_SCHEME):
         return None
@@ -161,7 +161,7 @@ def parse_file_uri(uri: str) -> tuple[str, str, str] | None:
     if len(parts) not in (3, 4) or not all(parts):
         return None
     version, *names, file = parts
-    if not is_major_version(version) or not all(map(is_skill_name, names)):
+    if not is_major_version(version) or not is_skill_name(names[-1]):
         return None
     return "/".join(names), version, file
 

@@ -4,12 +4,11 @@
 # its users are public. Production connects your own identity provider
 # (docs/operator/authentication.md).
 #
-# Configuration of Dex (https://dexidp.io) with four test users, whose groups
+# Configuration of Dex (https://dexidp.io) with three test users, whose groups
 # are the roles that Quartermaster reads. Everybody's password is `password`:
 #
 #   reader@example.com   no role
 #   member@example.com   the role team-design
-#   editor@example.com   the roles ai-skill-editor and team-design
 #   admin@example.com    the role ai-skill-admin
 
 # The browser and Quartermaster have to reach the provider at this address.
@@ -60,12 +59,6 @@ staticPasswords:
     preferredUsername: member
     userID: dev-member
     groups: [team-design]
-    hash: *password
-  - email: editor@example.com
-    name: Eli Editor
-    preferredUsername: editor
-    userID: dev-editor
-    groups: [ai-skill-editor, team-design]
     hash: *password
   - email: admin@example.com
     name: Ada Admin

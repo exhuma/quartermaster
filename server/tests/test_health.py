@@ -10,20 +10,19 @@ from fastapi.testclient import TestClient
 
 from app import health as health_mod
 from app.config import get_settings
+from app.database import prepare_database
 from app.health import OK, ComponentHealth
 
 
-def _make_client(
-    monkeypatch, tmp_path: Path, *, kits_exist: bool
-) -> TestClient:
-    kits = tmp_path / "kits"
-    if kits_exist:
-        kits.mkdir()
+def _make_client(monkeypatch, tmp_path: Path) -> TestClient:
+    """Start a server on a prepared database."""
+    database = tmp_path / "qm.db"
+    prepare_database(database)
     env = {
         "OIDC_ISSUER": "https://auth.example.com/realms/master",
         "OIDC_AUDIENCE": "quartermaster",
         "RESOURCE_BASE_URL": "https://x.example.com",
-        "KITS_ROOT": str(kits),
+        "DATABASE_PATH": str(database),
         "WEBUI_DIST": "/nonexistent",
     }
     for key, value in env.items():
@@ -52,25 +51,8 @@ def _no_network_provider(monkeypatch) -> Iterator[None]:
     yield
 
 
-@pytest.mark.parametrize("missing", ["kit", "prompt"])
-def test_a_missing_catalog_folder_stops_the_startup(
-    monkeypatch, tmp_path, missing: str
-) -> None:
-    """Ensure the server does not start when the folder of a kit or prompt
-    layer is missing, and the message names the layer and the folder."""
-    prompts = tmp_path / "prompts"
-    if missing == "kit":
-        prompts.mkdir()
-    monkeypatch.setenv("QM_PROMPTS_ROOT", str(prompts))
-    folder = tmp_path / f"{missing}s"
-    with pytest.raises(ValueError, match=f"{missing} layer 'default'") as error:
-        _make_client(monkeypatch, tmp_path, kits_exist=missing != "kit")
-    assert str(folder) in str(error.value)
-    get_settings.cache_clear()
-
-
 def test_livez_is_ok_without_dependencies(monkeypatch, tmp_path) -> None:
-    client = _make_client(monkeypatch, tmp_path, kits_exist=True)
+    client = _make_client(monkeypatch, tmp_path)
     resp = client.get("/livez")
     assert resp.status_code == 200
     body = resp.json()
@@ -81,7 +63,7 @@ def test_livez_is_ok_without_dependencies(monkeypatch, tmp_path) -> None:
 
 
 def test_livez_public_no_auth(monkeypatch, tmp_path) -> None:
-    client = _make_client(monkeypatch, tmp_path, kits_exist=True)
+    client = _make_client(monkeypatch, tmp_path)
     # No Authorization header — probes must be exempt from auth.
     assert client.get("/livez").status_code == 200
     assert client.get("/readyz").status_code == 200
@@ -89,30 +71,34 @@ def test_livez_public_no_auth(monkeypatch, tmp_path) -> None:
     get_settings.cache_clear()
 
 
-def test_readyz_ok_when_catalog_present(monkeypatch, tmp_path) -> None:
-    client = _make_client(monkeypatch, tmp_path, kits_exist=True)
+def test_readyz_needs_the_database_only(monkeypatch, tmp_path) -> None:
+    client = _make_client(monkeypatch, tmp_path)
     resp = client.get("/readyz")
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ok"
-    assert body["components"][0]["name"] == "kit-catalog"
+    assert body["components"][0]["name"] == "database"
     assert body["components"][0]["required"] is True
     get_settings.cache_clear()
 
 
-def test_readyz_503_when_catalog_missing(monkeypatch, tmp_path) -> None:
-    # Build with the catalog present, then remove it so the readiness check
-    # re-evaluates it as unavailable.
-    client = _make_client(monkeypatch, tmp_path, kits_exist=True)
-    (tmp_path / "kits").rmdir()
+def test_readyz_503_when_the_database_is_unusable(
+    monkeypatch, tmp_path
+) -> None:
+    """Ensure no traffic arrives while nobody can sign in or get a kit, and
+    that the answer does not say where the file is."""
+    client = _make_client(monkeypatch, tmp_path)
+    monkeypatch.setenv("QM_DATABASE_PATH", str(tmp_path / "other.db"))
+    get_settings.cache_clear()
     resp = client.get("/readyz")
     assert resp.status_code == 503
     assert resp.json()["status"] == "fail"
+    assert "other.db" not in resp.text
     get_settings.cache_clear()
 
 
 def test_healthz_ok_when_all_up(monkeypatch, tmp_path) -> None:
-    client = _make_client(monkeypatch, tmp_path, kits_exist=True)
+    client = _make_client(monkeypatch, tmp_path)
     resp = client.get("/healthz")
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"
@@ -131,7 +117,7 @@ def test_healthz_degraded_when_optional_down(monkeypatch, tmp_path) -> None:
         )
 
     monkeypatch.setattr(health_mod, "_check_identity_provider", _fail)
-    client = _make_client(monkeypatch, tmp_path, kits_exist=True)
+    client = _make_client(monkeypatch, tmp_path)
     resp = client.get("/healthz")
     # Optional dependency down + required ok => degraded, still HTTP 200.
     assert resp.status_code == 200
@@ -140,7 +126,7 @@ def test_healthz_degraded_when_optional_down(monkeypatch, tmp_path) -> None:
 
 
 def test_health_payload_has_no_secrets(monkeypatch, tmp_path) -> None:
-    client = _make_client(monkeypatch, tmp_path, kits_exist=True)
+    client = _make_client(monkeypatch, tmp_path)
     text = client.get("/healthz").text
     # No hostnames, URLs, or internal paths leak into the payload.
     assert "auth.example.com" not in text
@@ -165,7 +151,7 @@ def test_healthz_no_otlp_component_when_unconfigured(
     from app import telemetry
 
     monkeypatch.setattr(telemetry, "_export_state", {})
-    client = _make_client(monkeypatch, tmp_path, kits_exist=True)
+    client = _make_client(monkeypatch, tmp_path)
     resp = client.get("/healthz")
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"
@@ -181,7 +167,7 @@ def test_healthz_otlp_ok_reported(monkeypatch, tmp_path) -> None:
         "_export_state",
         {"metrics": telemetry._ExportState(ok=True, at=1.0)},
     )
-    client = _make_client(monkeypatch, tmp_path, kits_exist=True)
+    client = _make_client(monkeypatch, tmp_path)
     resp = client.get("/healthz")
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"
@@ -202,7 +188,7 @@ def test_healthz_degraded_when_otlp_export_failed(
         "_export_state",
         {"metrics": telemetry._ExportState(ok=False, at=1.0)},
     )
-    client = _make_client(monkeypatch, tmp_path, kits_exist=True)
+    client = _make_client(monkeypatch, tmp_path)
     resp = client.get("/healthz")
     # Optional telemetry export failing => degraded, still HTTP 200.
     assert resp.status_code == 200
@@ -220,7 +206,7 @@ def test_healthz_otlp_no_data_yet_is_ok(monkeypatch, tmp_path) -> None:
         "_export_state",
         {"traces": telemetry._ExportState(ok=None, at=None)},
     )
-    client = _make_client(monkeypatch, tmp_path, kits_exist=True)
+    client = _make_client(monkeypatch, tmp_path)
     resp = client.get("/healthz")
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"

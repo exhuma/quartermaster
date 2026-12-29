@@ -1,39 +1,36 @@
 """
-Generic exception vocabulary for layered directory catalogs.
+What can go wrong when somebody asks for a kit or a prompt.
 
-These are thin ``Exception`` subclasses shared by every catalog type. A
-concrete catalog (e.g. kits, in ``app.kits``) defines its own exception
-classes that subclass these directly, keeping their own ``__init__``/message
-behaviour unchanged so every existing ``except``/``pytest.raises``/
-``isinstance`` call site keeps working across the rename.
+The kits (:mod:`app.kits`) and the prompts (:mod:`app.prompt_catalog`) have
+errors of their own below these, and the REST API answers by the ones here.
 """
 
 from __future__ import annotations
+
+from collections.abc import Sequence
 
 
 class CatalogNotFoundError(Exception):
     """Raised when a requested catalog entry (or a part of one) is missing."""
 
 
-class CatalogVersionNotFoundError(Exception):
-    """Raised when a requested version of a catalog entry does not exist."""
-
-
-class CatalogConflictError(Exception):
-    """Raised when a write would collide with existing catalog content."""
-
-
 class CatalogValidationError(Exception):
-    """Raised when a proposed write would produce invalid catalog content."""
+    """Raised when the content of a catalog entry is invalid."""
 
 
-class CatalogLayerNotFoundError(Exception):
-    """Raised when a requested layer identifier is not configured."""
+class AmbiguousNameError(ValueError):
+    """
+    Raised for a bare name that several of the caller's spaces use.
 
+    :param name: The name that was asked for.
+    :param candidates: What to call them instead. All of them are visible to
+        the caller, so the message gives nothing away.
+    """
 
-class CatalogLayerReadonlyError(Exception):
-    """Raised when a write is attempted on a read-only layer."""
-
-
-class CatalogAccessError(Exception):
-    """Raised when a caller references catalog content they may not access."""
+    def __init__(self, name: str, candidates: Sequence[str]) -> None:
+        super().__init__(
+            f"{name!r} is ambiguous, several spaces have it: use one of "
+            f"{', '.join(candidates)}"
+        )
+        self.name = name
+        self.candidates = tuple(candidates)

@@ -22,7 +22,6 @@ dependencies = [
     "pydantic-settings>=2.7",
     "rich>=14",
     "sqlalchemy>=2.1.5",
-    "tomlkit>=0.15.3",
     "turnstile @ git+https://github.com/exhuma/turnstile@v0.1.0",
     "uvicorn[standard]>=0.34",
 ]

@@ -1,33 +1,37 @@
 """Evaluation corpus for kit selection — domain-agnostic.
 
-The active kit root *is* the catalog, so the corpus adapts to whatever kits an
-instance serves (software, baking, legal — anything). Two sources:
+The corpus adapts to whatever kits the caller has, or lie in the folder of an
+author (software, baking, legal — anything). Two sources:
 
 * **catalog-derived** — one self-probe per kit major, a task written from the
   major's summary, which should select that kit. Comprehensive per-kit
   coverage with no hand-labeling.
-* **authored** — an OPTIONAL ``eval-cases.yaml`` at the kit-catalog root,
+* **authored** — OPTIONAL ``eval-cases.yaml`` files, in any folder,
   written by whoever owns the domain: natural-language tasks with the kits
-  they should (``kits_include``) and must not (``kits_forbid``) select, in
-  that domain's own vocabulary. Nothing domain-specific ships with the
-  server; the author supplies it.
+  of the same space they should (``kits_include``) and must not
+  (``kits_forbid``) select, in that domain's own vocabulary. Nothing
+  domain-specific ships with the server; the author supplies it.
 """
 
 from __future__ import annotations
 
+import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from app.catalog_files import read_text
+from app.visibility import VisibleCatalog
+
+logger = logging.getLogger(__name__)
+
 # The literal placeholder kit shipped in some catalogs; it describes nothing.
 _SKIP_KITS = {"test"}
 
-# Conventional author-supplied cases file, discovered at the kit-catalog root.
-# Kit discovery only scans directories, so a plain file here never clashes
-# with a kit.
+# Conventional author-supplied cases file.
 AUTHOR_CASES_FILENAME = "eval-cases.yaml"
 
 CASE_SETS = ("catalog", "authored", "all")
@@ -90,18 +94,42 @@ def _normalize_authored(
     )
 
 
-def load_author_cases(kits_root: Path | str | None) -> list[Case]:
-    """Load the optional author-supplied ``eval-cases.yaml`` from the root.
-
-    Returns ``[]`` when the root is unset or the file is absent — authored
-    cases are optional.
+def load_author_cases(catalog: VisibleCatalog) -> list[Case]:
     """
-    if not kits_root:
-        return []
-    path = Path(kits_root) / AUTHOR_CASES_FILENAME
-    if not path.exists():
-        return []
-    return load_cases_file(path)
+    Load the ``eval-cases.yaml`` files of a catalog.
+
+    A file names kits of its own space, which get the address the caller has
+    for them. A file of a space that cannot be read is left out: whoever runs
+    the evaluation need not be able to repair it.
+
+    :raises ValueError: If a file in a plain folder cannot be read.
+    """
+    cases: list[Case] = []
+    for space, content in catalog.spaces.items():
+        for folder in content.folders:
+            for path in sorted(folder.path.glob(f"**/{AUTHOR_CASES_FILENAME}")):
+                try:
+                    found = load_cases_file(path)
+                except (ValueError, AttributeError, TypeError) as exc:
+                    if not space:
+                        raise ValueError(f"{path}: {exc}") from exc
+                    logger.warning("cases of %r left out: %s", space, exc)
+                    continue
+                cases += [_addressed(case, space, catalog) for case in found]
+    return cases
+
+
+def _addressed(case: Case, space: str, catalog: VisibleCatalog) -> Case:
+    def address(name: str) -> str:
+        own = f"{space}/{name}" if space else name
+        kit = catalog.find_kit(own)
+        return kit.address if kit else own
+
+    return replace(
+        case,
+        kits_include=[address(name) for name in case.kits_include],
+        kits_forbid=[address(name) for name in case.kits_forbid],
+    )
 
 
 def load_cases_file(path: Path | str, source: str = "authored") -> list[Case]:
@@ -112,7 +140,7 @@ def load_cases_file(path: Path | str, source: str = "authored") -> list[Case]:
     A case may set ``context``: what the work is about, passed to the
     selection with the task.
     """
-    doc = yaml.safe_load(Path(path).read_text()) or {}
+    doc = yaml.safe_load(read_text(Path(path))) or {}
     raw_cases = doc.get("cases") or []
     return [
         _normalize_authored(rc, i, str(rc.get("source") or source))
@@ -174,15 +202,14 @@ def derive_self_probes(majors: list[tuple[str, str, str]]) -> list[Case]:
 def build_cases(
     which: str,
     majors: list[tuple[str, str, str]],
-    kits_root: Path | str | None,
+    catalog: VisibleCatalog,
 ) -> list[Case]:
     """Assemble the requested set (``catalog`` | ``authored`` | ``all``).
 
     :param which: The case set.
     :param majors: ``(kit, version, summary)`` per kit major, for the
         self-probes of the ``catalog`` set.
-    :param kits_root: The catalog root holding the optional
-        ``eval-cases.yaml``.
+    :param catalog: The catalog holding the optional ``eval-cases.yaml``.
     """
     if which not in CASE_SETS:
         raise ValueError(
@@ -190,7 +217,7 @@ def build_cases(
         )
     cases: list[Case] = []
     if which in ("authored", "all"):
-        cases.extend(load_author_cases(kits_root))
+        cases.extend(load_author_cases(catalog))
     if which in ("catalog", "all"):
         cases.extend(derive_self_probes(majors))
     return cases

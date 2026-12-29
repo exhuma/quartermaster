@@ -19,6 +19,8 @@ from app.context_filter import ContextFilter, LeftOut
 from app.domain_matching import DomainMatch
 from app.rerank import _RERANK_CONTEXT, _RERANK_SYSTEM
 from app.retrieval import CallerScope, select_hybrid
+from app.visibility import visible_catalog
+from tests.catalogs import Spaces
 from tests.word_embedder import WordEmbedder, match_settings
 
 
@@ -51,15 +53,11 @@ def _write_kit(
 
 
 @pytest.fixture()
-def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    public = tmp_path / "kits"
+def catalog(spaces: Spaces) -> Path:
+    public = spaces.folder()
     _write_kit(public, "web-api", "Deploy a new HTTP API service.")
     _write_kit(public, "net-provisioning", "Deploy a new customer VPN service.")
-    fake = SimpleNamespace(
-        kits_root=public, private_kits_root=tmp_path / "private"
-    )
-    monkeypatch.setattr("app.kits.get_settings", lambda: fake)
-    monkeypatch.setattr("app.private_kits.get_settings", lambda: fake)
+    spaces.sync()
     retrieval_index.clear_caches()
     return public
 
@@ -88,7 +86,7 @@ def test_rerank_prompt_carries_the_context(
     backend = _Backend()
     select_hybrid(
         "deploy a new service",
-        subject=None,
+        visible_catalog(),
         backend=backend,
         scope=CallerScope(context),
     )
@@ -106,7 +104,10 @@ _HOUSEHOLD = "Planning dinners for a private household."
 
 @pytest.fixture()
 def domain_catalog(
-    catalog: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    catalog: Path,
+    spaces: Spaces,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Path:
     """
     The two deploy kits, tagged with their domains, and one for both; a
@@ -132,6 +133,7 @@ def domain_catalog(
         "[domains.software-development]\n"
         'description = "Web APIs and front ends."\n'
     )
+    spaces.sync()
     retrieval_index.clear_caches()
     WordEmbedder.install(monkeypatch)
     settings = SimpleNamespace(**match_settings(tmp_path / "cache"))
@@ -153,7 +155,7 @@ def _select(
     """Return the selected kits, what the context did and the selection."""
     _, selection = select_hybrid(
         "deploy a new service",
-        subject=None,
+        visible_catalog(),
         settings=SimpleNamespace(**match_settings(tmp_path / "cache")),
         backend=backend,
         scope=CallerScope(context, pins or {}),
@@ -249,6 +251,7 @@ def test_every_kit_stays_when_the_context_cannot_be_judged(
 )
 def test_kit_fits_by_the_major_it_is_served_at(
     domain_catalog: Path,
+    spaces: Spaces,
     tmp_path: Path,
     pins: dict[str, str] | None,
     stays: bool,
@@ -261,7 +264,7 @@ def test_kit_fits_by_the_major_it_is_served_at(
     (domain_catalog / "tmp" / "v1").rename(domain_catalog / "gateway" / "v2")
     (domain_catalog / "tmp" / "CHANGELOG.md").unlink()
     (domain_catalog / "tmp").rmdir()
-    retrieval_index.clear_caches()
+    spaces.sync()
 
     selected, _, _ = _select(tmp_path, _NET_TEAM, pins)
 
@@ -417,8 +420,8 @@ def test_kits_of_a_more_distant_domain_come_last(
         )
         _, selection = select_hybrid(
             "Deploy a new customer VPN service.",
+            visible_catalog(),
             limit=limit,
-            subject=None,
             settings=SimpleNamespace(**match_settings(tmp_path / "cache")),
             backend=None,
             scope=CallerScope("Anything."),
@@ -433,7 +436,7 @@ def test_kits_of_a_more_distant_domain_come_last(
 
 
 def test_no_kit_for_the_context_is_no_gap(
-    domain_catalog: Path, monkeypatch: pytest.MonkeyPatch
+    domain_catalog: Path, spaces: Spaces
 ) -> None:
     """Ensure a context that leaves no kit at all does not report one
     missing from the catalog."""
@@ -446,7 +449,7 @@ def test_no_kit_for_the_context_is_no_gap(
                 index.read_text(),
             )
         )
-    retrieval_index.clear_caches()
+    spaces.sync()
 
     result = resolver.resolve_kits(task="plan dinners", context=_HOUSEHOLD)
 
@@ -482,7 +485,7 @@ def test_rerank_lists_domain_tags_with_a_context(
     backend = _Backend()
     select_hybrid(
         "deploy a new service",
-        subject=None,
+        visible_catalog(),
         backend=backend,
         scope=CallerScope(context),
     )

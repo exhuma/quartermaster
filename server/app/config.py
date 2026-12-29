@@ -9,7 +9,6 @@ import os
 import tomllib
 from collections.abc import Mapping
 from functools import lru_cache
-from itertools import combinations
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
@@ -27,199 +26,6 @@ from pydantic import (
     model_validator,
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
-
-from app.catalog_rules import validate_team_id
-
-
-class KitLayerConfig(BaseModel):
-    """
-    Configuration for a single named kit layer.
-
-    Layers are ordered base → overlay (first entry = lowest priority).
-    A kit name present in multiple layers is owned entirely by the
-    highest-priority layer that contains it (kit-level shadowing), except
-    for sections the base layer marks ``binding = true`` — those always
-    appear in the merged kit even when shadowed.
-
-    :param name: URL-safe identifier, e.g. ``"company"`` or ``"team-local"``.
-        Used as the layer path segment in ``/api/kits/layers/{name}``.
-    :param path: Local filesystem path to the kit catalog root for this layer.
-    :param readonly: When true, changes of this layer's ``catalog.toml`` are
-        rejected with HTTP 403.
-    :param readonly_rest: The same setting under another name, which wins over
-        :attr:`readonly` when set.
-    :param role: Token role that makes a caller a member of the team this
-        layer belongs to. ``None``: the layer is company-wide. A layer with
-        a role is a team's catalog and its name is the team id.
-    :param title: Display name of the team (default: the layer name).
-    :param source_url: Link to the git repository a read-only team catalog
-        comes from.
-    """
-
-    name: str
-    path: Path
-    readonly: bool = False
-    readonly_rest: bool | None = None
-    role: str | None = None
-    title: str | None = None
-    source_url: str | None = None
-
-    @property
-    def company_wide(self) -> bool:
-        """Whether the layer belongs to no team (it has no role)."""
-        return self.role is None
-
-    @property
-    def rest_readonly(self) -> bool:
-        """Effective read-only state for the REST surface."""
-        return (
-            self.readonly if self.readonly_rest is None else self.readonly_rest
-        )
-
-
-def load_layers_from_toml(
-    file_path: Path, *, kits: bool = True
-) -> list[KitLayerConfig]:
-    """
-    Parse an ordered list of kit layers from a TOML config file.
-
-    The file lists layers base → overlay as an array of tables::
-
-        # /data/layers.toml
-        [[layer]]
-        name = "company"
-        path = "company-kits"   # relative → resolved against this file's dir
-        readonly = true         # its catalog.toml is changed at its source
-
-        [[layer]]
-        name = "design"          # a team's catalog: the name is the team id
-        path = "/data/design-kits"
-        role = "team-design"     # token role of the team's members
-        title = "Design team"    # optional display name
-        source_url = "https://git.example.com/design/kits"  # optional
-
-    ``role``, ``title`` and ``source_url`` are for kit layers only
-    (*kits* false, for prompt layers, rejects them). A layer with a role
-    has a lowercase kebab-case name; a layer without one is company-wide.
-
-    Relative ``path`` values are resolved against the **directory of the
-    TOML file** (not the process CWD), so a self-contained
-    ``layers.toml`` plus sibling catalog directories is portable. Absolute
-    paths are used as-is.
-
-    :param file_path: Path to the layers TOML file.
-    :param kits: Whether the file lists kit layers (teams allowed).
-    :returns: Ordered, non-empty list of :class:`KitLayerConfig`.
-    :raises FileNotFoundError: If *file_path* does not exist.
-    :raises ValueError: If the document is malformed or defines no layers, or
-        a team's folder overlaps another layer's.
-    """
-    if not file_path.exists():
-        raise FileNotFoundError(
-            f"QM_KIT_LAYERS_FILE points at a missing file: {file_path}"
-        )
-    try:
-        raw = tomllib.loads(file_path.read_text(encoding="utf-8"))
-    except tomllib.TOMLDecodeError as exc:
-        raise ValueError(
-            f"Kit layers file {file_path} is not valid TOML: {exc}"
-        ) from exc
-
-    entries = raw.get("layer")
-    if not isinstance(entries, list) or not entries:
-        raise ValueError(
-            f"Kit layers file {file_path} must define at least one "
-            f"[[layer]] entry"
-        )
-
-    base_dir = file_path.resolve().parent
-    layers: list[KitLayerConfig] = []
-    seen_names: set[str] = set()
-    for pos, entry in enumerate(entries):
-        if not isinstance(entry, dict):
-            raise ValueError(
-                f"Kit layers file {file_path}: [[layer]] #{pos} must be a table"
-            )
-        name = str(entry.get("name", "")).strip()
-        path_str = str(entry.get("path", "")).strip()
-        readonly = bool(entry.get("readonly", False))
-        readonly_rest = (
-            bool(entry["readonly_rest"]) if "readonly_rest" in entry else None
-        )
-        if not name or not path_str:
-            raise ValueError(
-                f"Kit layers file {file_path}: [[layer]] #{pos} must set "
-                f"both 'name' and 'path'"
-            )
-        if name in seen_names:
-            raise ValueError(
-                f"Kit layers file {file_path}: duplicate layer name {name!r}"
-            )
-        seen_names.add(name)
-        team = _team_fields(entry, name, kits, f"{file_path}: [[layer]] #{pos}")
-        layer_path = Path(path_str)
-        if not layer_path.is_absolute():
-            layer_path = (base_dir / layer_path).resolve()
-        layers.append(
-            KitLayerConfig(
-                name=name,
-                path=layer_path,
-                readonly=readonly,
-                readonly_rest=readonly_rest,
-                **team,
-            )
-        )
-    _require_teams_apart(layers, file_path)
-    return layers
-
-
-def _overlap(one: Path, other: Path) -> bool:
-    """Return whether two folders are the same or one lies in the other,
-    symbolic links followed."""
-    one, other = one.resolve(), other.resolve()
-    return one.is_relative_to(other) or other.is_relative_to(one)
-
-
-def _require_teams_apart(layers: list[KitLayerConfig], file_path: Path) -> None:
-    """
-    Check that no folder of a team overlaps the folder of another layer.
-
-    Who may see a file is decided by the layer it is reached through, so in
-    overlapping folders one team's files would be open to others. Company-wide
-    layers may overlap: everybody sees them all.
-
-    :raises ValueError: Naming the first two layers that do.
-    """
-    for a, b in combinations(layers, 2):
-        if not (a.company_wide and b.company_wide) and _overlap(a.path, b.path):
-            raise ValueError(
-                f"Kit layers file {file_path}: the folders of the layers "
-                f"{a.name!r} and {b.name!r} overlap ({a.path} and {b.path}). "
-                f"A layer with a 'role' needs a folder of its own, neither "
-                f"inside another layer's nor around it."
-            )
-
-
-def _team_fields(
-    entry: dict[str, Any], name: str, kits: bool, where: str
-) -> dict[str, str]:
-    """Validate and return the team keys of a ``[[layer]]`` entry."""
-    given = {k: entry[k] for k in ("role", "title", "source_url") if k in entry}
-    if not given:
-        return {}
-    if not kits:
-        raise ValueError(
-            f"Layers file {where}: {', '.join(given)} are for kit layers only"
-        )
-    for key, value in given.items():
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"{where}: {key!r} must be a non-empty string")
-    if "role" in given:
-        validate_team_id(name, f"{where}: layer name (a team id)")
-    url = given.get("source_url")
-    if url is not None and urlparse(url).scheme not in ("http", "https"):
-        raise ValueError(f"{where}: 'source_url' must be an http(s) URL")
-    return {k: v.strip() for k, v in given.items()}
 
 
 def load_version_policy_from_toml(
@@ -434,8 +240,8 @@ _WEBUI_DIST_DEFAULT = _SERVER_ROOT / "webui_dist"
 _DOCS_DIST_DEFAULT = _SERVER_ROOT / "docs_dist"
 _EMBEDDINGS_CACHE_DEFAULT = _SERVER_ROOT / "var" / "embeddings"
 _METRICS_LOCAL_DB_DEFAULT = _SERVER_ROOT / "var" / "metrics.db"
-_PRIVATE_KITS_DEFAULT = _SERVER_ROOT / "var" / "private-kits"
-_PRIVATE_PROMPTS_DEFAULT = _SERVER_ROOT / "var" / "private-prompts"
+
+_SPACES = "spaces: kits and prompts come from the sources of a space"
 
 # Settings of older releases, and what replaces them. The first three belong to
 # releases that only supported Keycloak.
@@ -446,6 +252,10 @@ _REPLACED_SETTINGS = {
     "QM_INITIAL_EDITORS": (
         "QM_ADMIN_ROLE, a role that the identity provider grants"
     ),
+    "QM_KITS_ROOT": _SPACES,
+    "QM_KIT_LAYERS_FILE": _SPACES,
+    "QM_PROMPTS_ROOT": _SPACES,
+    "QM_PROMPT_LAYERS_FILE": _SPACES,
     "QM_ROLE_STORE_PATH": (
         "QM_ROLE_CLAIMS: roles now come from the identity provider's tokens"
     ),
@@ -497,12 +307,9 @@ class Settings(BaseSettings):
         names or a single one. The default covers Keycloak (realm roles, and
         roles of this server's own client) and Entra ID (``roles``). Give a
         comma-separated list or a JSON array.
-    :param editor_role: Role that lets a member of a team change which kits
-        the team gets and offers (``QM_EDITOR_ROLE``, default
-        ``ai-skill-editor``).
-    :param admin_role: Role that lets a person change the company-wide
-        catalogs and manage everybody's app tokens (``QM_ADMIN_ROLE``, default
-        ``ai-skill-admin``).
+    :param admin_role: Role that lets a person manage shared runners, link
+        roles to spaces and manage everybody's app tokens (``QM_ADMIN_ROLE``,
+        default ``ai-skill-admin``). It shows no kits by itself.
     :param space_creator_roles: Roles that may create spaces
         (``QM_SPACE_CREATOR_ROLES``, comma-separated). Without any, everybody
         who is signed in may.
@@ -529,25 +336,6 @@ class Settings(BaseSettings):
         files, whose certificate authorities the server trusts besides the
         usual ones when it calls the identity provider or reads a source
         (``QM_EXTRA_CA_CERTS``, comma-separated).
-    :param kits_root: Path to a single-root kit catalog directory.
-        Single-root option; set ``QM_KITS_ROOT`` when you have one catalog.
-        Superseded by ``kit_layers_file`` / ``QM_KIT_LAYERS_FILE`` for
-        multi-root layered setups — if both are set, ``kit_layers_file`` wins.
-        At least one of ``kits_root`` or ``kit_layers_file`` is required.
-    :param kit_layers_file: Path to a TOML file listing named kit layers
-        (``QM_KIT_LAYERS_FILE``), ordered base → overlay::
-
-            [[layer]]
-            name = "company"
-            path = "company-kits"   # relative → resolved against this file
-            readonly = true
-
-            [[layer]]
-            name = "team"
-            path = "team-kits"
-
-        Relative layer ``path`` values are resolved against the file's own
-        directory.  If set, ``kits_root`` is ignored.
     :param mcp_client_id: Public client id that MCP clients sign in with
         (``QM_MCP_CLIENT_ID``), shown in the setup snippets of the Connect
         page. Set it when the provider does not let clients register
@@ -679,9 +467,6 @@ class Settings(BaseSettings):
         (Prometheus supports this via ``basic_auth``). Set true only
         when ``/metrics`` is isolated at the network layer (internal
         interface, firewall, or reverse-proxy auth).
-    :param metrics_section_level: When true, emit per-section fetch metrics
-        (``qm.section.fetches``). Off by default to bound metric
-        cardinality on large catalogs.
     :param metrics_local_enabled: When true (default), record usage events into
         a local SQLite store that feeds the in-app Metrics dashboard. This is
         independent of OpenTelemetry, so the dashboard works even when OTLP is
@@ -693,16 +478,6 @@ class Settings(BaseSettings):
     :param metrics_local_retention_days: How many days of usage events the local
         store keeps before pruning (default 30). Long-term history is delegated
         to OpenTelemetry; this store is a short, capped complement.
-    :param prompts_root: Path to a single-root prompts catalog directory
-        (``QM_PROMPTS_ROOT``). Mirrors ``kits_root`` but for the separate
-        prompts catalog. Superseded by ``prompt_layers_file`` when both are
-        set. Unlike kits, **no prompt root is required** — a deployment with
-        neither ``prompts_root`` nor ``prompt_layers_file`` configured is a
-        legitimate steady state: the user's personal private-overlay prompts
-        still work with zero operator configuration.
-    :param prompt_layers_file: Path to a TOML file listing named prompt
-        layers (``QM_PROMPT_LAYERS_FILE``), in the same ``[[layer]]`` shape
-        as ``kit_layers_file``. If set, ``prompts_root`` is ignored.
     :param mcp_instructions_file: Path to a Markdown file
         (``QM_MCP_INSTRUCTIONS_FILE``) whose content replaces the bundled MCP
         ``instructions`` string. Read once at startup and served verbatim as
@@ -729,9 +504,6 @@ class Settings(BaseSettings):
         (default) lists no kit, ``all`` lists every major of every kit the
         caller can see. ``skills/get`` and ``resources/read`` serve every
         visible kit major either way. Read per request.
-    :param private_prompts_root: Owner-scoped root for private prompts (never
-        the shared catalog), mirroring ``private_kits_root``. In production,
-        point this at a writable data volume.
     """
 
     # All environment variables are prefixed with the application name
@@ -759,8 +531,6 @@ class Settings(BaseSettings):
     database_path: Path = _DATABASE_DEFAULT
     session_idle_minutes: int = Field(default=480, ge=1)
     session_max_hours: int = Field(default=24, ge=1)
-    kits_root: Path | None = None
-    kit_layers_file: Path | None = None
     resource_base_url: str
     mcp_client_id: str | None = None
     client_registry_path: Path = _CLIENT_REGISTRY_DEFAULT
@@ -775,23 +545,12 @@ class Settings(BaseSettings):
         ],
         min_length=1,
     )
-    editor_role: str = Field(default="ai-skill-editor", min_length=1)
     admin_role: str = Field(default="ai-skill-admin", min_length=1)
     space_creator_roles: Annotated[frozenset[str], NoDecode] = frozenset()
     # Runners read the sources of spaces (app/spaces/runners.py).
     built_in_runner: bool = True
     runner_config: Path | None = None
     serve_port: int = Field(default=8000, ge=1, le=65535)
-    # Owner-only private kits live under a per-owner subtree of this root
-    # (never the public catalog), so a missed enumeration path cannot leak
-    # them. In production, point this at a writable data volume.
-    private_kits_root: Path = _PRIVATE_KITS_DEFAULT
-    # Prompts catalog (separate from kits): a personal/team library of
-    # reusable agent instructions, exposed as native MCP prompts. Unlike
-    # kits, no root is required — see effective_prompt_layers.
-    prompts_root: Path | None = None
-    prompt_layers_file: Path | None = None
-    private_prompts_root: Path = _PRIVATE_PROMPTS_DEFAULT
     webui_dist: Path = _WEBUI_DIST_DEFAULT
     docs_dist: Path = _DOCS_DIST_DEFAULT
     # No sign-in at all: whoever reaches the server is the same user with all
@@ -851,7 +610,6 @@ class Settings(BaseSettings):
     # Prometheus pull endpoint and its auth posture are Quartermaster toggles.
     metrics_prometheus_enabled: bool = False
     metrics_allow_anonymous: bool = False
-    metrics_section_level: bool = False
     # Always-on local metrics store (independent of OTEL) feeding the in-app
     # Metrics dashboard. Short rolling window; long-term history is OTEL's job.
     metrics_local_enabled: bool = True
@@ -881,17 +639,7 @@ class Settings(BaseSettings):
     # Optional operator-supplied replacement for the bundled MCP instructions.
     mcp_instructions_file: Path | None = None
 
-    # Layers parsed from ``kit_layers_file`` once, at validation time, so the
-    # file is read a single time and ``effective_layers`` stays cheap.
-    _file_layers: list[KitLayerConfig] | None = PrivateAttr(default=None)
-    # Same caching, for the separate prompts catalog's ``prompt_layers_file``.
-    _prompt_file_layers: list[KitLayerConfig] | None = PrivateAttr(default=None)
-
     @field_validator(
-        "kits_root",
-        "kit_layers_file",
-        "prompts_root",
-        "prompt_layers_file",
         "pin_profiles_file",
         "version_policy_file",
         "known_tools_file",
@@ -961,48 +709,6 @@ class Settings(BaseSettings):
         return data
 
     @model_validator(mode="after")
-    def _validate_kit_config(self) -> Settings:
-        """Ensure a kit root is configured, apart from private kits."""
-        if self.kit_layers_file is not None:
-            self._file_layers = load_layers_from_toml(self.kit_layers_file)
-
-        if self.kits_root is None and self._file_layers is None:
-            raise ValueError(
-                "No kit catalog configured. Set either QM_KIT_LAYERS_FILE "
-                "(a TOML layers file) or QM_KITS_ROOT (a single catalog "
-                "directory — a local checkout in dev, /data/kits in "
-                "production)."
-            )
-
-        for layer in self.effective_layers:
-            if _overlap(layer.path, self.private_kits_root):
-                raise ValueError(
-                    f"The folder of the kit layer {layer.name!r} "
-                    f"({layer.path}) and the one of the users' private kits, "
-                    f"QM_PRIVATE_KITS_ROOT ({self.private_kits_root}), "
-                    f"overlap. Neither may lie inside the other: whoever may "
-                    f"open the layer could read the private kits."
-                )
-        return self
-
-    @model_validator(mode="after")
-    def _validate_prompt_config(self) -> Settings:
-        """Validate the optional prompts-catalog layer configuration.
-
-        Unlike kits, prompts remain valid with **zero** layers configured
-        (no ``prompt_layers_file``, no ``prompts_root``) — the caller's
-        private overlay alone is a legitimate steady state that needs no
-        operator config. So this only parses/validates
-        ``prompt_layers_file`` when it is actually set; there is no
-        "at least one of prompts_root/prompt_layers_file" requirement.
-        """
-        if self.prompt_layers_file is not None:
-            self._prompt_file_layers = load_layers_from_toml(
-                self.prompt_layers_file, kits=False
-            )
-        return self
-
-    @model_validator(mode="after")
     def _load_pin_profiles(self) -> Settings:
         """Parse ``pin_profiles_file`` once, so a broken file stops startup."""
         if self.pin_profiles_file is not None:
@@ -1038,74 +744,15 @@ class Settings(BaseSettings):
         return self._pin_profiles
 
     @property
-    def effective_layers(self) -> list[KitLayerConfig]:
-        """
-        Return the ordered list of kit layers (base → overlay, last =
-        highest priority).
-
-        Precedence: layers from ``kit_layers_file`` (TOML) win; failing that,
-        ``kits_root`` is wrapped in a single ``"default"`` layer for
-        single-root deployments.
-
-        :returns: Non-empty list of :class:`KitLayerConfig`, lowest
-            priority first.
-        """
-        if self._file_layers is not None:
-            return self._file_layers
-        # kits_root is guaranteed non-None here by the model validator
-        return [KitLayerConfig(name="default", path=self.kits_root)]  # type: ignore[arg-type]
-
-    @property
     def all_roles(self) -> frozenset[str]:
         """
         Return every role this deployment gives a meaning to.
 
         The user of a server without sign-in holds them all.
 
-        :returns: The editor and admin role, the roles that may create
-            spaces and the roles of all teams.
+        :returns: The admin role and the roles that may create spaces.
         """
-        teams = {layer.role for layer in self.effective_layers if layer.role}
-        named = {self.editor_role, self.admin_role}
-        return frozenset(named | self.space_creator_roles | teams)
-
-    @property
-    def effective_prompt_layers(self) -> list[KitLayerConfig]:
-        """
-        Return the ordered list of prompt layers (base → overlay), or ``[]``.
-
-        Mirrors :attr:`effective_layers`'s precedence (``prompt_layers_file``
-        wins, else ``prompts_root`` is wrapped in a single ``"default"``
-        layer) but, unlike kits, returns an **empty list** rather than
-        raising when neither is configured — a deployment served purely by
-        each caller's private overlay is a valid steady state.
-
-        :returns: Possibly-empty list of :class:`KitLayerConfig`, lowest
-            priority first.
-        """
-        if self._prompt_file_layers is not None:
-            return self._prompt_file_layers
-        if self.prompts_root is not None:
-            return [KitLayerConfig(name="default", path=self.prompts_root)]
-        return []
-
-    def require_catalog_folders(self) -> None:
-        """
-        Raise ValueError if the folder of a kit or prompt layer is missing.
-
-        Called when the server starts, not when the settings are read, so
-        that offline commands work without the catalog.
-        """
-        for kind, layers in (
-            ("kit", self.effective_layers),
-            ("prompt", self.effective_prompt_layers),
-        ):
-            for layer in layers:
-                if not layer.path.is_dir():
-                    raise ValueError(
-                        f"The folder of the {kind} layer {layer.name!r} "
-                        f"({layer.path}) does not exist."
-                    )
+        return self.space_creator_roles | {self.admin_role}
 
     def version_policy(self) -> dict[str, dict[str, Any]]:
         """

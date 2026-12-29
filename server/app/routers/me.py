@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from app.authz import is_admin, is_editor, may_create_spaces
+from app.authz import is_admin, may_create_spaces
 from app.identity import current_label, current_sub
 from app.media_types import VendorJSONResponse, require_vendor_accept
 
@@ -29,14 +29,12 @@ def get_me() -> dict[str, Any]:
     """
     Return who the caller is and what their roles let them do.
 
-    ``admin`` allows changing what belongs to everybody. ``editor`` allows
-    changing the rules of the caller's own teams, and nothing without a
-    team. All rights are false for an agent, whatever its owner may do.
+    ``admin`` allows changing what belongs to everybody. All rights are false
+    for an agent, whatever its owner may do.
     """
     return {
         "sub": current_sub() or "",
         "label": current_label() or "",
         "admin": is_admin(),
-        "editor": is_editor(),
         "may_create_spaces": may_create_spaces(),
     }

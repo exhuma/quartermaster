@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from app.catalog_check import main
-from app.skills import catalog as skills_catalog
 
 _ALPHA = "Terraform infrastructure modules for cloud networking and storage"
 _BETA = "Kubernetes operators for stateful database clusters on bare metal"
@@ -44,13 +43,10 @@ def _kit(
 
 @pytest.fixture()
 def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """An empty catalog; the command's settings override is undone after."""
+    """An empty catalog."""
     root = tmp_path / "kits"
     root.mkdir()
-    for target in ("app.kits.get_settings", "app.private_kits.get_settings"):
-        monkeypatch.setattr(target, lambda: None)
     monkeypatch.delenv("QM_KNOWN_TOOLS_FILE", raising=False)
-    skills_catalog.clear_cache()
     return root
 
 
@@ -107,7 +103,7 @@ def test_broken_index_is_an_error(catalog, capsys) -> None:
     code, report = _run(catalog, capsys)
 
     assert code == 1
-    assert _codes(report, "errors") == [("broken", "load")]
+    assert _codes(report, "errors") == [("broken/v1", "broken-kit")]
     assert report["errors"][0]["message"]
 
 
@@ -127,39 +123,34 @@ def test_domain_problems_are_errors(catalog, capsys) -> None:
 
     assert code == 1
     assert _codes(report, "errors") == [
-        ("malformed", "load"),
-        ("operators", "unknown-domain"),
+        ("malformed/v1", "broken-kit"),
+        ("*", "unknown-domain"),
     ]
-    assert report["errors"][1]["message"].endswith(": baking")
+    assert "declares: baking;" in report["errors"][1]["message"]
 
 
 def test_rules_problems_are_reported(catalog, capsys) -> None:
     """
-    Ensure the rules file is checked: a malformed part and offering a kit the
-    layer does not hold are errors; a mandatory name no kit here holds, and
-    always_select, are warnings.
+    Ensure the rules file is checked: a malformed part and naming a kit the
+    folder does not hold are errors; always_select is a warning.
     """
     _kit(catalog, "infra", _ALPHA, manifest={"always_select": True})
     (catalog / "catalog.toml").write_text(
-        'mandatory = ["infra", "elsewhere", "other-team/kit"]\n'
+        'mandatory = ["infra", "elsewhere"]\n'
         "[offer]\nghost = 2026-12-01\n[domains.Bad]\n"
     )
 
-    code, report = _run(catalog, capsys, "--team", "design")
-    _, company = _run(catalog, capsys)
+    code, report = _run(catalog, capsys)
 
     assert code == 1
-    assert "ignores 'offer'" in company["errors"][1]["message"]
     assert _codes(report, "errors") == [
-        ("*", "catalog"),
-        ("ghost", "offer-unknown-kit"),
+        ("catalog.toml", "catalog-file"),
+        ("catalog.toml", "unknown-kit"),
     ]
-    assert "ignores 'domains'" in report["errors"][0]["message"]
-    assert _codes(report, "warnings")[:2] == [
-        ("elsewhere", "mandatory-unknown"),
-        ("infra", "manifest-keys"),
-    ]
-    assert "'mandatory' in catalog.toml" in report["warnings"][1]["message"]
+    assert "domains" in report["errors"][0]["message"]
+    assert "elsewhere, ghost" in report["errors"][1]["message"]
+    [warning] = report["warnings"]
+    assert "'mandatory' in catalog.toml" in warning["message"]
 
 
 def test_unservable_majors_are_errors(catalog, capsys) -> None:
@@ -176,9 +167,9 @@ def test_unservable_majors_are_errors(catalog, capsys) -> None:
 
     assert code == 1
     errors = {(f["kit"], f["code"]): f["message"] for f in report["errors"]}
-    assert "invalid name" in errors[("Bad_Name", "skill")]
+    assert "cannot be the name" in errors[("Bad_Name", "kit-name")]
     assert "SKILL.md" in errors[("clash", "skill")]
-    assert ("badjson", "manifest") in errors
+    assert ("badjson/v1", "broken-kit") in errors
 
 
 def test_warnings_for_manifest_and_description(
@@ -211,7 +202,7 @@ def test_warnings_for_manifest_and_description(
     assert code == 0
     assert report["errors"] == []
     assert set(_codes(report, "warnings")) == {
-        ("infra", "manifest-keys"),
+        ("*", "ignored-keys"),
         ("short", "description-short"),
         ("long", "description-truncated"),
         ("tools", "unknown-tools"),
@@ -268,4 +259,4 @@ def test_empty_catalog_is_an_error(catalog, capsys) -> None:
     code, report = _run(catalog, capsys)
 
     assert code == 1
-    assert _codes(report, "errors") == [("*", "empty")]
+    assert _codes(report, "errors") == [("*", "no-content")]

@@ -13,7 +13,6 @@ from turnstile.identity import Caller, Principal
 from app.identity import reset_caller, set_caller
 
 ADMIN = "ai-skill-admin"
-EDITOR = "ai-skill-editor"
 
 
 def set_identity(

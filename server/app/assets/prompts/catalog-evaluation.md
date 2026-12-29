@@ -26,11 +26,11 @@ server that lacks them.
    Do NOT assume `python` or a Quartermaster checkout exists in your
    environment — run it via `docker` (or `podman`), which needs neither:
    ```
-   docker run --rm --cpus 2 --memory 2g -v "<catalog-root>:/data/kits" -e QM_KITS_ROOT=/data/kits ghcr.io/exhuma/quartermaster:alpha python -m app.eval --cases all
+   docker run --rm --cpus 2 --memory 2g -v "<catalog-root>:/data/kits" ghcr.io/exhuma/quartermaster:alpha python -m app.eval --kits-root /data/kits --cases all
    ```
    Only if you already have a Quartermaster **source checkout** with Python and
    its dependencies installed may you instead run it directly:
-   `QM_KITS_ROOT=<catalog-root> python -m app.eval --cases all`.
+   `python -m app.eval --kits-root <catalog-root> --cases all`.
 
    The run is resource-heavy; `--cpus 2 --memory 2g` caps it (drop the flags for
    full power). Add `--json` to capture the report, `--limit N` for a quick
@@ -75,7 +75,7 @@ server that lacks them.
    why, and the concrete description edits you recommend — and offer to apply
    an edit and re-run (capture a baseline first, per step 5, so you can diff
    the effect).
-4. To exercise real user phrasing, add an `eval-cases.yaml` at the catalog root
+4. To exercise real user phrasing, add an `eval-cases.yaml` to the catalog
    with natural-language tasks in *your* domain and the kits you expect, then
    re-run. Schema:
    ```
@@ -88,9 +88,9 @@ server that lacks them.
    current directory too (`-v "$PWD:/work"`) so the baseline file is reachable
    inside the container on the second run:
    ```
-   docker run --rm -v "<catalog-root>:/data/kits" -v "$PWD:/work" -e QM_KITS_ROOT=/data/kits ghcr.io/exhuma/quartermaster:alpha python -m app.eval --json > before.json
+   docker run --rm -v "<catalog-root>:/data/kits" -v "$PWD:/work" ghcr.io/exhuma/quartermaster:alpha python -m app.eval --kits-root /data/kits --json > before.json
    # …edit a kit's summary or section glosses…
-   docker run --rm -v "<catalog-root>:/data/kits" -v "$PWD:/work" -e QM_KITS_ROOT=/data/kits ghcr.io/exhuma/quartermaster:alpha python -m app.eval --baseline /work/before.json
+   docker run --rm -v "<catalog-root>:/data/kits" -v "$PWD:/work" ghcr.io/exhuma/quartermaster:alpha python -m app.eval --kits-root /data/kits --baseline /work/before.json
    ```
    (With a local checkout: `python -m app.eval --kits-root <root> --json >
    before.json`, then `… --baseline before.json`.) The diff names cases that
@@ -99,7 +99,7 @@ server that lacks them.
 6. Iterate: sharpen the summaries and glosses until the failing cases and the
    interference you care about are gone.
 
-A running Quartermaster instance can also evaluate the catalog it currently
-serves — via the `evaluate_catalog` tool (one call returns the report) or the
+A running Quartermaster instance can also evaluate the kits of your spaces —
+via the `evaluate_catalog` tool (one call returns the report) or the
 `POST /api/eval/resolution` job. Use those for a deployed catalog's health; use
 the local run above for kits you are still authoring.

@@ -318,7 +318,6 @@ def test_a_server_without_sign_in_has_no_abandoned_space(
     """Ensure the one user of such a server counts as there, although they
     never sign in."""
     monkeypatch.setenv("QM_AUTH_DISABLED", "true")
-    monkeypatch.setenv("QM_KITS_ROOT", str(tmp_path))
     monkeypatch.setenv("QM_DATABASE_PATH", str(tmp_path / "db"))
     from app.database import prepare_database
     from app.main import create_app

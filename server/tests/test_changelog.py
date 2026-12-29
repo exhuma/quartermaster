@@ -17,13 +17,11 @@ from app.config import get_settings
 
 
 def _make_client(monkeypatch, tmp_path: Path) -> TestClient:
-    kits = tmp_path / "kits"
-    kits.mkdir()
     env = {
         "OIDC_ISSUER": "https://auth.example.com/realms/master",
         "OIDC_AUDIENCE": "quartermaster",
         "RESOURCE_BASE_URL": "https://x.example.com",
-        "KITS_ROOT": str(kits),
+        "DATABASE_PATH": str(tmp_path / "quartermaster.db"),
         "WEBUI_DIST": "/nonexistent",
     }
     for key, value in env.items():

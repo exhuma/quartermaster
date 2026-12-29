@@ -20,19 +20,15 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app import session_ledger
+from app.config import get_settings
 from app.database import prepare_database
+from tests.catalogs import Spaces, signed_in
 from tests.space_people import Person
 
-# The kit catalog is external and QM_KITS_ROOT is required (no in-repo
-# fallback). app.main builds the app, which
-# needs QM_KITS_ROOT, at import time, so provide a throwaway catalog dir for
-# the whole session before any test module imports the app. Individual
-# tests still override QM_KITS_ROOT via monkeypatch as needed.
-os.environ.setdefault(
-    "QM_KITS_ROOT", tempfile.mkdtemp(prefix="quartermaster-test-kits-")
-)
-# create_app() refuses to start on invalid settings, so the session needs a
-# minimal valid configuration (placeholder IdP; nothing contacts it).
+# app.main builds the app at import time and refuses invalid settings, so the
+# session needs a minimal valid configuration (placeholder IdP; nothing contacts
+# it).
 os.environ.setdefault("QM_OIDC_ISSUER", "https://auth.example.test")
 os.environ.setdefault("QM_OIDC_AUDIENCE", "test")
 os.environ.setdefault("QM_OIDC_CLIENT_ID", "quartermaster-web")
@@ -200,25 +196,33 @@ def provider(
 
 
 @pytest.fixture()
+def spaces(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Spaces]:
+    """Spaces with sources, and somebody who reads them all calling."""
+    database = tmp_path / "database" / "quartermaster.db"
+    monkeypatch.setenv("QM_DATABASE_PATH", str(database))
+    monkeypatch.setenv("QM_EMBEDDINGS_ENABLED", "false")
+    get_settings.cache_clear()
+    prepare_database(database)
+    session_ledger.reset_for_tests()
+    with signed_in():
+        yield Spaces(tmp_path / "sources")
+    get_settings.cache_clear()
+
+
+@pytest.fixture()
 def full_app(
     tmp_path: Path, provider: Any, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[FastAPI]:
-    """The production application over empty catalogs."""
-    (tmp_path / "kits").mkdir()
-    (tmp_path / "prompts").mkdir()
+    """The production application without any spaces."""
     for key, value in {
         "OIDC_ISSUER": provider.keycloak,
         "OIDC_AUDIENCE": "quartermaster",
-        "KITS_ROOT": str(tmp_path / "kits"),
-        "PRIVATE_KITS_ROOT": str(tmp_path / "private-kits"),
-        "PROMPTS_ROOT": str(tmp_path / "prompts"),
-        "PRIVATE_PROMPTS_ROOT": str(tmp_path / "private-prompts"),
         "METRICS_LOCAL_DB_PATH": str(tmp_path / "metrics.db"),
+        "CLIENT_REGISTRY_PATH": str(tmp_path / "clients.json"),
         "EMBEDDINGS_ENABLED": "false",
         "WEBUI_DIST": "/nonexistent",
     }.items():
         monkeypatch.setenv(f"QM_{key}", value)
-    from app.config import get_settings
     from app.main import create_app
 
     get_settings.cache_clear()

@@ -6,6 +6,14 @@ The rules come from the library ``purveyor``, which owns the tables
 what only this application knows.
 """
 
+from purveyor.spaces.service import SpacePolicy
+
+#: The kits and prompts of the space reach the agents of whoever has it. The
+#: library adds a permission of its own, to manage the space.
+READ = "read"
+
+POLICY = SpacePolicy(permissions=frozenset({READ}))
+
 #: Where the runners, which read the sources of spaces, ask for work. The
 #: library checks their tokens itself, so nothing of ours stands in front.
 RUNNER_PREFIX = "/api/runner"

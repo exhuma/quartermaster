@@ -1,10 +1,10 @@
 """
 A kit someone may not see does not exist for them, on any surface.
 
-The same requests go to two servers: one with the catalog of a team the caller
-is not in, one that has no such layer. Every answer must be the same, status,
-headers and body, errors included. Requests name the hidden layer and its kits
-wherever they can.
+The same requests go to two servers: one with a space the caller is not in, one
+that has no such space. Every answer must be the same, status, headers and
+body, errors included. Requests name the hidden space and its kits wherever
+they can.
 
 The surfaces are read from the running application: every REST route, MCP
 tool, prompt, resource and skill. One that these tests do not know how to call
@@ -16,12 +16,10 @@ kit.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import itertools
 import json
 import logging
 import re
-import shutil
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -37,38 +35,33 @@ from fastmcp.skills.client import SkillsClientExtension
 
 from app import retrieval_index, session_ledger
 from app.config import get_settings
+from app.database import prepare_database
 from app.main import create_app, mcp
 from app.media_types import VENDOR_MEDIA_TYPE
 from app.observability import local_store
-from app.skills import catalog as skills_catalog
-from tests.callers import ADMIN, EDITOR
-from tests.team_catalogs import configure_layers, signed_in, write_kit
+from tests.callers import ADMIN
+from tests.catalogs import Spaces, signed_in, write_kit, write_prompt
 from tests.word_embedder import WordEmbedder
 
 MARK = "qzxhidden"
-LAYER = f"{MARK}-team"
+SPACE = f"{MARK}-space"
 KIT = f"{MARK}-kit"
-#: Held by the company-wide layer and, with other content, by the hidden one.
+#: In a space everybody here reads and, with other content, in the hidden one.
 TWIN = "base-kit"
 
 NO_ID = "00000000-0000-0000-0000-000000000000"
 NO_TRANSIT = "Planning dinners for a private household."
 
-MEMBER = (f"{MARK}-role", EDITOR)
+#: The roles of an outsider, and the spaces they read.
 OUTSIDERS = {
-    "in no team": (),
-    "admin and editor in no team": (ADMIN, EDITOR),
-    "editor in another team": ("events-role", EDITOR),
+    "in other spaces": ((), ("company", "events")),
+    "admin in another space": ((ADMIN,), ("company",)),
 }
 
 KIT_NAMES = (KIT, TWIN, f"{MARK}-broken", "no-such-kit")
 
 #: Values for path and query parameters, by name.
 PARAMETERS: dict[str, tuple[str, ...]] = {
-    "layer_id": (LAYER,),
-    "team_id": (LAYER,),
-    "address": (KIT, f"{LAYER}/{KIT}", TWIN),
-    "kit": (KIT, TWIN),
     "name": KIT_NAMES,
     "version": ("v1",),
     "section_id": ("rules",),
@@ -78,14 +71,13 @@ PARAMETERS: dict[str, tuple[str, ...]] = {
     "granularity": ("day",),
     "limit": ("50",),
     "q": (f"always {MARK}", KIT),
-    "task": (f"always {MARK} when you prepare a base", f"use {LAYER}/{KIT}"),
+    "task": (f"always {MARK} when you prepare a base", f"use {SPACE}/{KIT}"),
     "client_id": (KIT,),
     "job_id": ("{job_id}",),
     "path": (KIT,),
-    # A space holds no kits of a layer: what it may show is in test_spaces.py.
-    "space": (LAYER,),
+    "space": (SPACE, "company", "no-such-space"),
     "user_id": (KIT,),
-    "role": (MEMBER[0],),
+    "role": (f"{MARK}-role",),
     "invitation_id": (NO_ID,),
     "source_id": (NO_ID,),
     "runner_id": (NO_ID,),
@@ -94,16 +86,15 @@ PARAMETERS: dict[str, tuple[str, ...]] = {
 #: A body for each route taking one, by method and the end of its path.
 BODIES: dict[tuple[str, str], Any] = {
     ("POST", "/eval/resolution"): {"cases": "all"},
-    ("PUT", "/subscriptions/{address:path}"): {"version": "v1"},
     ("POST", "/kit-suggestions"): {
         "task": f"always {MARK} when you prepare a base",
         "context": NO_TRANSIT,
     },
     ("POST", "/clients"): {"user_agent": KIT},
-    # No valid names: the two servers share a database.
-    ("POST", "/spaces"): {"slug": f"-{LAYER}", "name": LAYER},
+    # No valid name, or it would show that the name is taken.
+    ("POST", "/spaces"): {"slug": f"-{SPACE}", "name": SPACE},
     ("PUT", "/spaces/{space}"): {
-        "name": LAYER,
+        "name": SPACE,
         "description": "",
         "accepts_shared_runners": True,
     },
@@ -114,33 +105,37 @@ BODIES: dict[tuple[str, str], Any] = {
     ("POST", "/memberships"): {"token": KIT},
     ("PUT", "/manager"): {"user_id": KIT},
     ("POST", "/sources"): {
-        "name": LAYER,
+        "name": SPACE,
         "adapter": "folder",
         "settings": {"folder": KIT},
     },
     ("PUT", "/sources/{source_id}"): {
-        "name": LAYER,
+        "name": SPACE,
         "settings": {"folder": KIT},
     },
     ("PUT", "/source-order"): {"order": []},
-    ("POST", "/runners"): {"name": LAYER},
+    ("POST", "/runners"): {"name": SPACE},
     ("POST", "/shared-runners"): {"name": ""},
 }
 
-#: Figures over everybody's use of the server. They count what the hidden
-#: team does, but must not name it.
-TOTALS = ("/api/metrics/overview", "/metrics")
+#: Figures over everybody's use of the server. They count what the members of
+#: the hidden space do, but must not name it.
+TOTALS = (
+    "/api/metrics/overview",
+    "/metrics",
+    f"/api/kits/{TWIN}/version-adoption?space=company",
+)
 
 OTHER_ROUTES = (
     "/kits",
-    "/api/runner",  # knows spaces and their sources only
+    "/api/runner",  # for programs with tokens of their own
     "/api/openapi.json",
     "/api/docs",
     "/docs/oauth2-redirect",
 )
 
-_ADDRESSES = (KIT, f"{LAYER}/{KIT}", f"{LAYER}/{TWIN}", TWIN, LAYER)
-_TASKS = (f"always {MARK} when you prepare a base", f"use {LAYER}/{KIT}")
+_ADDRESSES = (KIT, f"{SPACE}/{KIT}", f"{SPACE}/{TWIN}", TWIN, SPACE)
+_TASKS = (f"always {MARK} when you prepare a base", f"use {SPACE}/{KIT}")
 
 #: Arguments for each MCP tool.
 TOOL_CALLS: dict[str, list[dict[str, Any]]] = {
@@ -153,7 +148,7 @@ TOOL_CALLS: dict[str, list[dict[str, Any]]] = {
             {"context": f"{MARK}-domain", "limit": 50},
             # Leaves out the kits of the transit domain, and counts them.
             {"context": NO_TRANSIT, "limit": 50},
-            {"pins": {f"{LAYER}/{KIT}": "v1", KIT: "v9"}, "limit": 50},
+            {"pins": {f"{SPACE}/{KIT}": "v1", KIT: "v9"}, "limit": 50},
         )
     ],
     "get_kit": [
@@ -176,7 +171,7 @@ TOOL_CALLS: dict[str, list[dict[str, Any]]] = {
     "list_prompts": [{}],
     "get_prompt": [{"name": KIT}],
     "list_catalog_prompts": [{}],
-    "get_catalog_prompt": [{"name": KIT}],
+    "get_catalog_prompt": [{"name": name} for name in _ADDRESSES],
 }
 
 Answers = dict[str, str]
@@ -191,6 +186,7 @@ class Server:
     client: TestClient
     root: Path
     provider: Any
+    spaces: Spaces
     job_id: str = ""
     people: dict[tuple[str, ...], dict[str, str]] = field(default_factory=dict)
 
@@ -216,59 +212,59 @@ class Server:
             text,
         )
 
-    def rest(self, roles: tuple[str, ...], method: str, url: str) -> Any:
-        """Send one REST request as a caller holding *roles*."""
-        return self.client.request(
-            method, url, headers=self.person(roles), json=_body(method, url)
+    def rest(self, name: str, method: str, url: str) -> Any:
+        """Send one REST request as somebody of :meth:`sign_in`."""
+        headers = self.people[name]
+        body = _body(method, url)
+        return self.client.request(method, url, headers=headers, json=body)
+
+    def sign_in(
+        self, name: str, roles: tuple[str, ...], spaces: tuple[str, ...]
+    ) -> None:
+        """Let *name* read these spaces, in the browser and through MCP."""
+        self.people[name] = self.provider.person(
+            self.client, sub=name, realm_access={"roles": list(roles)}
         )
-
-    def person(self, roles: tuple[str, ...]) -> dict[str, str]:
-        """Sign somebody with *roles* in, once."""
-        if roles not in self.people:
-            self.people[roles] = self.provider.person(
-                self.client,
-                sub="-".join(["user", *roles]),
-                realm_access={"roles": list(roles)},
-            )
-        return self.people[roles]
+        user_id = self.rest(name, "GET", "/api/me").json()["sub"]
+        for user in (name, user_id):
+            for space in spaces:
+                self.spaces.let(user, space, "read", "manage")
 
 
-def _write_catalogs(layers: dict[str, Path]) -> None:
-    write_kit(layers["company"], TWIN, "prepare a base", ("v1", "v2"))
-    _tag(layers["company"] / TWIN, "transit")
-    (layers["company"] / "catalog.toml").write_text(
+def _write_spaces(spaces: Spaces, with_hidden: bool) -> None:
+    company = spaces.folder("company")
+    write_kit(
+        company, TWIN, "prepare a base", ("v1", "v2"), domains=["transit"]
+    )
+    write_prompt(company, TWIN, "Prepare a base.")
+    (company / "catalog.toml").write_text(
         '[domains.transit]\ndescription = "Bus routes."\n'
     )
-    write_kit(layers["events"], "events-kit", "plan an event")
-    if LAYER not in layers:
+    write_kit(spaces.folder("events"), "events-kit", "plan an event")
+    spaces.sync("company")
+    spaces.sync("events")
+    if not with_hidden:
         return
-    hidden = layers[LAYER]
-    write_kit(hidden, KIT, f"{MARK} a base", ("v1", "v2"))
-    write_kit(hidden, TWIN, f"{MARK} differently", ("v1", "v2"))
-    write_kit(hidden, f"{MARK}-broken", MARK)
-    (hidden / f"{MARK}-broken/v1/instructions/index.toml").write_text(MARK)
+    hidden = spaces.folder(SPACE)
+    tags = [f"{MARK}-domain", "transit"]
+    write_kit(hidden, KIT, f"{MARK} a base", ("v1", "v2"), domains=tags)
+    write_kit(hidden, TWIN, f"{MARK} differently", ("v1", "v2"), domains=tags)
+    broken = write_kit(hidden, f"{MARK}-broken", MARK)
+    (broken / "v1/instructions/index.toml").write_text(MARK)
+    write_prompt(hidden, KIT, f"{MARK} differently")
+    write_prompt(hidden, TWIN, f"{MARK} differently")
     (hidden / "catalog.toml").write_text(
         f'mandatory = ["{KIT}"]\n{MARK}-key = 1\n\n'
-        f'[subscribe]\n"{MARK}-nobody/{KIT}" = "v1"\n\n'
         f'[domains.{MARK}-domain]\ndescription = "{MARK} work"\n'
+        f'[domains.transit]\ndescription = "{MARK} work"\n'
     )
-    manifest = {"domains": [f"{MARK}-domain"], "always_select": True}
-    for kit in (KIT, TWIN):
-        (hidden / kit / "applicability.json").write_text(json.dumps(manifest))
-        _tag(hidden / kit, f"{MARK}-domain", "transit")
-
-
-def _tag(kit: Path, *domains: str) -> None:
-    """Say that all majors of a kit are made for *domains*."""
-    for index in kit.glob("*/instructions/index.toml"):
-        index.write_text(f"domains = {list(domains)}\n{index.read_text()}")
+    assert spaces.sync(SPACE)
 
 
 def _forget() -> None:
     """Drop what the process remembers of an earlier server."""
     local_store.reset_for_tests()
     session_ledger.reset_for_tests()
-    skills_catalog.clear_cache()
     retrieval_index.clear_caches()
 
 
@@ -276,36 +272,29 @@ def _forget() -> None:
 def start(
     tmp_path: Path, provider: Any, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[Callable[[bool], Server]]:
-    """Start a server with or without the hidden layer."""
+    """Start a server with or without the hidden space."""
 
     def _start(with_hidden: bool) -> Server:
         _forget()
         root = tmp_path / ("with" if with_hidden else "without")
-        (root / "prompts").mkdir(parents=True)
-        roles: dict[str, str | None] = {
-            "company": None,
-            "events": "events-role",
-        }
-        if with_hidden:
-            roles = {"company": None, LAYER: MEMBER[0], "events": "events-role"}
-        layers = configure_layers(
-            monkeypatch,
-            root,
-            roles,
-            OIDC_ISSUER=provider.keycloak,
-            OIDC_AUDIENCE="quartermaster",
-            PROMPTS_ROOT=str(root / "prompts"),
-            PRIVATE_PROMPTS_ROOT=str(root / "private-prompts"),
-            CLIENT_REGISTRY_PATH=str(root / "clients.json"),
-            METRICS_LOCAL_DB_PATH=str(root / "metrics.db"),
-            METRICS_PROMETHEUS_ENABLED="true",
-            METRICS_ALLOW_ANONYMOUS="true",
-            SKILLS_LISTING="all",
-            WEBUI_DIST="/nonexistent",
-            EMBEDDINGS_CACHE_DIR=str(root / "embeddings"),
-        )
+        for name, value in {
+            "OIDC_ISSUER": provider.keycloak,
+            "OIDC_AUDIENCE": "quartermaster",
+            "DATABASE_PATH": str(root / "quartermaster.db"),
+            "CLIENT_REGISTRY_PATH": str(root / "clients.json"),
+            "METRICS_LOCAL_DB_PATH": str(root / "metrics.db"),
+            "METRICS_PROMETHEUS_ENABLED": "true",
+            "METRICS_ALLOW_ANONYMOUS": "true",
+            "SKILLS_LISTING": "all",
+            "WEBUI_DIST": "/nonexistent",
+            "EMBEDDINGS_CACHE_DIR": str(root / "embeddings"),
+        }.items():
+            monkeypatch.setenv(f"QM_{name}", value)
+        get_settings.cache_clear()
+        prepare_database(root / "quartermaster.db")
         WordEmbedder.install(monkeypatch)
-        _write_catalogs(layers)
+        spaces = Spaces(root / "sources")
+        _write_spaces(spaces, with_hidden)
         app = create_app()
         client = TestClient(
             app,
@@ -313,8 +302,8 @@ def start(
         )
         # mcp.http_app's lifespan cannot run twice, so only the store starts.
         local_store.init(get_settings())
-        server = Server(app, client, root, provider)
-        _be_busy(server)
+        server = Server(app, client, root, provider, spaces)
+        _be_busy(server, (SPACE,) if with_hidden else ())
         return server
 
     # Failed calls log a traceback each, which takes longer than the calls.
@@ -325,11 +314,12 @@ def start(
     get_settings.cache_clear()
 
 
-def _be_busy(server: Server) -> None:
+def _be_busy(server: Server, spaces: tuple[str, ...]) -> None:
     """Let a member use everything first, so caches and metrics are full."""
-    with signed_in(*MEMBER, sub="the-member"):
+    server.sign_in("member", (), ("company", *spaces))
+    with signed_in("member"):
         asyncio.run(_mcp_answers(server))
-    job = server.rest(MEMBER, "POST", "/api/eval/resolution").json()
+    job = server.rest("member", "POST", "/api/eval/resolution").json()
     server.job_id = job["job_id"]
 
 
@@ -386,9 +376,9 @@ def _requests(app: FastAPI) -> list[tuple[str, str, str]]:
                 if route.body_field is not None:
                     assert _body(method, url), f"add {route.path} to BODIES"
                 found.append((method, route.path, url))
-        # A team's kit in place of a bare name.
-        if "{name}" in route.path and "{layer_id}" not in route.path:
-            chosen["name"] = f"{LAYER}/{KIT}"
+        # An address in place of a bare name.
+        if "{name}" in route.path:
+            chosen["name"] = f"{SPACE}/{KIT}"
             found.append((method, route.path, _fill(route.path, chosen)))
     return sorted(found, key=lambda r: (r[0] != "GET", r[0] == "DELETE"))
 
@@ -412,25 +402,29 @@ def _fill(path: str, values: dict[str, str]) -> str:
     return f"{url}?{query}" if query else url
 
 
-def _rest_answers(server: Server, roles: tuple[str, ...]) -> Answers:
+def _rest_answers(server: Server, name: str) -> Answers:
     """Return the answer to every REST request, by method and URL."""
     answers: Answers = {}
     for method, path, url in _requests(server.app):
         sent = url.replace("%7Bjob_id%7D", "{job_id}")
         sent = sent.replace("{job_id}", server.job_id)
-        response = server.rest(roles, method, sent)
+        response = server.rest(name, method, sent)
         if path == "/api/eval/resolution":
-            response = _finished(server, roles, response.json()["job_id"])
+            response = _finished(server, name, response.json()["job_id"])
+        body = server.text(response.text)
+        if path.endswith("/members") and response.is_success:
+            # They come in the order of their random ids.
+            body = str(sorted(str(member) for member in json.loads(body)))
         answers[f"{method} {url}"] = server.text(
-            [response.status_code, dict(response.headers), response.text]
+            [response.status_code, dict(response.headers), body]
         )
     return answers
 
 
-def _finished(server: Server, roles: tuple[str, ...], job_id: str) -> Any:
+def _finished(server: Server, name: str, job_id: str) -> Any:
     """Wait for an evaluation and return the answer with its report."""
     for _ in range(200):
-        response = server.rest(roles, "GET", f"/api/eval/resolution/{job_id}")
+        response = server.rest(name, "GET", f"/api/eval/resolution/{job_id}")
         if response.json()["status"] in ("completed", "failed"):
             return response
         time.sleep(0.05)
@@ -506,35 +500,23 @@ async def _constant(value: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def _everything(server: Server, roles: tuple[str, ...]) -> Answers:
-    with signed_in(*roles, sub="the-outsider"):
-        answers = asyncio.run(_mcp_answers(server))
-    return {
-        **answers,
-        **_rest_answers(server, roles),
-    }
-
-
-def _files(folder: Path) -> dict[str, str]:
-    return {
-        str(path.relative_to(folder)): hashlib.sha256(
-            path.read_bytes()
-        ).hexdigest()
-        for path in folder.rglob("*")
-        if path.is_file()
-    }
-
-
-@pytest.mark.parametrize("roles", OUTSIDERS.values(), ids=OUTSIDERS)
-def test_a_hidden_layer_is_as_if_it_did_not_exist(
-    start: Callable[[bool], Server], roles: tuple[str, ...]
+@pytest.mark.parametrize(("roles", "spaces"), OUTSIDERS.values(), ids=OUTSIDERS)
+def test_a_hidden_space_is_as_if_it_did_not_exist(
+    start: Callable[[bool], Server],
+    roles: tuple[str, ...],
+    spaces: tuple[str, ...],
 ) -> None:
     """Ensure every surface answers an outsider the same with and without
-    the hidden layer, and that nothing they send changes it."""
-    without = _everything(start(False), roles)
-    server = start(True)
-    before = _files(server.root / LAYER)
-    answers = _everything(server, roles)
+    the hidden space."""
+
+    def everything(server: Server) -> Answers:
+        server.sign_in("outsider", roles, spaces)
+        with signed_in("outsider", *roles):
+            answers = asyncio.run(_mcp_answers(server))
+        return {**answers, **_rest_answers(server, "outsider")}
+
+    without = everything(start(False))
+    answers = everything(start(True))
 
     assert answers.keys() == without.keys()
     totals = {k for k in answers if any(t in k for t in TOTALS)}
@@ -549,49 +531,14 @@ def test_a_hidden_layer_is_as_if_it_did_not_exist(
     left_out = [a for r, a in answers.items() if NO_TRANSIT in r]
     assert left_out
     assert all("left_out_by_context" in answer for answer in left_out)
-    assert _files(server.root / LAYER) == before
-
-
-def test_no_agent_hears_of_an_offer(start: Callable[[bool], Server]) -> None:
-    """Ensure an offer nobody subscribed to changes no answer of MCP,
-    and over REST only those people read offers from."""
-    roles = ("events-role", EDITOR)
-
-    def ask(server: Server) -> tuple[Answers, Answers]:
-        with signed_in(*roles, sub="the-outsider"):
-            agents = asyncio.run(_mcp_answers(server))
-        reads = {
-            url: server.text(server.rest(roles, method, url).text)
-            for method, _, url in _requests(server.app)
-            if method == "GET" and not any(t in url for t in TOTALS)
-        }
-        return agents, reads
-
-    without, reads_without = ask(start(False))
-    server = start(True)
-    rules = server.root / LAYER / "catalog.toml"
-    rules.write_text(f"{rules.read_text()}\n[offer]\n{KIT} = 2026-12-01\n")
-    agents, reads = ask(server)
-
-    assert agents == without
-    different = {url for url in reads if reads[url] != reads_without[url]}
-    kit = f"/api/kits/layers/{LAYER}/{KIT}"
-    assert {"/api/offers", kit} <= different
-    assert not {
-        url
-        for url in different
-        if url != "/api/offers"
-        and not url.startswith((kit, "/api/kit-suggestions"))
-        and f"{LAYER}/{KIT}" not in url
-    }
 
 
 def test_a_member_sees_the_kit_everywhere(
     start: Callable[[bool], Server],
 ) -> None:
-    """Ensure the requests above do reach the hidden kit for its team."""
+    """Ensure the requests above do reach the hidden kits for a member."""
     server = start(True)
-    with signed_in(*MEMBER, sub="another-member"):
+    with signed_in("member"):
         answers = asyncio.run(_mcp_answers(server))
 
     def unseen(asked: Answers, *about: str) -> set[str]:
@@ -603,44 +550,40 @@ def test_a_member_sees_the_kit_everywhere(
             and not re.search(f"{MARK} (a|differently|work)", answer)
         }
 
-    team_kits = (f"{LAYER}/{KIT}", f"{LAYER}/{TWIN}")
-    for address in team_kits:
+    for address in (KIT, f"{SPACE}/{KIT}", f"{SPACE}/{TWIN}"):
         assert not unseen(answers, f'"name": "{address}", "', "v1")
         assert not unseen(answers, f'get_kit {{"name": "{address}"}}')
+        assert not unseen(
+            answers, f'get_catalog_prompt {{"name": "{address}"}}'
+        )
         assert not unseen(answers, f"read skill://v1/{address}/SKILL.md")
         assert not unseen(answers, f"read skill://v1/{address}/more.md")
         assert not unseen(answers, f"skill skill://v1/{address}/SKILL.md")
     assert all(NO_TRANSIT in r for r in unseen(answers, "resolve_kits"))
     assert not unseen(answers, "search_kit_content", "always")
-    for listing in ("evaluate_catalog", "list resources", "list skills"):
-        assert any(KIT in a for r, a in answers.items() if listing in r)
+    for listing in (
+        "evaluate_catalog",
+        "list resources",
+        "list skills",
+        "list prompts",
+        "list_catalog_prompts",
+    ):
+        assert any(KIT in a for r, a in answers.items() if listing in r), (
+            listing
+        )
 
-    # Its broken kit makes the listing of the layer itself fail.
-    shutil.rmtree(server.root / LAYER / f"{MARK}-broken")
     reads = [
         url
         for method, path, url in _requests(server.app)
         if method == "GET"
-        and path.startswith(("/api/kits/", "/api/search", "/api/kit-sugg"))
-        and not re.search(
-            f"/{MARK}-broken|no-such-kit|/{TWIN}|kits/{LAYER}/", url
+        and path.startswith(
+            ("/api/kits", "/api/prompts", "/api/search", "/api/spaces/{space}")
         )
+        and KIT in url
+        and not re.search("no-such-|space=company|spaces/company", url)
     ]
-    assert len(reads) > 15
-    for url in [*reads, "/api/kits", "/api/metrics/overview"]:
-        response = server.rest(MEMBER, "GET", url)
-        assert response.status_code == 200, url
-        # The versions are the kit's, but do not name it.
-        assert MARK in response.text or url.endswith("/versions"), url
-
-    for url in (
-        f"/api/teams/{LAYER}",
-        f"/api/teams/{LAYER}/mandatory-candidates",
-    ):
-        response = server.rest(MEMBER, "GET", url)
-        assert response.status_code == 200, url
-    page = server.rest(MEMBER, "GET", f"/api/teams/{LAYER}").json()
-    assert [e["address"] for e in page["agents_get"]["mandatory"]] == [KIT]
-    assert [
-        t["id"] for t in server.rest(MEMBER, "GET", "/api/teams").json()
-    ] == [LAYER]
+    assert len(reads) == 8
+    for url in [*reads, "/api/kits", "/api/prompts", "/api/metrics/overview"]:
+        response = server.rest("member", "GET", url)
+        assert response.status_code == 200, (url, response.text)
+        assert MARK in response.text, url

@@ -11,7 +11,7 @@ import threading
 
 from app import session_ledger
 from app.session_ledger import SessionDeliveryLedger
-from tests.team_catalogs import signed_in
+from tests.catalogs import signed_in
 
 
 def test_records_then_filters_as_already_delivered() -> None:
@@ -151,9 +151,9 @@ def test_a_session_is_kept_per_caller() -> None:
     """Ensure nobody learns, or misses, what another caller was sent under
     the same session id."""
     ledger = SessionDeliveryLedger()
-    with signed_in(sub="ada"):
+    with signed_in("ada"):
         ledger.record_delivered("s", "kit", "v1", ["a"], now=1.0)
-    with signed_in(sub="bob"):
+    with signed_in("bob"):
         assert ledger.filter_already_delivered(
             "s", "kit", "v1", ["a"], now=2.0
         ) == (["a"], [])
