@@ -75,7 +75,7 @@ spaces = ["platform"]
 ```
 
 `spaces` has the short names of spaces, or `"*"` for all.
-The [documentation of the runner](https://github.com/exhuma/purveyor/blob/v0.2.0/docs/runner.md)
+The [documentation of the runner](https://github.com/exhuma/purveyor/blob/v0.3.0/docs/runner.md)
 describes the complete format.
 
 1. Mount the file and the folders it names read-only.
@@ -149,7 +149,7 @@ The runner connects to Quartermaster, never the other way round.
    docker run --detach --restart unless-stopped --name runner \
      --env PURVEYOR_RUNNER_SERVER=https://qm.example.com/api/runner \
      --env PURVEYOR_RUNNER_TOKEN=<token> \
-     ghcr.io/exhuma/purveyor-runner:0.2.0
+     ghcr.io/exhuma/purveyor-runner:0.3.0
    ```
 
 **Check:** the log of the runner shows `Registered`, and the page shows the
