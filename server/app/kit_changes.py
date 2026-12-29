@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 
+from app.catalog.errors import CatalogNotFoundError
 from app.visibility import VisibleKit
 
 
@@ -110,10 +111,10 @@ def compare_kit_versions(
             ``True`` when any change section contains keywords
             suggesting an impact on end-users.
 
-    :raises FileNotFoundError: If the kit has no ``CHANGELOG.md``.
+    :raises CatalogNotFoundError: If the kit has no ``CHANGELOG.md``.
     """
     if kit.kit.changelog is None:
-        raise FileNotFoundError(
+        raise CatalogNotFoundError(
             f"No CHANGELOG.md found for kit {kit.address!r}"
         )
 

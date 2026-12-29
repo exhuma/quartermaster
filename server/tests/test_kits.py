@@ -198,14 +198,6 @@ def test_compare_kit_versions(
     assert result["user_facing_warning"] is user_facing
 
 
-def test_compare_needs_a_changelog(root: Path) -> None:
-    """Ensure a kit without a changelog is told apart from one without
-    changes."""
-    (root / "alpha" / "CHANGELOG.md").unlink()
-    with pytest.raises(FileNotFoundError):
-        compare_kit_versions(_kit(root), "v1", "v2")
-
-
 # --- applicability.json -----------------------------------------------------
 
 

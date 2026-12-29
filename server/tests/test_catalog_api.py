@@ -68,6 +68,18 @@ def test_kits(client: TestClient) -> None:
     assert [c["version"] for c in compared["changes"]] == ["v2"]
 
 
+def test_a_comparison_needs_a_changelog(
+    spaces: Spaces, client: TestClient
+) -> None:
+    """Ensure a kit without a changelog is told apart from one without
+    changes, and is no failure of the server."""
+    (write_kit(spaces.folder(), "tone") / "CHANGELOG.md").unlink()
+    spaces.sync()
+    answer = client.get("/api/kits/tone/compare?from=v1&to=v2")
+    assert answer.status_code == 404
+    assert "CHANGELOG.md" in answer.json()["detail"]
+
+
 def test_a_broken_kit_has_a_page_that_says_why(client: TestClient) -> None:
     """Ensure its manager finds out more than that it is missing."""
     detail = client.get("/api/kits/broken")

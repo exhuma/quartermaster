@@ -1027,7 +1027,7 @@ def compare_kit_versions(
     try:
         kit = find_kit(name, visible_catalog())
         return _compare_kit_versions(kit, from_version, to_version)
-    except (CatalogNotFoundError, FileNotFoundError) as exc:
+    except CatalogNotFoundError as exc:
         raise ValueError(str(exc)) from exc
 
 
