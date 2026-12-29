@@ -47,6 +47,7 @@ def prepare_database(path: Path) -> None:
     :raises sqlalchemy.exc.OperationalError: If the file cannot be used.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch(mode=0o600)  # It has sessions; SQLite would let others read it.
     turnstile.migrate.upgrade(get_engine(path))
     purveyor.migrate.upgrade(get_engine(path))
     _upgrade_own_tables(get_engine(path))

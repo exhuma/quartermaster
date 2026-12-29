@@ -42,6 +42,12 @@ def test_the_migrations_create_what_the_models_describe(
         assert "subscription" in Base.metadata.tables
 
 
+def test_only_the_owner_can_read_a_new_database(tmp_path: Path) -> None:
+    """Ensure other users of the machine get no sessions from the file."""
+    prepare_database(tmp_path / "db")
+    assert (tmp_path / "db").stat().st_mode & 0o777 == 0o600
+
+
 def test_a_restart_keeps_what_is_stored(tmp_path: Path) -> None:
     """Ensure preparing a database again changes nothing in it, and the
     subscriptions of a space go with it."""
