@@ -4,6 +4,11 @@ import type { Permission } from '@/types/space'
 
 const permissions = defineModel<Permission[]>({ required: true })
 
+defineProps<{
+  /** The kits cannot be given here. */
+  withoutKits?: boolean
+}>()
+
 const choices: { value: Permission; label: string; text: string }[] = [
   {
     value: 'read',
@@ -26,6 +31,7 @@ const choices: { value: Permission; label: string; text: string }[] = [
       :key="value"
       v-model="permissions"
       :value="value"
+      :disabled="withoutKits && value === 'read'"
     >
       <template #label>
         <span>

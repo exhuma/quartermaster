@@ -193,6 +193,30 @@ def test_the_last_manager_cannot_leave(person: Callable[..., Person]) -> None:
     assert ada.permissions("tools") is None
 
 
+def test_only_the_person_agrees_to_get_the_kits(
+    person: Callable[..., Person],
+) -> None:
+    """Ensure a manager gives ``read`` to nobody but themselves."""
+    ada, bob = person("ada"), person("bob")
+    ada.create_space("tools")
+    bob.join(ada, "tools", "manage")
+    member = "/spaces/tools/members/{}".format
+
+    refused = ada.put(member(bob.id), {"permissions": BOTH})
+    assert refused.status_code == 409
+    assert "invitation" in refused.json()["detail"]
+    assert bob.permissions("tools") == MANAGE
+
+    assert bob.put(member(bob.id), {"permissions": BOTH}).status_code == 200
+    # They have it now, so it may stay, and others may take it away.
+    for permissions in (READ, BOTH, MANAGE):
+        changed = ada.put(member(bob.id), {"permissions": permissions})
+        assert changed.json()["permissions"] == permissions
+
+    bob.join(ada, "tools", "read")
+    assert bob.permissions("tools") == BOTH
+
+
 # ---------------------------------------------------------------------------
 # Linked roles: they put kits into the agents of people who never agreed
 # ---------------------------------------------------------------------------

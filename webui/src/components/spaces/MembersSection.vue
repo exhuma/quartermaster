@@ -34,6 +34,19 @@ const changing = ref<Member | null>(null)
 
 const isMe = (member: Member) => member.user_id === me.value?.sub
 
+/** Only the person themselves can agree to get the kits. */
+const mustBeAsked = (member: Member) =>
+  !isMe(member) && !member.permissions.includes('read')
+
+function noteFor(member: Member): string | undefined {
+  if (isMe(member)) {
+    return 'This is you. If you give up managing the space, only another manager can undo it.'
+  }
+  return mustBeAsked(member)
+    ? 'Nobody gets the kits without agreeing. Send an invitation, which adds to what this person may do.'
+    : undefined
+}
+
 async function save(permissions: Permission[]): Promise<void> {
   const member = changing.value!
   await changeMember(member.user_id, permissions)
@@ -100,11 +113,8 @@ function leaveOrRemove(member: Member): Promise<void> {
     v-if="changing"
     :title="`What ${changing.display_name} may do`"
     :permissions="changing.permissions"
-    :note="
-      isMe(changing)
-        ? 'This is you. If you give up managing the space, only another manager can undo it.'
-        : undefined
-    "
+    :without-kits="mustBeAsked(changing)"
+    :note="noteFor(changing)"
     :save="save"
     @close="changing = null"
   />

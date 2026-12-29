@@ -3,8 +3,9 @@ The services of the library ``purveyor``, for the routes that use them.
 
 The library decides who may do what in a space: whoever has no permission in
 one gets the error of a space that does not exist. What it cannot know is
-decided here and in :mod:`app.authz`: who may create spaces, and that only
-admins link roles.
+decided here and in :mod:`app.authz`: who may create spaces, that only admins
+link roles, and that managers cannot give the kits to somebody who never
+agreed.
 """
 
 from __future__ import annotations
@@ -15,11 +16,11 @@ from typing import Annotated
 
 from fastapi import Depends
 from purveyor.cipher import Cipher
-from purveyor.errors import NotFoundError
+from purveyor.errors import ConflictError, NotFoundError
 from purveyor.identity import Principal
 from purveyor.runners.service import RunnerService
 from purveyor.sources.service import SourceService
-from purveyor.spaces.models import RoleGrant
+from purveyor.spaces.models import Member, RoleGrant
 from purveyor.spaces.service import SpacePolicy, SpaceService
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -48,6 +49,38 @@ class Library:
         self.spaces = SpaceService(session, POLICY)
         self.sources = SourceService(session, self.spaces, cipher)
         self.runners = RunnerService(session, self.spaces)
+
+    def set_member_permissions(
+        self,
+        user: Principal,
+        slug: str,
+        member_id: str,
+        permissions: Collection[str],
+    ) -> Member:
+        """
+        Replace the permissions of a member.
+
+        Nobody's agents get the kits of a space without that person agreeing,
+        so only an invitation gives :data:`READ` to somebody else.
+
+        :raises ConflictError: If *permissions* would do that.
+        """
+        # Its lock comes first: they may give the permission up right now.
+        space = self.spaces.managed(user, slug)
+        member = self.session.get(Member, (space.id, member_id))
+        if (
+            member is not None
+            and member_id != user.subject
+            and READ in permissions
+            and READ not in member.permissions
+        ):
+            raise ConflictError(
+                "nobody gets the kits of a space without agreeing: "
+                "send this person an invitation"
+            )
+        return self.spaces.set_member_permissions(
+            user, slug, member_id, permissions
+        )
 
     def link_role(
         self,

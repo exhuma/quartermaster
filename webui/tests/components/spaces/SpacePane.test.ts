@@ -36,6 +36,7 @@ async function show(permissions: Permission[], isAdmin = false) {
   const people = [
     { user_id: 'ada', display_name: 'Ada', permissions },
     { user_id: 'bob', display_name: 'Bob', permissions: ['read'] },
+    { user_id: 'eve', display_name: 'Eve', permissions: ['manage'] },
   ]
   answers = {
     '/api/spaces': [space],
@@ -139,6 +140,27 @@ describe('SpacePane', () => {
       permissions: ['read'],
     })
     expect(labels()).toEqual(['Leave the space'])
+  })
+
+  it('offers the kits only to members who agreed, and to oneself', async () => {
+    await show(['manage'])
+    for (const [name, disabled] of [
+      ['Eve', [true, false]],
+      ['Bob', [false, false]],
+      ['Ada', [false, false]],
+    ] as const) {
+      await press(`Change what ${name} may do`)
+      const dialog = [...document.querySelectorAll('.v-dialog')].at(-1)!
+      const boxes = [...dialog.querySelectorAll('input')]
+      expect(
+        boxes.map((box) => box.disabled),
+        name
+      ).toEqual(disabled)
+      expect(dialog.textContent?.includes('Send an invitation'), name).toBe(
+        name === 'Eve'
+      )
+      await press('Cancel')
+    }
   })
 
   it('keeps a member on the list and says why when removing fails', async () => {

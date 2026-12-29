@@ -63,6 +63,8 @@ You then have both permissions.
 
 *Withdraw* stops an open invitation.
 *Change* and *Remove* beside a member change what this person can do.
+You cannot give the kits to a member who does not get them: send this person an
+invitation, which adds to what they can already do.
 If you remove a manager, the invitations of this manager stop working too.
 A space always keeps at least one manager.
 

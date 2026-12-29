@@ -206,6 +206,9 @@ not exist.
 - Managers invite people.
   An invitation works once, for seven days, and gives its permissions only when
   the person accepts it.
+- **Nobody gets `read` without agreeing.**
+  A manager can change what members may do, but only an invitation gives `read`
+  to somebody else.
 - **Only an admin who also manages the space links a role**, or changes or
   removes a link.
   A linked role puts the kits of the space into the agents of people who never

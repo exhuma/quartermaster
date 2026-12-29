@@ -244,11 +244,10 @@ def change_member(
     user: Person,
     library: Services,
 ) -> MemberOut:
-    """Replace the permissions of a member."""
+    """Replace the permissions of a member. Only an invitation gives `read` to
+    somebody else."""
     return _member(
-        library.spaces.set_member_permissions(
-            user, space, user_id, body.permissions
-        )
+        library.set_member_permissions(user, space, user_id, body.permissions)
     )
 
 

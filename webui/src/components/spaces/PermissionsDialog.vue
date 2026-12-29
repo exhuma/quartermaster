@@ -10,6 +10,8 @@ const props = defineProps<{
   title: string
   /** The present permissions. */
   permissions: Permission[]
+  /** Whether the kits cannot be given here. */
+  withoutKits?: boolean
   /** Said below the choices. */
   note?: string
   save: (permissions: Permission[]) => Promise<void>
@@ -27,7 +29,7 @@ const chosen = ref([...props.permissions])
     :submit="() => save(chosen)"
     @close="emit('close')"
   >
-    <PermissionPicker v-model="chosen" />
+    <PermissionPicker v-model="chosen" :without-kits="withoutKits" />
     <p v-if="note">{{ note }}</p>
   </FormDialog>
 </template>
