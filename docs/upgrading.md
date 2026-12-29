@@ -21,8 +21,9 @@ A release without a section needs no steps.
 Kits and prompts now come from [spaces](user/spaces.md).
 A space is a group of people, and its *sources* are the git repositories or
 folders with its kits.
-The mounted catalog, layers, teams, offers, subscriptions, private kits and
-private prompts are gone.
+The mounted catalog, layers, teams, private kits and private prompts are gone.
+Offers and subscriptions of teams are not taken over: you set them up again
+between spaces.
 **After the start, no agent gets a kit until you have created the first space**,
 so plan some time for the steps after the start.
 
@@ -69,9 +70,10 @@ Do these steps before you start the new release:
    - Prompts must be in a folder `prompts`: move `release-notes.md` to
      `prompts/release-notes.md`.
      Kits can stay where they are.
-   - `catalog.toml`: remove `[subscribe]`.
+   - `catalog.toml`: write down what is in `[subscribe]`, then remove it.
+     You need the list after the start.
      `mandatory` can name kits of the same space only.
-     `[offer]` can stay, but has no effect.
+     `[offer]` can stay, and offers the kits to all other spaces.
    - `index.toml`: remove `binding`.
      If a kit replaces one of a lower layer, copy the sections that were marked
      so into it.
@@ -224,7 +226,7 @@ After the start, bring the kits back:
    | --- | --- |
    | Everybody saw the company-wide kits | Link a role that everybody has to the space, with *Gets the kits* |
    | The role of a team | Link this role to the space of the team, with *Gets the kits* |
-   | A team subscribed to a kit of another team | Link the role of the team to the space of the other team, too |
+   | A team subscribed to a kit of another team | The space of the team subscribes to the kit: see the next step |
    | The editor role | Access to the repository. `catalog.toml` has the mandatory kits |
    | The admin role | The person must also be a member of the space. Admins see nothing by being admin |
 
@@ -232,7 +234,16 @@ After the start, bring the kits back:
    Only an admin who also manages the space can do this.
    For single people, *Invite somebody* creates a link instead.
    Give *Manages the space* to a second person in each space.
-5. People who want their private kits back create a space for themselves and add
+5. **Subscribe again.**
+   For each entry of your list from `[subscribe]`, a manager of the space opens
+   *Offers*, selects the kit and then *Subscribe*.
+   A subscription of a team always stayed at one major version.
+   Now it follows new ones, unless you select *Hold* with the version.
+   [Kits of other spaces](user/spaces.md#kits-of-other-spaces) has the details.
+
+   **Check:** the page of the space lists the kits under *Subscriptions*, without
+   a line in red.
+6. People who want their private kits back create a space for themselves and add
    the repository with their kits.
 
 **Check:** a user with the role of a team signs in and sees the kits of the team
@@ -259,7 +270,8 @@ Agents and scripts must stop using these parts:
 | MCP tools `create_catalog_prompt`, `update_catalog_prompt`, `delete_catalog_prompt` | The files in the source |
 | `POST`, `PUT` and `DELETE` below `/api/kits` and `/api/prompts` | The files in the source |
 | `/api/private-kits`, `/api/private-prompts`, `/api/kits/layers`, `/api/prompts/layers` | `/api/kits` and `/api/prompts` |
-| `/api/teams`, `/api/offers`, `/api/company-catalog` | `/api/spaces` |
+| `/api/teams`, `/api/company-catalog` | `/api/spaces`, and `/api/spaces/{space}/subscriptions` |
+| The former answer of `/api/offers` | The same address. It lists the offered kits by space |
 | `/api/kits/{name}/applicability` | `applicability` in `/api/kits/{name}` |
 | The address `/dav/` | The files in the source |
 | `source`, `editable`, `editable_here` and `broken` of a kit or prompt, `source_layer` of a prompt | `space` and `error` |
