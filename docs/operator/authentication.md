@@ -262,6 +262,8 @@ Then you can revoke each one alone.
 The client has its own identity and its own roles.
 In Keycloak, assign the roles to the service account of the client.
 In Entra, grant it the app role.
+It gets kits only if a role that it has is
+[linked to a space](roles.md), because it cannot accept an invitation.
 
 ```bash
 QUARTERMASTER_TOKEN=$(curl -fsS "$TOKEN_ENDPOINT" \

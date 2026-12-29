@@ -171,6 +171,8 @@ If you give a user a role, it counts after the next sign-in.
 A role counts for as long as a token carries it.
 
 - **Access tokens** already issued keep the role until they expire.
+- **Sessions of the web UI** get the current roles with each new access token,
+  so a removed role ends when the present access token expires.
 - **App tokens** have the roles that their owner had at the latest sign-in.
   They keep a removed role until the owner signs in again, or until they stop
   after `QM_APP_TOKEN_MAX_ABSENCE_DAYS` days without a sign-in (30 by
