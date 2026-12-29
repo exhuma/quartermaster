@@ -195,8 +195,6 @@ them.
 : Optional, default `/data/quartermaster.db`.
   The SQLite database with the users, their sessions, the app tokens, and the
   spaces with the files of their sources.
-  The files of the kits are also in a folder `content` beside the database.
-  The server builds this folder again if it is missing.
   The server creates it at the first start, and updates it when a new release
   needs that.
   It contains hashes of the app tokens, not the tokens.
