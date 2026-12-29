@@ -20,10 +20,21 @@ import json
 import tomllib
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from itertools import accumulate
 from typing import Any, BinaryIO, Protocol
 
 #: Most bytes a described file may have. Real ones have a few thousand.
 MAX_FILE_BYTES = 256 * 1024
+
+#: Most bytes of TOML, JSON and YAML that a source may have. Parsing takes long
+#: and happens while a sync has the write lock of the database. Hundreds of
+#: kits need less than 1 MB.
+MAX_PARSED_BYTES = 4 * 1024 * 1024
+
+_PARSED = frozenset(
+    {"applicability.json", "catalog.toml", "eval-cases.yaml", "index.toml"}
+)
 
 #: Most tables and lists inside each other. Real files need three.
 MAX_NESTING = 32
@@ -65,6 +76,53 @@ def by_folder(files: Iterable[SourceFile]) -> Folders:
         folder, _, name = file.path.rpartition("/")
         folders[folder][name] = file
     return dict(folders)
+
+
+@dataclass(frozen=True)
+class _BeyondLimit:
+    """A :class:`SourceFile` of which only the place counts."""
+
+    path: str
+    sha256: str
+    size: int
+
+    def open(self) -> BinaryIO:
+        raise UnreadableFileError(
+            f"comes after the first {MAX_PARSED_BYTES // 1024**2} MB of TOML, "
+            f"JSON and YAML in the source"
+        )
+
+
+def limit_parsed(folders: Folders) -> Folders:
+    """
+    Return the files of a source, of which those that do not fit into
+    :data:`MAX_PARSED_BYTES` any more, in the order of their paths, cannot be
+    read.
+    """
+    parsed = sorted(
+        (
+            file
+            for files in folders.values()
+            for name, file in files.items()
+            if name in _PARSED and file.size <= MAX_FILE_BYTES
+        ),
+        key=lambda file: path_order(file.path),
+    )
+    sizes = accumulate(file.size for file in parsed)
+    beyond = {
+        file.path
+        for file, size in zip(parsed, sizes, strict=True)
+        if size > MAX_PARSED_BYTES
+    }
+    return {
+        folder: {
+            name: _BeyondLimit(file.path, file.sha256, file.size)
+            if file.path in beyond
+            else file
+            for name, file in files.items()
+        }
+        for folder, files in folders.items()
+    }
 
 
 def path_order(path: str) -> list[str]:
@@ -177,11 +235,13 @@ def read_prose(file: SourceFile, errors: str = "strict") -> str:
 
 __all__ = [
     "MAX_FILE_BYTES",
+    "MAX_PARSED_BYTES",
     "Folders",
     "SourceFile",
     "UnreadableFileError",
     "by_folder",
     "clipped",
+    "limit_parsed",
     "named",
     "parse_json",
     "parse_toml",

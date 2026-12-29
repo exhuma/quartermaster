@@ -31,6 +31,7 @@ from app.catalog_files import (
     SourceFile,
     UnreadableFileError,
     by_folder,
+    limit_parsed,
     named,
     read_text,
 )
@@ -98,7 +99,7 @@ class SourceCatalog:
         :param files: All files of the source. Those that are no part of a
             catalog are ignored.
         """
-        folders = by_folder(files)
+        folders = limit_parsed(by_folder(files))
         self._found = tuple(find_kits(folders))
         self._nameless = tuple(nameless_majors(folders))
         self.kits = tuple(kit for kit in self._found if is_kit_name(kit.name))
@@ -170,6 +171,13 @@ class SourceCatalog:
         for path, _, messages in self._read_rules:
             for message in messages:
                 yield self._problem("catalog_file", path, message)
+        for cases in self.cases:
+            if cases.error:
+                yield self._problem(
+                    "cases_file",
+                    cases.path,
+                    f"the file is ignored: it {cases.error}",
+                )
 
     @staticmethod
     def _problem(code: str, path: str, message: str) -> Problem:

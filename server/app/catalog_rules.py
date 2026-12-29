@@ -21,7 +21,8 @@ A repository of kits may hold it in any folder::
 
 Reading never raises to serving code. A malformed part is treated as empty
 and described in the returned problems. A file that cannot be parsed (no valid
-TOML, larger than 256 KB, nested too deeply) is empty as a whole.
+TOML, larger than 256 KB, nested too deeply, beyond the limit for the whole
+source) is empty as a whole.
 """
 
 from __future__ import annotations

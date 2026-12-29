@@ -179,11 +179,14 @@ members, problems or sources.
 The server never selects a kit that it cannot load.
 Examples are a malformed `index.toml` or `applicability.json`, one of more than
 256 KB, a missing section file, and a section file that is not UTF-8.
+A source can have 4 MB of `catalog.toml`, `index.toml`, `applicability.json` and
+`eval-cases.yaml` files, in the order of their paths.
+A kit with a file beyond them is broken too, because it would lose its rules.
 Lists contain the kit with the reason in `error`, and its content answers 409.
 
 **Problems for authors** are shown at the source, to the managers of the space:
-broken kits and prompts, malformed parts of `catalog.toml`, names that a space
-has twice, and names of kits and domains that it does not have.
+broken kits and prompts, malformed parts of `catalog.toml`, unreadable
+`eval-cases.yaml` files, names that a space has twice, and names of kits and domains that it does not have.
 A kit at the top of a repository has no name, so it is a problem and no kit.
 Agents get warnings only about what changes their answer.
 

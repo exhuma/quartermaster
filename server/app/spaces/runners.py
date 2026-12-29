@@ -52,8 +52,9 @@ KIT_FILES = (
 #: Editors and tools leave these behind, and no kit serves them.
 HIDDEN_FILES = ("**/.*", "**/.*/**")
 
-#: A single file may be as large as everything a kit can serve together.
-LIMITS = Limits(file_bytes=MAX_SKILL_BYTES)
+#: A single file may be as large as everything a kit can serve together. Each
+#: server process has the text of a whole source in memory.
+LIMITS = Limits(file_bytes=MAX_SKILL_BYTES, total_bytes=50 * 1024 * 1024)
 
 
 class RunnerConfigurationError(ValueError):

@@ -167,7 +167,8 @@ Change them where your catalog is kept.
 
 ### Limits
 
-- `catalog.toml`, `index.toml` and `applicability.json`: 256 KB each.
+- `catalog.toml`, `index.toml`, `applicability.json` and `eval-cases.yaml`:
+  256 KB each, and 4 MB for all of them in a source.
 - One major version of a kit: 512 files and 16 MiB.
 
 ## How descriptions select a kit
@@ -374,6 +375,9 @@ Errors, which the source of a space shows too:
 
 `catalog-file`
 : A part of `catalog.toml` is not valid and has no effect.
+
+`cases-file`
+: The server cannot load `eval-cases.yaml`.
 
 `unknown-kit`
 : `mandatory` or `offer` names a kit that does not exist.
