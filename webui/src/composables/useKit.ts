@@ -22,17 +22,24 @@ export function kitUrl(
   return `/api/kits/${enc(name)}${part}?${new URLSearchParams({ space, ...query })}`
 }
 
-export function useKit(kit: EntryRef) {
+/**
+ * @param offered Read the kit as its space offers it to others, although the
+ *   agents of the user do not get it.
+ */
+export function useKit(kit: EntryRef, offered = false) {
+  const query: Record<string, string> = offered ? { offered: 'true' } : {}
   return {
-    getDetail: () => withLoading(api.get<KitDetail>(kitUrl(kit))),
+    getDetail: () => withLoading(api.get<KitDetail>(kitUrl(kit, '', query))),
     getOutline: (version: string) =>
       withLoading(
-        api.get<KitOutline>(kitUrl(kit, `/versions/${enc(version)}/outline`))
+        api.get<KitOutline>(
+          kitUrl(kit, `/versions/${enc(version)}/outline`, query)
+        )
       ),
     getSection: (version: string, id: string) =>
       withLoading(
         api.get<SectionContent>(
-          kitUrl(kit, `/versions/${enc(version)}/sections/${enc(id)}`)
+          kitUrl(kit, `/versions/${enc(version)}/sections/${enc(id)}`, query)
         )
       ),
     getChangelog: () =>

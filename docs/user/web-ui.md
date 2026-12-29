@@ -5,8 +5,10 @@ You need it to see what they get, and to find out why.
 
 You see the kits and prompts of the [spaces](spaces.md) that you *get the kits*
 of, and your agents get the same ones.
-A kit of any other space does not appear anywhere, and a link to it says that it
-does not exist.
+These include the kits that your spaces
+[subscribe to](spaces.md#kits-of-other-spaces).
+A kit of any other space appears only under *Offers*, if its space offers it.
+Without an offer, a link to it says that it does not exist.
 
 The web UI does not change kits.
 [Authoring kits](authoring-kits.md) tells you where they are kept.
@@ -34,6 +36,8 @@ compares them with the [context](downstream-agent-guidance.md#the-context) that
 an agent passes.
 
 The next line names the space, and says whether the kit is mandatory there.
+For a kit of another space, it also names which of your spaces subscribe, and
+the version if one holds it.
 
 (names-of-kits)=
 ### Names of kits
@@ -89,6 +93,14 @@ The agent then decides whether the kits of that field apply.
 If you miss a kit, look at its [domains](authoring-kits.md#domains-kits-for-different-fields)
 or write a clearer context.
 
+## The Offers page
+
+It lists the kits that spaces [offer to others](spaces.md#kits-of-other-spaces),
+with a search.
+Select a kit to read it, before your space subscribes.
+The page says if your agents get the kit already.
+If you manage a space, *Subscribe* gives the kit to its people.
+
 ## The page of a space
 
 *Spaces* → the name of the space shows its kits and prompts.
@@ -101,6 +113,9 @@ A mandatory kit for software development does not reach an agent that plans
 meals.
 [Mandatory kits](authoring-kits.md#mandatory-kits) are listed in the source of
 the space.
+
+*Subscriptions* shows the kits of other spaces, and *Offered to other spaces*
+shows managers who takes the kits of this one.
 
 :::{figure} /_static/img/space-page.png
 :alt: The page of the space Design. It lists three kits, one of them mandatory, one prompt, the source Design kits with the number of files, and the members.

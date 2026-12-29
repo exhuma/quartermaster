@@ -20,7 +20,7 @@ export function formatDateTime(iso: string | null | undefined): string {
 }
 
 /** Return names as one phrase of three at most: "Legal, Events and 3 more". */
-function inShort(names: string[]): string {
+export function inShort(names: string[]): string {
   const shown = names.slice(0, 3)
   const hidden = names.length - shown.length
   const last = hidden ? `${hidden} more` : shown.pop()

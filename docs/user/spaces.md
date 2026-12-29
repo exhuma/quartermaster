@@ -5,7 +5,8 @@ The page *Spaces* of the web UI shows the spaces that you are in.
 A space that you are not in does not appear anywhere, and a link to it says that
 it does not exist.
 
-Agents get their kits only from spaces.
+Agents get their kits only from spaces, and from what these spaces
+[subscribe to](#kits-of-other-spaces).
 Somebody who is in no space has no kits.
 
 ## What people can do in a space
@@ -125,6 +126,78 @@ Other managers of the space can get a token that you enter, with a runner of
 their own.
 Do not enter a token that they must not have.
 :::
+
+(kits-of-other-spaces)=
+## Kits of other spaces
+
+A space can offer kits to all others.
+If your space subscribes to them, everybody who gets the kits of your space gets
+these kits too.
+They keep their full name, such as `design/colours`.
+
+*Offers* in the menu lists what the spaces offer.
+Everybody can read these kits, but agents get them only from a subscription.
+
+### Subscribe
+
+You must manage the space that gets the kits.
+
+1. Open *Offers* and read the kits.
+   Their text goes to the agents of everybody in your space.
+2. Select *Subscribe*, and select your space if you manage more than one.
+3. Select what to take:
+   - *Everything … offers, now and later* also takes the kits that the other
+     space offers in the future.
+   - *Only these kits* takes the ones that you select.
+4. Look at the kits marked *Mandatory*.
+   Your agents get their descriptions for every task, because the other space
+   decided so.
+5. Select *Subscribe*.
+
+**Check:** the *Kits* page lists the kits, and *Subscriptions* on the page of
+your space shows the other space.
+
+:::{important}
+The managers of the other space decide what these kits say, and can change them
+at any time.
+Subscribe only to spaces that you trust with that.
+:::
+
+You get nothing else of the other space: no other kits, no prompts, and not who
+is in it.
+Its managers see the name of your space.
+
+*Change* on the page of your space selects other kits, and *Unsubscribe* ends
+the subscription at once.
+Everybody in the space sees the subscriptions, but only managers change them.
+
+(hold-a-version)=
+### Hold a version
+
+A kit follows its new major versions, such as `v2`, by itself.
+If you want to decide when your space changes to a new one, select *Hold v1*
+instead of *Newest version* beside the kit.
+
+- Everybody in the space then gets `v1` only.
+  A [version pin](version-pins.md) cannot select another version.
+- Changes that the other space makes in `v1` still arrive.
+- Somebody who also gets the kit in another way, for example from the other
+  space itself, has those versions too.
+
+### When a kit stops arriving
+
+The other space can end an offer, delete a held version, or be deleted.
+Agents then do not get the kit any more, and nothing replaces it.
+*Subscriptions* on the page of your space says which kit is missing and why.
+If the kit comes back, your agents get it again.
+
+### Offer kits
+
+[Offer kits to other spaces](authoring-kits.md#offer-kits-to-other-spaces) tells
+you how.
+*Offered to other spaces* on the page of the space shows its managers what it
+offers and which spaces subscribe.
+You cannot offer the kits that your space gets from others.
 
 ## Runners
 

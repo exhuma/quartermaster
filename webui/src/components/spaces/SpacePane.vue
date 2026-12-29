@@ -8,11 +8,13 @@ import { ApiError, errorMessage } from '@/api'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import InvitationsSection from '@/components/spaces/InvitationsSection.vue'
 import MembersSection from '@/components/spaces/MembersSection.vue'
+import OffersSection from '@/components/spaces/OffersSection.vue'
 import RolesSection from '@/components/spaces/RolesSection.vue'
 import RunnersSection from '@/components/spaces/RunnersSection.vue'
 import SourcesSection from '@/components/spaces/SourcesSection.vue'
 import SpaceContent from '@/components/spaces/SpaceContent.vue'
 import SpaceDialog from '@/components/spaces/SpaceDialog.vue'
+import SubscriptionsSection from '@/components/spaces/SubscriptionsSection.vue'
 import { useSpace } from '@/composables/useSpace'
 import { useSpaces } from '@/composables/useSpaces'
 import type { Space } from '@/types/space'
@@ -28,6 +30,7 @@ const error = ref('')
 const editing = ref(false)
 const deleting = ref(false)
 const content = useTemplateRef('content')
+const offers = ref(0)
 
 const reads = computed(() => !!space.value?.permissions.includes('read'))
 const manages = computed(() => !!space.value?.permissions.includes('manage'))
@@ -65,6 +68,12 @@ async function reload(): Promise<void> {
   await Promise.all([load(), fetchSpaces()])
 }
 
+/** A sync changes the kits of the space, and what it offers. */
+function synced(): void {
+  offers.value++
+  void content.value?.reload()
+}
+
 async function remove(): Promise<void> {
   error.value = ''
   try {
@@ -98,10 +107,16 @@ async function remove(): Promise<void> {
     <div v-if="reads" class="mt-6">
       <SpaceContent ref="content" :space="space.slug" />
     </div>
-    <div v-if="manages" class="mt-6">
-      <SourcesSection :space="space" @changed="content?.reload()" />
+    <div class="mt-6">
+      <SubscriptionsSection :space="space" :manages="manages" />
     </div>
-    <div :class="manages ? 'mt-8' : 'mt-6'">
+    <div v-if="manages" class="mt-8">
+      <SourcesSection :space="space" @changed="synced" />
+    </div>
+    <div v-if="manages" class="mt-8">
+      <OffersSection :key="offers" :space="space" />
+    </div>
+    <div class="mt-8">
       <MembersSection
         :space="space"
         :manages="manages"
@@ -134,7 +149,7 @@ async function remove(): Promise<void> {
     <ConfirmDialog
       v-model="deleting"
       :title="`Delete ${space.name}?`"
-      text="Everybody in it loses the kits and prompts at once. The sources and their files are deleted here, but not where they come from. The short name cannot be used again."
+      text="Everybody in it loses the kits and prompts at once, and so does every space that subscribes to it. The sources and their files are deleted here, but not where they come from. The short name cannot be used again."
       action="Delete space"
       @confirm="remove"
     />

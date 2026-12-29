@@ -10,6 +10,7 @@ import type {
   Space,
   SpaceChange,
 } from '@/types/space'
+import type { Subscription, SubscriptionChange } from '@/types/subscription'
 import { useLoading } from './useLoading'
 
 const { withLoading } = useLoading()
@@ -20,6 +21,9 @@ export function useSpace(slug: string) {
   const member = (id: string) => `${space}/members/${enc(id)}`
   // In the query, because the name of a role can contain slashes.
   const linked = (role: string) => `${space}/roles?role=${enc(role)}`
+
+  const subscription = (provider: string) =>
+    `${space}/subscriptions/${enc(provider)}`
 
   return {
     getSpace: () => withLoading(api.get<Space>(space)),
@@ -45,5 +49,14 @@ export function useSpace(slug: string) {
     linkRole: (role: string, permissions: Permission[]) =>
       withLoading(api.put<LinkedRole>(linked(role), { permissions })),
     unlinkRole: (role: string) => withLoading(api.delete(linked(role))),
+
+    getSubscriptions: () =>
+      withLoading(api.get<Subscription[]>(`${space}/subscriptions`)),
+    subscribe: (provider: string, change: SubscriptionChange) =>
+      withLoading(api.put<Subscription>(subscription(provider), change)),
+    unsubscribe: (provider: string) =>
+      withLoading(api.delete(subscription(provider))),
+    getSubscribers: () =>
+      withLoading(api.get<{ name: string }[]>(`${space}/subscribers`)),
   }
 }

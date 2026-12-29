@@ -22,6 +22,7 @@ const router = createRouter({
     { path: '/spaces', name: 'spaces', component: page },
     { path: '/spaces/:slug', name: 'space', component: page },
     { path: '/kit/:space/:name', name: 'kit', component: page },
+    { path: '/offers/:space/:name', name: 'offer', component: page },
     { path: '/prompt/:space/:name', name: 'prompt', component: page },
   ],
 })
@@ -30,7 +31,11 @@ let wrapper: VueWrapper
 let answers: Record<string, unknown>
 
 /** Show `crew` to Ada, who has *permissions* there. */
-async function show(permissions: Permission[], isAdmin = false) {
+async function show(
+  permissions: Permission[],
+  isAdmin = false,
+  more: Record<string, unknown> = {}
+) {
   vi.mocked(useMe).mockReturnValue({
     me: ref({ sub: 'ada', label: 'Ada' }),
     isAdmin: ref(isAdmin),
@@ -47,6 +52,7 @@ async function show(permissions: Permission[], isAdmin = false) {
     '/api/spaces/crew/members': people,
     '/api/spaces/crew/roles': [{ role: 'cooks', permissions: ['read'] }],
     '/api/spaces/crew/invitations': [],
+    ...more,
   }
   vi.mocked(api.get).mockImplementation(
     async (path) => (answers[path] ?? []) as never
@@ -90,6 +96,7 @@ describe('SpacePane', () => {
       '/api/spaces/crew',
       '/api/kits',
       '/api/prompts',
+      '/api/spaces/crew/subscriptions',
       '/api/spaces/crew/members',
     ])
   })
@@ -114,6 +121,67 @@ describe('SpacePane', () => {
     expect(text).toContain('torn cannot be loaded: no index')
     expect(text).toContain('review')
     expect(text).not.toContain('elsewhere')
+  })
+
+  it('says what other spaces give, and what stopped arriving', async () => {
+    const kit = (name: string, more = {}) => ({
+      name,
+      held: null,
+      state: 'available',
+      mandatory: false,
+      error: null,
+      ...more,
+    })
+    const more = {
+      '/api/spaces/crew/subscriptions': [
+        {
+          provider: 'design',
+          provider_name: 'Design',
+          everything: true,
+          kits: [
+            kit('plain'),
+            kit('grid', { mandatory: true }),
+            kit('tone', { held: 'v2', state: 'version_missing' }),
+          ],
+        },
+        {
+          provider: 'gone',
+          provider_name: null,
+          everything: false,
+          kits: [kit('lost', { state: 'not_offered' })],
+        },
+      ],
+    }
+    await show(['read'], false, more)
+    const text = wrapper.text().replace(/\s+/g, ' ')
+    expect(text).toContain('Every kit it offers: 2 now.')
+    expect(text).not.toContain('plain')
+    expect(text).toContain('grid mandatory')
+    expect(text).toContain('tone has no v2 any more')
+    expect(text).toContain('This space offers no kits any more')
+    expect(labels()).toEqual(['Leave the space'])
+    wrapper.unmount()
+
+    await show(['manage'], false, more)
+    await press('Unsubscribe from gone')
+    await press('Unsubscribe')
+    expect(api.delete).toHaveBeenCalledWith(
+      '/api/spaces/crew/subscriptions/gone'
+    )
+  })
+
+  it('shows managers what the space offers and who takes it', async () => {
+    await show(['manage'], false, {
+      '/api/offers': [
+        { space: 'design', space_name: 'Design', kits: [{ name: 'grid' }] },
+        { space: 'crew', space_name: 'Crew', kits: [{ name: 'own' }] },
+      ],
+      '/api/spaces/crew/subscribers': [{ name: 'Events' }, { name: 'Legal' }],
+    })
+    const section = wrapper.find('[aria-labelledby="space-offers"]')
+    expect(section.text()).toContain('own')
+    expect(section.text()).not.toContain('grid')
+    expect(section.text()).toContain('Events, Legal')
   })
 
   it('shows managers the linked roles, which only admins change', async () => {

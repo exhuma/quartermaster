@@ -8,7 +8,7 @@ import KitHeader from '@/components/kits/KitHeader.vue'
 import MarkdownView from '@/components/MarkdownView.vue'
 import { useKit } from '@/composables/useKit'
 import { spaceName } from '@/composables/useSpaces'
-import { fieldsText } from '@/format'
+import { fieldsText, inShort } from '@/format'
 import type { KitDetail, KitOutline, SectionContent } from '@/types/kit'
 
 const props = defineProps<{
@@ -16,10 +16,16 @@ const props = defineProps<{
   name: string
   /** The major version to show; the latest when empty. */
   version: string
+  /** Show it as its space offers it, to somebody who may not get it. */
+  offered?: boolean
+}>()
+defineSlots<{
+  /** Where the kit comes from, instead of the text for one's own kits. */
+  origin?(props: { detail: KitDetail }): unknown
 }>()
 
 const route = useRoute()
-const api = useKit(props)
+const api = useKit(props, props.offered)
 
 const detail = ref<KitDetail | null>(null)
 const outline = ref<KitOutline | null>(null)
@@ -28,6 +34,11 @@ const error = ref('')
 
 const shownVersion = computed(
   () => props.version || (detail.value?.latest_version ?? '')
+)
+const subscribers = computed(() =>
+  (detail.value?.subscriptions ?? []).map(({ space, held }) =>
+    held ? `${spaceName(space)} (held at ${held})` : spaceName(space)
+  )
 )
 const sectionId = computed(() =>
   outline.value
@@ -63,29 +74,37 @@ watch([() => outline.value?.version, sectionId], ([, id]) =>
   <v-alert v-if="error" type="error" class="mb-4" :text="error" />
 
   <template v-if="detail && outline">
-    <KitHeader :detail="detail" :version="shownVersion" />
+    <KitHeader :detail="detail" :version="shownVersion" :offered="offered" />
     <p class="summary text-medium-emphasis">
       <MarkdownView :source="outline.summary" inline />
     </p>
     <p class="fields">{{ fieldsText(outline.domains) }}</p>
-    <p class="origin">
-      From
-      <router-link
-        :to="{ name: 'space', params: { slug: space } }"
-        class="text-primary"
-        >{{ spaceName(space) }}</router-link
-      >.
-      {{
-        detail.mandatory
-          ? 'Mandatory for everybody who gets the kits of this space.'
-          : 'Not mandatory.'
-      }}
-      <template v-if="detail.address !== detail.name">
-        Another space has a kit of this name, so agents call this one
-        <code>{{ detail.address }}</code
-        >.
-      </template>
-    </p>
+    <slot name="origin" :detail="detail">
+      <p class="origin">
+        <template v-if="subscribers.length">
+          From the space <code>{{ space }}</code
+          >, by a subscription of {{ inShort(subscribers) }}.
+        </template>
+        <template v-else>
+          From
+          <router-link
+            :to="{ name: 'space', params: { slug: space } }"
+            class="text-primary"
+            >{{ spaceName(space) }}</router-link
+          >.
+        </template>
+        {{
+          detail.mandatory
+            ? `Mandatory for everybody who gets ${subscribers.length ? 'it' : 'the kits of this space'}.`
+            : 'Not mandatory.'
+        }}
+        <template v-if="detail.address !== detail.name">
+          Another space has a kit of this name, so agents call this one
+          <code>{{ detail.address }}</code
+          >.
+        </template>
+      </p>
+    </slot>
 
     <div class="columns">
       <nav aria-label="Sections">

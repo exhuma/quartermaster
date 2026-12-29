@@ -35,7 +35,7 @@ minutes, or at once if a manager selects *Read now*.
 ## Files of a kit
 
 ```text
-catalog.toml                optional: domains and mandatory kits
+catalog.toml                optional: domains, mandatory and offered kits
 eval-cases.yaml             optional: cases for the evaluation
 <kit-name>/
   CHANGELOG.md              changes of each version
@@ -263,8 +263,40 @@ mandatory = ["tone-of-voice", "brand-colours"]
 - If the space has several `catalog.toml` files, their lists are added together.
 - Keep the list short, because each entry makes every response longer.
 
-`offer` in the file lists the kits that other spaces can subscribe to, each with
-the day of the offer.
+## Offer kits to other spaces
+
+`offer` in `catalog.toml` lists the kits that [other spaces can subscribe
+to](spaces.md#kits-of-other-spaces), each with the day of the offer:
+
+```toml
+[offer]
+tone-of-voice = 2026-12-29
+brand-colours = 2026-12-29
+```
+
+To offer every kit of the space, now and later, write this instead:
+
+```toml
+offer = "all"
+```
+
+- Everybody who is signed in to the web UI can find and read an offered kit.
+  Agents get it only after a manager of one of their spaces subscribed to it.
+- If a kit that you offer is also in `mandatory`, it is mandatory for the
+  subscribers too.
+- You can offer only kits of the same space.
+  Prompts cannot be offered.
+- Write `offer = "all"` and `mandatory` above the first `[…]` table.
+  Below it, TOML reads them as a part of this table, and they have no effect.
+- The page of the space shows its managers the offered kits and the spaces that
+  subscribe.
+- To end an offer, remove the kit from the list.
+  After the next sync, the subscribers do not get the kit any more.
+
+Other people now depend on the kit, so add a new major version when you
+[change it](#change-a-kit) in a way that breaks their work.
+Subscribers get the new major by itself, unless they hold an older one.
+A major that you delete is gone for those who hold it.
 
 ## Change a kit
 
@@ -317,6 +349,8 @@ docker run --rm -v "$PWD:/kits:ro" \
 Use the version tag of your server instead of `alpha`, so that the check has the
 same rules.
 
+The report also lists the kits that the folder offers to other spaces.
+
 `--strict`
 : Makes the quality findings errors.
 
@@ -341,7 +375,7 @@ Errors, which the source of a space shows too:
 : A part of `catalog.toml` is not valid and has no effect.
 
 `unknown-kit`
-: `mandatory` or `[offer]` names a kit that does not exist.
+: `mandatory` or `offer` names a kit that does not exist.
   If the kit is in another source of the space, this is correct, and the source
   does not show it.
 

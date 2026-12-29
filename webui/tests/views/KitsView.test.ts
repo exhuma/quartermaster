@@ -105,7 +105,7 @@ it.each([
     'manages an empty space',
     false,
     [{ slug: 'crew', name: 'Crew', permissions: ['read', 'manage'] }],
-    'Add a source with some to a space that you manage:',
+    'or subscribe it to kits of another space:',
   ],
   [
     'only reads an empty space',

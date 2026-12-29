@@ -22,6 +22,7 @@ const router = createRouter({
   routes: [
     'kits',
     'spaces',
+    'offers',
     'prompts',
     'metrics',
     'connect',
@@ -145,6 +146,7 @@ describe('App shell', () => {
     expect(await pages()).toEqual([
       'Kits',
       'Spaces',
+      'Offers',
       'Prompts',
       'Metrics',
       'Connect',

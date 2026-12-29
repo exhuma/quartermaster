@@ -39,6 +39,11 @@ const entries = computed(() => [
     ],
   },
   {
+    title: 'Offers',
+    to: { name: 'offers' },
+    pages: ['offers', 'offer'],
+  },
+  {
     title: 'Prompts',
     to: { name: 'prompts' },
     pages: ['prompts', 'prompt'],

@@ -7,6 +7,8 @@ defineProps<{
   detail: KitDetail
   /** The major version on show. */
   version: string
+  /** Shown as an offer, of which only the text can be read. */
+  offered?: boolean
 }>()
 </script>
 
@@ -31,6 +33,6 @@ defineProps<{
     </v-menu>
     <span v-else class="text-medium-emphasis">{{ version }}</span>
     <v-spacer />
-    <KitMenu :detail="detail" />
+    <KitMenu v-if="!offered" :detail="detail" />
   </header>
 </template>

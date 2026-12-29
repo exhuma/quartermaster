@@ -59,6 +59,12 @@ In the response of `resolve_kits`, `version_note` of the kit contains the fact.
 
 ## Which version the server gives
 
+If your space [holds a kit of another space](spaces.md#hold-a-version) at a
+major, your agent gets this major only.
+No rule below can select another one, because the managers of the space decide
+what reaches its people.
+A pin to another major then has no effect, and `version_note` says so.
+
 For each kit, the first rule that applies decides:
 
 1. The `version` argument of `get_kit`.
@@ -67,7 +73,7 @@ For each kit, the first rule that applies decides:
 4. The rule for kits without a pin.
    This is `unpinned` of the matching profile, or else `QM_UNPINNED_POLICY`.
 
-If a pinned major does not exist, the server ignores the pin and uses the next
+If a pinned major is not available, the server ignores the pin and uses the next
 rule.
 `version_note` then names the pin that did not work.
 

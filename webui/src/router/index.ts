@@ -24,6 +24,18 @@ const router = createRouter({
       meta: requiresAuth,
     },
     {
+      path: '/offers',
+      name: 'offers',
+      component: () => import('@/views/OffersView.vue'),
+      meta: requiresAuth,
+    },
+    {
+      path: '/offers/:space/:name/:version?',
+      name: 'offer',
+      component: () => import('@/views/OffersView.vue'),
+      meta: requiresAuth,
+    },
+    {
       path: '/spaces',
       name: 'spaces',
       component: () => import('@/views/SpacesView.vue'),

@@ -18,6 +18,9 @@ export interface KitInfo extends EntryName {
   latest_version: string
   /** Whether it applies to everybody who gets the kits of its space. */
   mandatory: boolean
+  /** The spaces of the user that get it from its own space by a subscription,
+   * each with the version it is held at. Empty in one's own space. */
+  subscriptions: { space: string; held: string | null }[]
   /** Why it cannot be served; null for a kit that can. */
   error: string | null
 }

@@ -28,7 +28,11 @@ const mayCreate = computed(() => !!me.value?.may_create_spaces)
         them yet.
         {{
           managed.length
-            ? 'Add a source with some to a space that you manage:'
+            ? `Add a source with some to a space that you manage${
+                noun === 'kits'
+                  ? ', or subscribe it to kits of another space'
+                  : ''
+              }:`
             : 'Whoever manages a space of yours can add a source with some.'
         }}
       </p>

@@ -10,6 +10,8 @@ import type { EntryRef } from '@/composables/useKits'
 import { spaceName } from '@/composables/useSpaces'
 
 export interface CatalogEntry extends EntryRef {
+  /** The name of its space, when the user is not in it. */
+  spaceName?: string
   description: string
   mandatory?: boolean
   /** Why it cannot be served; null for one that can. */
@@ -36,13 +38,13 @@ const state = useListState()
 
 const groups = computed(() =>
   [...new Set(props.entries.map(({ space }) => space))]
-    .map((space) => ({
-      space,
-      title: spaceName(space),
-      entries: props.entries
+    .map((space) => {
+      const entries = props.entries
         .filter((entry) => entry.space === space)
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+      const title = entries[0].spaceName ?? spaceName(space)
+      return { space, title, entries }
+    })
     .sort((a, b) => a.title.localeCompare(b.title))
 )
 /** Longer groups than `above` show their `first` entries only. */
