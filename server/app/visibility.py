@@ -7,8 +7,17 @@ in it does not exist for the caller, so callers of this module must answer for
 it exactly as for a made-up name.
 
 Visible are the kits and prompts of the spaces in which the caller has the
-permission ``read``, as a member or through a role. Being an admin, or managing
-a space, shows nothing by itself.
+permission ``read``, as a member or through a role, and the kits that these
+spaces subscribe to. Being an admin, or managing a space, shows nothing by
+itself.
+
+A subscription gives a kit only while its own space offers it, and nothing
+else of that space (:class:`~app.catalog_folder.SharedCatalog`). One that is
+held at a major gives that major alone: for the caller, the kit has no other.
+Who gets a kit in several ways has all the majors of all of them.
+
+An offer that none of these spaces took is not in the catalog of the caller.
+People can look at offers (:func:`space_offers`), agents never.
 
 ``space/name`` always addresses a kit. The bare ``name`` works as long as one
 visible kit has it; otherwise the answer names the candidates
@@ -23,21 +32,25 @@ comes from one state of the spaces.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from functools import cached_property
 from pathlib import Path
 
+from purveyor.spaces.models import Space
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.catalog.errors import AmbiguousNameError
-from app.catalog_folder import CatalogFolder, SpaceCatalog
+from app.catalog_folder import CatalogFolder, SharedCatalog, SpaceCatalog
 from app.config import get_settings
 from app.database import get_engine
 from app.identity import current_principal
 from app.kit_index import Kit
 from app.prompt_catalog import PromptFile
-from app.spaces.content import visible_spaces
+from app.spaces.content import catalogs, readable_spaces
+from app.spaces.subscriptions import Subscription
 
 
 @dataclass(frozen=True)
@@ -74,16 +87,33 @@ class Entry:
 
 
 @dataclass(frozen=True)
+class Through:
+    """
+    A subscription that gives the caller a kit.
+
+    :param space: The space of the caller that subscribes.
+    :param held: The major it holds the kit at, ``None`` if it follows new
+        ones.
+    """
+
+    space: str
+    held: str | None
+
+
+@dataclass(frozen=True)
 class VisibleKit(Entry):
     """
     One kit in a caller's catalog.
 
-    :param kit: Its files.
+    :param kit: Its files; only the majors that the caller gets.
     :param mandatory: Whether its space points everybody at it.
+    :param through: The subscriptions that give it to the caller; empty for a
+        kit of a space that the caller reads.
     """
 
     kit: Kit
     mandatory: bool
+    through: tuple[Through, ...] = ()
 
     def pin(self, pins: Mapping[str, str]) -> str | None:
         """
@@ -144,11 +174,17 @@ class VisibleCatalog:
     What one caller sees.
     """
 
-    def __init__(self, spaces: Mapping[str, SpaceCatalog]) -> None:
+    def __init__(
+        self,
+        spaces: Mapping[str, SpaceCatalog | SharedCatalog],
+        through: Mapping[str, Sequence[Through]] | None = None,
+    ) -> None:
         """
-        :param spaces: The visible spaces by address.
+        :param spaces: What the caller sees of each space, by address.
+        :param through: The subscriptions that give a kit, by ``space/name``.
         """
         self.spaces = spaces
+        self._through = through or {}
 
     @cached_property
     def kits(self) -> tuple[VisibleKit, ...]:
@@ -161,6 +197,7 @@ class VisibleCatalog:
                 address,
                 content.kits[name],
                 name in content.mandatory,
+                tuple(self._through.get(_key(space, name), ())),
             )
             for name, space, address in addresses
             for content in (self.spaces[space],)
@@ -275,7 +312,115 @@ def visible_catalog() -> VisibleCatalog:
     if principal is None:
         return VisibleCatalog({})
     with Session(get_engine(get_settings().database_path)) as session:
-        return VisibleCatalog(visible_spaces(session, principal))
+        spaces = readable_spaces(session, principal)
+        own = catalogs(session, spaces)
+        others, through = _subscribed(session, spaces)
+        return VisibleCatalog({**others, **own}, through)
+
+
+def _subscribed(
+    session: Session, spaces: Sequence[Space]
+) -> tuple[dict[str, SharedCatalog], dict[str, list[Through]]]:
+    """
+    Return what some spaces get from others through their subscriptions.
+
+    A space that is among *spaces* itself is left out: whoever reads it has
+    all of it. So is one that gives nothing (any more).
+
+    :returns: ``(kits by space, subscriptions by space/name)``.
+    """
+    subscribers = {space.id: space.slug for space in spaces}
+    by_provider: dict[str, list[Subscription]] = defaultdict(list)
+    for subscription in session.scalars(
+        select(Subscription).where(
+            Subscription.space_id.in_(subscribers),
+            Subscription.provider.not_in(subscribers.values()),
+        )
+    ):
+        by_provider[subscription.provider].append(subscription)
+    providers = session.scalars(
+        select(Space).where(Space.slug.in_(by_provider))
+    ).all()
+
+    shared: dict[str, SharedCatalog] = {}
+    through: dict[str, list[Through]] = defaultdict(list)
+    for provider, catalog in catalogs(session, providers).items():
+        taken: dict[str, set[str] | None] = {}
+        for name in catalog.offered:
+            ways = [
+                Through(subscribers[s.space_id], s.kits.get(name))
+                for s in by_provider[provider]
+                if s.takes(name)
+                and s.kits.get(name) in (None, *catalog.kits[name].majors)
+            ]
+            if ways:
+                held = {way.held for way in ways}
+                taken[name] = None if None in held else {v for v in held if v}
+                through[_key(provider, name)] = sorted(
+                    ways, key=lambda way: way.space
+                )
+        if taken:
+            shared[provider] = catalog.shared(taken)
+    return shared, dict(through)
+
+
+@dataclass(frozen=True)
+class SpaceOffer:
+    """
+    What one space offers to all others.
+
+    :param space: The address of the space.
+    :param space_name: Its name.
+    :param catalog: The offered kits and nothing else of the space.
+    :param since: The day of each offer by kit, ``None`` for one that is
+        offered with all others.
+    """
+
+    space: str
+    space_name: str
+    catalog: VisibleCatalog
+    since: Mapping[str, date | None]
+
+
+def space_offers(
+    session: Session, only: Iterable[str] | None = None
+) -> dict[str, SpaceOffer]:
+    """
+    Return what spaces offer, by address; those that offer nothing are left
+    out, exactly like those that do not exist.
+
+    For people only. The caller of this must make sure that no agent gets any
+    of it (:func:`app.authz.require_person`).
+
+    :param only: The spaces to look at; ``None`` for all.
+    """
+    query = select(Space).order_by(Space.slug)
+    if only is not None:
+        query = query.where(Space.slug.in_([*only]))
+    spaces = {space.slug: space for space in session.scalars(query)}
+    return {
+        slug: SpaceOffer(
+            space=slug,
+            space_name=spaces[slug].name,
+            catalog=VisibleCatalog(
+                {slug: catalog.shared(dict.fromkeys(catalog.offered))}
+            ),
+            since=catalog.offered,
+        )
+        for slug, catalog in catalogs(session, [*spaces.values()]).items()
+        if catalog.offered
+    }
+
+
+def offered_catalog(space: str) -> VisibleCatalog:
+    """
+    Return the kits that a space offers, to read them before subscribing.
+
+    For people only, like :func:`space_offers`.
+    """
+    with Session(get_engine(get_settings().database_path)) as session:
+        offer = space_offers(session, [space]).get(space)
+    return offer.catalog if offer else VisibleCatalog({})
 
 
 def folder_catalog(path: Path) -> VisibleCatalog:
@@ -290,9 +435,13 @@ def folder_catalog(path: Path) -> VisibleCatalog:
 
 __all__ = [
     "Domain",
+    "SpaceOffer",
+    "Through",
     "VisibleCatalog",
     "VisibleKit",
     "VisiblePrompt",
     "folder_catalog",
+    "offered_catalog",
+    "space_offers",
     "visible_catalog",
 ]

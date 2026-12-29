@@ -228,7 +228,9 @@ def build_version_adoption(
 
     store = local_store.get_store()
     if store is not None:
-        adoption = store.version_adoption(kit.key, cutoff, granularity)
+        # Who has a kit held at a major sees nothing of its other ones.
+        only = kit.kit.majors if kit.through else None
+        adoption = store.version_adoption(kit.key, cutoff, granularity, only)
     else:
         adoption = {
             "granularity": granularity,

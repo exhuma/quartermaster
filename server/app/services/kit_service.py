@@ -8,6 +8,7 @@ page can group them; ``address`` is what an agent calls it.
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
 from app.kit_index import BrokenKitError
@@ -31,8 +32,11 @@ def list_kits() -> list[dict[str, Any]]:
     List the kits the caller sees with compact metadata.
 
     :returns: List of ``{name, space, address, description, versions,
-        latest_version, mandatory, error}``. *error* says why a kit cannot be
-        served; it is ``None`` for one that can.
+        latest_version, mandatory, subscriptions, error}``. *subscriptions*
+        has ``{space, held}`` for each of the caller's spaces that takes the
+        kit from its own space; it is empty when the caller reads that space.
+        *error* says why a kit cannot be served; it is ``None`` for one that
+        can.
     """
     return [_kit_entry(kit) for kit in visible_catalog().kits]
 
@@ -45,6 +49,7 @@ def _kit_entry(kit: VisibleKit) -> dict[str, Any]:
         "versions": list(info.versions),
         "latest_version": info.latest_version,
         "mandatory": info.mandatory,
+        "subscriptions": [asdict(through) for through in info.through],
         "error": info.error,
     }
 

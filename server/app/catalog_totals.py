@@ -9,12 +9,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 
+from purveyor.spaces.models import Space
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_engine
 from app.kits import read_kit, usable_kits
-from app.spaces.content import all_spaces
+from app.spaces.content import catalogs
 from app.tokens import count_tokens
 from app.visibility import VisibleCatalog, VisibleKit
 
@@ -49,7 +51,8 @@ def whole_catalog() -> VisibleCatalog:
     :func:`app.visibility.visible_catalog`.
     """
     with Session(get_engine(get_settings().database_path)) as session:
-        return VisibleCatalog(all_spaces(session))
+        spaces = session.scalars(select(Space)).all()
+        return VisibleCatalog(catalogs(session, spaces))
 
 
 @lru_cache(maxsize=4096)

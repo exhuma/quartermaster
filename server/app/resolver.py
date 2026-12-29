@@ -349,8 +349,9 @@ def _why_no_kits(catalog: VisibleCatalog) -> str:
     address = f"{settings.server_origin}/spaces" if settings else "the web UI"
     if catalog.spaces:
         reason = (
-            "The spaces of this user hold no kits yet. Whoever manages one "
-            "can add a source with kits to it"
+            "The spaces of this user have no kits yet. Whoever manages one "
+            "can add a source with kits to it, or subscribe it to kits of "
+            "another space"
         )
     else:
         reason = (

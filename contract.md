@@ -61,7 +61,14 @@ Each library gets its own key, derived from it (`app.keys`).
 ## Kit version resolution
 
 `resolve_kits` and `get_kit` serve one major version of each kit.
-The first rule that applies selects it (`app.kits.resolve_effective_version`):
+If the space of the caller holds a kit of another space at a major version
+([Offers and subscriptions](#offers-and-subscriptions)), the kit consists of
+this version only, for everything in this section.
+So the hold has priority over every pin, `version` and policy: the managers of
+the space decide what reaches its people.
+
+The first rule that applies selects the version
+(`app.kits.resolve_effective_version`):
 
 1. The `version` argument of `get_kit`.
 2. The pin of the caller: an entry in `pins` (`resolve_kits`), or `pin`
@@ -73,7 +80,8 @@ The first rule that applies selects it (`app.kits.resolve_effective_version`):
 
 - A pin of the caller has priority over the pin of a profile, also if its major
   version does not exist.
-- A pin to a major version that does not exist has no effect: rule 4 applies.
+- A pin to a major version that the caller does not have has no effect: rule 4
+  applies.
   The `version_note` of the kit names the pin.
 - A pin names a kit as `space/name` or by its bare name.
   If both fit, `space/name` has priority.
@@ -85,6 +93,7 @@ The first rule that applies selects it (`app.kits.resolve_effective_version`):
 - `min_version` in `QM_VERSION_POLICY_FILE` raises a selection of rule 4 only.
 - In `resolve_kits`, a kit that is not served at its latest major version has a
   `version_note`, with or without a pin.
+  A held kit has none for newer versions: the agent cannot get them.
 - The server does not store the pins of callers.
   Callers send them with each call, from their prompt or from
   `.quartermaster.toml`.
@@ -116,7 +125,8 @@ What a kit or a prompt shows depends on the user and not on this difference.
 ## Kits and prompts of a caller
 
 A caller gets the kits and prompts of the spaces in which they have the
-permission `read` ([Spaces](#spaces)).
+permission `read` ([Spaces](#spaces)), and the kits that these spaces
+[subscribe to](#offers-and-subscriptions).
 There are no others.
 `app.visibility` is the only place that decides this.
 MCP tools, skills, the REST API, the search, the metrics and the evaluation all
@@ -148,13 +158,22 @@ All of these files in a space count together.
   They are mandatory for everybody who has `read`.
 - `[offer]`: a kit of this space, with the day of the offer.
   `offer = "all"` offers every kit of the space, now and later.
-  An offer alone gives nobody the kit.
+  An offer alone gives nobody the kit
+  ([Offers and subscriptions](#offers-and-subscriptions)).
 - `[domains.<id>]`: a domain with a `description`.
   It belongs to this space: only the kits of this space can use it.
   Lists contain the bare id, or `space/id` if several visible spaces have it.
 
 A malformed part counts as empty.
 The server ignores a file of more than 256 KB.
+
+**Kits of other spaces.**
+A kit that comes through a subscription keeps the name `space/name` of its own
+space, and the rules for names apply to it.
+It is mandatory if its own space says so.
+Only the domains of its own space count for it.
+The subscriber gets nothing else of that space: no other kits, prompts, domains,
+members, problems or sources.
 
 **Broken kits.**
 The server never selects a kit that it cannot load.
@@ -242,6 +261,43 @@ them.
   `QM_BUILT_IN_RUNNER=false`.
   With several worker processes, each starts one.
   They are the same runner and share the work.
+
+## Offers and subscriptions
+
+A space offers kits to all others with `offer` in its `catalog.toml`.
+A manager of another space subscribes this space to them, and then its readers
+get these kits.
+The server stores subscriptions (`app.spaces.subscriptions`), but offers only
+in the files.
+
+- **What a space takes.**
+  Everything that the other space offers, now and later, or single kits.
+  Each kit can be held at a major version.
+  Without a hold, it follows new major versions.
+- **Several ways.**
+  A caller in several subscribing spaces has the major versions of all of them.
+  Whoever has `read` in the offering space has all of that space, whatever a
+  subscription holds.
+- **No chains.**
+  A space can offer only its own kits, and its `mandatory` can name only these.
+  Prompts cannot be offered.
+- **Who sees offers.**
+  Everybody who is signed in to the web UI sees which spaces offer kits, and
+  can read these kits before subscribing.
+  For agents, an offer that none of the caller's spaces took does not exist: it
+  is in no answer, error, warning or number.
+- **Who sees subscriptions.**
+  Everybody in the subscribing space sees them, and its managers change them.
+  The managers of the offering space see the names of the subscribing spaces,
+  and nothing else of them.
+- **When a kit is no longer there.**
+  The space ends the offer, loses the kit or the held major version, or is
+  deleted: from the next request on, agents do not get the kit.
+  The server never replaces a held version by another one.
+  The subscription stays and says what is missing, until a manager changes it.
+  It works again when the kit is back.
+  The server does not say if the other space was deleted or only offers nothing.
+- **Deleting a space** ends its own subscriptions.
 
 ## Caller context
 
@@ -440,6 +496,17 @@ Both are public.
 - **Linked roles** of a space have the address
   `/api/spaces/{space}/roles?role=<name>`, because the name of a role can contain
   slashes.
+- **Subscriptions** have the address
+  `/api/spaces/{space}/subscriptions/{provider}`, with the short name of the
+  other space.
+  `PUT` creates one (201) or replaces it as a whole (200).
+  `GET /api/spaces/{space}/subscribers` has the names of the spaces that
+  subscribe to `{space}`.
+- **Offered kits.**
+  `GET /api/offers` lists them by space.
+  `offered=true` makes the routes below `/api/kits/{name}` read a kit as its
+  space offers it.
+  Both answer 403 to agents.
 - **Order of sources.**
   `PUT /api/spaces/{space}/source-order` replaces it as a whole.
 - **`PATCH`** does not exist.

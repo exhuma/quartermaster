@@ -297,7 +297,7 @@ def test_a_stale_pin_is_named_and_falls_back(root: Path) -> None:
     """Ensure a pin to a removed major never fails a request."""
     served, note, pinned = resolve_effective_version(_kit(root), pin="v9")
     assert (served, pinned) == ("v2", False)
-    assert note == "The pinned v9 does not exist; v2 is used instead."
+    assert note == "The pinned v9 is not available; v2 is used instead."
 
 
 # --- a real catalog ---------------------------------------------------------

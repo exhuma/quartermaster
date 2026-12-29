@@ -36,7 +36,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from app.catalog_folder import SpaceCatalog
+from app.catalog_folder import CatalogFolder, SpaceCatalog
 from app.config import load_known_tools
 from app.eval.corpus import derive_self_probes
 from app.kit_files import ignored_files
@@ -46,7 +46,7 @@ from app.retrieval_documents import build_documents
 from app.retrieval_index import tokenize
 from app.skills.catalog import render_kit_skill
 from app.skills.generate import DESCRIPTION_LIMIT, is_skill_name
-from app.visibility import VisibleCatalog, folder_catalog
+from app.visibility import VisibleCatalog
 
 #: A self-probe must retrieve its kit within this many kits.
 PROBE_RANK = 3
@@ -230,8 +230,9 @@ def check_catalog(
         the kits that other spaces may subscribe to, the last two are lists of
         :class:`Finding` as dicts.
     """
-    catalog = folder_catalog(root)
-    findings = _problem_findings(catalog.spaces[""])
+    content = SpaceCatalog([CatalogFolder(root)])
+    catalog = VisibleCatalog({"": content})
+    findings = _problem_findings(content)
     for kit in (visible.kit for visible in catalog.kits):
         if kit.error() is None:
             findings += _tool_warnings(kit, known_tools)
@@ -247,7 +248,7 @@ def check_catalog(
     return {
         "kits": len(catalog.kits),
         "majors": sum(len(visible.kit.majors) for visible in catalog.kits),
-        "offered": [*catalog.spaces[""].offered],
+        "offered": [*content.offered],
         "errors": [asdict(f) for f in findings if f.severity == ERROR],
         "warnings": [asdict(f) for f in findings if f.severity == WARNING],
     }

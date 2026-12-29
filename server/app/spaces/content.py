@@ -93,30 +93,22 @@ class SourceContent:
         return Problem(code=problem.code, message=problem.message, subject=path)
 
 
-def visible_spaces(
-    session: Session, principal: Principal
-) -> dict[str, SpaceCatalog]:
+def readable_spaces(session: Session, principal: Principal) -> list[Space]:
     """
-    Return what *principal* may read, by the address of the space.
+    Return the spaces whose content *principal* may read, by address.
     """
     visible = SpaceService(session, POLICY).visible(principal)
-    return _catalogs(
-        session,
-        [space for space, permissions in visible if READ in permissions],
-    )
+    return [space for space, permissions in visible if READ in permissions]
 
 
-def all_spaces(session: Session) -> dict[str, SpaceCatalog]:
-    """
-    Return what all spaces hold. For totals and caches only, never for the
-    answer to a caller.
-    """
-    return _catalogs(session, session.scalars(select(Space)).all())
-
-
-def _catalogs(
+def catalogs(
     session: Session, spaces: Sequence[Space]
 ) -> dict[str, SpaceCatalog]:
+    """
+    Return everything that some spaces hold, by address.
+
+    What of it somebody may see is decided in :mod:`app.visibility` only.
+    """
     contents = source_contents(session, [space.id for space in spaces])
     return {
         space.slug: _space_catalog(

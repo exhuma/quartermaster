@@ -6,6 +6,9 @@ that has no such space. Every answer must be the same, status, headers and
 body, errors included. Requests name the hidden space and its kits wherever
 they can.
 
+The same holds for what is left of a space when another one takes a single kit
+from it. An offer nobody took is hidden from agents only: people may find it.
+
 The surfaces are read from the running application: every REST route, MCP
 tool, prompt, resource and skill. One that these tests do not know how to call
 fails them, so a new one cannot be forgotten: say in
@@ -44,6 +47,7 @@ from tests.catalogs import Spaces, signed_in, write_kit, write_prompt
 from tests.word_embedder import WordEmbedder
 
 MARK = "qzxhidden"
+OTHER = f"{MARK}-other"
 SPACE = f"{MARK}-space"
 KIT = f"{MARK}-kit"
 #: In a space everybody here reads and, with other content, in the hidden one.
@@ -81,6 +85,9 @@ PARAMETERS: dict[str, tuple[str, ...]] = {
     "invitation_id": (NO_ID,),
     "source_id": (NO_ID,),
     "runner_id": (NO_ID,),
+    # Not the hidden space: a person may subscribe to what it offers.
+    "provider": ("company", "no-such-space"),
+    "offered": ("false",),
 }
 
 #: A body for each route taking one, by method and the end of its path.
@@ -114,6 +121,10 @@ BODIES: dict[tuple[str, str], Any] = {
         "settings": {"folder": KIT},
     },
     ("PUT", "/source-order"): {"order": []},
+    ("PUT", "/subscriptions/{provider}"): {
+        "everything": False,
+        "kits": {KIT: "v1"},
+    },
     ("POST", "/runners"): {"name": SPACE},
     ("POST", "/shared-runners"): {"name": ""},
 }
@@ -125,6 +136,15 @@ TOTALS = (
     "/metrics",
     f"/api/kits/{TWIN}/version-adoption?space=company",
 )
+
+#: The same for a kit that somebody subscribed to.
+TOTALS_OF_KIT = (
+    f"/api/kits/{KIT}/version-adoption",
+    f"/api/kits/{SPACE}/{KIT}/version-adoption",
+)
+
+#: What people see of every offer, before anybody took it.
+FOR_PEOPLE = ("GET /api/offers", "offered=true")
 
 OTHER_ROUTES = (
     "/kits",
@@ -225,13 +245,17 @@ class Server:
         self.people[name] = self.provider.person(
             self.client, sub=name, realm_access={"roles": list(roles)}
         )
+        token = self.provider.keycloak_token(
+            sub=name, realm_access={"roles": list(roles)}
+        )
+        self.people[f"agent of {name}"] = {"Authorization": f"Bearer {token}"}
         user_id = self.rest(name, "GET", "/api/me").json()["sub"]
         for user in (name, user_id):
             for space in spaces:
                 self.spaces.let(user, space, "read", "manage")
 
 
-def _write_spaces(spaces: Spaces, with_hidden: bool) -> None:
+def _write_spaces(spaces: Spaces, with_hidden: bool, taken: bool) -> None:
     company = spaces.folder("company")
     write_kit(
         company, TWIN, "prepare a base", ("v1", "v2"), domains=["transit"]
@@ -243,21 +267,43 @@ def _write_spaces(spaces: Spaces, with_hidden: bool) -> None:
     write_kit(spaces.folder("events"), "events-kit", "plan an event")
     spaces.sync("company")
     spaces.sync("events")
-    if not with_hidden:
-        return
     hidden = spaces.folder(SPACE)
     tags = [f"{MARK}-domain", "transit"]
-    write_kit(hidden, KIT, f"{MARK} a base", ("v1", "v2"), domains=tags)
+    rules = (
+        f'mandatory = ["{KIT}"]\n{MARK}-key = 1\n\n'
+        f'[domains.{MARK}-domain]\ndescription = "{MARK} work"\n'
+        f'[domains.transit]\ndescription = "{MARK} work"\n'
+    )
+    if with_hidden or taken:
+        write_kit(hidden, KIT, f"{MARK} a base", ("v1", "v2"), domains=tags)
+        (hidden / "catalog.toml").write_text(
+            f"{rules}[offer]\n{KIT} = 2026-12-01\n"
+            if taken
+            else f'offer = "all"\n{rules}'
+        )
+        spaces.sync(SPACE)
+    if taken:
+        spaces.subscribe("company", SPACE, {KIT: "v1"})
+    if not with_hidden:
+        return
     write_kit(hidden, TWIN, f"{MARK} differently", ("v1", "v2"), domains=tags)
     broken = write_kit(hidden, f"{MARK}-broken", MARK)
     (broken / "v1/instructions/index.toml").write_text(MARK)
     write_prompt(hidden, KIT, f"{MARK} differently")
     write_prompt(hidden, TWIN, f"{MARK} differently")
-    (hidden / "catalog.toml").write_text(
-        f'mandatory = ["{KIT}"]\n{MARK}-key = 1\n\n'
-        f'[domains.{MARK}-domain]\ndescription = "{MARK} work"\n'
-        f'[domains.transit]\ndescription = "{MARK} work"\n'
-    )
+    if taken:
+        (hidden / "more").mkdir()
+        (hidden / "more" / "catalog.toml").write_text(
+            f'mandatory = ["{TWIN}"]\n[offer]\n{TWIN} = 2026-12-01\n'
+            f'[domains.{OTHER}]\ndescription = "{NO_TRANSIT}"\n'
+        )
+        changes = (hidden / KIT / "CHANGELOG.md").read_text()
+        write_kit(hidden, KIT, f"{MARK} a base", ("v3",), domains=[OTHER])
+        # The one file of a kit that is about all its majors.
+        (hidden / KIT / "CHANGELOG.md").write_text(changes)
+        (hidden / "eval-cases.yaml").write_text(
+            f"cases:\n- task: {MARK} case\n  kits_include: [{TWIN}]\n"
+        )
     assert spaces.sync(SPACE)
 
 
@@ -271,10 +317,11 @@ def _forget() -> None:
 @pytest.fixture()
 def start(
     tmp_path: Path, provider: Any, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[Callable[[bool], Server]]:
-    """Start a server with or without the hidden space."""
+) -> Iterator[Callable[..., Server]]:
+    """Start a server with or without the hidden space. When the space
+    ``company`` has *taken* its kit, without means without all the rest."""
 
-    def _start(with_hidden: bool) -> Server:
+    def _start(with_hidden: bool, taken: bool = False) -> Server:
         _forget()
         root = tmp_path / ("with" if with_hidden else "without")
         for name, value in {
@@ -294,7 +341,7 @@ def start(
         prepare_database(root / "quartermaster.db")
         WordEmbedder.install(monkeypatch)
         spaces = Spaces(root / "sources")
-        _write_spaces(spaces, with_hidden)
+        _write_spaces(spaces, with_hidden, taken)
         app = create_app()
         client = TestClient(
             app,
@@ -380,6 +427,9 @@ def _requests(app: FastAPI) -> list[tuple[str, str, str]]:
         if "{name}" in route.path:
             chosen["name"] = f"{SPACE}/{KIT}"
             found.append((method, route.path, _fill(route.path, chosen)))
+        if "offered" in names:
+            asked = {"name": KIT, "space": SPACE, "offered": "true"}
+            found.append(("GET", route.path, _fill(route.path, chosen | asked)))
     return sorted(found, key=lambda r: (r[0] != "GET", r[0] == "DELETE"))
 
 
@@ -403,9 +453,15 @@ def _fill(path: str, values: dict[str, str]) -> str:
 
 
 def _rest_answers(server: Server, name: str) -> Answers:
-    """Return the answer to every REST request, by method and URL."""
+    """Return the answer to every REST request, by method and URL. An agent
+    asks only what people get another answer to, the rest is the same code."""
     answers: Answers = {}
     for method, path, url in _requests(server.app):
+        if name.startswith("agent") and not any(
+            part in f"{method} {url}"
+            for part in (*FOR_PEOPLE, "/subscri", "GET /api/spaces")
+        ):
+            continue
         sent = url.replace("%7Bjob_id%7D", "{job_id}")
         sent = sent.replace("{job_id}", server.job_id)
         response = server.rest(name, method, sent)
@@ -502,39 +558,81 @@ async def _constant(value: Any) -> Any:
 
 @pytest.mark.parametrize(("roles", "spaces"), OUTSIDERS.values(), ids=OUTSIDERS)
 def test_a_hidden_space_is_as_if_it_did_not_exist(
-    start: Callable[[bool], Server],
+    start: Callable[..., Server],
     roles: tuple[str, ...],
     spaces: tuple[str, ...],
 ) -> None:
     """Ensure every surface answers an outsider the same with and without
-    the hidden space."""
+    the hidden space, although it offers all its kits; only people see the
+    offers."""
+    without = _outsider_answers(start(False), roles, spaces)
+    answers = _outsider_answers(start(True), roles, spaces)
 
-    def everything(server: Server) -> Answers:
-        server.sign_in("outsider", roles, spaces)
-        with signed_in("outsider", *roles):
-            answers = asyncio.run(_mcp_answers(server))
-        return {**answers, **_rest_answers(server, "outsider")}
-
-    without = everything(start(False))
-    answers = everything(start(True))
-
-    assert answers.keys() == without.keys()
+    people = {r for r in answers if any(part in r for part in FOR_PEOPLE)}
+    assert all(
+        without[r] == answers[r] for r in people if r.startswith("agent")
+    )
+    assert any(MARK in answers[r] for r in people)
+    _assert_same(answers, without, ignored=people)
     totals = {k for k in answers if any(t in k for t in TOTALS)}
-    assert totals
-    different = {
-        request: (answers[request], without[request])
-        for request in answers.keys() - totals
-        if answers[request] != without[request]
-    }
-    assert not different
     assert not [request for request in totals if MARK in answers[request]]
     left_out = [a for r, a in answers.items() if NO_TRANSIT in r]
     assert left_out
     assert all("left_out_by_context" in answer for answer in left_out)
 
 
+def test_a_subscription_shows_nothing_else_of_the_space(
+    start: Callable[..., Server],
+) -> None:
+    """Ensure a subscriber of one kit, held at a major, gets the same answers
+    whatever else its space has: other kits, also offered, mandatory or broken
+    ones, newer majors, prompts, domains and evaluation cases."""
+    spaces = OUTSIDERS["in other spaces"][1]
+    without = _outsider_answers(start(False, taken=True), (), spaces)
+    answers = _outsider_answers(start(True, taken=True), (), spaces)
+
+    people = {
+        r
+        for r in answers
+        if not r.startswith("agent")
+        and any(part in r for part in (*FOR_PEOPLE, "/subscriptions"))
+    }
+    used = {r for r in answers if any(t in r for t in TOTALS_OF_KIT)}
+    assert not [r for r in used if re.search(r'v[23]\\*"', answers[r])]
+    assert any('"counts' in answers[r] for r in used)
+    _assert_same(answers, without, ignored=people | used)
+    assert MARK in answers[f'get_kit {{"name": "{KIT}"}}']
+    secret = re.compile(f"{SPACE}/{TWIN}|{MARK}-broken|{OTHER}|differently")
+    totals = {k for k in answers if any(t in k for t in TOTALS)}
+    assert not [r for r in totals if secret.search(answers[r])]
+
+
+def _outsider_answers(
+    server: Server, roles: tuple[str, ...], spaces: tuple[str, ...]
+) -> Answers:
+    """Return what an outsider and their agent get from every surface."""
+    server.sign_in("outsider", roles, spaces)
+    with signed_in("outsider", *roles):
+        answers = asyncio.run(_mcp_answers(server))
+    for request, answer in _rest_answers(server, "agent of outsider").items():
+        answers[f"agent {request}"] = answer
+    return {**answers, **_rest_answers(server, "outsider")}
+
+
+def _assert_same(answers: Answers, without: Answers, ignored: set[str]) -> None:
+    assert answers.keys() == without.keys()
+    totals = {k for k in answers if any(t in k for t in TOTALS)}
+    assert totals
+    different = {
+        request: (answers[request], without[request])
+        for request in answers.keys() - totals - ignored
+        if answers[request] != without[request]
+    }
+    assert not different
+
+
 def test_a_member_sees_the_kit_everywhere(
-    start: Callable[[bool], Server],
+    start: Callable[..., Server],
 ) -> None:
     """Ensure the requests above do reach the hidden kits for a member."""
     server = start(True)
@@ -580,7 +678,9 @@ def test_a_member_sees_the_kit_everywhere(
             ("/api/kits", "/api/prompts", "/api/search", "/api/spaces/{space}")
         )
         and KIT in url
-        and not re.search("no-such-|space=company|spaces/company", url)
+        and not re.search(
+            "no-such-|space=company|spaces/company|offered=true", url
+        )
     ]
     assert len(reads) == 8
     for url in [*reads, "/api/kits", "/api/prompts", "/api/metrics/overview"]:

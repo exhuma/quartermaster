@@ -34,3 +34,9 @@ class Subscription(Base):
     provider: Mapped[str] = mapped_column(String(63), primary_key=True)
     everything: Mapped[bool]
     kits: Mapped[dict[str, str | None]] = mapped_column(JSON)
+
+    def takes(self, kit: str) -> bool:
+        """
+        Return whether it includes *kit*, if the provider offers that.
+        """
+        return self.everything or kit in self.kits

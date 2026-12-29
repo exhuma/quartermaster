@@ -62,6 +62,7 @@ def test_a_hidden_space_answers_like_a_missing_one(
         "adapter": "folder",
         "settings": {"folder": "x"},
         "order": [],
+        "everything": True,
     }
     routes = [
         (method, re.sub(r"\{\w+_id\}", NO_ID, route.path), route)

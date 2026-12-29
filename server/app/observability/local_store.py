@@ -33,7 +33,7 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -597,9 +597,14 @@ class LocalMetricsStore:
         ]
 
     def version_adoption(
-        self, kit: str, cutoff: float, granularity: str = "1d"
+        self,
+        kit: str,
+        cutoff: float,
+        granularity: str = "1d",
+        only: Collection[str] | None = None,
     ) -> dict[str, Any]:
-        """Per-bucket count of which major versions of *kit* were served.
+        """Per-bucket count of which major versions of *kit* were served;
+        *only* leaves out all others.
 
         *kit* is the recorded key (:attr:`app.visibility.VisibleKit.key`),
         not the address a caller uses.
@@ -624,6 +629,8 @@ class LocalMetricsStore:
         by_day: dict[str, dict[str, int]] = {}
         versions: set[str] = set()
         for r in rows:
+            if only is not None and r["version"] not in only:
+                continue
             versions.add(r["version"])
             by_day.setdefault(r["day"], {})[r["version"]] = r["uses"]
         ordered_versions = sorted(versions, key=lambda v: _version_sort_key(v))

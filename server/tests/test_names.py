@@ -118,7 +118,7 @@ def test_offers_and_pins_use_addresses(tones: Spaces) -> None:
 
 @pytest.mark.parametrize(
     ("spaces_of_user", "reason"),
-    [((), "in no space yet"), (("empty",), "hold no kits yet")],
+    [((), "in no space yet"), (("empty",), "have no kits yet")],
 )
 def test_an_agent_learns_why_there_are_no_kits(
     tones: Spaces, spaces_of_user: tuple[str, ...], reason: str

@@ -10,7 +10,7 @@ beside the majors. The folder of a kit may lie anywhere below the root.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -307,11 +307,28 @@ class Kit:
         self.name = path.name
         self.majors = majors
         self._indexes: dict[str, KitIndex] = {}
+        self._parts: dict[tuple[str, ...], Kit] = {}
 
     @property
     def latest(self) -> str:
         """The newest major version."""
         return next(reversed(self.majors))
+
+    def only(self, versions: Collection[str]) -> Kit:
+        """
+        Return the kit with only some of its majors.
+
+        The same majors always give the same object, as caches by kit need it.
+
+        :param versions: Which ones; at least one that exists.
+        """
+        kept = tuple(v for v in self.majors if v in versions)
+        if len(kept) == len(self.majors):
+            return self
+        if kept not in self._parts:
+            part = Kit(self.path, {v: self.majors[v] for v in kept})
+            self._parts.setdefault(kept, part)
+        return self._parts[kept]
 
     def index(self, version: str) -> KitIndex:
         """

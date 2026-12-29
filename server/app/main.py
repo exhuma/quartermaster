@@ -139,6 +139,9 @@ from app.routers import (
 from app.routers import (
     spaces as spaces_router,
 )
+from app.routers import (
+    subscriptions as subscriptions_router,
+)
 from app.services.kit_service import find_prompt
 from app.sign_in import build_sign_in
 from app.skills.catalog import link_search_results
@@ -1347,6 +1350,7 @@ def create_app() -> FastAPI:
     application.include_router(search_router.router)
     application.include_router(spaces_router.router)
     application.include_router(sources_router.router)
+    application.include_router(subscriptions_router.router)
     application.include_router(runners_router.router)
     # Programs with tokens of their own call it, in a format of its own.
     application.mount(RUNNER_PREFIX, runner_app(settings))

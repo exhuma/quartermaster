@@ -44,6 +44,7 @@ def test_kits(client: TestClient) -> None:
         "versions": ["v1", "v2"],
         "latest_version": "v2",
         "mandatory": True,
+        "subscriptions": [],
         "error": None,
     }
     broken, listed = client.get("/api/kits").json()

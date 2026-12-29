@@ -12,13 +12,16 @@ of two kits or prompts with the same name the first one counts, and the rules
 of all files hold for the whole space. A kit's domain tags mean the domains
 its own space declares.
 
+A :class:`SharedCatalog` is what other spaces get of a space.
+
 Nothing here raises for what somebody wrote into a file. It ends up among the
 ``problems``, for those who can repair it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date
 from functools import cached_property
 from pathlib import Path
@@ -190,6 +193,37 @@ class SpaceCatalog:
                 found.setdefault(domain_id, description)
         return found
 
+    def shared(
+        self, taken: Mapping[str, Collection[str] | None]
+    ) -> SharedCatalog:
+        """
+        Return some of the kits for those who are not in the space.
+
+        :param taken: The majors by kit, ``None`` for all of them. A kit that
+            is not offered, or has none of its majors, is left out.
+        """
+        kits = {}
+        for name in self.offered:
+            if name not in taken:
+                continue
+            kit, versions = self.kits[name], taken[name]
+            if versions is None:
+                kits[name] = kit
+            elif not kit.majors.keys().isdisjoint(versions):
+                kits[name] = kit.only(versions)
+        tags = {
+            tag
+            for kit in kits.values()
+            for version in kit.majors
+            if kit.error(version) is None
+            for tag in kit.index(version).domains
+        }
+        return SharedCatalog(
+            kits=kits,
+            mandatory=self.mandatory.intersection(kits),
+            domains={i: d for i, d in self.domains.items() if i in tags},
+        )
+
     @property
     def _rules(self) -> Iterator[tuple[Path, CatalogRules]]:
         for folder in self.folders:
@@ -282,8 +316,31 @@ class SpaceCatalog:
             )
 
 
+@dataclass(frozen=True)
+class SharedCatalog:
+    """
+    Some kits of a space, for those who are not in it.
+
+    It has the kits, whether the space marks them as mandatory and the domains
+    they are made for. Everything else of the space must not be found here:
+    its other kits and domains, its prompts, and its folders, whose further
+    files can name any of these.
+    """
+
+    kits: Mapping[str, Kit]
+    mandatory: frozenset[str]
+    domains: Mapping[str, str]
+    prompts: Mapping[str, PromptFile] = field(default_factory=dict, init=False)
+    folders: tuple[CatalogFolder, ...] = field(default=(), init=False)
+
+
 def _joined(values: dict[str, set[str]]) -> str:
     return ", ".join(sorted(set().union(*values.values())))
 
 
-__all__ = ["CatalogFolder", "SpaceCatalog", "bounded_names"]
+__all__ = [
+    "CatalogFolder",
+    "SharedCatalog",
+    "SpaceCatalog",
+    "bounded_names",
+]

@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_engine
+from app.services.subscription_service import subscribe
 from app.spaces.content import take_over
 from app.spaces.library import Library
 from app.spaces.runners import LIMITS, space_cipher
@@ -154,6 +155,25 @@ class Spaces:
                         joined_at=datetime.now(UTC),
                     )
                 )
+
+    def subscribe(
+        self,
+        space: str,
+        provider: str,
+        kits: Mapping[str, str | None] | None = None,
+    ) -> None:
+        """Let *space* take exactly these kits of *provider*, each with the
+        major to hold it at; without any, everything it offers."""
+        reader = Principal(subject=READER, display_name=READER)
+        with transaction() as session:
+            subscribe(
+                Library(session, space_cipher(get_settings())),
+                reader,
+                space,
+                provider,
+                everything=kits is None,
+                kits=kits or {},
+            )
 
 
 @contextmanager

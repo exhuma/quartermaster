@@ -263,7 +263,8 @@ mandatory = ["tone-of-voice", "brand-colours"]
 - If the space has several `catalog.toml` files, their lists are added together.
 - Keep the list short, because each entry makes every response longer.
 
-`offer` in the file is checked, but has no effect.
+`offer` in the file lists the kits that other spaces can subscribe to, each with
+the day of the offer.
 
 ## Change a kit
 

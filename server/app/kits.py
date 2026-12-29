@@ -26,7 +26,7 @@ from app.kit_index import (
     KitIndex,
     version_key,
 )
-from app.visibility import VisibleCatalog, VisibleKit
+from app.visibility import Through, VisibleCatalog, VisibleKit
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +103,7 @@ class KitInfo:
     :param space: The space it belongs to.
     :param description: The summary of its newest major.
     :param versions: Its majors, oldest first.
+    :param through: The subscriptions that give it to the caller.
     :param mandatory: Whether its space points everybody at it.
     :param error: Why it cannot be served, ``None`` if it can. It is listed
         all the same, for those who can repair it.
@@ -112,6 +113,7 @@ class KitInfo:
     space: str
     description: str
     versions: tuple[str, ...]
+    through: tuple[Through, ...]
     mandatory: bool
     error: str | None = None
 
@@ -129,6 +131,7 @@ def kit_info(kit: VisibleKit) -> KitInfo:
         space=kit.space,
         description="" if error else kit.kit.index(kit.kit.latest).summary,
         versions=tuple(kit.kit.majors),
+        through=kit.through,
         mandatory=kit.mandatory,
         error=error,
     )
@@ -392,6 +395,9 @@ def resolve_effective_version(
     """
     Resolve the version a caller should be served, plus any note on it.
 
+    A kit that the caller has through a held subscription has only the held
+    major here (:mod:`app.visibility`), so every rule chooses from that.
+
     Decision order:
 
     * an explicit *version* (validated) always wins;
@@ -440,6 +446,6 @@ def resolve_effective_version(
 
     note = _version_note(served, versions, policy)
     if pin is not None:
-        stale = f"The pinned {pin} does not exist; {served} is used instead."
+        stale = f"The pinned {pin} is not available; {served} is used instead."
         note = f"{stale} {note}" if note else stale
     return EffectiveVersion(served, note, pinned=False)

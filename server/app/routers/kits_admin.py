@@ -12,6 +12,8 @@ media type.
 
 A kit is ``/api/kits/{name}?space={space}``. Without ``space``, a name that
 several of the caller's spaces use answers 409 with the candidates.
+With ``offered=true``, it is the kit as its space offers it to everybody, for
+people who think about subscribing: all majors, whatever the caller gets.
 """
 
 from __future__ import annotations
@@ -20,11 +22,12 @@ from typing import Annotated, Any
 
 from fastapi import Depends, Query
 
+from app.authz import require_person
 from app.catalog.router_base import new_api_router
 from app.kit_changes import compare_kit_versions
 from app.kits import find_kit, read_kit_outline
 from app.services import kit_service as svc
-from app.visibility import VisibleKit, visible_catalog
+from app.visibility import VisibleKit, offered_catalog, visible_catalog
 
 router = new_api_router(prefix="/api/kits", tags=["kits"])
 
@@ -34,8 +37,18 @@ def _kit(
     space: Annotated[
         str | None, Query(description="The address of the kit's space.")
     ] = None,
+    offered: Annotated[
+        bool,
+        Query(
+            description="Read the kit as the space offers it to others. Only "
+            "for people, not for agents."
+        ),
+    ] = False,
 ) -> VisibleKit:
     """FastAPI dependency: the kit a request is about."""
+    if offered:
+        require_person()
+        return find_kit(svc.address(name, space), offered_catalog(space or ""))
     return find_kit(svc.address(name, space), visible_catalog())
 
 

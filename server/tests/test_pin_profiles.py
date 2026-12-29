@@ -341,7 +341,7 @@ def test_invalid_caller_pin_falls_back_to_unpinned_policy(
     result = resolve_effective_version(kit, pin="v9")
     assert (result.version, result.pinned) == ("v3", False)
     assert result.note is not None
-    assert "pinned v9 does not exist" in result.note
+    assert "pinned v9 is not available" in result.note
 
 
 def test_invalid_profile_pin_is_flagged(
@@ -352,7 +352,7 @@ def test_invalid_profile_pin_is_flagged(
     result = resolve_effective_version(kit)
     assert result.version == "v1"
     assert result.note is not None
-    assert "pinned v9 does not exist" in result.note
+    assert "pinned v9 is not available" in result.note
 
 
 def test_policy_floor_lifts_profile_unpinned_pick(
