@@ -26,6 +26,7 @@ from fastmcp.skills.client import SkillsClientExtension
 from mcp.shared.exceptions import MCPError
 
 from app import resolver, selection_metrics
+from app.folder_files import FolderFile
 from app.kits import files_of
 from app.main import mcp
 from app.observability import local_store
@@ -373,6 +374,38 @@ def test_skill_lists_its_files(catalog) -> None:
 
     assert listed[_SCRIPT] == f"sha256:{hashlib.sha256(data).hexdigest()}"
     assert "[scripts/check.py](scripts/check.py)" in _as(READER, _read(uri))
+
+
+def test_only_reading_a_script_opens_it(
+    catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Ensure listing and describing a kit opens none of its scripts, and
+    reading one opens no other.
+    """
+    major = catalog.folder / "kit-alpha/v2"
+    _write_file(major, "scripts/check.py", b"x = 1\n")
+    _write_file(major, "assets/large.bin", b"large")
+    opened: list[str] = []
+    real = FolderFile.open
+
+    def noting(file: FolderFile) -> Any:
+        if "/scripts/" in file.path or "/assets/" in file.path:
+            opened.append(Path(file.path).name)
+        return real(file)
+
+    monkeypatch.setattr(FolderFile, "open", noting)
+    catalog.settings.skills_listing = "all"
+    catalog.sync()
+
+    _as(READER, _list())
+    _as(READER, _resolve(_modern(), {"task": "kit-alpha"}))
+    _as(READER, _read("skill://v2/kit-alpha/SKILL.md"))
+    assert opened == []
+
+    _as(READER, _contents(_SCRIPT))
+    _as(READER, _kit_file("kit-alpha", "scripts/check.py"))
+    assert opened == ["check.py", "check.py"]
 
 
 def test_a_changed_script_is_served_after_a_sync(catalog) -> None:

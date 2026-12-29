@@ -105,10 +105,8 @@ def _served(skill: KitSkill | None) -> _Served | None:
                 dict(skill.content.frontmatter)
             ),
             files={
-                path: SkillFile(
-                    digest=skill.content.digests[path], size=len(data)
-                )
-                for path, data in skill.content.files.items()
+                path: SkillFile(digest=entry.digest, size=entry.size)
+                for path, entry in skill.content.entries.items()
             },
         )
     except ValidationError as exc:
@@ -181,11 +179,11 @@ class KitSkillProvider(SkillManifestProvider):
     async def read_file(self, resource: SkillFileResource) -> bytes:
         """Return a skill file's bytes and record what it delivered."""
         found = await self._skill_for_uri(str(resource.uri))
-        if found is None or found[1] not in found[0].skill.content.files:
+        if found is None or found[1] not in found[0].skill.content.entries:
             raise FileNotFoundError(f"Unknown skill file: {resource.uri}")
         served, file = found
         _record_read(served.skill, file)
-        return served.skill.content.files[file]
+        return await anyio.to_thread.run_sync(served.skill.content.read, file)
 
     # -----------------------------------------------------------------
     # Resources: targeted reads, listing per deployment
