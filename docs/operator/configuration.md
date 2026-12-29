@@ -179,6 +179,13 @@ them.
   Without it, the runner reads from every server, and offers no folders.
   If the file has a mistake, the server does not start.
 
+`QM_KITS_ROOT`
+: Optional, default unset.
+  A folder with kits for everybody who can sign in.
+  The server creates the space `default` for it.
+  See [One folder for everybody](sources.md#one-folder-for-everybody).
+  It needs the built-in runner.
+
 `QM_SERVE_PORT`
 : Optional, default `8000`.
   The port at which the built-in runner finds this server on the same machine.

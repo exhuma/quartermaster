@@ -20,6 +20,8 @@ It needs no database server.
 The image contains no kits.
 After the start, people create [spaces](../user/spaces.md) in the web UI and add
 the git repositories or folders with their kits.
+If all users share one folder, [`QM_KITS_ROOT`](sources.md#one-folder-for-everybody)
+does this at the start.
 
 For a test without a provider and a proxy, see
 [Running without authentication](#running-without-authentication-trusted-environments-only).

@@ -236,6 +236,9 @@ not exist.
   A linked role puts the kits of the space into the agents of people who never
   agreed to that.
   Everybody who manages the space sees the links.
+- The role `*` in a link stands for everybody who is signed in.
+  The server links it itself in the space `default`, which it creates for
+  `QM_KITS_ROOT`, and links `manage` to the admin role there.
 - Managers add sources, and runners for the space.
   Admins manage the shared runners, which work for every space that accepts
   them.

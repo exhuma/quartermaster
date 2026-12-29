@@ -41,7 +41,6 @@ def test_an_old_environment_names_all_removed_settings_at_once(
         ("QM_INITIAL_EDITORS", "QM_ADMIN_ROLE"),
         ("QM_ROLE_STORE_PATH", "QM_ROLE_CLAIMS"),
         ("QM_TLS_INSECURE_SKIP_VERIFY", "QM_EXTRA_CA_CERTS"),
-        ("QM_KITS_ROOT", "sources of a space"),
         ("QM_KIT_LAYERS_FILE", "sources of a space"),
         ("QM_PROMPTS_ROOT", "sources of a space"),
         ("QM_PROMPT_LAYERS_FILE", "sources of a space"),

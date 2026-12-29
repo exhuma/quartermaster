@@ -21,6 +21,10 @@ from typing import Any
 from purveyor.identity import Principal
 from turnstile.identity import Caller
 
+#: A role that everybody has in spaces who is signed in, whatever the provider
+#: says. It is in no other list of roles.
+EVERYBODY = "*"
+
 # ``None`` outside an authenticated request: callers MUST treat that as
 # "public only", with no roles and no rights.
 _caller: ContextVar[Caller | None] = ContextVar("caller", default=None)
@@ -58,7 +62,7 @@ def current_principal() -> Principal | None:
     return Principal(
         subject=user.id,
         display_name=user.display_name,
-        roles=user.roles,
+        roles=user.roles | {EVERYBODY},
         is_admin=user.is_admin,
     )
 

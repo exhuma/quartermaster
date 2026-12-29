@@ -11,6 +11,11 @@ export function permissionText(permissions: Permission[]): string {
     .join(' and ')
 }
 
+/** Return whom a linked role means. The server gives `*` to every user. */
+export function roleText(role: string): string {
+  return role === '*' ? 'everybody who can sign in' : `the role ${role}`
+}
+
 /** Propose a short name: "Équipe Web (EU)" is "equipe-web-eu". */
 export function shortNameOf(name: string): string {
   return name

@@ -50,7 +50,10 @@ async function show(
     '/api/spaces': [space],
     '/api/spaces/crew': space,
     '/api/spaces/crew/members': people,
-    '/api/spaces/crew/roles': [{ role: 'cooks', permissions: ['read'] }],
+    '/api/spaces/crew/roles': [
+      { role: '*', permissions: ['read'] },
+      { role: 'cooks', permissions: ['read'] },
+    ],
     '/api/spaces/crew/invitations': [],
     ...more,
   }
@@ -188,6 +191,7 @@ describe('SpacePane', () => {
     await show(['manage'])
     expect(wrapper.text()).toContain('are not shown to you.')
     expect(wrapper.text()).toContain('cooks')
+    expect(wrapper.text()).toContain('Everybody who can sign in')
     expect(wrapper.text()).toContain('Only an admin who manages this space')
     expect(labels()).toContain('Invite somebody')
     expect(labels()).not.toContain('Link a role')

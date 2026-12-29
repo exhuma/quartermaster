@@ -27,6 +27,8 @@ from app.config import Settings, get_settings
 from app.database import get_engine
 from app.main import create_app
 from app.spaces import runners
+from app.spaces.default_space import create_default_space
+from tests.callers import ADMIN
 from tests.space_people import Person
 
 #: Every kind of file that this server reads from a catalog.
@@ -85,6 +87,7 @@ def server(
     """Serve the application with its runner, and return the application."""
     config = tmp_path / "runner.toml"
     config.write_text(f'[folders.kits]\npath = "{folder}"\nspaces = ["crew"]\n')
+    monkeypatch.setenv("QM_KITS_ROOT", str(folder))
     listener = socket.create_server(("127.0.0.1", 0))
     monkeypatch.setenv("QM_BUILT_IN_RUNNER", "true")
     monkeypatch.setenv("QM_RUNNER_CONFIG", str(config))
@@ -103,6 +106,7 @@ def server(
     )
     thread = threading.Thread(target=web.run, args=([listener],))
     thread.start()
+    create_default_space(get_settings())
     with runners.built_in_runner(get_settings()):
         yield app
     web.should_exit = True
@@ -110,10 +114,10 @@ def server(
     assert not thread.is_alive(), "the server did not stop"
 
 
-def _files() -> dict[str, bytes]:
-    """Return what the only source holds now."""
+def _files(name: str) -> dict[str, bytes]:
+    """Return what the source with this name holds now."""
     with Session(get_engine(get_settings().database_path)) as session:
-        source = session.scalars(select(Source)).one()
+        source = session.scalars(select(Source).filter_by(name=name)).one()
         return {f.path: read_bytes(f) for f in files(session, source.id)}
 
 
@@ -134,7 +138,7 @@ def test_the_files_of_kits_arrive(
     _wait(lambda: ended(None))
     first = ada.get("/spaces/crew/sources").json()[0]
     assert (first["last_status"], first["problems"]) == ("succeeded", [])
-    assert _files() == WANTED
+    assert _files("Kits") == WANTED
     assert first["files"] == len(WANTED)
 
     (folder / "prompts/review.md").unlink()
@@ -143,13 +147,30 @@ def test_the_files_of_kits_arrive(
     _wait(lambda: ended(first["last_sync_at"]))
     expected = {**WANTED, "catalog.toml": b"mandatory = ['none']"}
     del expected["prompts/review.md"]
-    assert _files() == expected
+    assert _files("Kits") == expected
     second = ada.get("/spaces/crew/sources").json()[0]
     assert second["last_status"] == "partial"
     assert [p["subject"] for p in second["problems"]] == ["catalog.toml"]
-    [kit] = ada.get("/kits").json()
+    [kit] = [k for k in ada.get("/kits").json() if k["space"] == "crew"]
     assert (kit["name"], kit["latest_version"]) == ("api", "v1")
-    assert ada.get("/prompts").json() == []
+    prompts = ada.get("/prompts").json()
+    assert [p for p in prompts if p["space"] == "crew"] == []
+
+
+def test_everybody_gets_the_kits_of_the_kits_root(
+    server: Any, provider: Any
+) -> None:
+    """Ensure QM_KITS_ROOT is enough to give the kits in it to everybody who
+    signs in, and to their agents, while only admins manage them."""
+    eve = Person(server, provider, "eve")
+    admin = Person(server, provider, "root", ADMIN)
+    _wait(lambda: eve.agent().get("/kits").json() != [])
+
+    [kit] = eve.agent().get("/kits").json()
+    assert (kit["name"], kit["space"]) == ("api", "default")
+    assert eve.permissions("default") == ["read"]
+    assert admin.permissions("default") == ["manage", "read"]
+    assert admin.get("/spaces/default/members").json() == []
 
 
 def test_a_wrong_configuration_stops_the_start(

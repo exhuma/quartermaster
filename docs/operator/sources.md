@@ -133,6 +133,41 @@ managers refuse shared runners.
 Set `QM_BUILT_IN_RUNNER=false` to turn it off.
 After that, an admin can delete it under *Shared runners*.
 
+(one-folder-for-everybody)=
+### One folder for everybody
+
+In a small installation, all users often share one folder of kits.
+`QM_KITS_ROOT` then replaces the configuration of the runner and the steps in
+the web UI:
+
+```yaml
+    environment:
+      QM_KITS_ROOT: /srv/kits
+    volumes:
+      - qm-data:/data
+      - /srv/kits:/srv/kits:ro
+```
+
+At the start, the server creates a space with the short name `default` and this
+folder as its source.
+It reads the folder every minute.
+
+:::{warning}
+**Everybody who can sign in gets these kits**, and nobody is asked.
+If different people need different kits, or the kits are not for everybody, do
+not set `QM_KITS_ROOT`: create [spaces](../user/spaces.md) instead.
+:::
+
+**Check:** a user without any role sees the kits on the page *Kits*.
+
+Admins manage the space like any other.
+They can add sources, invite people, or unlink *Everybody who can sign in* under
+*Linked roles*.
+The server never changes the space again, and does not create it if the short
+name `default` is in use or belonged to a deleted space.
+If you remove the setting, the kits stay until an admin removes the source or
+deletes the space.
+
 ## A runner on another machine
 
 Use one if the server cannot reach a source, or if you do not trust every

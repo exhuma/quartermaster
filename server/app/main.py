@@ -149,6 +149,7 @@ from app.skills.guide import guide_skill
 from app.skills.provider import KitSkillProvider
 from app.spaces import RUNNER_PREFIX
 from app.spaces.content import read_kit_file
+from app.spaces.default_space import create_default_space
 from app.spaces.runners import built_in_runner, runner_app
 from app.spaces.upkeep import start_upkeep
 from app.telemetry import ContextSource
@@ -1275,6 +1276,7 @@ def create_app() -> FastAPI:
         work as soon as the socket is open, and stops with it.
         """
         await run_in_threadpool(prepare_database, settings.database_path)
+        await run_in_threadpool(create_default_space, settings)
         try:
             local_store.init(get_settings())
         except Exception:  # noqa: BLE001 - metrics must not block startup

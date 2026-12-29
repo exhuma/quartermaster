@@ -13,7 +13,7 @@ import { useMe } from '@/composables/useMe'
 import { useRowRemoval } from '@/composables/useRowRemoval'
 import { useRows } from '@/composables/useRows'
 import { useSpace } from '@/composables/useSpace'
-import { permissionText } from '@/spaces'
+import { permissionText, roleText } from '@/spaces'
 import type { LinkedRole, Permission, Space } from '@/types/space'
 
 const HEADING = 'space-roles'
@@ -81,20 +81,20 @@ function unlink({ role }: LinkedRole): Promise<void> {
     <ListRow
       v-for="grant in roles"
       :key="grant.role"
-      :title="grant.role"
+      :title="grant.role === '*' ? 'Everybody who can sign in' : grant.role"
       :error="failed.key === grant.role ? failed.text : undefined"
     >
       {{ permissionText(grant.permissions) }}
       <template v-if="isAdmin" #action>
         <v-btn
-          :aria-label="`Change what the role ${grant.role} may do`"
+          :aria-label="`Change what ${roleText(grant.role)} may do`"
           @click="changing = grant"
         >
           Change
         </v-btn>
         <v-btn
           class="text-medium-emphasis font-weight-regular"
-          :aria-label="`Unlink the role ${grant.role}`"
+          :aria-label="`Unlink ${roleText(grant.role)}`"
           @click="asking = grant"
         >
           Unlink
@@ -131,14 +131,14 @@ function unlink({ role }: LinkedRole): Promise<void> {
   </FormDialog>
   <PermissionsDialog
     v-if="changing"
-    :title="`What the role ${changing.role} may do`"
+    :title="`What ${roleText(changing.role)} may do`"
     :permissions="changing.permissions"
     :save="save"
     @close="changing = null"
   />
   <ConfirmDialog
     :model-value="!!asking"
-    :title="`Unlink the role ${asking?.role}?`"
+    :title="asking ? `Unlink ${roleText(asking.role)}?` : ''"
     text="Everybody who is in the space only through this role loses access at once."
     action="Unlink"
     @update:model-value="asking = null"

@@ -74,6 +74,9 @@ organization.
 Nobody is asked, so only an admin who also manages the space can link, change
 or unlink a role.
 Every manager sees the linked roles.
+*Everybody who can sign in* stands for all users.
+Your operator can create a space with it, see
+[One folder for everybody](../operator/sources.md#one-folder-for-everybody).
 
 ## Add a source
 
