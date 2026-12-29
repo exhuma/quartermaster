@@ -24,9 +24,9 @@ import pytest
 from fastmcp import Client
 from fastmcp.skills.client import SkillsClientExtension
 from mcp.shared.exceptions import MCPError
+from purveyor.sync.content import StoredFile
 
 from app import resolver, selection_metrics
-from app.folder_files import FolderFile
 from app.kits import files_of
 from app.main import mcp
 from app.observability import local_store
@@ -387,14 +387,14 @@ def test_only_reading_a_script_opens_it(
     _write_file(major, "scripts/check.py", b"x = 1\n")
     _write_file(major, "assets/large.bin", b"large")
     opened: list[str] = []
-    real = FolderFile.open
+    real = StoredFile.open
 
-    def noting(file: FolderFile) -> Any:
+    def noting(file: StoredFile) -> Any:
         if "/scripts/" in file.path or "/assets/" in file.path:
             opened.append(Path(file.path).name)
         return real(file)
 
-    monkeypatch.setattr(FolderFile, "open", noting)
+    monkeypatch.setattr(StoredFile, "open", noting)
     catalog.settings.skills_listing = "all"
     catalog.sync()
 

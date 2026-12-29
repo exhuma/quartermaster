@@ -19,7 +19,7 @@ dependencies = [
     "gouge>=2.2.5",
     "httpx>=0.28",
     "limits>=3.13",
-    "purveyor[runner] @ git+https://github.com/exhuma/purveyor@v0.2.0",
+    "purveyor[runner] @ git+https://github.com/exhuma/purveyor@29a995859b928651ea067eb7b2d1f96599ff061b",
     "pydantic-settings>=2.7",
     "rich>=14",
     "sqlalchemy>=2.1.5",

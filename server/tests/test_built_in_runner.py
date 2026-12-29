@@ -22,6 +22,7 @@ from purveyor.sync.content import files
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.catalog_files import read_bytes
 from app.config import Settings, get_settings
 from app.database import get_engine
 from app.main import create_app
@@ -113,7 +114,7 @@ def _files() -> dict[str, bytes]:
     """Return what the only source holds now."""
     with Session(get_engine(get_settings().database_path)) as session:
         source = session.scalars(select(Source)).one()
-        return {f.path: f.content for f in files(session, source.id)}
+        return {f.path: read_bytes(f) for f in files(session, source.id)}
 
 
 def test_the_files_of_kits_arrive(

@@ -1,72 +1,66 @@
 """
-The kits and prompts of spaces, as folders to read them from.
+The kits and prompts of spaces, made from the files of their sources.
 
-The files of a source are in the database. Kits are read from folders, so each
-state of a source is unpacked into a folder of its own below
-``<data folder>/content``, named after what is in it. Such a folder appears
-complete or not at all, and never changes afterwards.
+The files are in the database. Which state of a source counts is not written
+down anywhere: it follows from the files the database holds. So a sync replaces
+all of them at once, for every worker process, when its transaction ends, and a
+failed one replaces nothing. A request finds out what the caller may read, and
+gets all text of it, in one transaction. A deleted source or a lost permission
+counts from the next one on.
 
-Which folder a source has now is not written down anywhere: it follows from
-the files the database holds. So a sync replaces all of them at once, for every
-worker process, when its transaction ends, and a failed one replaces nothing.
-A request finds out what the caller may read, and from which folders, in one
-transaction. A deleted source or a lost permission counts from the next one on.
+Making the catalog of a source reads all its text, so each worker process keeps
+the catalogs it needed, by a hash of the files (:data:`_kept`). It never keeps
+one that no source has any more. A request that still uses such a catalog keeps
+it alive by itself.
 
-The folders are a cache. One that is missing is unpacked again, and one that no
-source has any more is deleted a while later (:func:`prune`), when no request
-can still be reading it.
+Scripts and other files of kits are not in a catalog, which has their hashes
+only. :func:`read_kit_file` gets one when somebody asks for it.
+
+Every transaction has the write lock of the database
+(:mod:`turnstile.database`), so there is one thread at a time in here.
 """
 
 from __future__ import annotations
 
-import contextlib
-import errno
 import hashlib
-import logging
-import os
-import shutil
-import tempfile
-import time
 import uuid
-from collections.abc import Collection as SomeOf
+from collections import OrderedDict, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
-from functools import lru_cache
-from pathlib import Path
+from dataclasses import dataclass, replace
+from weakref import WeakValueDictionary
 
 from purveyor.identity import Principal
-from purveyor.paths import checked_path
 from purveyor.sources.models import Source
 from purveyor.spaces.models import Space
 from purveyor.spaces.service import SpaceService
-from purveyor.sync.content import files
+from purveyor.sync.content import StoredFile, files
 from purveyor.sync.delivery import Problem
 from purveyor.sync.models import Collection, File
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.catalog.errors import KitChangedError
+from app.catalog_files import read_bytes
 from app.config import get_settings
-from app.folder_files import folder_files
+from app.database import get_engine
+from app.kit_files import KitFile
 from app.source_catalog import SourceCatalog, SpaceCatalog
 from app.spaces import POLICY, READ
 
-logger = logging.getLogger(__name__)
+#: How much text the kept catalogs may have together. It is far more than
+#: hundreds of kits have, and little enough for a small server. The catalog
+#: that was needed last stays even if it is larger.
+_KEPT_BYTES = 256 * 1024 * 1024
 
-#: How long a folder stays that no source has any more. Much longer than any
-#: request takes.
-_KEPT_SECONDS = 3600
+#: The catalogs to use again, the one that was needed last at the end.
+_kept: OrderedDict[str, SourceCatalog] = OrderedDict()
 
-#: A file name that this file system, or another file of the source, makes
-#: impossible. It is a problem of the source. Everything else, such as a full
-#: disk, is one of the server and ends the sync.
-_IMPOSSIBLE = {
-    errno.ENAMETOOLONG,
-    errno.EEXIST,
-    errno.EISDIR,
-    errno.ENOTDIR,
-    errno.EINVAL,
-    errno.EILSEQ,
-}
+#: These, and those that only a request uses.
+_alive: WeakValueDictionary[str, SourceCatalog] = WeakValueDictionary()
+
+#: The hash of the files of some collections. They are never changed, only
+#: replaced by others, so the answer stays right.
+_digests: dict[tuple[uuid.UUID, ...], str] = {}
 
 
 @dataclass(frozen=True)
@@ -74,18 +68,19 @@ class SourceContent:
     """
     The present files of a source.
 
-    :param folder: The folder that holds them: one for each repository, named
-        after its place in *collections* (:func:`_listed`).
+    :param id: The source.
+    :param digest: A hash of all their paths and contents.
     :param collections: The names of the repositories by collection. Some can
         be without files.
     """
 
-    folder: Path
+    id: uuid.UUID
+    digest: str
     collections: Mapping[uuid.UUID, str]
 
     def located(self, problem: Problem) -> Problem:
         """Return *problem* with the path of its file in the repository, for
-        those who don't know our folders."""
+        those who don't know our numbers (:func:`_listed`)."""
         number, _, path = problem.subject.partition("/")
         if not number:
             return problem
@@ -110,81 +105,101 @@ def catalogs(
 
     What of it somebody may see is decided in :mod:`app.visibility` only.
     """
-    contents = source_contents(session, [space.id for space in spaces])
-    return {
-        space.slug: _space_catalog(
-            tuple(c.folder for c in contents[space.id].values())
+    contents = source_contents(session)
+    found = {
+        space.slug: SpaceCatalog(
+            [_catalog(session, content) for content in contents[space.id]]
         )
         for space in spaces
     }
+    _limit_kept()
+    return found
 
 
-@lru_cache(maxsize=1024)
-def _space_catalog(folders: tuple[Path, ...]) -> SpaceCatalog:
-    """Return the catalog of folders that never change. It keeps what it
-    reads, so kits are parsed once and not for each request."""
-    return SpaceCatalog([_folder_catalog(folder) for folder in folders])
-
-
-@lru_cache(maxsize=1024)
-def _folder_catalog(folder: Path) -> SourceCatalog:
-    return SourceCatalog(folder_files(folder))
+def catalog_states(session: Session) -> dict[str, tuple[str, ...]]:
+    """
+    Return what the catalog of each space is made of, by address: one that
+    has the same state again is the same.
+    """
+    contents = source_contents(session)
+    return {
+        space.slug: tuple(content.digest for content in contents[space.id])
+        for space in session.scalars(select(Space).order_by(Space.slug))
+    }
 
 
 def source_contents(
-    session: Session, space_ids: SomeOf[uuid.UUID]
-) -> dict[uuid.UUID, dict[uuid.UUID, SourceContent]]:
+    session: Session,
+) -> Mapping[uuid.UUID, list[SourceContent]]:
     """
-    Return the present files of all sources of some spaces.
+    Return the present files of all sources by space, the first source first.
 
-    :returns: The contents by source and space, the first source first. A
-        source without a successful sync is left out.
+    A source without a successful sync is left out, and a space without
+    sources has an empty list. Catalogs of files that are
+    not among them any more are forgotten.
     """
     rows = session.execute(
         select(Source.space_id, Source.id, Collection.id, Collection.name)
         .join(Collection, Collection.source_id == Source.id)
-        .where(Source.space_id.in_(space_ids), Collection.job_id.is_(None))
+        .where(Collection.job_id.is_(None))
         .order_by(Source.position, Source.id, Collection.name, Collection.id)
     )
     sources: dict[tuple[uuid.UUID, uuid.UUID], dict[uuid.UUID, str]] = {}
     for space_id, source_id, collection_id, name in rows:
         sources.setdefault((space_id, source_id), {})[collection_id] = name
-    found: dict[uuid.UUID, dict[uuid.UUID, SourceContent]] = {
-        space_id: {} for space_id in space_ids
-    }
+    found: dict[uuid.UUID, list[SourceContent]] = defaultdict(list)
     for (space_id, source_id), collections in sources.items():
-        found[space_id][source_id] = _content(session, source_id, collections)
+        digest = _digest(session, tuple(collections))
+        found[space_id].append(SourceContent(source_id, digest, collections))
+    for old in _digests.keys() - {tuple(c) for c in sources.values()}:
+        del _digests[old]
+    for gone in _kept.keys() - set(_digests.values()):
+        del _kept[gone]
     return found
 
 
-def _content(
-    session: Session, source_id: uuid.UUID, collections: Mapping[uuid.UUID, str]
-) -> SourceContent:
-    folder = _root() / _digest(session, tuple(collections))
-    content = SourceContent(folder, collections)
-    if not folder.is_dir():
-        _unpack(session, source_id, content)
-    return content
+def _catalog(session: Session, content: SourceContent) -> SourceCatalog:
+    """Return the catalog of a source, and keep it for the next request."""
+    catalog = _kept[content.digest] = _made(session, content)
+    _kept.move_to_end(content.digest)
+    return catalog
+
+
+def _limit_kept() -> None:
+    """Forget the catalogs that were not needed for the longest time, if all
+    of them are too large together."""
+    size = sum(catalog.size for catalog in _kept.values())
+    while size > _KEPT_BYTES and len(_kept) > 1:
+        size -= _kept.popitem(last=False)[1].size
+
+
+def _made(session: Session, content: SourceContent) -> SourceCatalog:
+    """Return the catalog of a source, made anew if there is none."""
+    catalog = _alive.get(content.digest)
+    if catalog is None:
+        catalog = SourceCatalog(_numbered(session, content))
+        _alive[content.digest] = catalog
+    return catalog
 
 
 def take_over(session: Session, source: Source) -> list[Problem]:
     """
-    Unpack the files a sync brought, and say what is wrong with them.
+    Say what is wrong with the files a sync brought.
 
     It runs in the transaction of the sync, which makes them the present ones.
+    The catalog is not kept: :mod:`app.spaces.upkeep` does that afterwards, and
+    the transaction may still fail.
 
     :param session: The session of the sync.
     :param source: The source.
     :returns: The problems of the files themselves. What depends on the other
         sources of the space is found out by :func:`shared_problems`.
     """
-    contents = source_contents(session, [source.space_id])[source.space_id]
-    content = contents.get(source.id)
-    if content is None:
-        return []
     return [
-        *_not_unpacked(session, content),
-        *map(content.located, _folder_catalog(content.folder).problems),
+        content.located(problem)
+        for content in source_contents(session)[source.space_id]
+        if content.id == source.id
+        for problem in _made(session, content).problems
     ]
 
 
@@ -197,80 +212,57 @@ def shared_problems(
     They are found out when they are asked for: a sync of one source can
     cause or solve those of another.
     """
-    contents = source_contents(session, [space_id])[space_id]
-    catalog = _space_catalog(tuple(c.folder for c in contents.values()))
+    contents = source_contents(session)[space_id]
+    catalog = SpaceCatalog([_catalog(session, c) for c in contents])
+    _limit_kept()
     return {
-        source_id: [content.located(problem) for problem in problems]
-        for (source_id, content), problems in zip(
-            contents.items(), catalog.problems, strict=True
-        )
+        content.id: [content.located(problem) for problem in problems]
+        for content, problems in zip(contents, catalog.problems, strict=True)
     }
 
 
-def prune(session: Session) -> None:
+def read_kit_file(space: str, file: KitFile) -> bytes:
     """
-    Delete the folders that no source has had for a while.
+    Return the content of a script or other file of a kit.
 
-    The time counts from when that is noticed first, which a file beside the
-    folder remembers.
+    Whether the caller may see the kit is decided before, where the kit comes
+    from (:mod:`app.visibility`).
+
+    :param space: The address of the space of the kit.
+    :param file: The file, as the kit lists it.
+    :raises KitChangedError: If the space does not have this content under
+        this path any more.
     """
-    used = {content.folder.name for content in _all_contents(session)}
-    root = _root()
-    if not root.is_dir():
-        return
-    for folder in root.iterdir():
-        if folder.suffix == ".unused":
-            continue
-        mark = root / f"{folder.name}.unused"
-        with contextlib.suppress(FileNotFoundError):  # another worker's turn
-            if folder.name in used:
-                mark.unlink()
-            elif not mark.exists():
-                mark.touch()
-            elif time.time() - mark.stat().st_mtime > _KEPT_SECONDS:
-                mark.unlink()
-                # A source may need the name again before all is deleted.
-                shutil.rmtree(folder.rename(root / f"old-{folder.name}"))
-
-
-def _all_contents(session: Session) -> Iterator[SourceContent]:
-    space_ids = session.scalars(select(Space.id)).all()
-    for contents in source_contents(session, space_ids).values():
-        yield from contents.values()
-
-
-def _root() -> Path:
-    return get_settings().database_path.parent / "content"
-
-
-#: The name of the folder for some collections. They are never changed, only
-#: replaced by others, so the answer stays right.
-_digests: dict[tuple[uuid.UUID, ...], str] = {}
+    path = file.path.partition("/")[2]
+    with Session(get_engine(get_settings().database_path)) as session:
+        for source_id in session.scalars(
+            select(Source.id).join(Space).where(Space.slug == space)
+        ).all():
+            for stored in files(session, source_id):
+                if (stored.path, stored.sha256) == (path, file.sha256):
+                    return read_bytes(stored)
+    raise KitChangedError(path)
 
 
 def _digest(session: Session, collection_ids: tuple[uuid.UUID, ...]) -> str:
-    """Return a hash of where the files of some collections go, and of their
-    contents."""
     if collection_ids not in _digests:
         digest = hashlib.sha256()
-        for listed in _listed(session, collection_ids):
-            digest.update("\0".join((*listed, "")).encode())
-        if len(_digests) >= 4096:
-            _digests.clear()
+        for path, sha256 in _listed(session, collection_ids):
+            digest.update(f"{path}\0{sha256}\0".encode())
         _digests[collection_ids] = digest.hexdigest()
     return _digests[collection_ids]
 
 
 def _listed(
-    session: Session, collection_ids: tuple[uuid.UUID, ...]
-) -> Iterator[tuple[str, str, str]]:
+    session: Session, collection_ids: Sequence[uuid.UUID]
+) -> Iterator[tuple[str, str | None]]:
     """
-    Yield ``(number, path, sha256)`` for all files, in the order of
+    Yield ``(path, sha256)`` for all files of a source, in the order of
     :func:`~purveyor.sync.content.files`.
 
-    This is the only place that decides on the numbers, which name the folder
-    of each repository. They have leading zeros, because folders are read in
-    the order of their names.
+    Several repositories of a source can have the same path, so ours begins
+    with the number of the repository. The numbers have leading zeros, because
+    kits are ordered by path.
     """
     numbers = {id_: f"{i:06}" for i, id_ in enumerate(collection_ids)}
     for collection_id, path, sha256 in session.execute(
@@ -279,61 +271,13 @@ def _listed(
         .where(Collection.id.in_(collection_ids))
         .order_by(Collection.name, Collection.id, File.path)
     ):
-        yield numbers[collection_id], path, sha256 or ""
+        yield f"{numbers[collection_id]}/{path}", sha256
 
 
-def _unpack(
-    session: Session, source_id: uuid.UUID, content: SourceContent
-) -> None:
-    """
-    Write the present files of a source into its new folder.
-
-    They are other people's files. The library refuses paths that lead out of
-    a repository (:func:`~purveyor.paths.checked_path`, asked once more here),
-    nothing but plain files is written, and all of them into an empty folder,
-    where no link can be in the way. Every transaction has the write lock of
-    the database, so nobody else unpacks the same folder at the same time.
-    """
-    root = content.folder.parent
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fresh = Path(tempfile.mkdtemp(prefix="new-", dir=root))
-    try:
-        listed = _listed(session, tuple(content.collections))
-        stored = files(session, source_id)
-        for (number, _, _), file in zip(listed, stored, strict=True):
-            checked_path(file.path)
-            _write(fresh / number / file.path, file.content)
-        # Otherwise a power cut could leave the folder with empty files.
-        os.sync()
-        fresh.rename(content.folder)
-    except BaseException:
-        shutil.rmtree(fresh, ignore_errors=True)
-        raise
-
-
-def _write(path: Path, content: bytes) -> None:
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("xb") as file:
-            file.write(content)
-    except OSError as exc:
-        if exc.errno not in _IMPOSSIBLE:
-            raise
-
-
-def _not_unpacked(
-    session: Session, content: SourceContent
-) -> Iterator[Problem]:
-    """Yield a problem for each file :func:`_unpack` had to leave out."""
-    for number, path, _ in _listed(session, tuple(content.collections)):
-        with contextlib.suppress(OSError):
-            if (content.folder / number / path).is_file():
-                continue
-        yield content.located(
-            Problem(
-                code="file_name",
-                message="this file cannot be stored under its name, so it is "
-                "left out",
-                subject=f"{number}/{path}",
-            )
-        )
+def _numbered(session: Session, content: SourceContent) -> Iterator[StoredFile]:
+    """Yield the present files of a source with the paths of
+    :func:`_listed`."""
+    listed = _listed(session, tuple(content.collections))
+    stored = files(session, content.id)
+    for (path, _), file in zip(listed, stored, strict=True):
+        yield replace(file, path=path)

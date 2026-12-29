@@ -190,9 +190,11 @@ Agents get warnings only about what changes their answer.
 A sync takes effect as a whole, for every worker process in the same moment, or
 not at all (`app.spaces.content`).
 A request uses one state of all spaces for its whole answer.
-The files of a source are in the database.
-The server unpacks them into folders next to it, which are only a cache: it
-makes a missing folder again.
+The files of a source are in the database and nowhere else.
+Each worker process keeps the text of the kits in memory.
+A script or another file of a kit is read when an agent asks for it.
+If a sync has changed or removed it since the agent loaded the kit, the answer
+is an error that says to load the kit again, never the file of another version.
 
 ## Spaces
 

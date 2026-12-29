@@ -8,7 +8,7 @@ beside the majors. The folder of a kit may lie anywhere below the root of the
 source.
 
 The text of a kit is read at once and stays in memory. The files of
-:mod:`app.kit_files` are opened only when somebody asks for one.
+:mod:`app.kit_files` are only listed.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from app.catalog_files import (
     read_text,
 )
 from app.domain_ids import coerce_domain_ids
-from app.kit_files import kit_files
+from app.kit_files import KitFile, kit_files
 
 
 class BrokenKitError(ValueError):
@@ -223,10 +223,12 @@ def load_index(files: Mapping[str, SourceFile], kit_name: str) -> KitIndex:
     except ValueError as exc:
         raise BrokenKitError(clipped(str(exc))) from exc
     except OSError as exc:
-        raise BrokenKitError(
-            f"Kit {kit_name!r} cannot be read: "
-            f"{exc.strerror or 'input/output error'}"
-        ) from exc
+        raise BrokenKitError(_not_read(kit_name, exc)) from exc
+
+
+def _not_read(kit_name: str, exc: OSError) -> str:
+    reason = exc.strerror or "input/output error"
+    return f"Kit {kit_name!r} cannot be read: {reason}"
 
 
 def _parse_index(files: Mapping[str, SourceFile], kit_name: str) -> KitIndex:
@@ -318,7 +320,7 @@ class KitMajor:
 
     index: KitIndex | None
     error: str | None
-    files: Mapping[str, SourceFile]
+    files: Mapping[str, KitFile]
 
 
 @dataclass(frozen=True)
@@ -452,7 +454,10 @@ def _load_kit(folders: Folders, path: str, versions: list[str]) -> Kit:
 
 
 def _load_major(folders: Folders, path: str, kit_name: str) -> KitMajor:
-    files = kit_files(folders, path)
+    try:
+        files = kit_files(folders, path)
+    except OSError as exc:
+        return KitMajor(None, _not_read(kit_name, exc), {})
     try:
         index = load_index(folders[f"{path}/instructions"], kit_name)
     except BrokenKitError as exc:

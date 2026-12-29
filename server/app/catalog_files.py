@@ -22,8 +22,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, BinaryIO, Protocol
 
-#: Most bytes a described file may have. Real ones have a few thousand, and
-#: they are parsed on every request.
+#: Most bytes a described file may have. Real ones have a few thousand.
 MAX_FILE_BYTES = 256 * 1024
 
 #: Most tables and lists inside each other. Real files need three.

@@ -49,7 +49,6 @@ The container keeps everything in `/data`:
 | Path in the container | Content |
 | --- | --- |
 | `/data/quartermaster.db` | Users, sessions, app tokens, and spaces with the files of their sources |
-| `/data/content` | The kits and prompts of the spaces, unpacked from the database |
 | `/data/client_registry.json` | Registered API clients |
 | `/data/metrics.db` | Figures of the *Metrics* page |
 
@@ -63,9 +62,8 @@ sudo mkdir -p /srv/quartermaster
 sudo chown -R 1001:1001 /srv/quartermaster
 ```
 
-`/data/content` needs no backup.
-The server builds it again from the database.
-After a change of a source, the old version stays there for at least an hour.
+The server keeps the text of the kits in memory too, up to 256 MB of it.
+It reads the text again from the database after a restart.
 
 ## Start the server with Compose and Traefik
 

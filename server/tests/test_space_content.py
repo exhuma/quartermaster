@@ -1,22 +1,28 @@
 """
-Tests for the folders the files of sources are unpacked into.
+Tests for the kits and prompts that the files of sources make up.
 """
 
 from __future__ import annotations
 
-import os
 import threading
 import time
 from pathlib import Path
+from typing import Any
+from weakref import ref
 
 import pytest
-from purveyor.errors import InvalidError
 from purveyor.sources.models import Source
-from purveyor.sync.models import File
-from sqlalchemy import select, update
+from purveyor.spaces.models import Space
+from sqlalchemy import delete, select
 
+from app.catalog.errors import KitChangedError
+from app.catalog_totals import catalog_totals, each_space
 from app.config import get_settings
+from app.kit_index import Kit
+from app.kit_search import search_catalog
 from app.kits import read_kit
+from app.resolver import resolve_kits
+from app.skills.catalog import KitSkill, kit_skill
 from app.spaces import content
 from app.spaces.source_state import source_states
 from app.visibility import visible_catalog
@@ -27,20 +33,28 @@ from tests.catalogs import (
     signed_in,
     transaction,
     write_kit,
-    write_prompt,
 )
 
-
-def _folders() -> set[str]:
-    """Return the names of the unpacked folders."""
-    root = get_settings().database_path.parent / "content"
-    return {p.name for p in root.iterdir() if not p.name.endswith(".unused")}
+_SCRIPT = "scripts/check.py"
 
 
 def _text(name: str = "tone") -> str:
     kit = visible_catalog().find_kit(name)
     assert kit is not None
     return read_kit(kit)
+
+
+def _skill() -> KitSkill:
+    skill = kit_skill(visible_catalog(), "tone", "v1")
+    assert skill is not None
+    return skill
+
+
+def _script(kit: Path, text: bytes) -> Path:
+    path = kit / "v1" / _SCRIPT
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(text)
+    return path
 
 
 def test_requests_see_one_version_while_syncs_end(spaces: Spaces) -> None:
@@ -88,121 +102,117 @@ def test_requests_see_one_version_while_syncs_end(spaces: Spaces) -> None:
 def test_a_failed_sync_changes_nothing(
     spaces: Spaces, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ensure the old version stays when the new one cannot be unpacked, and
-    half a folder does not stay behind."""
+    """Ensure the old version stays when a sync fails at its very end."""
     write_kit(spaces.folder(), "tone", "the old way")
     spaces.sync()
-    before = _folders()
     write_kit(spaces.folder(), "tone", "the new way")
 
-    def full(*_args: object) -> None:
+    def fail(*arguments: Any) -> None:
+        content.take_over(*arguments)
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(os, "sync", full)
-    with pytest.raises(OSError, match="No space"):
-        spaces.sync()
+    with monkeypatch.context() as patched:
+        patched.setattr("tests.catalogs.take_over", fail)
+        with pytest.raises(OSError, match="No space"):
+            spaces.sync()
     assert "the old way" in _text()
-    assert _folders() == before
+    spaces.sync()
+    assert "the new way" in _text()
 
 
-def test_a_missing_folder_is_unpacked_again(spaces: Spaces) -> None:
-    """Ensure a new container or a deleted folder changes no answer."""
+def test_only_the_database_is_on_disk(spaces: Spaces) -> None:
+    """Ensure a kit is served without writing any of it into a file."""
+    kit = write_kit(spaces.folder(), "tone", "hum")
+    _script(kit, b"x = 1")
+    before = set(spaces.folder().parents[2].rglob("*"))
+    spaces.sync()
+    assert "hum" in _text()
+    assert _skill().read(_SCRIPT) == b"x = 1"
+
+    database = get_settings().database_path
+    written = set(spaces.folder().parents[2].rglob("*")) - before
+    assert {p.name.removeprefix(database.name) for p in written} <= {
+        "",
+        "-wal",
+        "-shm",
+    }
+
+
+def test_nothing_keeps_an_old_version(spaces: Spaces) -> None:
+    """Ensure a version that no source has any more takes memory only while a
+    request uses it, whoever asks for what next."""
+
+    def used() -> ref[Kit]:
+        """Use a kit in every way that remembers something about it."""
+        list(each_space())
+        catalog_totals()
+        resolve_kits(task="hum a tone")
+        _skill().read("SKILL.md")
+        search_catalog("hum", visible_catalog())
+        return ref(_skill().kit.kit)
+
     write_kit(spaces.folder(), "tone", "hum")
     spaces.sync()
-    (folder,) = _folders()
-    root = get_settings().database_path.parent / "content"
-    os.rename(root / folder, root.parent / "elsewhere")
-    content._space_catalog.cache_clear()
-
-    assert "hum" in _text()
-    assert _folders() == {folder}
-
-
-def test_old_folders_go_after_a_while(
-    spaces: Spaces, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Ensure a request can end with the version it began with, the folder of
-    that version goes later, one in use never, and one that comes back into
-    use counts from anew."""
-
-    def prune() -> None:
-        with transaction() as session:
-            content.prune(session)
-
-    write_kit(spaces.folder(), "tone", "one")
-    spaces.sync()
+    first = used()
     begun = visible_catalog().find_kit("tone")
     assert begun is not None
-    (old,) = _folders()
-    write_kit(spaces.folder(), "tone", "two")
+    write_kit(spaces.folder(), "tone", "sing")
     spaces.sync()
-    prune()
-    prune()
-    assert "Always one" in read_kit(begun)
+    second = used()
+    assert "Always hum" in read_kit(begun)
+    del begun
+    assert first() is None
 
-    later = time.time() + content._KEPT_SECONDS + 1
-    monkeypatch.setattr(time, "time", lambda: later)
-    write_kit(spaces.folder(), "tone", "one")
-    spaces.sync()
-    prune()
-    assert old in _folders()
-
-    write_kit(spaces.folder(), "tone", "three")
-    spaces.sync()
-    prune()
-    assert "Always three" in _text()
-    assert old in _folders()  # out of use again just now
-    monkeypatch.setattr(time, "time", lambda: later + 3 * 3600)
-    prune()
-    assert old not in _folders()
-    assert "Always three" in _text()
+    # A space of others, and of nobody any more.
+    write_kit(spaces.folder("other"), "tone", "shout")
+    spaces.sync("other")
+    assert second() is not None
+    with transaction() as session:
+        session.execute(delete(Space).where(Space.slug == "crew"))
+    with signed_in("nobody"):
+        visible_catalog()
+        assert second() is None
 
 
-def test_strange_names_stay_inside_and_are_reported(
+def test_the_kept_catalogs_have_a_limit(
+    spaces: Spaces, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure catalogs that are too large together, or alone, are served all
+    the same, and only the last one stays in memory."""
+    write_kit(spaces.folder("crew"), "tone", "hum")
+    write_kit(spaces.folder("other"), "voice", "sing")
+    spaces.sync("crew")
+    spaces.sync("other")
+
+    def alive() -> list[bool]:
+        kits = [ref(kit.kit) for kit in visible_catalog().kits]
+        assert "hum" in _text("tone") and "sing" in _text("voice")
+        return [kit() is not None for kit in kits]
+
+    assert alive() == [True, True]
+    monkeypatch.setattr(content, "_KEPT_BYTES", 1)
+    assert alive() == [False, True]
+
+
+def test_a_script_is_the_listed_one_or_none(
     spaces: Spaces, tmp_path: Path
 ) -> None:
-    """Ensure files whose names cannot all exist together are left out and
-    named, the other ones are served, and nothing lands anywhere else."""
-    write_kit(spaces.folder(), "tone", "hum")
-    files = files_in(spaces.folder())
-    strange = {
-        "prompts/a.md": b"# A\n\nText.\n",
-        "prompts/a.md/v1/instructions/x.md": b"inside a file",
-        f"{'x' * 300}/catalog.toml": b"",
-        "kits/-rf/v1/instructions/index.toml": b"",
-        "kits/‮evil/catalog.toml": b"",
-        "0/catalog.toml": b"",
-        "new-x/catalog.toml": b"",
-    }
-    before = {p for p in tmp_path.rglob("*") if "content" not in p.parts}
-    problems = spaces.sync(files={**files, **strange})
-    after = {p for p in tmp_path.rglob("*") if "content" not in p.parts}
+    """Ensure nobody gets the script of another version or repository with the
+    text of a kit, and an unrelated change of the space does not matter."""
+    write_kit(tmp_path, "tone")
+    kit = files_in(_script(write_kit(tmp_path, "tone"), b"mine").parents[3])
+    other = {**kit, f"tone/v1/{_SCRIPT}": b"theirs"}
+    spaces.sync(repositories=[("b", kit), ("c", other)])
+    begun = _skill()
+    assert begun.read(_SCRIPT) == b"mine"
 
-    assert after == before
-    assert "hum" in _text()
-    assert [p.address for p in visible_catalog().prompts] == ["a"]
-    left_out = {p["subject"][:20] for p in problems if p["code"] == "file_name"}
-    assert left_out == {"prompts/a.md/v1/inst", "x" * 20}
+    spaces.sync(repositories=[("a", {}), ("b", kit), ("c", other)])
+    assert begun.read(_SCRIPT) == b"mine"
 
-
-@pytest.mark.parametrize(
-    "path", ["../../evil.md", "/tmp/evil.md", "a/../../b", "a\nb"]
-)
-def test_no_path_leads_out_of_the_folder(spaces: Spaces, path: str) -> None:
-    """Ensure a path that leads elsewhere is refused by the delivery, and once
-    more when it is written, in case it got into the database."""
-    with pytest.raises(InvalidError):
-        spaces.sync(files={path: b"evil"})
-
-    write_prompt(spaces.folder(), "a")
-    spaces.sync()
-    with transaction() as session:
-        session.execute(update(File).values(path=path))
-    content._digests.clear()
-    before = {p for p in spaces.folder().parents[2].rglob("*")}
-    with pytest.raises(InvalidError):
-        visible_catalog()
-    assert {p for p in spaces.folder().parents[2].rglob("*")} == before
+    spaces.sync(repositories=[("c", other)])
+    with pytest.raises(KitChangedError, match="Load the kit again"):
+        begun.read(_SCRIPT)
+    assert _skill().read(_SCRIPT) == b"theirs"
 
 
 def test_a_source_shows_what_is_wrong_with_its_files(spaces: Spaces) -> None:

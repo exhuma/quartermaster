@@ -18,6 +18,20 @@ class CatalogValidationError(Exception):
     """Raised when the content of a catalog entry is invalid."""
 
 
+class KitChangedError(CatalogNotFoundError):
+    """
+    Raised when a file of a kit is not there any more as it was listed.
+
+    :param path: The path of the file.
+    """
+
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            f"The kit has changed in the meantime, so {path!r} is not what it "
+            f"was. Load the kit again."
+        )
+
+
 class AmbiguousNameError(ValueError):
     """
     Raised for a bare name that several of the caller's spaces use.

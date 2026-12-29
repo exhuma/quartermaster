@@ -9,19 +9,19 @@ A kit is a skill under each of its addresses: ``skill://v2/<kit>/...`` while no
 other visible kit has the name, and always ``skill://v2/<space>/<kit>/...``.
 The skill's own name is the plain kit name either way.
 
-Generating a skill renders and hashes every section, so the results are cached.
-The key is the kit itself (:class:`app.kit_index.Kit`), which never changes: a
-sync that brings other files makes another one. Scripts and other files are not
-part of the cache. Each is opened when somebody reads it.
+Generating a skill renders and hashes every section, so what a listing says
+about its files is kept as long as the kit itself (:class:`app.kit_index.Kit`),
+which never changes: a sync that brings other files makes another one. The text
+of a file is generated again when somebody reads it, so that it is in memory
+once.
 """
 
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import Any, NamedTuple
+from weakref import WeakKeyDictionary
 
-from app.catalog_files import SourceFile, read_bytes
 from app.kit_index import Kit
 from app.skills.generate import (
     SKILL_FILE,
@@ -34,6 +34,7 @@ from app.skills.generate import (
     render_skill_files,
     skill_path,
 )
+from app.spaces.content import read_kit_file
 from app.visibility import VisibleCatalog, VisibleKit
 
 logger = logging.getLogger(__name__)
@@ -54,30 +55,16 @@ class FileEntry(NamedTuple):
 @dataclass(frozen=True)
 class RenderedSkill:
     """
-    The files of one kit major as a skill, whoever asks for it.
+    One kit major as a skill, whoever asks for it, without its text.
 
     :param entries: All its files by relative path, ``SKILL.md`` first.
-    :param texts: The exact bytes served for the Markdown files.
-    :param files: The kit's scripts and other files.
     :param frontmatter: The ``SKILL.md`` frontmatter as data.
     :param always_load_ids: Ids of the sections inlined in ``SKILL.md``.
     """
 
     entries: Mapping[str, FileEntry]
-    texts: Mapping[str, bytes]
-    files: Mapping[str, SourceFile]
     frontmatter: Mapping[str, Any]
     always_load_ids: tuple[str, ...]
-
-    def read(self, path: str) -> bytes:
-        """
-        Return the exact bytes served for one of :attr:`entries`.
-
-        :raises OSError: When a script or other file cannot be read.
-        """
-        if path in self.texts:
-            return self.texts[path]
-        return read_bytes(self.files[path])
 
 
 @dataclass(frozen=True)
@@ -107,6 +94,18 @@ class KitSkill:
         """The URI of the skill's ``SKILL.md``."""
         return file_uri(self.address, self.version, SKILL_FILE)
 
+    def read(self, file: str) -> bytes:
+        """
+        Return the exact bytes served for one of the files.
+
+        :raises app.catalog.errors.KitChangedError: When a script or other
+            file is not the listed one any more.
+        """
+        files = self.kit.kit.majors[self.version].files
+        if file in files:
+            return read_kit_file(self.kit.space, files[file])
+        return render_skill_files(_source(self.kit.kit, self.version))[file]
+
     def section_ids(self, file: str) -> tuple[str, ...]:
         """
         Return the kit section ids whose text *file* carries.
@@ -117,7 +116,7 @@ class KitSkill:
         """
         if file == SKILL_FILE:
             return self.content.always_load_ids
-        if file in self.content.texts:
+        if file in self.content.entries and file.endswith(".md"):
             return (file[: -len(".md")],)
         return ()
 
@@ -132,25 +131,16 @@ class KitSkill:
         if section_id in self.content.always_load_ids:
             return self.uri
         file = f"{section_id}.md"
-        if file in self.content.texts:
+        if file in self.content.entries:
             return file_uri(self.address, self.version, file)
         return None
 
 
-def render_kit_skill(kit: Kit, version: str) -> RenderedSkill:
-    """
-    Generate the skill for one kit major, uncached.
-
-    :param kit: The kit.
-    :param version: One of its majors.
-    :raises ValueError: When it cannot be served: a broken kit, a section
-        named ``SKILL``, or over the skill file/size limits.
-    :raises OSError: When a script or other file cannot be hashed.
-    """
+def _source(kit: Kit, version: str) -> SkillSource:
     index = kit.index(version)
     bodies = {s.id: s.text.strip("\n") for s in index.sections}
     always = [s.id for s in index.sections if s.always_load]
-    source = SkillSource(
+    return SkillSource(
         name=kit.name,
         version=version,
         summary=index.summary,
@@ -164,32 +154,50 @@ def render_kit_skill(kit: Kit, version: str) -> RenderedSkill:
         ],
         files=kit.majors[version].files,
     )
-    texts = render_skill_files(source)
+
+
+def render_kit_skill(kit: Kit, version: str) -> RenderedSkill:
+    """
+    Generate the skill for one kit major, uncached.
+
+    :param kit: The kit.
+    :param version: One of its majors.
+    :raises ValueError: When it cannot be served: a broken kit, a section
+        named ``SKILL``, or over the skill file/size limits.
+    """
+    source = _source(kit, version)
     entries = {
         path: FileEntry(file_digest(data), len(data))
-        for path, data in texts.items()
+        for path, data in render_skill_files(source).items()
     } | {
         path: FileEntry(f"sha256:{file.sha256}", file.size)
         for path, file in source.files.items()
     }
     return RenderedSkill(
         entries=entries,
-        texts=texts,
-        files=source.files,
         frontmatter=frontmatter_values(source),
-        always_load_ids=tuple(always),
+        always_load_ids=tuple(source.always_load_ids),
     )
 
 
-@lru_cache(maxsize=2048)
+#: The skills by kit and major. An entry goes with its kit, so it must not
+#: refer to it.
+_skills: WeakKeyDictionary[Kit, dict[str, RenderedSkill | None]] = (
+    WeakKeyDictionary()
+)
+
+
 def _rendered(kit: Kit, version: str) -> RenderedSkill | None:
-    try:
-        return render_kit_skill(kit, version)
-    except (ValueError, OSError) as exc:
-        logger.warning(
-            "kit %r %s is not served as a skill: %s", kit.name, version, exc
-        )
-        return None
+    skills = _skills.setdefault(kit, {})
+    if version not in skills:
+        try:
+            skills[version] = render_kit_skill(kit, version)
+        except ValueError as exc:
+            logger.warning(
+                "kit %r %s is not served as a skill: %s", kit.name, version, exc
+            )
+            skills[version] = None
+    return skills[version]
 
 
 def kit_skill(

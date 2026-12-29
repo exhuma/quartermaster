@@ -183,7 +183,7 @@ class KitSkillProvider(SkillManifestProvider):
             raise FileNotFoundError(f"Unknown skill file: {resource.uri}")
         served, file = found
         _record_read(served.skill, file)
-        return await anyio.to_thread.run_sync(served.skill.content.read, file)
+        return await anyio.to_thread.run_sync(served.skill.read, file)
 
     # -----------------------------------------------------------------
     # Resources: targeted reads, listing per deployment

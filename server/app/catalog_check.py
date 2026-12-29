@@ -101,7 +101,7 @@ def _skill_errors(kit: Kit, version: str) -> list[Finding]:
     else:
         try:
             render_kit_skill(kit, version)
-        except (ValueError, OSError) as exc:
+        except ValueError as exc:
             error = exc
     if error is None:
         return []

@@ -1,6 +1,7 @@
 """
 Work that keeps requests fast, done beside them when the server starts and
-after each sync: old folders of sources go, and new kits get their embeddings.
+after each sync: the kits are read into memory, and new ones get their
+embeddings.
 """
 
 from __future__ import annotations
@@ -8,13 +9,10 @@ from __future__ import annotations
 import logging
 import threading
 
-from sqlalchemy.orm import Session
-
 from app import embeddings
-from app.catalog_totals import whole_catalog
+from app.catalog_totals import each_space
 from app.config import get_settings
-from app.database import get_engine
-from app.spaces.content import prune
+from app.retrieval_documents import build_documents
 
 logger = logging.getLogger(__name__)
 
@@ -39,10 +37,12 @@ def _work() -> None:
     """Failures are logged only: kits are served without all of this."""
     with _one:
         try:
-            settings = get_settings()
-            with Session(get_engine(settings.database_path)) as session:
-                prune(session)
-            if embeddings.warm_up(settings, whole_catalog()):
+            texts = [
+                document.text
+                for catalog in each_space()
+                for document in build_documents(catalog)[0]
+            ]
+            if embeddings.warm_up(get_settings(), texts):
                 logger.info("kit embeddings are up to date")
         except Exception:  # noqa: BLE001 - see above
             logger.warning("upkeep of the kits failed", exc_info=True)

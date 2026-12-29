@@ -23,6 +23,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from functools import cached_property
+from sys import getsizeof
 
 from purveyor.sync.delivery import Problem
 
@@ -87,7 +88,7 @@ class SourceCatalog:
     """
     What the files of one source make up.
 
-    All text is read at once, so nothing of it changes later. Kits, prompts and
+    All text is read at once, and no file is needed later. Kits, prompts and
     rules are ordered by path, and broken ones are there as well.
     """
 
@@ -108,6 +109,24 @@ class SourceCatalog:
         self.cases = tuple(
             _read_cases(file) for file in named(folders, AUTHOR_CASES_FILENAME)
         )
+
+    @cached_property
+    def size(self) -> int:
+        """The bytes of memory that the text takes. All the rest is small in
+        comparison."""
+        return sum(map(getsizeof, self._texts()))
+
+    def _texts(self) -> Iterator[str]:
+        for kit in self._found:
+            yield kit.changelog or ""
+            for major in kit.majors.values():
+                for section in major.index.sections if major.index else ():
+                    yield from (section.text, section.title, section.gloss)
+        for prompt in self.prompts:
+            if not prompt.error:
+                yield prompt.text.body
+        for cases in self.cases:
+            yield cases.text or ""
 
     @cached_property
     def problems(self) -> tuple[Problem, ...]:

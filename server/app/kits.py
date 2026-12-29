@@ -16,9 +16,9 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 from app.catalog.errors import CatalogNotFoundError
-from app.catalog_files import SourceFile
 from app.config import PinProfile, UnpinnedPolicy, get_settings
 from app.identity import current_claims
+from app.kit_files import KitFile
 from app.kit_index import (
     KitApplicability,
     KitIndex,
@@ -273,7 +273,7 @@ def read_kit(
     return "\n\n".join(s.text.strip("\n") for s in selected) + "\n"
 
 
-def files_of(kit: VisibleKit, version: str) -> Mapping[str, SourceFile]:
+def files_of(kit: VisibleKit, version: str) -> Mapping[str, KitFile]:
     """
     Return the scripts and other files of a kit major, by path.
 

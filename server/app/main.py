@@ -69,7 +69,6 @@ from app.catalog.errors import (
     CatalogValidationError,
 )
 from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
-from app.catalog_files import read_bytes
 from app.changelog import load_changelog_json
 from app.clarification import (
     EMPTY_TASK_QUESTION,
@@ -149,6 +148,7 @@ from app.skills.catalog import link_search_results
 from app.skills.guide import guide_skill
 from app.skills.provider import KitSkillProvider
 from app.spaces import RUNNER_PREFIX
+from app.spaces.content import read_kit_file
 from app.spaces.runners import built_in_runner, runner_app
 from app.spaces.upkeep import start_upkeep
 from app.telemetry import ContextSource
@@ -884,7 +884,7 @@ def _kit_file_text(kit: VisibleKit, version: str, file: str) -> str:
             f"Files: {', '.join(files) or 'none'}"
         )
     try:
-        return read_bytes(files[file]).decode("utf-8")
+        return read_kit_file(kit.space, files[file]).decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError(
             f"{file!r} is not text: read it as a resource"

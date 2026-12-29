@@ -29,8 +29,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.catalog_files import SourceFile
-from app.kit_files import is_kit_file
+from app.kit_files import KitFile, is_kit_file
 
 SKILL_FILE = "SKILL.md"
 SKILL_SCHEME = "skill://"
@@ -96,7 +95,7 @@ class SkillSource:
     always_load_ids: Sequence[str]
     always_load_markdown: str
     sections: Sequence[SkillSection]
-    files: Mapping[str, SourceFile] = field(default_factory=dict)
+    files: Mapping[str, KitFile] = field(default_factory=dict)
 
 
 def is_skill_name(name: str) -> bool:

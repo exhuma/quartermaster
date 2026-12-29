@@ -83,10 +83,7 @@ def test_imported_kit_round_trips_as_a_skill(kits_root: Path) -> None:
         "references-style-guide.md",
         "template.md",
     ]
-    assert (
-        b"Group merged pull requests by theme."
-        in skill.content.texts["SKILL.md"]
-    )
+    assert b"Group merged pull requests by theme." in skill.read("SKILL.md")
 
 
 def test_import_reports_what_needs_review(
