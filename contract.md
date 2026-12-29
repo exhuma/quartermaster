@@ -41,11 +41,16 @@ The web UI learns two things about the configuration at runtime:
 
 ## Database
 
-One SQLite file has the state of the sign-in, the spaces and the files of all
-kits (`QM_DATABASE_PATH`).
+One SQLite file has the state of the sign-in, the spaces, their subscriptions
+and the files of all kits (`QM_DATABASE_PATH`).
 The libraries turnstile and purveyor own their tables, which start with
 `turnstile_` and `purveyor_`, and bring their migrations.
-The server runs them at startup, before it answers the first request
+All other tables belong to this application.
+Their migrations are in `app/migrations`, run after those of the libraries and
+can refer to their tables.
+A migration never imports from the application: it must do the same when the
+code has changed.
+The server runs all migrations at startup, before it answers the first request
 (`app.database`).
 A failed migration stops the startup.
 

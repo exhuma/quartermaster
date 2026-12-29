@@ -1,9 +1,11 @@
 """
 The application's SQLite database (``QM_DATABASE_PATH``).
 
-It holds what must outlive a restart and is not a kit: today the tables of
-the libraries ``turnstile`` (sign-in) and ``purveyor`` (spaces), which create
-and migrate them themselves.
+It holds what must outlive a restart: the tables of the libraries
+``turnstile`` (sign-in) and ``purveyor`` (spaces and the files of their
+sources), which create and migrate them themselves, and those of this
+application, whose models have the base class :class:`Base`. Their migrations
+are in ``app/migrations`` and can refer to the tables of the libraries.
 The figures of the Metrics page have a file of their own
 (:mod:`app.observability.local_store`).
 """
@@ -15,8 +17,15 @@ from pathlib import Path
 
 import purveyor.migrate
 import turnstile.migrate
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import Engine
+from sqlalchemy.orm import DeclarativeBase
 from turnstile.database import make_engine
+
+
+class Base(DeclarativeBase):
+    """Base class of the application's own tables."""
 
 
 @lru_cache
@@ -40,3 +49,12 @@ def prepare_database(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     turnstile.migrate.upgrade(get_engine(path))
     purveyor.migrate.upgrade(get_engine(path))
+    _upgrade_own_tables(get_engine(path))
+
+
+def _upgrade_own_tables(engine: Engine) -> None:
+    config = Config()
+    config.set_main_option("script_location", "app:migrations")
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")

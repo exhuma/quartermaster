@@ -160,6 +160,22 @@ uv run ruff format .                        # correct the format
 - One test in `tests/test_kits.py` checks a real kit catalog.
   Set `QM_TEST_CATALOG` to its folder, else pytest skips this test.
 
+### Change a table
+
+The models of the application's own tables have the base class
+`app.database.Base`.
+The tables of the libraries turnstile and purveyor belong to these.
+
+1. Change the model.
+2. Run `uv run pytest tests/test_migrations.py`.
+   It fails, and lists what the database does not have yet.
+3. Write a new file in `app/migrations/versions` with a higher number.
+   Import nothing from `app`: a migration must do the same when the code has
+   changed.
+
+**Check:** the test passes, and `uv run ruff check .` finds no error.
+The server migrates its database at the next start.
+
 ## Web UI
 
 ### A. Vite dev server
