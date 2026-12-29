@@ -118,7 +118,7 @@ the space.
 shows managers who takes the kits of this one.
 
 :::{figure} /_static/img/space-page.png
-:alt: The page of the space Design. It lists three kits, one of them mandatory, one prompt, the source Design kits with the number of files, and the members.
+:alt: The page of the space Design. It lists three kits, one of them mandatory, one prompt, a subscription to a kit of the space Events, the source Design kits with the number of files, the kit that the space offers, and the members.
 :width: 100%
 
 The page of the space *Design* for somebody who manages it.
