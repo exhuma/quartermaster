@@ -138,13 +138,37 @@ This example needs a Traefik v3 proxy on the same host with:
   server refuses every change in the web UI.
 - Allow requests of 30 seconds and bodies of 16 MB for `/api/runner/`, if you use
   [runners on other machines](sources.md#a-runner-on-another-machine).
-- If the server is reachable from the internet, limit how often one address may
-  call `/auth/login`.
-  Each call stores a small record for ten minutes.
+- If the server is reachable from the internet,
+  [limit the calls of the sign-in](#limit-the-calls-of-the-sign-in).
 - Do not publish port 8000 of the container in an untrusted network.
   The container trusts the `X-Forwarded-*` headers of every sender.
 - Run one container for each `/data` volume.
   The server keeps conversations in memory.
+
+### Limit the calls of the sign-in
+
+Everybody can call `/auth/login`, and each call stores a small record for ten
+minutes.
+These labels for Traefik allow one address 10 calls in a minute:
+
+```yaml
+      - traefik.http.routers.quartermaster-login.rule=Host(`qm.example.com`) && Path(`/auth/login`)
+      - traefik.http.routers.quartermaster-login.entrypoints=websecure
+      - traefik.http.routers.quartermaster-login.tls=true
+      - traefik.http.routers.quartermaster-login.tls.certresolver=letsencrypt
+      - traefik.http.routers.quartermaster-login.middlewares=quartermaster-login
+      - traefik.http.middlewares.quartermaster-login.ratelimit.average=10
+      - traefik.http.middlewares.quartermaster-login.ratelimit.period=1m
+      - traefik.http.middlewares.quartermaster-login.ratelimit.burst=10
+```
+
+**Check:** the last of these calls answers 429:
+
+```bash
+for i in $(seq 15); do
+  curl -s -o /dev/null -w '%{http_code}\n' https://qm.example.com/auth/login
+done
+```
 
 ### What is public
 
@@ -235,6 +259,9 @@ the updated database.
    ```
 
    Stop the server first, because a copy of a database in use can be damaged.
+   Keep `QM_ENCRYPTION_KEY` in another place than the backup.
+   Without the key, the secrets in the database are lost.
+   With the key, whoever has the backup can read them.
    Back up the folders that sources read in the same way, if they are not in
    version control.
 3. Change the settings that the upgrade guide names.
