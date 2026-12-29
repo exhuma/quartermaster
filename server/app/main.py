@@ -69,6 +69,7 @@ from app.catalog.errors import (
     CatalogValidationError,
 )
 from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
+from app.catalog_files import read_bytes
 from app.changelog import load_changelog_json
 from app.clarification import (
     EMPTY_TASK_QUESTION,
@@ -84,9 +85,9 @@ from app.kit_changes import compare_kit_versions as _compare_kit_versions
 from app.kit_index import BrokenKitError
 from app.kit_search import search_catalog
 from app.kits import (
+    files_of,
     find_kit,
     read_kit,
-    read_kit_files,
     read_kit_outline,
     resolve_effective_version,
 )
@@ -876,14 +877,14 @@ async def resolve_kits(
 
 def _kit_file_text(kit: VisibleKit, version: str, file: str) -> str:
     """Return the text of one file of a kit, for ``get_kit``."""
-    files = read_kit_files(kit, version)
+    files = files_of(kit, version)
     if file not in files:
         raise ValueError(
             f"Kit {kit.address!r} has no file {file!r}. "
             f"Files: {', '.join(files) or 'none'}"
         )
     try:
-        return files[file].decode("utf-8")
+        return read_bytes(files[file]).decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError(
             f"{file!r} is not text: read it as a resource"

@@ -112,15 +112,12 @@ def compare_kit_versions(
 
     :raises FileNotFoundError: If the kit has no ``CHANGELOG.md``.
     """
-    changelog_path = kit.kit.path / "CHANGELOG.md"
-    if not changelog_path.exists():
+    if kit.kit.changelog is None:
         raise FileNotFoundError(
             f"No CHANGELOG.md found for kit {kit.address!r}"
         )
 
-    sections = _parse_changelog(
-        changelog_path.read_text(encoding="utf-8", errors="replace")
-    )
+    sections = _parse_changelog(kit.kit.changelog)
 
     from_tuple = _parse_version_tuple(from_version)
     to_tuple = _parse_version_tuple(to_version)

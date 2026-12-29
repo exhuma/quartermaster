@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from app.catalog_files import by_folder
+from app.folder_files import folder_files
 from app.kit_index import MAJOR, is_kit_name, load_index, validate_manifest
 
 
@@ -95,9 +97,10 @@ def _populate_instructions(
     instr_dir.mkdir(parents=True, exist_ok=True)
     for section in sections:
         (instr_dir / section.file).write_text(section.body, "utf-8")
-    index = instr_dir / "index.toml"
-    index.write_text(_render_index_toml(summary, sections), "utf-8")
-    load_index(index, name)
+    (instr_dir / "index.toml").write_text(
+        _render_index_toml(summary, sections), "utf-8"
+    )
+    load_index(by_folder(folder_files(instr_dir))[""], name)
 
 
 def _check_label(name: str, version: str) -> None:

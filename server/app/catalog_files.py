@@ -1,5 +1,9 @@
 """
-Reading the small files a kit catalog is described with.
+The files of a source, and reading the small ones a kit catalog is described
+with.
+
+A :class:`SourceFile` says what a file is, and gives its content only when it
+is opened. Where it lies is the business of whoever lists the files.
 
 ``catalog.toml``, ``index.toml`` and ``applicability.json`` are written by
 people the server cannot trust with other people's requests: what is in
@@ -11,12 +15,12 @@ can go wrong here ends in one :class:`UnreadableFileError` with a short message.
 
 from __future__ import annotations
 
+import io
 import json
 import tomllib
-from collections.abc import Callable
-from functools import lru_cache
-from pathlib import Path
-from typing import Any
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, BinaryIO, Protocol
 
 #: Most bytes a described file may have. Real ones have a few thousand, and
 #: they are parsed on every request.
@@ -27,6 +31,53 @@ MAX_NESTING = 32
 
 #: Longest error text taken over from a parser or a validator.
 MAX_ERROR_LENGTH = 300
+
+
+class SourceFile(Protocol):
+    """
+    One file of a source.
+    """
+
+    @property
+    def path(self) -> str:
+        """Where it is in the source, with ``/`` between the parts."""
+
+    @property
+    def sha256(self) -> str:
+        """The hash of its content, in hexadecimal digits."""
+
+    @property
+    def size(self) -> int:
+        """The number of bytes of its content."""
+
+    def open(self) -> BinaryIO:
+        """Return its content as a stream, which the caller closes."""
+
+
+#: The files of a source by folder and name. The folder of a file at the top
+#: is the empty string.
+type Folders = Mapping[str, Mapping[str, SourceFile]]
+
+
+def by_folder(files: Iterable[SourceFile]) -> Folders:
+    """Return *files* by folder and name."""
+    folders: dict[str, dict[str, SourceFile]] = defaultdict(dict)
+    for file in files:
+        folder, _, name = file.path.rpartition("/")
+        folders[folder][name] = file
+    return dict(folders)
+
+
+def path_order(path: str) -> list[str]:
+    """Return the key that sorts paths folder by folder: ``a/x`` comes before
+    ``a-b/x``."""
+    return path.split("/")
+
+
+def named(folders: Folders, name: str) -> list[SourceFile]:
+    """Return the files called *name* in any folder, ordered by path."""
+    found = [files[name] for files in folders.values() if name in files]
+    return sorted(found, key=lambda file: path_order(file.path))
 
 
 class UnreadableFileError(ValueError):
@@ -40,7 +91,13 @@ def clipped(text: str, limit: int = MAX_ERROR_LENGTH) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def read_text(path: Path) -> str:
+def read_bytes(file: SourceFile) -> bytes:
+    """Return the content of a file."""
+    with file.open() as stream:
+        return stream.read()
+
+
+def read_text(file: SourceFile) -> str:
     """
     Return the text of a described file.
 
@@ -48,14 +105,15 @@ def read_text(path: Path) -> str:
         no UTF-8 or cannot be read.
     """
     try:
-        with path.open("rb") as file:
-            data = file.read(MAX_FILE_BYTES + 1)
+        if file.size > MAX_FILE_BYTES:
+            raise UnreadableFileError(
+                f"is larger than {MAX_FILE_BYTES // 1024} KB"
+            )
+        data = read_bytes(file)
     except OSError as exc:
         raise UnreadableFileError(
             f"cannot be read: {exc.strerror or 'input/output error'}"
         ) from exc
-    if len(data) > MAX_FILE_BYTES:
-        raise UnreadableFileError(f"is larger than {MAX_FILE_BYTES // 1024} KB")
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -104,34 +162,32 @@ def _parse(text: str, parse: Callable[[str], Any], kind: str) -> Any:
     raise UnreadableFileError("is nested too deeply")
 
 
-def is_text(path: Path) -> bool:
+def read_prose(file: SourceFile, errors: str = "strict") -> str:
     """
-    Return whether the file at *path* is UTF-8.
+    Return the text of a Markdown file of any size, with ``\\n`` at the end of
+    each line.
 
-    It is read once, and again when its size, time or inode changes: kit
-    sections are checked on every load of a kit.
-
+    :param errors: What to do about bytes that are no UTF-8, as for
+        :meth:`bytes.decode`.
+    :raises UnicodeDecodeError: If it is no UTF-8 and *errors* is ``strict``.
     :raises OSError: If the file cannot be read.
     """
-    stat = path.stat()
-    return _is_text(path, stat.st_size, stat.st_mtime_ns, stat.st_ino)
-
-
-@lru_cache(maxsize=16384)
-def _is_text(path: Path, _size: int, _mtime_ns: int, _inode: int) -> bool:
-    try:
-        path.read_bytes().decode("utf-8")
-    except UnicodeDecodeError:
-        return False
-    return True
+    with io.TextIOWrapper(file.open(), "utf-8", errors) as stream:
+        return stream.read()
 
 
 __all__ = [
     "MAX_FILE_BYTES",
+    "Folders",
+    "SourceFile",
     "UnreadableFileError",
+    "by_folder",
     "clipped",
-    "is_text",
+    "named",
     "parse_json",
     "parse_toml",
+    "path_order",
+    "read_bytes",
+    "read_prose",
     "read_text",
 ]

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.catalog_rules import CatalogRules, read_rules
+from app.folder_files import FolderFile
 
 _FILE = """
 mandatory = ["tone", "a11y", "tone"]
@@ -22,7 +23,7 @@ _DOMAIN = '[domains.web]\ndescription = "Websites."\n'
 def _read(path: Path, text: str) -> tuple[CatalogRules, list[str]]:
     file = path / "catalog.toml"
     file.write_text(text)
-    return read_rules(file)
+    return read_rules(FolderFile(file.name, file))
 
 
 def test_read_rules_parses_every_part(tmp_path: Path) -> None:

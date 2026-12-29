@@ -47,6 +47,7 @@ from sqlalchemy.orm import Session
 
 from app.catalog_folder import CatalogFolder, SpaceCatalog
 from app.config import get_settings
+from app.folder_files import folder_files
 from app.spaces import POLICY, READ
 
 logger = logging.getLogger(__name__)
@@ -127,7 +128,7 @@ def _space_catalog(folders: tuple[Path, ...]) -> SpaceCatalog:
 
 @lru_cache(maxsize=1024)
 def _folder_catalog(folder: Path) -> CatalogFolder:
-    return CatalogFolder(folder)
+    return CatalogFolder(folder_files(folder))
 
 
 def source_contents(

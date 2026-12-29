@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.kit_index import KitSection
-from app.kits import section_body, usable_kits
+from app.kits import usable_kits
 from app.visibility import VisibleCatalog, VisibleKit
 
 # Field weights for kit-level search matches: the name, then the summary.
@@ -45,8 +45,8 @@ def search_catalog(
     summary, and every section's title/gloss/body (latest version only;
     broken kits are skipped, same as kit selection).
 
-    This reads every candidate kit's full section content on every call:
-    there is no index or cache.
+    This goes through the full text of every candidate kit on every call:
+    there is no index.
 
     :param query: Free-text search phrase. A blank/whitespace-only query
         returns no results.
@@ -77,8 +77,7 @@ def _search_kit(kit: VisibleKit, terms: list[str]) -> dict[str, Any]:
     ]
     sections: list[dict[str, Any]] = []
     for section in index.sections:
-        body = section_body(kit.kit.section_file(version, section))
-        score, snippet = _search_section(section, body, terms)
+        score, snippet = _search_section(section, terms)
         if score > 0:
             sections.append(
                 {
@@ -100,16 +99,14 @@ def _search_kit(kit: VisibleKit, terms: list[str]) -> dict[str, Any]:
     }
 
 
-def _search_section(
-    section: KitSection, body: str, terms: list[str]
-) -> tuple[float, str]:
+def _search_section(section: KitSection, terms: list[str]) -> tuple[float, str]:
     """Return the score of one section and an excerpt of its first match."""
     score = 0.0
     snippet = None
     title, gloss, text = (
         section.title.lower(),
         section.gloss.lower(),
-        body.lower(),
+        section.text.lower(),
     )
     for term in terms:
         if term in title:
@@ -117,5 +114,5 @@ def _search_section(
         if term in gloss:
             score += _SEARCH_SECTION_GLOSS_WEIGHT
         score += _SEARCH_SECTION_BODY_WEIGHT * text.count(term)
-        snippet = snippet or _search_snippet(body, term)
+        snippet = snippet or _search_snippet(section.text, term)
     return score, snippet or ""

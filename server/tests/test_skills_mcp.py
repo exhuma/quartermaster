@@ -26,11 +26,12 @@ from fastmcp.skills.client import SkillsClientExtension
 from mcp.shared.exceptions import MCPError
 
 from app import resolver, selection_metrics
-from app.kit_files import kit_files
+from app.kits import files_of
 from app.main import mcp
 from app.observability import local_store
 from app.skills import catalog as skills_catalog
-from tests.catalogs import READER, Spaces, signed_in
+from app.visibility import folder_catalog
+from tests.catalogs import READER, Spaces, signed_in, write_prompt
 
 _FIXTURES = Path(__file__).parent / "fixtures"
 GUIDE_URI = "skill://using-quartermaster/SKILL.md"
@@ -410,11 +411,18 @@ def test_a_link_in_a_plain_folder_is_not_followed(tmp_path: Path) -> None:
     """
     Ensure the tools for authors do not serve what lies outside the catalog.
     """
-    _write_file(tmp_path / "kit/v1", "scripts/check.py", b"x")
-    (tmp_path / "secret").write_text("secret")
-    (tmp_path / "kit/v1/scripts/link.py").symlink_to(tmp_path / "secret")
+    kits = tmp_path / "kits"
+    _write_major(kits, "kit-alpha", "v1", "alpha")
+    _write_file(kits / "kit-alpha/v1", "scripts/check.py", b"x")
+    outside = write_prompt(tmp_path / "outside", "secret")
+    (kits / "kit-alpha/v1/scripts/link.py").symlink_to(outside)
+    (kits / "prompts").symlink_to(outside.parent)
 
-    assert list(kit_files(tmp_path / "kit/v1")) == ["scripts/check.py"]
+    catalog = folder_catalog(kits)
+
+    assert catalog.prompts == ()
+    (kit,) = catalog.kits
+    assert [*files_of(kit, "v1")] == ["scripts/check.py"]
 
 
 def test_get_kit_returns_a_file_as_text(catalog) -> None:

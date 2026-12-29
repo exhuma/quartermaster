@@ -20,14 +20,20 @@ Nothing here raises for what somebody wrote into a file. It ends up among the
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from functools import cached_property
-from pathlib import Path
 
 from purveyor.sync.delivery import Problem
 
+from app.catalog_files import (
+    SourceFile,
+    UnreadableFileError,
+    by_folder,
+    named,
+    read_text,
+)
 from app.catalog_rules import CATALOG_FILENAME, CatalogRules, read_rules
 from app.kit_index import (
     ALWAYS_SELECT_HINT,
@@ -37,6 +43,9 @@ from app.kit_index import (
     is_kit_name,
 )
 from app.prompt_catalog import PromptFile, find_prompts
+
+#: Tasks to evaluate the kits with (:mod:`app.eval.corpus`).
+AUTHOR_CASES_FILENAME = "eval-cases.yaml"
 
 _NAMES_SHOWN = 5
 
@@ -53,53 +62,57 @@ def bounded_names(names: Sequence[str]) -> str:
     return shown
 
 
+@dataclass(frozen=True)
+class CasesFile:
+    """
+    An ``eval-cases.yaml``, not parsed yet.
+
+    :param path: Its path in the source.
+    :param text: Its text, ``None`` if it cannot be read.
+    :param error: Why it cannot be read.
+    """
+
+    path: str
+    text: str | None
+    error: str = ""
+
+
+def _read_cases(file: SourceFile) -> CasesFile:
+    try:
+        return CasesFile(file.path, read_text(file))
+    except UnreadableFileError as exc:
+        return CasesFile(file.path, None, str(exc))
+
+
 class CatalogFolder:
     """
-    What one folder holds.
+    What the files of one source make up.
 
-    What is read is kept, so an instance must not outlive a change of the
-    files.
+    All text is read at once, so nothing of it changes later. Kits, prompts and
+    rules are ordered by path, and broken ones are there as well.
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, files: Iterable[SourceFile]) -> None:
         """
-        :param path: The folder.
+        :param files: All files of the source. Those that are no part of a
+            catalog are ignored.
         """
-        self.path = path
-
-    @cached_property
-    def _found(self) -> tuple[Kit, ...]:
-        return tuple(find_kits(self.path))
-
-    @cached_property
-    def kits(self) -> tuple[Kit, ...]:
-        """The kits, ordered by path; broken ones as well."""
-        return tuple(kit for kit in self._found if is_kit_name(kit.name))
-
-    @cached_property
-    def prompts(self) -> tuple[PromptFile, ...]:
-        """The prompts, ordered by path; broken ones as well."""
-        return tuple(find_prompts(self.path))
-
-    @cached_property
-    def rules(self) -> tuple[tuple[Path, CatalogRules], ...]:
-        """The rules of each ``catalog.toml``, ordered by path."""
-        return tuple((path, rules) for path, rules, _ in self._read_rules)
-
-    @cached_property
-    def _read_rules(self) -> tuple[tuple[Path, CatalogRules, list[str]], ...]:
-        return tuple(
-            (path, *read_rules(path))
-            for path in sorted(self.path.glob(f"**/{CATALOG_FILENAME}"))
+        folders = by_folder(files)
+        self._found = tuple(find_kits(folders))
+        self.kits = tuple(kit for kit in self._found if is_kit_name(kit.name))
+        self.prompts = tuple(find_prompts(folders))
+        self._read_rules = tuple(
+            (file.path, *read_rules(file))
+            for file in named(folders, CATALOG_FILENAME)
         )
-
-    def where(self, path: Path) -> str:
-        """Return *path* as those who wrote the files know it."""
-        return path.relative_to(self.path).as_posix()
+        self.rules = tuple((path, rules) for path, rules, _ in self._read_rules)
+        self.cases = tuple(
+            _read_cases(file) for file in named(folders, AUTHOR_CASES_FILENAME)
+        )
 
     @cached_property
     def problems(self) -> tuple[Problem, ...]:
-        """What is wrong in the folder by itself."""
+        """What is wrong in the source by itself."""
         return tuple(self._problems())
 
     def _problems(self) -> Iterator[Problem]:
@@ -121,7 +134,9 @@ class CatalogFolder:
                 continue
             for version in kit.majors:
                 if error := kit.error(version):
-                    yield self._problem("broken_kit", kit.path, error, version)
+                    yield self._problem(
+                        "broken_kit", f"{kit.path}/{version}", error
+                    )
         for prompt in self.prompts:
             if prompt.error:
                 yield self._problem("broken_prompt", prompt.path, prompt.error)
@@ -129,11 +144,9 @@ class CatalogFolder:
             for message in messages:
                 yield self._problem("catalog_file", path, message)
 
-    def _problem(
-        self, code: str, path: Path, message: str, major: str = ""
-    ) -> Problem:
-        subject = self.where(path / major)
-        return Problem(code=code, message=message, subject=subject)
+    @staticmethod
+    def _problem(code: str, path: str, message: str) -> Problem:
+        return Problem(code=code, message=message, subject=path)
 
 
 class SpaceCatalog:
@@ -225,7 +238,7 @@ class SpaceCatalog:
         )
 
     @property
-    def _rules(self) -> Iterator[tuple[Path, CatalogRules]]:
+    def _rules(self) -> Iterator[tuple[str, CatalogRules]]:
         for folder in self.folders:
             yield from folder.rules
 
@@ -240,7 +253,6 @@ class SpaceCatalog:
     def _problems(self, folder: CatalogFolder) -> Iterator[Problem]:
         yield from self._twice(folder)
         for path, rules in folder.rules:
-            where = folder.where(path)
             unknown = [
                 name
                 for name in dict.fromkeys((*rules.mandatory, *rules.offer))
@@ -250,7 +262,7 @@ class SpaceCatalog:
                 yield Problem(
                     code="unknown_kit",
                     message=f"the space has no kit {bounded_names(unknown)}",
-                    subject=where,
+                    subject=path,
                 )
             other = [
                 domain_id
@@ -262,7 +274,7 @@ class SpaceCatalog:
                     code="domain_declared_twice",
                     message=f"another {CATALOG_FILENAME} of the space comes "
                     f"first and describes {bounded_names(other)} differently",
-                    subject=where,
+                    subject=path,
                 )
         yield from self._without_effect(folder)
 
@@ -277,7 +289,7 @@ class SpaceCatalog:
                         code=f"duplicate_{kind}",
                         message=f"another {kind} {item.name!r} of the space "
                         f"comes first, so this one is not used",
-                        subject=folder.where(item.path),
+                        subject=item.path,
                     )
 
     def _without_effect(self, folder: CatalogFolder) -> Iterator[Problem]:
@@ -339,6 +351,8 @@ def _joined(values: dict[str, set[str]]) -> str:
 
 
 __all__ = [
+    "AUTHOR_CASES_FILENAME",
+    "CasesFile",
     "CatalogFolder",
     "SharedCatalog",
     "SpaceCatalog",

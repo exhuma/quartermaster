@@ -46,6 +46,7 @@ from app.catalog.errors import AmbiguousNameError
 from app.catalog_folder import CatalogFolder, SharedCatalog, SpaceCatalog
 from app.config import get_settings
 from app.database import get_engine
+from app.folder_files import folder_files
 from app.identity import current_principal
 from app.kit_index import Kit
 from app.prompt_catalog import PromptFile
@@ -430,7 +431,9 @@ def folder_catalog(path: Path) -> VisibleCatalog:
     The tools for kit authors use it: a folder has no space, so its kits have
     bare names only.
     """
-    return VisibleCatalog({"": SpaceCatalog([CatalogFolder(path)])})
+    return VisibleCatalog(
+        {"": SpaceCatalog([CatalogFolder(folder_files(path))])}
+    )
 
 
 __all__ = [

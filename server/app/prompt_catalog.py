@@ -14,11 +14,17 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
-from functools import cached_property
-from pathlib import Path
+from pathlib import PurePosixPath
 
 from app.catalog.errors import CatalogNotFoundError, CatalogValidationError
-from app.catalog_files import UnreadableFileError, clipped, read_text
+from app.catalog_files import (
+    Folders,
+    SourceFile,
+    UnreadableFileError,
+    clipped,
+    path_order,
+    read_text,
+)
 
 
 class PromptNotFoundError(CatalogNotFoundError):
@@ -114,19 +120,29 @@ class PromptText:
 
 class PromptFile:
     """
-    One prompt as it lies in a folder.
-
-    What is read is kept, as for :class:`app.kit_index.Kit`.
+    One prompt of a source. It is read at once, and never changes.
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, file: SourceFile) -> None:
         """
-        :param path: The Markdown file, named like the prompt.
+        :param file: The Markdown file, named like the prompt.
         """
-        self.path = path
-        self.name = path.stem
+        self.path = file.path
+        self.name = PurePosixPath(file.path).stem
+        self._text: PromptText | None = None
+        self._broken = ""
+        try:
+            meta, body = _parse_frontmatter(read_text(file))
+        except UnreadableFileError as exc:
+            self._broken = f"The file {exc}"
+        except PromptValidationError as exc:
+            self._broken = str(exc)
+        else:
+            self._text = PromptText(
+                meta.get("title", ""), meta.get("description", ""), body
+            )
 
-    @cached_property
+    @property
     def text(self) -> PromptText:
         """
         The parsed file.
@@ -134,31 +150,30 @@ class PromptFile:
         :raises PromptValidationError: If it cannot be read, or its
             frontmatter is malformed.
         """
-        try:
-            meta, body = _parse_frontmatter(read_text(self.path))
-        except UnreadableFileError as exc:
-            raise PromptValidationError(f"The file {exc}") from exc
-        return PromptText(
-            meta.get("title", ""), meta.get("description", ""), body
-        )
+        if self._text is None:
+            raise PromptValidationError(self._broken)
+        return self._text
 
-    @cached_property
+    @property
     def error(self) -> str | None:
         """Why the prompt cannot be served, ``None`` if it can."""
-        try:
-            _ = self.text
-        except PromptValidationError as exc:
-            return clipped(str(exc))
-        return None
+        return None if self._text else clipped(self._broken)
 
 
-def find_prompts(root: Path) -> Iterator[PromptFile]:
+def find_prompts(folders: Folders) -> Iterator[PromptFile]:
     """
-    Yield the prompts in any ``prompts`` folder below *root*, ordered by path.
+    Yield the prompts in any ``prompts`` folder of a source, ordered by path.
 
     Files whose names are not those of prompts, such as ``README.md``, are
     left out. Two prompts can have the same name.
     """
-    for path in sorted(root.glob("**/prompts/*.md")):
-        if PROMPT_NAME.fullmatch(path.stem):
-            yield PromptFile(path)
+    found = [
+        file
+        for folder, files in folders.items()
+        if folder.rpartition("/")[2] == "prompts"
+        for name, file in files.items()
+        if name.endswith(".md")
+        and PROMPT_NAME.fullmatch(name.removesuffix(".md"))
+    ]
+    for file in sorted(found, key=lambda file: path_order(file.path)):
+        yield PromptFile(file)

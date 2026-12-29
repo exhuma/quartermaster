@@ -54,9 +54,8 @@ def test_runner_selects_matching_kit(catalog: VisibleCatalog) -> None:
     assert py["self_rank"] == 0
 
 
-def test_runner_loads_author_cases(
-    catalog: VisibleCatalog, tmp_path: Path
-) -> None:
+@pytest.mark.usefixtures("catalog")
+def test_runner_loads_author_cases(tmp_path: Path) -> None:
     """Ensure the optional eval-cases.yaml supplies the authored set."""
     (tmp_path / "eval-cases.yaml").write_text(
         "cases:\n"
@@ -65,7 +64,7 @@ def test_runner_loads_author_cases(
         "    kits_include: [mod-py]\n"
         "    kits_forbid: [mod-vue]\n"
     )
-    report = run_resolution_eval(catalog, which="authored")
+    report = run_resolution_eval(folder_catalog(tmp_path), which="authored")
     assert [c["id"] for c in report["cases"]] == ["authored::my-python-task"]
     kinds = {
         f["kind"] for f in _case(report, "authored::my-python-task")["findings"]

@@ -31,7 +31,7 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -39,7 +39,8 @@ from typing import Any
 from app.catalog_folder import CatalogFolder, SpaceCatalog
 from app.config import load_known_tools
 from app.eval.corpus import derive_self_probes
-from app.kit_files import ignored_files
+from app.folder_files import folder_files
+from app.kit_files import FILE_DIRS
 from app.kit_index import Kit
 from app.retrieval import retrieve
 from app.retrieval_documents import build_documents
@@ -108,7 +109,24 @@ def _skill_errors(kit: Kit, version: str) -> list[Finding]:
     return [Finding(ERROR, kit.name, version, "skill", message)]
 
 
-def _file_warnings(kit: Kit, version: str) -> list[Finding]:
+def _ignored_files(root: Path, kit: Kit, version: str) -> Iterator[str]:
+    """
+    Yield what lies in the file folders of a major but is not served.
+
+    Hidden files and ``__pycache__``, which tools leave behind, are left out.
+    """
+    served = kit.majors[version].files
+    for directory in FILE_DIRS:
+        folder = root / kit.path / version / directory
+        if folder.is_dir() and not folder.is_symlink():
+            for name in sorted(entry.name for entry in folder.iterdir()):
+                path = f"{directory}/{name}"
+                hidden = name.startswith((".", "__pycache__"))
+                if path not in served and not hidden:
+                    yield path
+
+
+def _file_warnings(root: Path, kit: Kit, version: str) -> list[Finding]:
     return [
         Finding(
             WARNING,
@@ -118,7 +136,7 @@ def _file_warnings(kit: Kit, version: str) -> list[Finding]:
             f"{file!r} is not served: use a plain file directly in the "
             "folder, with a simple name, and put Markdown in a section",
         )
-        for file in ignored_files(kit.majors[version])
+        for file in _ignored_files(root, kit, version)
     ]
 
 
@@ -230,7 +248,7 @@ def check_catalog(
         the kits that other spaces may subscribe to, the last two are lists of
         :class:`Finding` as dicts.
     """
-    content = SpaceCatalog([CatalogFolder(root)])
+    content = SpaceCatalog([CatalogFolder(folder_files(root))])
     catalog = VisibleCatalog({"": content})
     findings = _problem_findings(content)
     for kit in (visible.kit for visible in catalog.kits):
@@ -240,7 +258,7 @@ def check_catalog(
             if kit.error(version) is not None:
                 continue
             findings += _skill_errors(kit, version)
-            findings += _file_warnings(kit, version)
+            findings += _file_warnings(root, kit, version)
             findings += _description_warnings(
                 kit.name, version, kit.index(version).summary
             )

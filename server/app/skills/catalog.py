@@ -9,9 +9,9 @@ A kit is a skill under each of its addresses: ``skill://v2/<kit>/...`` while no
 other visible kit has the name, and always ``skill://v2/<space>/<kit>/...``.
 The skill's own name is the plain kit name either way.
 
-Generating a skill reads and hashes every section, so the results are cached.
-The key is the kit itself (:class:`app.kit_index.Kit`): the files of one never
-change, and a sync that brings other files makes another one.
+Generating a skill hashes every section, so the results are cached. The key is
+the kit itself (:class:`app.kit_index.Kit`), which never changes: a sync that
+brings other files makes another one.
 """
 
 import logging
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from app.kit_files import kit_files
+from app.catalog_files import read_bytes
 from app.kit_index import Kit
 from app.skills.generate import (
     SKILL_FILE,
@@ -123,10 +123,7 @@ def render_kit_skill(kit: Kit, version: str) -> RenderedSkill:
     :raises OSError: When a file cannot be read.
     """
     index = kit.index(version)
-    bodies = {
-        s.id: kit.section_file(version, s).read_text("utf-8").strip("\n")
-        for s in index.sections
-    }
+    bodies = {s.id: s.text.strip("\n") for s in index.sections}
     always = [s.id for s in index.sections if s.always_load]
     source = SkillSource(
         name=kit.name,
@@ -141,8 +138,8 @@ def render_kit_skill(kit: Kit, version: str) -> RenderedSkill:
             if not s.always_load
         ],
         files={
-            path: file.read_bytes()
-            for path, file in kit_files(kit.majors[version]).items()
+            path: read_bytes(file)
+            for path, file in kit.majors[version].files.items()
         },
     )
     files = render_skill_files(source)

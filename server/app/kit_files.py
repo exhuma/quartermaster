@@ -5,11 +5,12 @@ A kit major may hold scripts and templates next to ``instructions/``, in the
 two folders the Agent Skills format names for them: ``scripts/`` and
 ``assets/``. They are served as files of the kit's skill, so a client can save
 them without passing their text through the model's context.
+Listing them opens none.
 """
 
 import re
-from collections.abc import Iterator
-from pathlib import Path
+
+from app.catalog_files import Folders, SourceFile
 
 FILE_DIRS = ("scripts", "assets")
 
@@ -31,34 +32,18 @@ def is_kit_file(path: str) -> bool:
     )
 
 
-def _entries(major: Path) -> Iterator[tuple[str, Path]]:
-    """Yield every entry of the file folders of the kit major at *major*."""
-    for directory in FILE_DIRS:
-        folder = major / directory
-        if folder.is_dir() and not folder.is_symlink():
-            for path in sorted(folder.iterdir()):
-                yield f"{directory}/{path.name}", path
-
-
-def _is_served(name: str, path: Path) -> bool:
-    # A link could lead out of the catalog.
-    return is_kit_file(name) and path.is_file() and not path.is_symlink()
-
-
-def kit_files(major: Path) -> dict[str, Path]:
-    """Map the served files of the kit major at *major* to their paths."""
-    return {n: p for n, p in _entries(major) if _is_served(n, p)}
-
-
-def ignored_files(major: Path) -> list[str]:
+def kit_files(folders: Folders, major: str) -> dict[str, SourceFile]:
     """
-    List what lies in the file folders of *major* but is not served.
+    Return the served files of a kit major by path.
 
-    Hidden files and ``__pycache__``, which tools leave behind, are left out.
+    :param folders: The files of the source.
+    :param major: The folder of the major.
     """
-    return [
-        name
-        for name, path in _entries(major)
-        if not _is_served(name, path)
-        and not path.name.startswith((".", "__pycache__"))
-    ]
+    return {
+        path: file
+        for directory in FILE_DIRS
+        for name, file in sorted(
+            folders.get(f"{major}/{directory}", {}).items()
+        )
+        if is_kit_file(path := f"{directory}/{name}")
+    }
