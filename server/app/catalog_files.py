@@ -39,6 +39,11 @@ _PARSED = frozenset(
 #: Most tables and lists inside each other. Real files need three.
 MAX_NESTING = 32
 
+#: Most dots in a line of TOML. For a key of many parts (``a.a.a = 1``), the
+#: parser needs time and memory by the square of their number: one of 100 KB
+#: takes gigabytes.
+MAX_DOTS = 100
+
 #: Longest error text taken over from a parser or a validator.
 MAX_ERROR_LENGTH = 300
 
@@ -182,8 +187,11 @@ def parse_toml(text: str) -> dict[str, Any]:
     Parse TOML.
 
     :raises UnreadableFileError: If *text* is no valid TOML, holds a number
-        Python refuses, or is nested deeper than :data:`MAX_NESTING`.
+        Python refuses, is nested deeper than :data:`MAX_NESTING`, or has more
+        than :data:`MAX_DOTS` in a line.
     """
+    if any(line.count(".") > MAX_DOTS for line in text.split("\n")):
+        raise UnreadableFileError(f"has a line with more than {MAX_DOTS} dots")
     return _parse(text, tomllib.loads, "TOML")
 
 

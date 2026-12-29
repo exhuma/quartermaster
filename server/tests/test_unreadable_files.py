@@ -9,6 +9,7 @@ its managers see what is wrong at the source.
 from __future__ import annotations
 
 import asyncio
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,11 @@ import pytest
 from fastmcp import Client
 from purveyor.sync.delivery import TooLargeError
 
-from app.catalog_files import MAX_FILE_BYTES
+from app.catalog_files import (
+    MAX_FILE_BYTES,
+    UnreadableFileError,
+    parse_toml,
+)
 from app.main import mcp
 from app.services.kit_service import list_kits
 from app.visibility import visible_catalog
@@ -165,6 +170,18 @@ def test_the_parsed_files_of_a_source_have_a_common_limit(
     answer = _resolved()
     assert [kit["name"] for kit in answer["kits"]] == ["first-kit"]
     assert [w["kit"] for w in answer["warnings"]] == ["late-kit"]
+
+
+def test_a_long_key_costs_nothing() -> None:
+    """Ensure a small file cannot take all memory: the parser needs 260 MB for
+    this one, and four times that for twice the length."""
+    tracemalloc.start()
+    try:
+        with pytest.raises(UnreadableFileError, match="more than 100 dots"):
+            parse_toml(".".join("a" * 8000) + " = 1")
+        assert tracemalloc.get_traced_memory()[1] < 1024 * 1024
+    finally:
+        tracemalloc.stop()
 
 
 def test_a_source_has_a_limit(spaces: Spaces) -> None:
