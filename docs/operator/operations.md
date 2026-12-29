@@ -558,9 +558,10 @@ The last lines of the log name the setting or the file.
 : Cause: a [required setting](configuration.md#required-settings) is missing.
   Check: `docker compose config` shows the values that the container gets.
 
-The message says that a setting `was replaced by` something else
-: Cause: a setting of an earlier release is still there.
-  Check: remove it, and follow [Upgrading](../upgrading.md).
+`Remove these settings, which no longer exist`
+: Cause: settings of an earlier release are still there.
+  Check: remove those that the message lists, and follow
+  [Upgrading](../upgrading.md).
 
 The message names `QM_RUNNER_CONFIG`
 : Cause: the configuration of the runner has an error, or the file is not

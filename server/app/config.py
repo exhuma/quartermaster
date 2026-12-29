@@ -241,24 +241,40 @@ _DOCS_DIST_DEFAULT = _SERVER_ROOT / "docs_dist"
 _EMBEDDINGS_CACHE_DEFAULT = _SERVER_ROOT / "var" / "embeddings"
 _METRICS_LOCAL_DB_DEFAULT = _SERVER_ROOT / "var" / "metrics.db"
 
-_SPACES = "spaces: kits and prompts come from the sources of a space"
+_SPACES = "the sources of a space"
+_OWN_SPACE = "a space of the person"
+_APP_TOKENS = "app tokens"
+_CA_CERTS = "QM_EXTRA_CA_CERTS"
+_DEVELOPMENT = "the identity provider for development in deploy/dev"
 
-# Settings of older releases, and what replaces them. The first three belong to
-# releases that only supported Keycloak.
-_REPLACED_SETTINGS = {
+# Settings of older releases, and what to use instead (None: nothing). They
+# stop the startup, so that nobody relies on one without an effect.
+_REMOVED_SETTINGS = {
     "QM_KEYCLOAK_URL": "QM_OIDC_ISSUER",
     "QM_KEYCLOAK_REALM": "QM_OIDC_ISSUER",
     "QM_KEYCLOAK_AUDIENCE": "QM_OIDC_AUDIENCE",
-    "QM_INITIAL_EDITORS": (
-        "QM_ADMIN_ROLE, a role that the identity provider grants"
-    ),
+    "QM_WEBUI_KEYCLOAK_CLIENT_ID": "QM_OIDC_CLIENT_ID",
+    "QM_WEBUI_OIDC_CLIENT_ID": "QM_OIDC_CLIENT_ID",
+    "QM_TLS_CA_BUNDLE": _CA_CERTS,
+    "QM_TLS_INSECURE_SKIP_VERIFY": _CA_CERTS,
+    "QM_INITIAL_EDITORS": "QM_ADMIN_ROLE",
+    "QM_ROLE_STORE_PATH": "QM_ROLE_CLAIMS",
+    "QM_EDITOR_ROLE": None,
     "QM_KITS_ROOT": _SPACES,
     "QM_KIT_LAYERS_FILE": _SPACES,
     "QM_PROMPTS_ROOT": _SPACES,
     "QM_PROMPT_LAYERS_FILE": _SPACES,
-    "QM_ROLE_STORE_PATH": (
-        "QM_ROLE_CLAIMS: roles now come from the identity provider's tokens"
-    ),
+    "QM_PRIVATE_KITS_ROOT": _OWN_SPACE,
+    "QM_PRIVATE_PROMPTS_ROOT": _OWN_SPACE,
+    "QM_APP_TOKENS_PATH": "QM_DATABASE_PATH",
+    "QM_COPILOT_AUTH_ENABLED": _APP_TOKENS,
+    "QM_COPILOT_AUTH_TIMEOUT_SECONDS": _APP_TOKENS,
+    "QM_COPILOT_AUTH_SCOPE": _APP_TOKENS,
+    "QM_DAV_REQUIRE_TLS": None,
+    "QM_METRICS_SECTION_LEVEL": None,
+    "QM_DEV_AUTH_ENABLED": _DEVELOPMENT,
+    "QM_DEV_SHARED_SECRET": _DEVELOPMENT,
+    "QM_DEV_ROLES": _DEVELOPMENT,
 }
 
 
@@ -516,6 +532,8 @@ class Settings(BaseSettings):
         case_sensitive=False,
         env_file=".env",
         env_file_encoding="utf-8",
+        # Errors go to the log, and the input has the secrets.
+        hide_input_in_errors=True,
     )
 
     # What the sign-in needs is optional here, so that offline commands work
@@ -696,16 +714,23 @@ class Settings(BaseSettings):
 
     @model_validator(mode="before")
     @classmethod
-    def _reject_replaced_settings(cls, data: dict[str, Any]) -> dict[str, Any]:
-        """Name the new setting for a replaced one that is still set.
+    def _reject_removed_settings(cls, data: dict[str, Any]) -> dict[str, Any]:
+        """Name every setting of an older release that is still set.
 
         *data* holds unknown settings of a ``.env`` file only, so the
         environment is checked too.
         """
         names = {name.lower() for name in (*data, *os.environ)}
-        for old, new in _REPLACED_SETTINGS.items():
-            if old.lower() in names:
-                raise ValueError(f"{old} was replaced by {new}.")
+        found = [
+            f"{old} (use {new})" if new else old
+            for old, new in _REMOVED_SETTINGS.items()
+            if old.lower() in names
+        ]
+        if found:
+            raise ValueError(
+                "Remove these settings, which no longer exist: "
+                + ", ".join(found)
+            )
         return data
 
     @model_validator(mode="after")

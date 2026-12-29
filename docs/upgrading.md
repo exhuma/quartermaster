@@ -175,8 +175,8 @@ Do these steps before you start the new release:
 
    **Check:** `docker compose config` shows the three settings.
 7. **Remove the settings that are gone.**
-   A `.env` file that the server reads itself stops the startup if it contains
-   one of them.
+   The server does not start while one of them is set, and names all that it
+   finds.
 
    | Removed | Use instead |
    | --- | --- |
@@ -185,7 +185,7 @@ Do these steps before you start the new release:
    | `QM_TLS_INSECURE_SKIP_VERIFY` | `QM_EXTRA_CA_CERTS`, with your certificate authority |
    | `QM_APP_TOKENS_PATH` | `QM_DATABASE_PATH`, default `/data/quartermaster.db` |
    | `QM_COPILOT_AUTH_ENABLED`, `QM_COPILOT_AUTH_TIMEOUT_SECONDS`, `QM_COPILOT_AUTH_SCOPE` | App tokens |
-   | `QM_KITS_ROOT`, `QM_KIT_LAYERS_FILE`, `QM_PROMPTS_ROOT`, `QM_PROMPT_LAYERS_FILE` | Sources of spaces. The server does not start with one of these. |
+   | `QM_KITS_ROOT`, `QM_KIT_LAYERS_FILE`, `QM_PROMPTS_ROOT`, `QM_PROMPT_LAYERS_FILE` | Sources of spaces |
    | `QM_PRIVATE_KITS_ROOT`, `QM_PRIVATE_PROMPTS_ROOT` | A space of the person |
    | `QM_EDITOR_ROLE` | Access to the repository or the folder |
    | `QM_METRICS_SECTION_LEVEL` | None |

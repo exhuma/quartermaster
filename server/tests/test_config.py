@@ -20,14 +20,18 @@ def _settings(**overrides: object) -> Settings:
     return Settings(**base)  # type: ignore[arg-type]
 
 
-def test_old_keycloak_environment_names_the_new_settings(
+def test_an_old_environment_names_all_removed_settings_at_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Ensure a deployment with only the old variables fails with a hint."""
+    """Ensure one failed start shows what to remove, and no values."""
     monkeypatch.setenv("QM_KEYCLOAK_URL", "https://auth.example.com")
-    monkeypatch.setenv("QM_KEYCLOAK_REALM", "master")
-    with pytest.raises(ValidationError, match="QM_OIDC_ISSUER"):
+    monkeypatch.setenv("QM_DAV_REQUIRE_TLS", "true")
+    with pytest.raises(ValidationError) as failure:
         _settings()
+    message = str(failure.value)
+    assert "QM_KEYCLOAK_URL (use QM_OIDC_ISSUER)" in message
+    assert "QM_DAV_REQUIRE_TLS" in message
+    assert "input_value" not in message
 
 
 @pytest.mark.parametrize("source", ["environment", "env file"])
@@ -36,6 +40,7 @@ def test_old_keycloak_environment_names_the_new_settings(
     [
         ("QM_INITIAL_EDITORS", "QM_ADMIN_ROLE"),
         ("QM_ROLE_STORE_PATH", "QM_ROLE_CLAIMS"),
+        ("QM_TLS_INSECURE_SKIP_VERIFY", "QM_EXTRA_CA_CERTS"),
         ("QM_KITS_ROOT", "sources of a space"),
         ("QM_KIT_LAYERS_FILE", "sources of a space"),
         ("QM_PROMPTS_ROOT", "sources of a space"),
