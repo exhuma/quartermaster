@@ -278,6 +278,10 @@ and each folder that it names.
      tar czf /backup/qm-data.tar.gz -C /data .
    ```
 
+   `tar tzf qm-data.tar.gz` must list the files of the server.
+   If it lists only `./`, your volume has another name, and Docker made a new,
+   empty one: find yours with `docker volume ls`.
+
 2. Start the new release:
 
    ```bash

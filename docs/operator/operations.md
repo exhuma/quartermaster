@@ -258,6 +258,10 @@ the updated database.
      tar czf /backup/qm-data.tar.gz -C /data .
    ```
 
+   `tar tzf qm-data.tar.gz` must list the files of the server.
+   If it lists only `./`, your volume has another name, and Docker made a new,
+   empty one: find yours with `docker volume ls`.
+
    Stop the server first, because a copy of a database in use can be damaged.
    Keep `QM_ENCRYPTION_KEY` in another place than the backup.
    Without the key, the secrets in the database are lost.
