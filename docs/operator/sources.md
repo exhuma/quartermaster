@@ -21,10 +21,12 @@ A kit can be in any folder of the source:
 | `<kit>/v<N>/scripts/*`, `<kit>/v<N>/assets/*` | Files that belong to a kit, also binary ones |
 | `<kit>/CHANGELOG.md`, `<kit>/applicability.json` | Changes and requirements of a kit |
 | `prompts/*.md` | Prompts |
-| `catalog.toml`, `eval-cases.yaml` | Rules and test cases of the catalog |
+| `catalog.toml`, `eval-cases.yaml` | Mandatory kits, domains and test cases |
 
 - Files in folders below `instructions`, `scripts` and `assets` do not arrive.
   Names that start with a dot do not arrive either.
+- The name of a kit has lowercase letters, digits and single hyphens.
+  Other folders are not kits, and the managers see a problem.
 - One file can have 16 MB, and one source 10,000 files with 200 MB together.
   A larger file is left out, and the managers see a problem.
   A source that is too large as a whole is not updated.
@@ -89,6 +91,37 @@ List the hosts, limit [`QM_SPACE_CREATOR_ROLES`](configuration.md#roles), or use
 a runner in another network.
 :::
 
+(kits-from-a-folder)=
+### Kits from a folder
+
+For kits that lie on the host of the server, offer the folder to the managers of
+a space:
+
+1. Write the configuration, for example as `runner.toml` beside `compose.yaml`:
+
+   ```toml
+   [folders.company-kits]
+   path = "/srv/company-kits"
+   spaces = ["*"]
+   ```
+
+2. Mount the file and the folder, and name the file:
+
+   ```yaml
+       environment:
+         QM_RUNNER_CONFIG: /etc/quartermaster/runner.toml
+       volumes:
+         - qm-data:/data
+         - ./runner.toml:/etc/quartermaster/runner.toml:ro
+         - /srv/company-kits:/srv/company-kits:ro
+   ```
+
+3. Create the container again.
+4. On the page of the space, a manager selects *Add a source*, the kind *Folder
+   on a runner*, and the folder `company-kits`.
+
+**Check:** the source shows the number of files, and the space shows the kits.
+
 The built-in runner is *shared*: it works for every space, except those whose
 managers refuse shared runners.
 Set `QM_BUILT_IN_RUNNER=false` to turn it off.
@@ -152,6 +185,8 @@ Files never disappear because a runner cannot read them.
 | A manager removed the source | Go |
 
 The managers of the space see the problems of the last sync at the source.
+The new files replace the old ones all at once, and only if the server could take
+over the whole source.
 
 If a sync waits for more than 5 minutes, probably no runner can read the source:
 

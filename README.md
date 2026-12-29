@@ -16,8 +16,8 @@ This repository contains two parts:
 - **`server/`** is the backend.
   It serves the MCP endpoint and a REST API.
 - **`webui/`** is the web UI.
-  You read kits and prompts there, connect agents, manage teams and see how
-  agents use the kits.
+  You share kits and prompts in spaces there, read them, connect agents and see
+  how agents use the kits.
 
 ## Quick start
 
@@ -31,6 +31,14 @@ provider.
 1. Create a folder `kits` with one kit in it.
    [Authoring kits](docs/user/authoring-kits.md#files-of-a-kit) describes the
    files.
+   Then create the file `runner.toml` beside the folder.
+   It lets the server read the folder:
+
+   ```toml
+   [folders.my-kits]
+   path = "/srv/kits"
+   spaces = ["*"]
+   ```
 
 2. Start the published image:
 
@@ -39,10 +47,10 @@ provider.
      -e QM_AUTH_DISABLED=true \
      -e QM_ENCRYPTION_KEY="$(openssl rand -base64 32 | tr '+/' '-_')" \
      -e QM_RESOURCE_BASE_URL=http://localhost:8000 \
-     -e QM_PRIVATE_KITS_ROOT=/data/private-kits \
-     -e QM_PRIVATE_PROMPTS_ROOT=/data/private-prompts \
+     -e QM_RUNNER_CONFIG=/etc/quartermaster/runner.toml \
      -v quartermaster-data:/data \
-     -v "$PWD/kits:/data/kits" \
+     -v "$PWD/runner.toml:/etc/quartermaster/runner.toml:ro" \
+     -v "$PWD/kits:/srv/kits:ro" \
      ghcr.io/exhuma/quartermaster:beta
    ```
 
@@ -53,8 +61,10 @@ provider.
    curl http://localhost:8000/readyz
    ```
 
-4. Open <http://localhost:8000>.
-   The *Kits* page shows your kit.
+4. Open <http://localhost:8000/spaces> and create a space.
+   Select *Add a source* on its page, then the kind *Folder on a runner* and the
+   folder `my-kits`.
+   After a few seconds, the space shows your kit.
 5. Connect an agent.
    For Claude Code:
 
@@ -122,9 +132,9 @@ The endpoint is `/kits/mcp`, with the streamable HTTP transport.
 | `evaluate_catalog` | Measure how well the server finds the kits. |
 | `list_prompts`, `get_prompt` | Read the prompts that the server includes. |
 
-- **Prompts catalog.** Two more tools read shared prompts and your own
-  prompts: `list_catalog_prompts` and `get_catalog_prompt`.
-  See [The prompts catalog](docs/user/prompts-catalog.md).
+- **Prompts.** Two more tools read the prompts of your spaces:
+  `list_catalog_prompts` and `get_catalog_prompt`.
+  See [Prompts](docs/user/prompts-catalog.md).
 - **Missing kits.** `check_existing_gap_issue` and
   `request_clarification_or_addition` report a missing kit as an issue on GitHub
   or GitLab.
@@ -133,18 +143,19 @@ The endpoint is `/kits/mcp`, with the streamable HTTP transport.
   `skill://v<N>/<kit>/SKILL.md`.
   See [Kits as MCP skills](docs/user/skills.md).
 
-## The kit catalog
+## Spaces and sources
 
 This repository and the image contain no kits.
-You supply the kit catalog as a folder, and `QM_KITS_ROOT` names it.
-The image uses `/data/kits`.
-A server can also combine several folders, for example one for the company and
-one for each team.
-See [Kit layers](docs/operator/kit-layers.md) and
-[Roles and teams](docs/operator/teams.md).
+You keep them in git repositories, GitLab projects or folders.
 
-You change kits in the files, for example in a git repository.
-Agents get a change with their next call.
+A *space* is a group of people who share kits and prompts.
+Its managers name the *sources* that these come from, and the server reads them
+again every few minutes.
+The agents of a person get the kits of the spaces that this person is in.
+See [Spaces](docs/user/spaces.md), and
+[Sources and runners](docs/operator/sources.md) for what an operator can set up.
+
+You change kits in their source.
 [Authoring kits](docs/user/authoring-kits.md) describes the files and the
 versions of a kit.
 

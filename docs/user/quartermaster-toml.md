@@ -38,7 +38,8 @@ module-auth-oidc = "v2"
 `[kits]`
 : One major for each pinned kit, in the form `"v<N>"`.
   Only kits with more than one major need an entry.
-  Put the name of a team's kit in quotes, because it contains a slash.
+  Put a full name, such as `design/colours`, in quotes, because it contains a
+  slash.
 
 ## Use the file
 

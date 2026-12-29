@@ -29,8 +29,7 @@ You do not need your own identity provider.
 | `docs/` | This documentation |
 | `scripts/` | Script for the release channels |
 
-The kit catalog is not in this repository.
-`QM_KITS_ROOT` names its folder.
+This repository contains no kits.
 [AGENTS.md](https://github.com/exhuma/quartermaster/blob/main/AGENTS.md)
 describes the modules of the server.
 
@@ -38,8 +37,7 @@ describes the modules of the server.
 
 Do these steps in the root of the repository.
 
-1. Create a catalog with one kit.
-   The settings for development use the folder `server/var/kits`:
+1. Create a folder with one kit, `server/var/kits`:
 
    ```bash
    KIT=server/var/kits/hello-kit
@@ -67,11 +65,23 @@ Do these steps in the root of the repository.
    MD
    ```
 
+   Let the server read it:
+
+   ```bash
+   cat > server/var/runner.toml <<TOML
+   [folders.kits]
+   path = "$PWD/server/var/kits"
+   spaces = ["*"]
+   TOML
+   ```
+
 2. Install the dependencies and create `server/.env`:
 
    ```bash
    task setup
    ```
+
+   In `server/.env`, remove the `#` before `QM_RUNNER_CONFIG`.
 
 3. Start the identity provider, the backend and the web UI:
 
@@ -81,7 +91,9 @@ Do these steps in the root of the repository.
 
 4. Open <http://localhost:5173> and select *Sign in*.
    Use `admin@example.com` with the password `password`.
-   The *Kits* page shows **hello-kit**.
+   Create a space, and add a source of the kind *Folder on a runner* with the
+   folder `kits`.
+   The space shows **hello-kit**.
 
 [Authoring kits](../user/authoring-kits.md) describes the files of a kit.
 
@@ -108,10 +120,7 @@ uv sync --all-extras
    cp ../deploy/dev/server.env .env
    ```
 
-2. Set `QM_KITS_ROOT` in `server/.env` to the folder of your kit catalog.
-   The folder must exist.
-
-3. Start the server.
+2. Start the server.
    Keep `--env-file .env`: without it, some parts of the server do not see the
    file, and the startup fails.
 
@@ -124,7 +133,7 @@ The server listens on <http://localhost:8000>.
 To check it:
 
 ```bash
-curl http://localhost:8000/readyz            # status "ok": the catalog is there
+curl http://localhost:8000/readyz            # status "ok"
 curl -X POST http://localhost:8000/kits/mcp  # 401: the endpoint is protected
 ```
 
@@ -148,8 +157,8 @@ uv run ruff format .                        # correct the format
 - Pytest leaves out the tests with the marker `slow`.
   They load the real embedding model or call an LLM.
   To run them, use `uv run pytest -m slow`.
-- Some tests in `tests/test_kits.py` need a real kit catalog.
-  Set `QM_KITS_ROOT` to its folder, else pytest skips these tests.
+- One test in `tests/test_kits.py` checks a real kit catalog.
+  Set `QM_TEST_CATALOG` to its folder, else pytest skips this test.
 
 ## Web UI
 
@@ -225,11 +234,9 @@ Everybody's password is `password`:
 | --- | --- |
 | `reader@example.com` | None |
 | `member@example.com` | `team-design` |
-| `editor@example.com` | `ai-skill-editor`, `team-design` |
 | `admin@example.com` | `ai-skill-admin` |
 
-- **Teams:** `team-design` has an effect when a layer of `QM_KIT_LAYERS_FILE` has
-  this role.
+- **Linked roles:** `team-design` has an effect when an admin links it to a space.
 - **Other roles or users:** change the file, and start the provider again.
 - **Call the API without the web UI:** create an app token on the *Connect* page,
   and send it as `Authorization: Bearer <app-token>`.

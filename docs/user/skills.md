@@ -16,10 +16,13 @@ Each major version of a kit is a skill:
 ```text
 skill://v2/module-fastapi/SKILL.md      the start of the skill
 skill://v2/module-fastapi/testing.md    one section of the kit
-skill://v2/design/colours/SKILL.md      a kit of the team "design"
+skill://v2/design/colours/SKILL.md      the same, with the name of the space
 ```
 
 The path starts with the major, so `v1` and `v2` of a kit can exist together.
+The name of the space is necessary only if several of your spaces have a kit with
+this name.
+The error then lists the full names.
 A skill has these files:
 
 `SKILL.md`
@@ -133,14 +136,9 @@ You need a source checkout of the server and the folder of your kit catalog.
 2. In the folder `server` of the checkout, start the import:
 
    ```bash
-   export QM_KITS_ROOT=/path/to/kits
-   export QM_RESOURCE_BASE_URL=http://localhost
    uv run python -m app.skills_import /path/to/release-notes \
-     --kits-root "$QM_KITS_ROOT"
+     --kits-root /path/to/kits
    ```
-
-   The command loads the settings of the server, so it needs these variables.
-   It starts no server.
 
    The kit gets the major `v1`.
    To add a major to an existing kit, add `--major v2`.

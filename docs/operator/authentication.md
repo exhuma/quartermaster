@@ -18,10 +18,11 @@ An agent acts as its user and sees the same kits.
 It cannot change anything, and it is never an admin, whatever roles its user
 has.
 
-Every user who can get a token for Quartermaster can read the company-wide
-kits.
-Roles in the token decide who may change kits, and who sees the kits of a team.
-See [Roles and teams](teams.md).
+Every user who can get a token for Quartermaster can sign in.
+Which kits this user gets depends on the [spaces](../user/spaces.md) that they
+are in.
+Roles in the token decide who is an admin and who can create spaces.
+See [Roles](roles.md).
 
 ## Settings
 
@@ -55,13 +56,13 @@ The provider needs two clients:
 
 [Configuration](configuration.md#sign-in) describes all settings for the
 sign-in.
-The settings for roles are in [Roles and teams](teams.md#settings).
+The settings for roles are in [Roles](roles.md#settings).
 
 :::{warning}
 Choose `QM_OIDC_USER_ID_CLAIM` before the first users sign in.
 Quartermaster recognises a user by this claim and the issuer URL.
-If one of them changes, everybody is a new user and loses their private kits,
-private prompts and app tokens.
+If one of them changes, everybody is a new user and loses their spaces and app
+tokens.
 :::
 
 If the provider is not reachable:
@@ -137,8 +138,8 @@ A session in Quartermaster never lasts longer than the session at Keycloak.
 select a user and open *Generated access token*.
 `aud` contains `quartermaster`.
 
-**Next:** [create the roles](teams.md#create-the-roles-in-keycloak). Without
-the admin role nobody can change the company-wide kits.
+**Next:** [create the roles](roles.md#create-the-roles-in-keycloak). Without
+the admin role nobody can link roles to spaces or set up shared runners.
 
 ## Microsoft Entra ID
 
@@ -199,8 +200,8 @@ QM_MCP_CLIENT_ID=<mcp-client-id>
 **Check:** sign in to the web UI.
 The menu at the top right shows your name.
 
-**Next:** [create the roles](teams.md#create-the-roles-in-microsoft-entra-id).
-Without the admin role nobody can change the company-wide kits.
+**Next:** [create the roles](roles.md#create-the-roles-in-microsoft-entra-id).
+Without the admin role nobody can link roles to spaces or set up shared runners.
 
 (mcp-clients)=
 ## MCP clients
@@ -295,7 +296,7 @@ Like every agent, it cannot change anything.
   A revoked token stops at once.
 
 If you take a role away, the tokens of the owner keep it for some time.
-See [When a role is taken away](teams.md#when-a-role-is-taken-away).
+See [When a role is taken away](roles.md#when-a-role-is-taken-away).
 
 Prometheus gets no metrics if the owner of its token does not sign in.
 To prevent this, block `/metrics` at the proxy for all other clients and set
@@ -333,8 +334,7 @@ When the account of the person ends, the access of the agent ends too.
 
 :::{warning}
 Do not use one service token for all users.
-All users would have the same identity, the same private kits and the same
-roles.
+All users would have the same identity, the same spaces and the same kits.
 :::
 
 ### Chat: exchange the user's token

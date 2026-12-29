@@ -37,7 +37,8 @@ Tell the agent which pins to pass:
   pins={"module-auth-oidc": "v2", "module-fastapi": "v1"}.
   ```
 
-A pin for a kit of a team can use the full name, such as `"design/colours"`.
+A pin can use the full name of a kit, such as `"design/colours"`.
+If two spaces of the user have a kit of this name, only the full name works.
 
 ### What the user sees
 
@@ -123,7 +124,8 @@ An example is every agent of one platform.
 
 `pins`
 : One major for each kit, in the form `"v<N>"`.
-  Put the name of a team's kit in quotes: `"design/colours" = "v2"`.
+  Put a full name in quotes: `"design/colours" = "v2"`.
+  A name without a space counts for the kits of this name in all spaces.
 
 The server uses the first profile that matches and ignores the others.
 The pins of the caller come before the pins of a profile.
@@ -147,6 +149,9 @@ Set `QM_VERSION_POLICY_FILE` to its path:
 min_version = "v2"
 deprecated = ["v1"]
 ```
+
+A name without a space counts for the kits of this name in all spaces.
+For one space, use the full name: `[kits."design/colours"]`.
 
 `min_version`
 : The lowest major that a caller without a pin gets.

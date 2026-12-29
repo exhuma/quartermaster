@@ -5,7 +5,7 @@ operates.
 You do not need the source code.
 
 :::{figure} /_static/img/kits-page.png
-:alt: The Kits page of the web UI. The list on the left has the groups Design, From other teams and Company-wide. The kit ux-principles is open on the right, with its description, its source, its sections and the text of the first section.
+:alt: The Kits page of the web UI. The list on the left has the groups Company, Design and Events, one for each space. The kit ux-principles is open on the right, with its description, its space, its sections and the text of the first section.
 :width: 100%
 
 A kit in the web UI.
@@ -34,14 +34,14 @@ After you connect an agent, it finds and loads the kits for each task by itself.
 
 - **[Spaces](spaces.md)**: share kits and prompts with a group of people, and
   what accepting an invitation means.
-- **[Kits and teams in the web UI](teams.md)**: who sees which kits, what a
-  team uses, and what an agent gets for a task.
+- **[Kits in the web UI](web-ui.md)**: read kits, and see what an agent gets for a
+  task.
 - **[Authoring kits](authoring-kits.md)**: the parts of a kit, and how to write,
   check and change one.
 - **[Evaluating kits](evaluating-kits.md)**: measure whether tasks find the
   right kits.
-- **[The prompts catalog](prompts-catalog.md)**: keep texts that you give to
-  agents again and again.
+- **[Prompts](prompts-catalog.md)**: keep texts that you give to agents again and
+  again.
 
 If your server gets a newer release, [Upgrading](../upgrading.md) tells you what
 to change in repositories, agents and kit catalogs.
@@ -57,7 +57,7 @@ version-pins
 quartermaster-toml
 skills
 spaces
-teams
+web-ui
 authoring-kits
 evaluating-kits
 prompts-catalog

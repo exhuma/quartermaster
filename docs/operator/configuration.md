@@ -79,8 +79,7 @@ The server does not start without these settings.
   The claim that identifies a user permanently.
   Use `oid` for Microsoft Entra ID.
   Choose it before the first users sign in.
-  With another claim, everybody is a new user without private kits, private
-  prompts and app tokens.
+  With another claim, everybody is a new user without spaces and app tokens.
 
 `QM_MCP_CLIENT_ID`
 : Optional, default unset.
@@ -125,17 +124,12 @@ The server does not start without these settings.
 
 ## Roles
 
-[Roles and teams](teams.md) describes the roles.
+[Roles](roles.md) describes them.
 
 `QM_ADMIN_ROLE`
 : Optional, default `ai-skill-admin`.
-  The role that may choose the kits that are mandatory for everybody, and that
-  may revoke all app tokens.
-
-`QM_EDITOR_ROLE`
-: Optional, default `ai-skill-editor`.
-  The role that may change the mandatory kits, offers and subscriptions of the
-  teams of the user.
+  The role that manages what concerns all spaces, and that may revoke all app
+  tokens.
 
 `QM_SPACE_CREATOR_ROLES`
 : Optional, default unset.
@@ -146,37 +140,19 @@ The server does not start without these settings.
 : Optional, default
   `realm_access.roles,resource_access.{audience}.roles,roles`.
   The places in the token that list the roles.
-  See [the format](teams.md#settings).
+  See [the format](roles.md#settings).
 
-## Kit catalog
+## Kits
 
-`QM_KITS_ROOT`
-: Optional, default `/data/kits`.
-  The folder of the kit catalog.
-  The image contains no kits: mount your catalog at this path.
-  If the folder does not exist, the server has no kits and `/readyz` answers
-  503.
-
-`QM_KIT_LAYERS_FILE`
-: Optional, default unset.
-  The path of a TOML file that declares several [kit layers](kit-layers.md) and
-  the [teams](teams.md#declare-a-team).
-  With this setting, `QM_KITS_ROOT` has no effect.
-
-`QM_PRIVATE_KITS_ROOT`
-: Optional, default `/app/server/var/private-kits`.
-  The folder of the private kits of all users.
-  Set it to `/data/private-kits`.
-  The default is inside the container, and its content is lost when you replace
-  the container.
-  The folder must not overlap a folder with other kits.
+Kits and prompts come from [spaces](../user/spaces.md), so no setting names
+them.
 
 `QM_KNOWN_TOOLS_FILE`
 : Optional, default unset.
   The path of a text file with the tool IDs that your agents have, one per
   line.
   Lines that start with `#` are comments.
-  If a kit needs a tool that is not in the file, the catalog shows a warning.
+  If a kit needs a tool that is not in the file, agents get a warning with it.
   The kit stays usable.
   If the file is missing, the server does not start.
 
@@ -186,28 +162,6 @@ The server does not start without these settings.
   `none` lists no kit.
   `all` lists every major version of every kit that the user may see.
   Agents can read each [kit as a skill](../user/skills.md) with both values.
-
-## Prompts catalog
-
-The shared [prompts catalog](../user/prompts-catalog.md) is optional.
-Private prompts work without it.
-
-`QM_PROMPTS_ROOT`
-: Optional, default unset.
-  The folder of the shared prompts catalog, for example `/data/prompts`.
-
-`QM_PROMPT_LAYERS_FILE`
-: Optional, default unset.
-  The path of a TOML file that declares several prompt layers.
-  It has the format of the [kit layers file](kit-layers.md#the-layers-file).
-  With this setting, `QM_PROMPTS_ROOT` has no effect.
-
-`QM_PRIVATE_PROMPTS_ROOT`
-: Optional, default `/app/server/var/private-prompts`.
-  The folder of the private prompts of all users.
-  Set it to `/data/private-prompts`.
-  The default is inside the container, and its content is lost when you replace
-  the container.
 
 ## Sources of spaces
 
@@ -241,6 +195,8 @@ Private prompts work without it.
 : Optional, default `/data/quartermaster.db`.
   The SQLite database with the users, their sessions, the app tokens, and the
   spaces with the files of their sources.
+  The files of the kits are also in a folder `content` beside the database.
+  The server builds this folder again if it is missing.
   The server creates it at the first start, and updates it when a new release
   needs that.
   It contains hashes of the app tokens, not the tokens.
@@ -471,11 +427,6 @@ See [Observability](observability.md).
 : Optional, default `false`.
   Serves `/metrics` without an app token.
   Before you set it, make sure that only your monitoring can reach `/metrics`.
-
-`QM_METRICS_SECTION_LEVEL`
-: Optional, default `false`.
-  Also counts the requests for each section of a kit.
-  This adds many time series.
 
 `OTEL_EXPORTER_OTLP_ENDPOINT`
 : Optional, default unset.

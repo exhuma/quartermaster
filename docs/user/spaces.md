@@ -5,10 +5,8 @@ The page *Spaces* of the web UI shows the spaces that you are in.
 A space that you are not in does not appear anywhere, and a link to it says that
 it does not exist.
 
-:::{note}
-Agents do not get kits from spaces yet.
-Until then, they get them as [Kits and teams](teams.md) describes.
-:::
+Agents get their kits only from spaces.
+Somebody who is in no space has no kits.
 
 ## What people can do in a space
 
@@ -91,7 +89,9 @@ You change the kits there, not in Quartermaster.
      Use one that can only read.
 4. Select *Add source*.
 
-**Check:** after a short time, the source shows how many files were read.
+**Check:** after a short time, the source shows how many files were read, and the
+space shows its kits.
+Your agents get them with their next call.
 
 The menu *Change* of a source has more:
 
@@ -100,8 +100,25 @@ The menu *Change* of a source has more:
 - *Move up* and *Move down* change the order of the sources.
 - *Remove* also removes the kits of this source from the space.
 
-If something is wrong, the source shows the problems.
-If the whole source cannot be read, the files from the last time stay.
+The files of a source change all at once: an agent gets either the old or the new
+version, never a mixture.
+
+If two sources of a space have a kit or a prompt with the same name, the one of
+the first source counts.
+The other source shows this as a problem.
+
+### Problems of a source
+
+The source shows what is wrong, with the name of the file:
+
+- If a kit cannot be loaded, agents do not get it.
+  The other kits work.
+- If a part of `catalog.toml` is not valid, this part has no effect.
+- If the whole source cannot be read, the files from the last time stay.
+
+Correct the file in the source and select *Read now*.
+[Check the catalog](authoring-kits.md#check-the-catalog) finds most problems
+before that.
 
 :::{warning}
 Other managers of the space can get a token that you enter, with a runner of

@@ -18,9 +18,9 @@ You need no special role.
 2. Start the evaluation with the container image:
 
    ```bash
-   docker run --rm --cpus 2 --memory 2g -v "$PWD:/data/kits:ro" \
+   docker run --rm --cpus 2 --memory 2g -v "$PWD:/kits:ro" \
      ghcr.io/exhuma/quartermaster:alpha \
-     python -m app.eval --kits-root /data/kits
+     python -m app.eval --kits-root /kits
    ```
 
    Use the version tag of your server instead of `alpha`.
@@ -44,8 +44,8 @@ Put the rest of one of the two commands before it.
 ### Options
 
 `--kits-root FOLDER`
-: The folder with the kits.
-  Without this option, `QM_KITS_ROOT` applies.
+: Required.
+  The folder with the kits.
 
 `--cases catalog|authored|all`
 : Which cases to run.
@@ -139,8 +139,7 @@ With the container image, mount the folder of `before.json` too.
 (eval-cases)=
 ## Write your own cases
 
-Create the file `eval-cases.yaml` in the root of the kit catalog, beside the
-folders of the kits:
+Create the file `eval-cases.yaml`, usually beside the folders of the kits:
 
 ```yaml
 cases:
@@ -245,7 +244,7 @@ This run always ends with the status 0.
 
 A server can evaluate the kits that it has now.
 Every signed-in user can start this evaluation.
-It covers the shared kits that this user can see, but no private kits.
+It covers the kits that this user gets, from all their spaces.
 Only this user can read the result.
 
 - **With an agent**: tell it to call the tool `evaluate_catalog`.
@@ -257,7 +256,9 @@ Only this user can read the result.
   The report is in `report`.
   A restart of the server deletes the jobs.
 
-The server reads `eval-cases.yaml` only from the folder of `QM_KITS_ROOT`.
+The server runs the cases of every file `eval-cases.yaml` in the sources of these
+spaces.
+The cases of a file name the kits of its own space.
 
 ## Comparing selection pipelines
 

@@ -16,9 +16,9 @@ git submodule update --init
 (cd webui && npm ci)
 ```
 
-The kit catalog is not part of this repository.
-Set `QM_KITS_ROOT` to the folder of a kit catalog to run the server with real
-kits.
+This repository contains no kits.
+[Development](docs/developer/development.md#fast-start) shows how to run the
+server with a folder of your own.
 
 ## Before you open a pull request
 
