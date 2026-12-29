@@ -10,71 +10,52 @@ vi.mock('@/api', () => ({
 import { api } from '@/api'
 import { useKitFinder } from '@/composables/useKitFinder'
 import KitFinder from '@/components/kits/KitFinder.vue'
-import OfferRow from '@/components/offers/OfferRow.vue'
-import { useTeams } from '@/composables/useTeams'
-import type { KitInfo } from '@/types/kit'
-import type { Offer } from '@/types/offer'
-import type { OwnTeam } from '@/types/team'
+import { useSpaces } from '@/composables/useSpaces'
+import type { Space } from '@/types/space'
 
 const stub = { template: '<div />' }
-const events = { kind: 'team', team: 'events', title: 'Events' }
-const everyone = { scope: 'company-wide', team: null, title: null }
+const entry = (name: string, space: string, address = name) => ({
+  name,
+  space,
+  address,
+})
 const suggestions = {
   confidence: 'medium',
   kits: [
     {
-      name: 'best',
+      ...entry('best', 'events'),
       description: '',
       delivery: 'inlined',
       mandatory: false,
       only_for: [],
-      reason: { task_match: true, mandatory_by: [] },
-      source: events,
+      task_match: true,
     },
     {
-      name: 'mine',
+      ...entry('rules', 'crew', 'crew/rules'),
       description: '',
       delivery: 'listed',
       mandatory: false,
       only_for: [],
-      reason: { task_match: true, mandatory_by: [] },
-      source: { kind: 'private', team: null, title: null },
+      task_match: true,
     },
     {
-      name: 'rules',
+      ...entry('rules', 'events', 'events/rules'),
       description: '',
       delivery: 'mandatory',
       mandatory: true,
       only_for: [],
-      reason: { task_match: false, mandatory_by: [everyone] },
-      source: { kind: 'company-wide', team: null, title: null },
+      task_match: false,
     },
   ],
-  offers: [] as Offer[],
   context: { state: 'none', matched: [], left_out: [] },
 }
 
-function offer(
-  address: string,
-  ...subscribed_by: Offer['subscribed_by']
-): Offer {
-  const id = address.split('/')[0]
-  return {
-    address,
-    team: { id, title: id },
-    description: '',
-    since: '2026-12-01',
-    latest_version: 'v1',
-    subscribers: 2,
-    subscribed_by,
-  }
-}
 const overview = {
   resolve_health: { total_calls: 3 },
   kit_selection: [
-    { kit: 'a', offered: 3, fetched: 1, fetched_unoffered: 0 },
-    { kit: 'b', offered: 1, fetched: 5, fetched_unoffered: 2 },
-    { kit: 'c', offered: 0, fetched: 0, fetched_unoffered: 0 },
+    { ...entry('a', 'crew'), offered: 3, fetched: 1, fetched_unoffered: 0 },
+    { ...entry('b', 'crew'), offered: 1, fetched: 5, fetched_unoffered: 2 },
+    { ...entry('c', 'crew'), offered: 0, fetched: 0, fetched_unoffered: 0 },
   ],
 }
 
@@ -83,14 +64,11 @@ async function open(address: string) {
     history: createMemoryHistory(),
     routes: [
       { path: '/catalog', name: 'kits', component: stub },
-      { path: '/offers', name: 'offers', component: stub },
-      { path: '/kit/:name', name: 'kit', component: stub },
-      { path: '/private-kit/:name', name: 'private-kit', component: stub },
+      { path: '/kit/:space/:name', name: 'kit', component: stub },
     ],
   })
   await router.push(address)
   const wrapper = mount(KitFinder, {
-    props: { kits: [{ name: 'mine', private: true } as KitInfo] },
     global: { plugins: [router] },
   })
   await flushPromises()
@@ -98,23 +76,22 @@ async function open(address: string) {
   return { wrapper, links }
 }
 
-function serve(offers: Offer[]): void {
-  vi.mocked(api.get).mockImplementation(async (path: string) =>
-    path === '/api/offers' ? offers : overview
-  )
-}
-
 beforeEach(() => {
   useKitFinder().context.value = ''
-  useTeams().teams.value = []
-  serve([])
+  useSpaces().spaces.value = [{ slug: 'events', name: 'Event team' } as Space]
+  vi.mocked(api.get).mockResolvedValue(overview)
   vi.mocked(api.post).mockResolvedValue(suggestions)
 })
 
 describe('KitFinder', () => {
   it('shows the use of the kits until a task is entered', async () => {
     const { wrapper, links } = await open('/catalog')
-    expect(links()).toEqual(['/kit/b', '/kit/a', '/kit/b', '/kit/c'])
+    expect(links()).toEqual([
+      '/kit/crew/b',
+      '/kit/crew/a',
+      '/kit/crew/b',
+      '/kit/crew/c',
+    ])
 
     await wrapper.find('input').setValue('add login')
     await wrapper.find('form').trigger('submit')
@@ -122,14 +99,20 @@ describe('KitFinder', () => {
     expect(api.post).toHaveBeenLastCalledWith('/api/kit-suggestions', {
       task: 'add login',
     })
-    expect(links()).toEqual(['/kit/best', '/private-kit/mine', '/kit/rules'])
+    expect(links()).toEqual([
+      '/kit/events/best',
+      '/kit/crew/rules',
+      '/kit/events/rules',
+    ])
   })
 
-  it('says why and from where, per kit', async () => {
+  it('says why and from where, per kit, and what agents call it', async () => {
     const { wrapper } = await open('/catalog?task=add+login')
     const lines = wrapper.findAll('li').map((li) => li.text())
-    expect(lines[0]).toContain('Matches the task. From Events.')
-    expect(lines[2]).toContain('Mandatory for everyone. Company-wide.')
+    expect(lines[0]).toContain('Matches the task.')
+    expect(lines[0]).toContain('From Event team.')
+    expect(lines[2]).toContain('events/rules')
+    expect(lines[2]).toContain('Mandatory. From Event team.')
   })
 
   it('sends the context in the body and never in the address', async () => {
@@ -211,35 +194,6 @@ describe('KitFinder', () => {
     vi.mocked(api.post).mockResolvedValue({ ...suggestions, confidence: 'low' })
     const { wrapper } = await open('/catalog?task=cake')
     expect(wrapper.text()).toContain('Probably no kit fits')
-  })
-
-  it('shows new offers of other teams the user does not have yet', async () => {
-    useTeams().teams.value = [{ id: 'events', title: 'Events' } as OwnTeam]
-    serve([
-      offer('design/ux'),
-      offer('events/stage'),
-      offer('legal/terms', { id: 'events', title: 'Events', version: 'v1' }),
-    ])
-    const { wrapper } = await open('/catalog')
-    const lines = wrapper.findAll('.offers li').map((li) => li.text())
-    expect(lines).toEqual(['design/ux2 teams subscribe'])
-  })
-
-  it('lists fitting offers apart and asks again after a subscription', async () => {
-    vi.mocked(api.post).mockResolvedValueOnce({
-      ...suggestions,
-      kits: [],
-      offers: [offer('design/ux')],
-    })
-    const { wrapper, links } = await open('/catalog?task=lay+out')
-    expect(wrapper.text()).toContain('No kit fits this task.')
-    expect(wrapper.find('.offers').text()).toContain('not subscribed')
-    expect(links()).toEqual(['/kit/design%2Fux'])
-
-    wrapper.findComponent(OfferRow).vm.$emit('subscribed', 'Done.')
-    await flushPromises()
-    expect(wrapper.find('.offers').exists()).toBe(false)
-    expect(links()).toContain('/kit/best')
   })
 
   it('shows no figures when there are none', async () => {

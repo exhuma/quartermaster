@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Where the kits and prompts of a space come from, for its managers.
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ListRow from '@/components/ListRow.vue'
@@ -15,6 +15,10 @@ import type { Adapter, Source, SourceChange } from '@/types/source'
 const HEADING = 'space-sources'
 
 const props = defineProps<{ space: Space }>()
+const emit = defineEmits<{
+  /** The kits and prompts of the space may be others now. */
+  changed: []
+}>()
 
 const {
   sources,
@@ -28,6 +32,16 @@ const {
 } = useSources(props.space.slug)
 // Every change of a row fails and shows its reason in the same way.
 const { asking, failed, remove: change } = useRowRemoval<Source>(HEADING)
+
+// Which sources there are, in which order, and when each was last read.
+const state = computed(() =>
+  loaded.value
+    ? sources.value
+        .map(({ id, last_sync_at }) => `${id} ${last_sync_at}`)
+        .join()
+    : null
+)
+watch(state, (_, before) => before !== null && emit('changed'))
 
 const adding = ref(false)
 const changing = ref<Source | null>(null)

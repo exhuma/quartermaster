@@ -14,6 +14,8 @@ import MetricsView from '@/views/MetricsView.vue'
 
 const get = vi.mocked(api.get)
 
+const kit = (name: string) => ({ name, space: 'crew', address: name })
+
 const overview: MetricsOverview = {
   meta: {
     window: '7d',
@@ -23,9 +25,9 @@ const overview: MetricsOverview = {
     store_enabled: true,
   },
   kit_selection: [
-    { kit: 'kit-used', offered: 5, fetched: 2, fetched_unoffered: 0 },
-    { kit: 'kit-missed', offered: 1, fetched: 3, fetched_unoffered: 3 },
-    { kit: 'kit-idle', offered: 0, fetched: 0, fetched_unoffered: 0 },
+    { ...kit('kit-used'), offered: 5, fetched: 2, fetched_unoffered: 0 },
+    { ...kit('kit-missed'), offered: 1, fetched: 3, fetched_unoffered: 3 },
+    { ...kit('kit-idle'), offered: 0, fetched: 0, fetched_unoffered: 0 },
   ],
   selection_quality: { linked: 4, recall_proxy: 0.25 },
   kit_followups: {

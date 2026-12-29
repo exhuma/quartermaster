@@ -12,16 +12,11 @@ import { useKitMetrics } from '@/composables/useKitMetrics'
 import type { KitDetail, VersionCompare } from '@/types/kit'
 import { versionAdoptionOption } from '@/views/metricsCharts'
 
-const props = defineProps<{
-  /** The address of the kit: its name, or `team/name`. */
-  name: string
-  detail: KitDetail
-}>()
+const props = defineProps<{ detail: KitDetail }>()
 const open = defineModel<boolean>({ required: true })
 
-const { versions } = props.detail
-const { name } = props
-const api = useKit(name)
+const { name, versions } = props.detail
+const api = useKit(props.detail)
 const { adoption, fetchAdoption } = useKitMetrics()
 const theme = useTheme()
 
@@ -53,7 +48,7 @@ async function attempt(work: () => Promise<unknown>): Promise<void> {
 onMounted(() =>
   attempt(async () => {
     changelog.value = (await api.getChangelog()).changelog
-    if (versions.length > 1) await fetchAdoption(name)
+    if (versions.length > 1) await fetchAdoption(props.detail)
   })
 )
 

@@ -10,10 +10,8 @@ import { api, ApiError, errorMessage } from '@/api'
 export interface Me {
   sub: string
   label: string
-  /** May change what is shared with everyone, and manage all app tokens. */
+  /** Manages what concerns all spaces, and all app tokens. */
   admin: boolean
-  /** May change the catalogs of their own teams. */
-  editor: boolean
   may_create_spaces: boolean
 }
 

@@ -20,11 +20,8 @@ beforeEach(() => {
 })
 
 describe('useMe', () => {
-  it.each([
-    [true, false],
-    [false, true],
-  ])('reports admin %s whatever editor %s is', async (admin, editor) => {
-    mockApi.get.mockResolvedValue({ sub: 's', label: 'A', admin, editor })
+  it.each([true, false])('reports admin %s', async (admin) => {
+    mockApi.get.mockResolvedValue({ sub: 's', label: 'A', admin })
     const { isAdmin, fetchMe } = useMe()
     await fetchMe()
     expect(mockApi.get).toHaveBeenCalledWith('/api/me')
@@ -33,7 +30,7 @@ describe('useMe', () => {
 
   it('drops all rights when they cannot be fetched again', async () => {
     const { isAdmin, error, fetchMe } = useMe()
-    mockApi.get.mockResolvedValue({ sub: 's', admin: true, editor: true })
+    mockApi.get.mockResolvedValue({ sub: 's', admin: true })
     await fetchMe()
     mockApi.get.mockRejectedValue(new Error('boom'))
     await fetchMe()

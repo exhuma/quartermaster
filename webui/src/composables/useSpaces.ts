@@ -13,6 +13,11 @@ const error = ref('')
 
 const { withLoading } = useLoading()
 
+/** Return the name of a space of the user, for its short name. */
+export function spaceName(slug: string): string {
+  return spaces.value.find((space) => space.slug === slug)?.name ?? slug
+}
+
 export function useSpaces() {
   async function fetchSpaces(): Promise<void> {
     error.value = ''

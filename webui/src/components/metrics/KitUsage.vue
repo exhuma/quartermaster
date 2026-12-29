@@ -3,10 +3,11 @@
 import { computed, ref } from 'vue'
 
 import ChartCard from '@/components/ChartCard.vue'
+import { kitRoute } from '@/composables/useKits'
 import type { KitSelection } from '@/types/metrics'
 
 const props = defineProps<{
-  /** The kits of the catalog, most suggested first. */
+  /** The kits of the user, most suggested first. */
   kits: KitSelection[]
 }>()
 
@@ -34,13 +35,10 @@ const shown = computed(() =>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="kit in shown" :key="kit.kit">
+        <tr v-for="kit in shown" :key="kit.address">
           <td>
-            <router-link
-              :to="{ name: 'kit', params: { name: kit.kit } }"
-              class="text-primary"
-            >
-              {{ kit.kit }}
+            <router-link :to="kitRoute(kit)" class="text-primary">
+              {{ kit.address }}
             </router-link>
           </td>
           <td class="text-end">{{ kit.offered.toLocaleString() }}</td>

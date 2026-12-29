@@ -18,40 +18,9 @@ const router = createRouter({
       meta: requiresAuth,
     },
     {
-      path: '/kit/:name/:version?',
+      path: '/kit/:space/:name/:version?',
       name: 'kit',
       component: () => import('@/views/KitsView.vue'),
-      meta: requiresAuth,
-    },
-    {
-      path: '/private-kit/:name/:version?',
-      name: 'private-kit',
-      component: () => import('@/views/KitsView.vue'),
-      meta: requiresAuth,
-    },
-    {
-      path: '/teams',
-      name: 'teams',
-      component: () => import('@/views/TeamsView.vue'),
-      meta: requiresAuth,
-    },
-    {
-      path: '/teams/:id',
-      name: 'team',
-      component: () => import('@/views/TeamsView.vue'),
-      meta: requiresAuth,
-    },
-    {
-      // Not below `/teams`, where every name may be a team.
-      path: '/company-catalog',
-      name: 'company-catalog',
-      component: () => import('@/views/TeamsView.vue'),
-      meta: requiresAuth,
-    },
-    {
-      path: '/offers',
-      name: 'offers',
-      component: () => import('@/views/OffersView.vue'),
       meta: requiresAuth,
     },
     {
@@ -93,14 +62,8 @@ const router = createRouter({
       meta: requiresAuth,
     },
     {
-      path: '/prompt/:name',
+      path: '/prompt/:space/:name',
       name: 'prompt',
-      component: () => import('@/views/PromptsView.vue'),
-      meta: requiresAuth,
-    },
-    {
-      path: '/private-prompt/:name',
-      name: 'private-prompt',
       component: () => import('@/views/PromptsView.vue'),
       meta: requiresAuth,
     },

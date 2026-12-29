@@ -1,43 +1,45 @@
-// Reading one kit, shared or private. Errors are thrown to the caller.
+// Reading one kit. Errors are thrown to the caller.
 
 import { api } from '@/api'
 import type {
-  Applicability,
   KitDetail,
   KitOutline,
   SectionContent,
   VersionCompare,
 } from '@/types/kit'
-import { kitPath } from './useKits'
+import type { EntryRef } from './useKits'
 import { useLoading } from './useLoading'
 
 const { withLoading } = useLoading()
 const enc = encodeURIComponent
 
-export function useKit(name: string, isPrivate = false) {
-  const kit = kitPath(name, isPrivate)
-  const section = (version: string, id: string) =>
-    `${kit}/versions/${enc(version)}/sections/${enc(id)}`
+/** Return the address of a kit, or of a part of it, in the API. */
+export function kitUrl(
+  { name, space }: EntryRef,
+  part = '',
+  query: Record<string, string> = {}
+): string {
+  return `/api/kits/${enc(name)}${part}?${new URLSearchParams({ space, ...query })}`
+}
 
+export function useKit(kit: EntryRef) {
   return {
-    getDetail: () => withLoading(api.get<KitDetail>(kit)),
+    getDetail: () => withLoading(api.get<KitDetail>(kitUrl(kit))),
     getOutline: (version: string) =>
       withLoading(
-        api.get<KitOutline>(`${kit}/versions/${enc(version)}/outline`)
+        api.get<KitOutline>(kitUrl(kit, `/versions/${enc(version)}/outline`))
       ),
     getSection: (version: string, id: string) =>
-      withLoading(api.get<SectionContent>(section(version, id))),
-
-    // Shared kits only.
-    getApplicability: () =>
-      withLoading(api.get<Applicability>(`${kit}/applicability`)),
+      withLoading(
+        api.get<SectionContent>(
+          kitUrl(kit, `/versions/${enc(version)}/sections/${enc(id)}`)
+        )
+      ),
     getChangelog: () =>
-      withLoading(api.get<{ changelog: string }>(`${kit}/changelog`)),
+      withLoading(api.get<{ changelog: string }>(kitUrl(kit, '/changelog'))),
     compareVersions: (from: string, to: string) =>
       withLoading(
-        api.get<VersionCompare>(
-          `${kit}/compare?from=${enc(from)}&to=${enc(to)}`
-        )
+        api.get<VersionCompare>(kitUrl(kit, '/compare', { from, to }))
       ),
   }
 }

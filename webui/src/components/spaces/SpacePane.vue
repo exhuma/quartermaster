@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // One space: what the user has there, its people and, for managers, everything
 // that can be changed.
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { ApiError, errorMessage } from '@/api'
@@ -11,6 +11,7 @@ import MembersSection from '@/components/spaces/MembersSection.vue'
 import RolesSection from '@/components/spaces/RolesSection.vue'
 import RunnersSection from '@/components/spaces/RunnersSection.vue'
 import SourcesSection from '@/components/spaces/SourcesSection.vue'
+import SpaceContent from '@/components/spaces/SpaceContent.vue'
 import SpaceDialog from '@/components/spaces/SpaceDialog.vue'
 import { useSpace } from '@/composables/useSpace'
 import { useSpaces } from '@/composables/useSpaces'
@@ -26,11 +27,13 @@ const space = ref<Space | null>(null)
 const error = ref('')
 const editing = ref(false)
 const deleting = ref(false)
+const content = useTemplateRef('content')
 
+const reads = computed(() => !!space.value?.permissions.includes('read'))
 const manages = computed(() => !!space.value?.permissions.includes('manage'))
 const own = computed(() => {
-  if (!space.value?.permissions.includes('read')) {
-    return 'You manage this space. Its kits do not reach your agents.'
+  if (!reads.value) {
+    return 'You manage this space. Its kits and prompts do not reach your agents, and are not shown to you.'
   }
   return `Your agents get the kits and prompts of this space.${
     manages.value ? ' You also manage it.' : ''
@@ -92,7 +95,12 @@ async function remove(): Promise<void> {
       {{ own }} Short name: <code>{{ space.slug }}</code>
     </p>
 
-    <div v-if="manages" class="mt-6"><SourcesSection :space="space" /></div>
+    <div v-if="reads" class="mt-6">
+      <SpaceContent ref="content" :space="space.slug" />
+    </div>
+    <div v-if="manages" class="mt-6">
+      <SourcesSection :space="space" @changed="content?.reload()" />
+    </div>
     <div :class="manages ? 'mt-8' : 'mt-6'">
       <MembersSection
         :space="space"

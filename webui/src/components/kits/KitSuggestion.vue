@@ -1,37 +1,27 @@
 <script setup lang="ts">
 // One kit an agent would get, with why and from where.
-import type { RouteLocationRaw } from 'vue-router'
-
 import MarkdownView from '@/components/MarkdownView.vue'
-import { mandatoryFor, sourceSentence } from '@/format'
+import { kitRoute } from '@/composables/useKits'
+import { spaceName } from '@/composables/useSpaces'
 import type { KitSuggestion } from '@/types/kit'
 
-defineProps<{
-  kit: KitSuggestion
-  /** The kit's page. */
-  to: RouteLocationRaw
-}>()
-
-function reason({ reason, mandatory }: KitSuggestion): string {
-  return [
-    reason.task_match ? 'Matches the task.' : '',
-    mandatory ? mandatoryFor(reason.mandatory_by) : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
-}
+defineProps<{ kit: KitSuggestion }>()
 </script>
 
 <template>
   <li>
-    <router-link :to="to" class="text-primary name">{{ kit.name }}</router-link>
+    <router-link :to="kitRoute(kit)" class="text-primary name">{{
+      kit.address
+    }}</router-link>
     <MarkdownView
       :source="kit.description"
       inline
       class="text-medium-emphasis description"
     />
     <span class="why text-medium-emphasis">
-      {{ reason(kit) }} {{ sourceSentence(kit.source) }}
+      {{ kit.task_match ? 'Matches the task.' : '' }}
+      {{ kit.mandatory ? 'Mandatory.' : '' }}
+      From {{ spaceName(kit.space) }}.
     </span>
   </li>
 </template>
@@ -49,6 +39,7 @@ li {
 .name {
   grid-area: name;
   justify-self: start;
+  overflow-wrap: anywhere;
 }
 
 .description {

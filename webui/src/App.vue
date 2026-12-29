@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 
 import AuthScreen from '@/components/AuthScreen.vue'
 import MainNav from '@/components/MainNav.vue'
@@ -7,7 +7,6 @@ import UserMenu from '@/components/UserMenu.vue'
 import { useAuth } from '@/composables/useAuth'
 import { useLoading } from '@/composables/useLoading'
 import { useMe } from '@/composables/useMe'
-import { useTeams } from '@/composables/useTeams'
 
 const {
   authError,
@@ -20,32 +19,14 @@ const {
 } = useAuth()
 const { isLoading } = useLoading()
 const { isAdmin } = useMe()
-const { teams, fetchTeams } = useTeams()
-
-// The entries depend on both, and must not move once they are on show.
-const rightsKnown = ref(false)
-
-// Who can open one catalog only gets there at once.
-const teamsEntry = computed(() => {
-  const catalogs = [
-    ...(isAdmin.value ? [{ name: 'company-catalog' }] : []),
-    ...teams.value.map(({ id }) => ({ name: 'team', params: { id } })),
-  ]
-  return {
-    title: 'Teams',
-    to: catalogs.length === 1 ? catalogs[0] : { name: 'teams' },
-    pages: ['teams', 'team', 'company-catalog'],
-  }
-})
 
 // Each entry stays marked while any of its pages is open.
 const entries = computed(() => [
   {
     title: 'Kits',
     to: { name: 'kits' },
-    pages: ['kits', 'kit', 'private-kit', 'offers'],
+    pages: ['kits', 'kit'],
   },
-  ...(teams.value.length || isAdmin.value ? [teamsEntry.value] : []),
   {
     title: 'Spaces',
     to: { name: 'spaces' },
@@ -60,7 +41,7 @@ const entries = computed(() => [
   {
     title: 'Prompts',
     to: { name: 'prompts' },
-    pages: ['prompts', 'prompt', 'private-prompt'],
+    pages: ['prompts', 'prompt'],
   },
   { title: 'Metrics', to: { name: 'metrics' }, pages: ['metrics'] },
   { title: 'Connect', to: { name: 'connect' }, pages: ['connect'] },
@@ -80,16 +61,6 @@ const ERROR_TITLES = {
   unavailable: 'Sign-in is not available',
   unknown: 'Quartermaster does not answer',
 }
-
-watch(
-  isAuthenticated,
-  async (signedIn) => {
-    if (!signedIn) return
-    await fetchTeams()
-    rightsKnown.value = true
-  },
-  { immediate: true }
-)
 </script>
 
 <template>
@@ -98,7 +69,7 @@ watch(
       <router-link to="/" class="brand">Quartermaster</router-link>
 
       <MainNav
-        v-if="isAuthenticated && rightsKnown"
+        v-if="isAuthenticated"
         :entries="entries"
         :page="String($route.name)"
       />

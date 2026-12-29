@@ -10,6 +10,7 @@ vi.mock('@/api', async (original) => ({
 vi.mock('@/composables/useMe')
 
 import { api } from '@/api'
+import SpaceContent from '@/components/spaces/SpaceContent.vue'
 import SpacePane from '@/components/spaces/SpacePane.vue'
 import { useMe } from '@/composables/useMe'
 import type { Permission } from '@/types/space'
@@ -20,6 +21,8 @@ const router = createRouter({
   routes: [
     { path: '/spaces', name: 'spaces', component: page },
     { path: '/spaces/:slug', name: 'space', component: page },
+    { path: '/kit/:space/:name', name: 'kit', component: page },
+    { path: '/prompt/:space/:name', name: 'prompt', component: page },
   ],
 })
 
@@ -85,13 +88,37 @@ describe('SpacePane', () => {
     expect(labels()).toEqual(['Leave the space'])
     expect(vi.mocked(api.get).mock.calls.flat()).toEqual([
       '/api/spaces/crew',
+      '/api/kits',
+      '/api/prompts',
       '/api/spaces/crew/members',
     ])
   })
 
+  it('shows the kits and prompts of this space only', async () => {
+    await show(['read'])
+    const kit = (name: string, space: string) => ({
+      name,
+      space,
+      mandatory: name === 'tone',
+      error: name === 'torn' ? 'no index' : null,
+    })
+    answers['/api/kits'] = [
+      kit('torn', 'crew'),
+      kit('tone', 'crew'),
+      kit('elsewhere', 'team'),
+    ]
+    answers['/api/prompts'] = [kit('review', 'crew')]
+    await wrapper.findComponent(SpaceContent).vm.reload()
+    const text = wrapper.text()
+    expect(text).toContain('tone mandatory')
+    expect(text).toContain('torn cannot be loaded: no index')
+    expect(text).toContain('review')
+    expect(text).not.toContain('elsewhere')
+  })
+
   it('shows managers the linked roles, which only admins change', async () => {
     await show(['manage'])
-    expect(wrapper.text()).toContain('Its kits do not reach your agents.')
+    expect(wrapper.text()).toContain('are not shown to you.')
     expect(wrapper.text()).toContain('cooks')
     expect(wrapper.text()).toContain('Only an admin who manages this space')
     expect(labels()).toContain('Invite somebody')
