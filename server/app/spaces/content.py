@@ -81,7 +81,7 @@ class SourceContent:
     def located(self, problem: Problem) -> Problem:
         """Return *problem* with the path of its file in the repository, for
         those who don't know our numbers (:func:`_listed`)."""
-        number, _, path = problem.subject.partition("/")
+        number, _, path = problem.subject.partition("//")
         if not number:
             return problem
         if len(self.collections) > 1:
@@ -233,7 +233,7 @@ def read_kit_file(space: str, file: KitFile) -> bytes:
     :raises KitChangedError: If the space does not have this content under
         this path any more.
     """
-    path = file.path.partition("/")[2]
+    path = file.path.partition("//")[2]
     with Session(get_engine(get_settings().database_path)) as session:
         for source_id in session.scalars(
             select(Source.id).join(Space).where(Space.slug == space)
@@ -262,7 +262,8 @@ def _listed(
 
     Several repositories of a source can have the same path, so ours begins
     with the number of the repository. The numbers have leading zeros, because
-    kits are ordered by path.
+    kits are ordered by path. After them comes a folder without a name, so that
+    nobody takes the number for that of a kit.
     """
     numbers = {id_: f"{i:06}" for i, id_ in enumerate(collection_ids)}
     for collection_id, path, sha256 in session.execute(
@@ -271,7 +272,7 @@ def _listed(
         .where(Collection.id.in_(collection_ids))
         .order_by(Collection.name, Collection.id, File.path)
     ):
-        yield f"{numbers[collection_id]}/{path}", sha256
+        yield f"{numbers[collection_id]}//{path}", sha256
 
 
 def _numbered(session: Session, content: SourceContent) -> Iterator[StoredFile]:

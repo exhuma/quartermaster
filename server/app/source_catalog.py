@@ -41,6 +41,7 @@ from app.kit_index import (
     Kit,
     find_kits,
     is_kit_name,
+    nameless_majors,
 )
 from app.prompt_catalog import PromptFile, find_prompts
 
@@ -99,6 +100,7 @@ class SourceCatalog:
         """
         folders = by_folder(files)
         self._found = tuple(find_kits(folders))
+        self._nameless = tuple(nameless_majors(folders))
         self.kits = tuple(kit for kit in self._found if is_kit_name(kit.name))
         self.prompts = tuple(find_prompts(folders))
         self._read_rules = tuple(
@@ -134,7 +136,14 @@ class SourceCatalog:
         return tuple(self._problems())
 
     def _problems(self) -> Iterator[Problem]:
-        if not self._found and not self.prompts:
+        for path in self._nameless:
+            yield self._problem(
+                "kit_name",
+                path,
+                "this kit has no name, so nobody gets it: move it into a "
+                "folder with the name of the kit",
+            )
+        if not self._found and not self._nameless and not self.prompts:
             yield Problem(
                 code="no_content",
                 message="there are no kits or prompts here: a kit is a folder "

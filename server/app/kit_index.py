@@ -429,17 +429,35 @@ def find_kits(folders: Folders) -> Iterator[Kit]:
     """
     Yield the kits in any folder of a source, ordered by path.
 
-    Two of them can have the same name.
+    Two of them can have the same name. What lies in no folder has none, and
+    is no kit (:func:`nameless_majors`).
     """
     majors: dict[str, list[str]] = {}
+    for kit, major in _majors(folders):
+        if kit.rpartition("/")[2]:
+            majors.setdefault(kit, []).append(major)
+    for kit in sorted(majors, key=path_order):
+        yield _load_kit(folders, kit, sorted(majors[kit], key=version_key))
+
+
+def nameless_majors(folders: Folders) -> list[str]:
+    """Return the paths of the majors at the top of a source, where no folder
+    names the kit."""
+    return sorted(
+        f"{kit}/{major}".removeprefix("/")
+        for kit, major in _majors(folders)
+        if not kit.rpartition("/")[2]
+    )
+
+
+def _majors(folders: Folders) -> Iterator[tuple[str, str]]:
+    """Yield the folder of the kit and the name of the major for each."""
     for folder, files in folders.items():
         if not folder.endswith("/instructions") or "index.toml" not in files:
             continue
         kit, _, major = folder.removesuffix("/instructions").rpartition("/")
-        if kit and MAJOR.fullmatch(major):
-            majors.setdefault(kit, []).append(major)
-    for kit in sorted(majors, key=path_order):
-        yield _load_kit(folders, kit, sorted(majors[kit], key=version_key))
+        if MAJOR.fullmatch(major):
+            yield kit, major
 
 
 def _load_kit(folders: Folders, path: str, versions: list[str]) -> Kit:

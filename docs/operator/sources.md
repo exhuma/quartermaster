@@ -27,6 +27,8 @@ A kit can be in any folder of the source:
   Names that start with a dot do not arrive either.
 - The name of a kit has lowercase letters, digits and single hyphens.
   Other folders are not kits, and the managers see a problem.
+  This is also the case for `v<N>` at the top of a source, where no folder names
+  the kit.
 - One file can have 16 MB, and one source 10,000 files with 200 MB together.
   A larger file is left out, and the managers see a problem.
   A source that is too large as a whole is not updated.

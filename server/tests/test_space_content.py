@@ -254,6 +254,20 @@ def test_a_source_shows_what_is_wrong_with_its_files(spaces: Spaces) -> None:
     }
 
 
+def test_a_kit_needs_a_folder_with_its_name(spaces: Spaces) -> None:
+    """Ensure a kit at the top of a repository is no kit, and the managers of
+    the source are told what to do."""
+    kit = files_in(write_kit(spaces.folder(), "tone"))
+    for repositories, place in (
+        ([("a", kit)], "v1"),
+        ([("a", {}), ("b", kit)], "b: v1"),
+    ):
+        [problem] = spaces.sync(repositories=repositories)
+        assert (problem["code"], problem["subject"]) == ("kit_name", place)
+        assert "a folder with the name" in problem["message"]
+        assert visible_catalog().kits == ()
+
+
 def test_repositories_of_a_source_are_not_mixed_up(
     spaces: Spaces, tmp_path: Path
 ) -> None:

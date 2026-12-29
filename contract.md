@@ -184,6 +184,7 @@ Lists contain the kit with the reason in `error`, and its content answers 409.
 **Problems for authors** are shown at the source, to the managers of the space:
 broken kits and prompts, malformed parts of `catalog.toml`, names that a space
 has twice, and names of kits and domains that it does not have.
+A kit at the top of a repository has no name, so it is a problem and no kit.
 Agents get warnings only about what changes their answer.
 
 **From a sync to the agents.**

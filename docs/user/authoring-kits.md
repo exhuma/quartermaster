@@ -367,6 +367,7 @@ Errors, which the source of a space shows too:
 
 `kit-name`
 : The name of the folder cannot be the name of a kit.
+  Or `v<N>` lies at the top, so that no folder names the kit.
 
 `duplicate-kit`, `duplicate-prompt`
 : Another kit or prompt has the same name and comes first.
