@@ -141,8 +141,12 @@ def bm25_index(docs: tuple[str, ...]) -> bm25s.BM25:
     :param docs: The texts, in the order their scores are wanted.
     :returns: The index; ``get_scores`` follows the order of *docs*.
     """
+    tokens = tokenize(list(docs))
+    if not any(tokens):
+        # A word that no task has: an index without words is an error.
+        tokens = [[""]] * len(docs)
     index = bm25s.BM25()
-    index.index(tokenize(list(docs)), show_progress=False)
+    index.index(tokens, show_progress=False)
     return index
 
 
