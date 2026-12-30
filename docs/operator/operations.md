@@ -140,6 +140,10 @@ This example needs a Traefik v3 proxy on the same host with:
   [runners on other machines](sources.md#a-runner-on-another-machine).
 - If the server is reachable from the internet,
   [limit the calls of the sign-in](#limit-the-calls-of-the-sign-in).
+  If you do not know everybody who can sign in, limit `/api/runner/claims` in the
+  same way.
+  A runner calls it about twice in a minute, and once more for each source that it
+  reads.
 - Do not publish port 8000 of the container in an untrusted network.
   The container trusts the `X-Forwarded-*` headers of every sender.
 - Run one container for each `/data` volume.

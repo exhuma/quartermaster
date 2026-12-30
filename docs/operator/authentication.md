@@ -49,6 +49,8 @@ QM_SIGN_IN_ROLES=quartermaster-user
 2. Do not use a role that new accounts get by themselves.
    In Keycloak, these are the roles in *Realm settings → User registration →
    Default roles*, and `default-roles-<realm>` itself.
+   *Default groups* on the same page and the *Mappers* of an identity provider can
+   give roles to new accounts as well.
 3. Set `QM_SIGN_IN_ROLES` and create the container again.
 
 One of the roles is enough, and admins always get in.
@@ -358,6 +360,10 @@ To prevent this, block `/metrics` at the proxy for all other clients and set
 2. As an admin, revoke the app tokens of the person in Quartermaster under *App
    tokens*.
    Without this step, they stop after `QM_APP_TOKEN_MAX_ABSENCE_DAYS` days.
+3. In each space where the person was a manager, let another manager remove the
+   person, and delete the runners whose token the person may know.
+   The token of a runner belongs to the space, so it works until somebody deletes
+   the runner.
 
 The session in the web UI and access tokens of agents work until the access token
 expires.

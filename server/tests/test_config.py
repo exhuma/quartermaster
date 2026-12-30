@@ -34,6 +34,15 @@ def test_an_old_environment_names_all_removed_settings_at_once(
     assert "input_value" not in message
 
 
+def test_a_list_without_names_is_a_mistake(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ensure a leftover comma does not let everybody in."""
+    monkeypatch.setenv("QM_SIGN_IN_ROLES", " , ")
+    with pytest.raises(ValidationError, match="names nothing"):
+        _settings()
+
+
 @pytest.mark.parametrize("source", ["environment", "env file"])
 @pytest.mark.parametrize(
     ("removed", "replacement"),

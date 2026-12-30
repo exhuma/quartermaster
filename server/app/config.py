@@ -705,7 +705,11 @@ class Settings(BaseSettings):
             if stripped.startswith("["):
                 # NoDecode skips pydantic's own JSON pass, so parse it here.
                 return json.loads(stripped)
-            return [s.strip() for s in stripped.split(",") if s.strip()]
+            names = [s.strip() for s in stripped.split(",") if s.strip()]
+            if not names:
+                # Without a role, a setting that limits something is off.
+                raise ValueError("names nothing; remove it or fill it in")
+            return names
         return value
 
     @field_validator("extra_ca_certs")

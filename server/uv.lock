@@ -1568,8 +1568,8 @@ wheels = [
 
 [[package]]
 name = "purveyor"
-version = "0.3.0"
-source = { git = "https://github.com/exhuma/purveyor?rev=a736c002f312dc8a5a4e2cb89e63994726368844#a736c002f312dc8a5a4e2cb89e63994726368844" }
+version = "0.4.0"
+source = { git = "https://github.com/exhuma/purveyor?rev=cf1f94e5400a7bfb81f0d5058a1ae8ae80897fb6#cf1f94e5400a7bfb81f0d5058a1ae8ae80897fb6" }
 dependencies = [
     { name = "alembic" },
     { name = "cryptography" },
@@ -1890,12 +1890,12 @@ requires-dist = [
     { name = "opentelemetry-instrumentation-logging", marker = "extra == 'telemetry'", specifier = ">=0.49b0" },
     { name = "opentelemetry-sdk", marker = "extra == 'telemetry'", specifier = ">=1.27" },
     { name = "prometheus-client", marker = "extra == 'telemetry'", specifier = ">=0.20" },
-    { name = "purveyor", extras = ["runner"], git = "https://github.com/exhuma/purveyor?rev=a736c002f312dc8a5a4e2cb89e63994726368844" },
+    { name = "purveyor", extras = ["runner"], git = "https://github.com/exhuma/purveyor?rev=cf1f94e5400a7bfb81f0d5058a1ae8ae80897fb6" },
     { name = "pydantic-settings", specifier = ">=2.7" },
     { name = "rich", specifier = ">=14" },
     { name = "sqlalchemy", specifier = ">=2.1.5" },
     { name = "tiktoken", marker = "extra == 'telemetry'", specifier = ">=0.7" },
-    { name = "turnstile", git = "https://github.com/exhuma/turnstile?rev=0c3ec880d0fbe81bd39caae72f25bd6729a9f482" },
+    { name = "turnstile", git = "https://github.com/exhuma/turnstile?rev=dea32d4dd38d2a003c1b548b29f889fa3235000e" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34" },
 ]
 provides-extras = ["embeddings", "telemetry"]
@@ -2431,8 +2431,8 @@ wheels = [
 
 [[package]]
 name = "turnstile"
-version = "0.1.0"
-source = { git = "https://github.com/exhuma/turnstile?rev=0c3ec880d0fbe81bd39caae72f25bd6729a9f482#0c3ec880d0fbe81bd39caae72f25bd6729a9f482" }
+version = "0.2.0"
+source = { git = "https://github.com/exhuma/turnstile?rev=dea32d4dd38d2a003c1b548b29f889fa3235000e#dea32d4dd38d2a003c1b548b29f889fa3235000e" }
 dependencies = [
     { name = "alembic" },
     { name = "certifi" },

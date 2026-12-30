@@ -32,6 +32,7 @@ A kit can be in any folder of the source:
 - One file can have 16 MB, and one source 10,000 files with 50 MB together.
   A larger file is left out, and the managers see a problem.
   A source that is too large as a whole is not updated.
+- All sources of a space together can have three times as much, so 150 MB.
 - The files `catalog.toml`, `index.toml`, `applicability.json` and
   `eval-cases.yaml` of a source can have 2 MB together.
   The server reads them in the order of their paths, up to this limit.
