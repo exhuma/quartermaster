@@ -11,7 +11,6 @@ store is disabled (empty series, but structural overlap still present).
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -21,10 +20,11 @@ from app.main import _register_exception_handlers
 from app.media_types import VENDOR_MEDIA_TYPE
 from app.observability import local_store
 from app.routers import metrics as metrics_router
+from tests.catalogs import Spaces, write_kit
 
 
 @pytest.fixture()
-def client(tmp_path: Path) -> TestClient:
+def client(tmp_path: Path, spaces: Spaces) -> TestClient:
     local_store.reset_for_tests()
     store = local_store.LocalMetricsStore(
         tmp_path / "metrics.db", retention_days=7
@@ -70,21 +70,21 @@ def test_overview_rejects_bare_json(client: TestClient) -> None:
 
 
 def test_overview_reflects_offers_and_fetches(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    client: TestClient, spaces: Spaces
 ) -> None:
     """Ensure offers and fetches feed the selection figures."""
-    _fake_kits(monkeypatch, tmp_path / "kits", "kit-a", "kit-idle")
+    _fake_kits(spaces, "kit-a", "kit-idle")
     store = local_store.get_store()
     store.record_resolve(
         resolve_id="r1",
         engine="hybrid",
         candidates=25,
-        offers=[("kit-a", 1, False)],
+        offers=[("crew/kit-a", 1, False)],
         response_tokens=640,
         needs_clarification=False,
     )
     store.record_fetch(
-        kit="kit-a",
+        kit="crew/kit-a",
         version="v1",
         via="get_kit",
         linked=True,
@@ -98,6 +98,9 @@ def test_overview_reflects_offers_and_fetches(
     # A catalog kit no resolve offered is listed as never offered.
     assert rows["kit-idle"] == {
         "kit": "kit-idle",
+        "name": "kit-idle",
+        "space": "crew",
+        "address": "kit-idle",
         "offered": 0,
         "fetched": 0,
         "fetched_unoffered": 0,
@@ -124,19 +127,21 @@ def test_unknown_granularity_falls_back_to_default(client: TestClient) -> None:
     assert resp.json()["meta"]["granularity"] == local_store.DEFAULT_GRANULARITY
 
 
-def test_overview_without_store_still_serves(tmp_path: Path) -> None:
-    # No store installed → event series empty, structural overlap still runs.
+def test_overview_without_store_still_serves(spaces: Spaces) -> None:
+    """Ensure what does not come from events is there without a store."""
+    _fake_kits(spaces, "kit-a", "kit-b")
     local_store.reset_for_tests()
     app = FastAPI()
     app.include_router(metrics_router.router)
     http = TestClient(app, headers={"Accept": VENDOR_MEDIA_TYPE})
     body = http.get("/api/metrics/overview").json()
     assert body["meta"]["store_enabled"] is False
-    assert body["kit_selection"] == [] or all(
-        r["offered"] == 0 for r in body["kit_selection"]
-    )
+    assert {r["kit"]: r["offered"] for r in body["kit_selection"]} == {
+        "kit-a": 0,
+        "kit-b": 0,
+    }
     assert body["selection_quality"]["linked"] == 0
-    assert "structural_overlap" in body
+    assert body["structural_overlap"]["kits"] == ["kit-a", "kit-b"]
 
 
 # ---------------------------------------------------------------------------
@@ -144,30 +149,20 @@ def test_overview_without_store_still_serves(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _fake_kits(
-    monkeypatch: pytest.MonkeyPatch, root: Path, *names: str
-) -> None:
+def _fake_kits(spaces: Spaces, *names: str) -> None:
     for name in names or ("kit-alpha",):
-        for major in ("v1", "v2"):
-            instructions = root / name / major / "instructions"
-            instructions.mkdir(parents=True)
-            (instructions / "a.md").write_text("text")
-            (instructions / "index.toml").write_text(
-                'summary = "d"\n[[sections]]\nfile = "a.md"\ntitle = "A"\n'
-            )
-    monkeypatch.setattr(
-        "app.kits.get_settings", lambda: SimpleNamespace(kits_root=root)
-    )
+        write_kit(spaces.folder(), name, versions=("v1", "v2"))
+    spaces.sync()
 
 
 def test_version_adoption_returns_vendor_series(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    client: TestClient, spaces: Spaces
 ) -> None:
-    _fake_kits(monkeypatch, tmp_path / "kits")
+    _fake_kits(spaces)
     store = local_store.get_store()
-    store.record_kit_version_use(kit="kit-alpha", version="v1")
-    store.record_kit_version_use(kit="kit-alpha", version="v2")
-    store.record_kit_version_use(kit="kit-alpha", version="v2")
+    store.record_kit_version_use(kit="crew/kit-alpha", version="v1")
+    store.record_kit_version_use(kit="crew/kit-alpha", version="v2")
+    store.record_kit_version_use(kit="crew/kit-alpha", version="v2")
 
     resp = client.get("/api/kits/kit-alpha/version-adoption")
     assert resp.status_code == 200
@@ -181,18 +176,18 @@ def test_version_adoption_returns_vendor_series(
 
 
 def test_version_adoption_unknown_kit_404(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    client: TestClient, spaces: Spaces
 ) -> None:
-    _fake_kits(monkeypatch, tmp_path / "kits")
+    _fake_kits(spaces)
     _register_exception_handlers(client.app)
     resp = client.get("/api/kits/ghost/version-adoption")
     assert resp.status_code == 404
 
 
 def test_version_adoption_rejects_bare_json(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    client: TestClient, spaces: Spaces
 ) -> None:
-    _fake_kits(monkeypatch, tmp_path / "kits")
+    _fake_kits(spaces)
     resp = client.get(
         "/api/kits/kit-alpha/version-adoption",
         headers={"Accept": "application/json"},

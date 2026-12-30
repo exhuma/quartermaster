@@ -1,23 +1,21 @@
 """
-OpenID Connect discovery for the configured identity provider.
+The identity provider's metadata, for MCP clients and the health check.
 
-The endpoints and signing keys come from the provider's own metadata at
-``<issuer>/.well-known/openid-configuration``. The metadata is fetched when it
+The sign-in library reads the metadata for itself (:mod:`app.sign_in`). MCP
+clients that sign in on their own ask this server for the provider's
+endpoints, so it reads the document at
+``<issuer>/.well-known/openid-configuration``, too. It is fetched when it
 is first needed, never at startup, and kept for the life of the process. A
 failed fetch is not kept, so the next request tries again.
 """
 
 from __future__ import annotations
 
-import logging
-import ssl
-
 import httpx
 from pydantic import BaseModel
+from turnstile.tls import trust
 
 from app.config import Settings
-
-logger = logging.getLogger(__name__)
 
 #: Upper bound for one request to the identity provider.
 PROVIDER_TIMEOUT_SECONDS = 5.0
@@ -41,34 +39,6 @@ class ProviderMetadata(BaseModel):
 _metadata: dict[str, ProviderMetadata] = {}
 
 
-def build_ssl_context(settings: Settings) -> ssl.SSLContext | None:
-    """
-    Build the TLS context for outbound calls to the identity provider.
-
-    Precedence:
-
-    - ``tls_insecure_skip_verify`` → a context that verifies neither the
-      certificate nor the hostname. **POC/testing only**; logs a warning.
-    - ``tls_ca_bundle`` → trust the given PEM CA bundle (e.g. a private CA).
-    - otherwise → ``None`` so callers use their default system trust store.
-
-    :param settings: Application settings.
-    :returns: An :class:`ssl.SSLContext`, or ``None`` for default behaviour.
-    """
-    if settings.tls_insecure_skip_verify:
-        logger.warning(
-            "TLS verification DISABLED for identity provider calls "
-            "(QM_TLS_INSECURE_SKIP_VERIFY=true). Never use this in production."
-        )
-        context = ssl.create_default_context()
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        return context
-    if settings.tls_ca_bundle:
-        return ssl.create_default_context(cafile=str(settings.tls_ca_bundle))
-    return None
-
-
 def provider_metadata(settings: Settings) -> ProviderMetadata:
     """
     Return the identity provider's metadata, fetching it on first use.
@@ -86,7 +56,7 @@ def provider_metadata(settings: Settings) -> ProviderMetadata:
         response = httpx.get(
             url,
             timeout=PROVIDER_TIMEOUT_SECONDS,
-            verify=build_ssl_context(settings) or True,
+            verify=trust(settings.extra_ca_certs),
         )
         response.raise_for_status()
         metadata = ProviderMetadata.model_validate_json(response.content)

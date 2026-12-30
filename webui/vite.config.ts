@@ -21,7 +21,10 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:8000',
+      // The server compares the address of the page with the Host header, so
+      // it must see the one the browser sent.
+      '/api': { target: 'http://localhost:8000', changeOrigin: false },
+      '/auth': { target: 'http://localhost:8000', changeOrigin: false },
       '/kits': 'http://localhost:8000',
       // Public changelog JSON. Served by the FastAPI backend (rendered from
       // changelog.in into app/assets/text/changelog.json), NOT a static file in
@@ -33,10 +36,6 @@ export default defineConfig({
       // reach it when a local docs build exists; absent a build the backend
       // simply 404s (the SPA is unaffected).
       '/docs': 'http://localhost:8000',
-      // Dev-only auth bypass endpoint (only mounted when the server has
-      // DEV_AUTH_ENABLED). Scoped to /auth/dev so it never shadows the
-      // SPA's own /auth/callback client route.
-      '/auth/dev': 'http://localhost:8000',
     },
   },
   build: {

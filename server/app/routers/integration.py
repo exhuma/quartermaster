@@ -2,9 +2,8 @@
 Integration metadata API for the web UI.
 
 Read-only endpoint that feeds the "how to integrate the MCP into a coding
-agent" page: the MCP endpoint URL, the identity provider the SPA and agents
-authenticate against, and which auth modes are enabled. Nothing here touches
-the catalog.
+agent" page: the MCP endpoint URL and the identity provider that agents
+authenticate against. Nothing here touches the catalog.
 """
 
 from __future__ import annotations
@@ -35,42 +34,23 @@ def integration() -> dict[str, Any]:
     """
     Return the data the web UI's Connect page needs.
 
-    :returns: Server origin, MCP URL, OAuth discovery details,
-        the SPA public client id, which auth modes are enabled and the canonical
-        ``AGENTS.md`` block (``agents_md_block``). In
-        auth-less mode the provider fields are null and ``auth_disabled`` is
-        true — the client presents no token.
+    :returns: Server origin, MCP URL, OAuth discovery details for MCP clients
+        and the canonical ``AGENTS.md`` block (``agents_md_block``). On a
+        server without sign-in the provider fields are null and
+        ``auth_disabled`` is true: the client presents no token.
     """
     settings = get_settings()
-    block = load_asset("text", "agents-md-block.md")
-    if settings.auth_disabled:
-        return {
-            "agents_md_block": block,
-            "server_origin": settings.server_origin,
-            "mcp_url": f"{settings.server_origin}/kits/mcp",
-            "auth_disabled": True,
-            "oidc_issuer": None,
-            "webui_client_id": None,
-            "mcp_client_id": None,
-            "oauth_scopes": [],
-            "oauth_metadata_url": None,
-            "copilot_auth_enabled": False,
-            "api_media_type": VENDOR_MEDIA_TYPE,
-            "client_registration_url": (
-                f"{settings.server_origin}/api/clients"
-            ),
-        }
+    signs_in = not settings.auth_disabled
     return {
-        "agents_md_block": block,
+        "agents_md_block": load_asset("text", "agents-md-block.md"),
         "server_origin": settings.server_origin,
         "mcp_url": f"{settings.server_origin}/kits/mcp",
-        "auth_disabled": False,
-        "oidc_issuer": settings.oidc_issuer,
-        "webui_client_id": settings.webui_oidc_client_id,
-        "mcp_client_id": settings.mcp_client_id,
-        "oauth_scopes": settings.oauth_scopes,
-        "oauth_metadata_url": settings.oauth_metadata_url,
-        "copilot_auth_enabled": settings.copilot_auth_enabled,
+        "auth_disabled": settings.auth_disabled,
+        "oidc_issuer": settings.oidc_issuer if signs_in else None,
+        "mcp_client_id": settings.mcp_client_id if signs_in else None,
+        "oauth_scopes": settings.oauth_scopes if signs_in else [],
+        "oauth_metadata_url": (
+            settings.oauth_metadata_url if signs_in else None
+        ),
         "api_media_type": VENDOR_MEDIA_TYPE,
-        "client_registration_url": f"{settings.server_origin}/api/clients",
     }

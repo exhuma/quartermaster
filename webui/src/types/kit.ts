@@ -1,59 +1,34 @@
 // Canonical TypeScript types for business objects crossing the API
 // boundary (module-vue-vuetify: business-object-typing).
 
-import type { Offer } from './offer'
-
-/** Where a kit comes from, seen by one caller. */
-export interface KitSource {
-  /** `subscribed`: another team's, which a team of the user subscribes to;
-   * `offered`: another team's, which none does. `team` names the owner. */
-  kind: 'company-wide' | 'team' | 'subscribed' | 'offered' | 'private'
-  team: string | null
-  title: string | null
-}
-
-/** A list of mandatory kits: the company-wide one or a team's. */
-export interface MandatoryList {
-  scope: 'company-wide' | 'team'
-  team: string | null
-  title: string | null
-}
-
-export interface TeamRef {
-  id: string
-  title: string
-}
-
-/** What the server says about a kit for the caller besides its name. */
-export interface KitFacts {
-  source: KitSource
-  mandatory: boolean
-  // The lists that make it mandatory for the caller.
-  mandatory_by: MandatoryList[]
-}
-
-export interface KitInfo extends KitFacts {
-  // The kit's address: `name`, or `team/name` when the name is taken.
+/** What a kit or a prompt of a space is called. */
+export interface EntryName {
+  /** Its name in its space. */
   name: string
-  // Visible only to its owner.
-  private: boolean
+  /** The short name of the space. */
+  space: string
+  /** What the agents of the user call it: `name`, or `space/name` when
+   * another space of theirs has one of the same name. */
+  address: string
+}
+
+export interface KitInfo extends EntryName {
   description: string
   versions: string[]
   latest_version: string
-  // Set when the kit's index is malformed: the kit is listed but flagged so it
-  // can be surfaced and fixed (see app/kits.py list_all_kits).
-  broken?: boolean
-  error?: string | null
+  /** Whether it applies to everybody who gets the kits of its space. */
+  mandatory: boolean
+  /** The spaces of the user that get it from its own space by a subscription,
+   * each with the version it is held at. Empty in one's own space. */
+  subscriptions: { space: string; held: string | null }[]
+  /** Why it cannot be served; null for a kit that can. */
+  error: string | null
 }
 
-export interface KitDetail extends KitFacts {
-  name: string
-  versions: string[]
-  // The newest one the caller's agents get; all, when they get none.
-  latest_version: string
-  applicability: Record<string, unknown>
-  /** Set when its team offers it to the others. */
-  offer: Offer | null
+export interface KitDetail extends KitInfo {
+  /** Its applicability.json. Kits are selected by their descriptions; this
+   * only adds what a description cannot say. */
+  applicability: { requires_tools?: string[] }
 }
 
 export interface SectionMeta {
@@ -81,12 +56,6 @@ export interface SectionContent {
   body: string
 }
 
-// A kit's optional applicability.json. Kits are selected by their
-// descriptions; this only adds what a description cannot say.
-export interface Applicability {
-  requires_tools?: string[]
-}
-
 export interface KitSearchSectionMatch {
   id: string
   title: string
@@ -95,6 +64,7 @@ export interface KitSearchSectionMatch {
 }
 
 export interface KitSearchResult {
+  /** The address of the kit. */
   name: string
   version: string
   score: number
@@ -114,8 +84,6 @@ export interface KitSuggestions {
   confidence: 'low' | 'medium'
   /** Best match first. */
   kits: KitSuggestion[]
-  /** Offered kits that fit and that the user's agents do not get. */
-  offers: Offer[]
   /** What the context of the work did to the answer. */
   context: {
     /** `skipped`: it could not be judged yet, so nothing was left out. */
@@ -126,9 +94,7 @@ export interface KitSuggestions {
   }
 }
 
-export interface KitSuggestion {
-  /** The kit's address: its name, or `team/name`. */
-  name: string
+export interface KitSuggestion extends EntryName {
   description: string
   /** The fields it is made for, when it is unclear whether the context is
    * about one of them; else empty. */
@@ -136,12 +102,8 @@ export interface KitSuggestion {
   /** Sent with its content, offered to open, or mandatory. */
   delivery: 'inlined' | 'listed' | 'mandatory'
   mandatory: boolean
-  reason: {
-    /** False when the kit is only here because it is mandatory. */
-    task_match: boolean
-    mandatory_by: MandatoryList[]
-  }
-  source: KitSource
+  /** False when the kit is only here because it is mandatory. */
+  task_match: boolean
 }
 
 export interface VersionCompare {
@@ -151,14 +113,15 @@ export interface VersionCompare {
 
 export interface AppToken {
   id: string
-  user: string
-  user_label: string
-  label: string
-  created: string
-  last_login: string
+  name: string
+  owner_id: string
+  owner_name: string
+  created_at: string
 }
 
-export interface MintedToken extends AppToken {
+export interface MintedToken {
+  id: string
+  name: string
   token: string
 }
 
@@ -167,11 +130,8 @@ export interface IntegrationInfo {
   server_origin: string
   mcp_url: string
   oidc_issuer: string
-  webui_client_id: string
   mcp_client_id: string | null
   oauth_scopes: string[]
   oauth_metadata_url: string
-  copilot_auth_enabled: boolean
   api_media_type: string
-  client_registration_url: string
 }

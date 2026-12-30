@@ -11,7 +11,8 @@ import type {
   MetricsGranularity,
   MetricsWindow,
 } from '@/types/metrics'
-import { kitPath } from './useKits'
+import { kitUrl } from './useKit'
+import type { EntryRef } from './useKits'
 import { useLoading } from './useLoading'
 
 const { withLoading } = useLoading()
@@ -21,7 +22,7 @@ export function useKitMetrics() {
   const error = ref<string | null>(null)
 
   async function fetchAdoption(
-    name: string,
+    kit: EntryRef,
     window: MetricsWindow = '30d',
     granularity: MetricsGranularity = '1d'
   ): Promise<void> {
@@ -29,8 +30,7 @@ export function useKitMetrics() {
     try {
       adoption.value = await withLoading(
         api.get<KitVersionAdoption>(
-          `${kitPath(name)}/version-adoption` +
-            `?window=${window}&granularity=${granularity}`
+          kitUrl(kit, '/version-adoption', { window, granularity })
         )
       )
     } catch (err) {

@@ -13,7 +13,7 @@ import pytest
 
 from app import selection_metrics as sm
 from app.observability import followup_tables, local_store
-from tests.team_catalogs import signed_in
+from tests.catalogs import signed_in
 
 
 @pytest.fixture(autouse=True)
@@ -24,7 +24,7 @@ def store(tmp_path: Path) -> Iterator[local_store.LocalMetricsStore]:
     store = local_store.LocalMetricsStore(tmp_path / "m.db", retention_days=7)
     store.init()
     local_store._store = store
-    with signed_in(sub="alice"):
+    with signed_in("alice"):
         yield store
     local_store.reset_for_tests()
     sm.reset_for_tests()
@@ -113,7 +113,7 @@ def test_a_fetch_without_a_conversation_is_only_a_maybe(
     monkeypatch.setattr("app.followups.time.monotonic", lambda: clock["now"])
     _offer("one", RULES, MATCH)
     _offer("two", RULES)
-    with signed_in(sub="bob"):
+    with signed_in("bob"):
         _open("rules", None)
     _open("rules", None, via="skills/get")  # returns no text
     assert _figures("mandatory") == (0, 2, 0, 0)
@@ -135,15 +135,16 @@ def test_contexts_are_counted_by_what_they_did() -> None:
     asking again."""
     left_out: dict[str, Any] = {
         "context_filter": "applied",
-        "domains": [{"id": "music", "score": 0.4}],
-        "left_out_by_context": {
-            "domains": {"cooking": {"kits": 2}, "secret": {"kits": 1}}
+        "domain_outcomes": {
+            "crew/music": "fits",
+            "crew/cooking": "left_out",
+            "secret/secret": "left_out",
         },
+        "left_out_by_context": {"domains": {"cooking": {"kits": 2}}},
     }
     unsure = {
         "context_filter": "applied",
-        "domains": [{"id": "cooking", "score": 0.3}],
-        "unsure_by_context": {"domains": ["cooking"]},
+        "domain_outcomes": {"crew/cooking": "unclear"},
     }
     _offer("one")
     _offer("one", context="A concert.", **left_out)
@@ -154,7 +155,8 @@ def test_contexts_are_counted_by_what_they_did() -> None:
 
     store = local_store.get_store()
     assert store is not None
-    assert followup_tables.context_use(store, 0, {"cooking", "music"}) == {
+    names = {"crew/cooking": "cooking", "crew/music": "music"}
+    assert followup_tables.context_use(store, 0, names) == {
         "calls": 6,
         "given": 5,
         "skipped": 1,
@@ -191,6 +193,6 @@ def test_an_empty_period_has_every_figure() -> None:
         == followup_tables.empty_followups()
     )
     assert (
-        followup_tables.context_use(store, 0, set())
+        followup_tables.context_use(store, 0, {})
         == followup_tables.empty_context_use()
     )

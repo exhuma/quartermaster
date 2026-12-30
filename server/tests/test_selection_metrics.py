@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 
 from app import selection_metrics as sm
-from app.identity import reset_identity, set_identity
 from app.observability import local_store
+from tests.callers import reset_identity, set_identity
 
 
 @pytest.fixture()

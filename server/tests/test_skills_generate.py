@@ -136,7 +136,7 @@ def test_description_is_cut_to_the_spec_limit() -> None:
         "skill://v2/module-demo/SKILL.md",
         "skill://v10/module-demo/testing.md",
         "skill://v2/module-demo/scripts/check.py",
-        "skill://v2/team/module-demo/assets/hook.json",
+        "skill://v2/crew/module-demo/assets/hook.json",
         "skill://v2/module-demo/scripts/SKILL.md",
     ],
 )
@@ -154,15 +154,15 @@ def test_uri_round_trip(uri: str) -> None:
     [
         "skill://module-demo/SKILL.md",
         "skill://v2/Module_Demo/SKILL.md",
-        "skill://v2/team/module-demo/sub/file.md",
-        "skill://v2/team/module-demo/scripts/../x.py",
+        "skill://v2/crew/module-demo/sub/file.md",
+        "skill://v2/crew/module-demo/scripts/../x.py",
         "skill://latest/module-demo/SKILL.md",
         "file://v2/module-demo/SKILL.md",
     ],
 )
 def test_foreign_uris_are_not_kit_skills(uri: str) -> None:
     """
-    Ensure URIs that are not skill://v<N>/[<team>/]<kit>/<file> are
+    Ensure URIs that are not skill://v<N>/[<space>/]<kit>/<file> are
     rejected.
     """
     assert parse_file_uri(uri) is None

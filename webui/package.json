@@ -12,13 +12,11 @@
     "test:watch": "vitest",
     "type-check": "vue-tsc --noEmit",
     "format": "prettier --write \"src/**/*.{ts,vue}\" \"tests/**/*.ts\"",
-    "format:check": "prettier --check \"src/**/*.{ts,vue}\" \"tests/**/*.ts\"",
-    "check:no-dev-auth": "if grep -rqE 'auth/dev|VITE_DEV_AUTH' dist; then echo 'FAIL: dev-auth code leaked into the production build' && exit 1; else echo 'ok: no dev-auth code in dist'; fi"
+    "format:check": "prettier --check \"src/**/*.{ts,vue}\" \"tests/**/*.ts\""
   },
   "dependencies": {
     "echarts": "^5.6.0",
     "markdown-it": "^14.3.0",
-    "oidc-client-ts": "^3.1.0",
     "vue": "^3.5.0",
     "vue-echarts": "^7.0.3",
     "vue-router": "^4.4.0",

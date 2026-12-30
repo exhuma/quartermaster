@@ -2,15 +2,18 @@
 import { computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 
+import CatalogList, { type CatalogEntry } from '@/components/CatalogList.vue'
+import EmptyCatalog from '@/components/EmptyCatalog.vue'
 import KitFinder from '@/components/kits/KitFinder.vue'
-import KitList, { type KitEntry } from '@/components/kits/KitList.vue'
 import KitPane from '@/components/kits/KitPane.vue'
 import SplitView from '@/components/SplitView.vue'
 import { findKits, kitRoute, useKits } from '@/composables/useKits'
 import { useRemoteSearch } from '@/composables/useRemoteSearch'
+import { useSpaces } from '@/composables/useSpaces'
 
 const route = useRoute()
 const { kits, loaded, error, fetchKits } = useKits()
+const { loaded: spacesLoaded, fetchSpaces } = useSpaces()
 /** Shorter texts do not search. */
 const MIN_LENGTH = 2
 const {
@@ -19,46 +22,48 @@ const {
   error: searchError,
 } = useRemoteSearch(findKits, MIN_LENGTH)
 
+const space = computed(() => String(route.params.space ?? ''))
 const name = computed(() => String(route.params.name ?? ''))
 const version = computed(() => String(route.params.version ?? ''))
-const isPrivate = computed(() => route.name === 'private-kit')
 
 const term = computed(() => (query.value ?? '').trim().toLowerCase())
 
-// The server searches the content of the shared kits. Private kits are not
-// part of its index, so they are matched by name and summary here.
-const entries = computed<KitEntry[]>(() => {
-  if (term.value.length < MIN_LENGTH) {
-    return kits.value.map((kit) => ({ kit }))
-  }
-  const own = kits.value.filter(
-    (kit) =>
-      kit.private &&
-      `${kit.name} ${kit.description}`.toLowerCase().includes(term.value)
-  )
-  const found = results.value.flatMap((result) => {
-    const kit = kits.value.find((k) => !k.private && k.name === result.name)
-    const hits = result.sections.map((section) => ({
-      title: section.title,
-      to: kitRoute({ name: result.name, private: false }, section.id),
+const entries = computed<CatalogEntry[]>(() => {
+  const all = kits.value.map((kit) => ({ ...kit, to: kitRoute(kit) }))
+  if (term.value.length < MIN_LENGTH) return all
+  return results.value.flatMap(({ name: address, sections }) => {
+    const kit = all.find((entry) => entry.address === address)
+    if (!kit) return []
+    const hits = sections.map(({ id, title }) => ({
+      title,
+      to: kitRoute(kit, id),
     }))
-    return kit ? [{ kit, hits }] : []
+    return [{ ...kit, hits }]
   })
-  return [...own.map((kit) => ({ kit })), ...found]
 })
 
-onMounted(fetchKits)
+const empty = computed(
+  () =>
+    loaded.value &&
+    spacesLoaded.value &&
+    !error.value &&
+    !kits.value.length &&
+    !name.value
+)
+
+onMounted(() => Promise.all([fetchKits(), fetchSpaces()]))
 </script>
 
 <template>
-  <SplitView :open="!!name" :back="{ name: 'kits' }">
+  <EmptyCatalog v-if="empty" noun="kits" />
+  <SplitView v-else :open="!!name" :back="{ name: 'kits' }">
     <template #list>
-      <KitList
+      <CatalogList
         :search="query ?? ''"
         :entries="entries"
         :searching="term.length >= MIN_LENGTH"
-        :loaded="loaded"
-        :current="name ? { name, private: isPrivate } : null"
+        noun="kits"
+        :current="name ? { name, space } : null"
         @update:search="query = $event"
       />
     </template>
@@ -67,15 +72,15 @@ onMounted(fetchKits)
       v-if="error || searchError"
       type="error"
       class="mb-4"
-      :text="error ?? searchError"
+      :text="error || searchError"
     />
     <KitPane
       v-if="name"
-      :key="`${isPrivate}/${name}/${version}`"
+      :key="`${space}/${name}/${version}`"
+      :space="space"
       :name="name"
       :version="version"
-      :is-private="isPrivate"
     />
-    <KitFinder v-else :kits="kits" />
+    <KitFinder v-else />
   </SplitView>
 </template>

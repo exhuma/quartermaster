@@ -23,6 +23,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 )
 
 from app import resolver, selection_metrics, telemetry
+from tests.catalogs import Spaces
 
 
 def _write_kit(base: Path) -> None:
@@ -59,13 +60,10 @@ def _write_kit(base: Path) -> None:
 
 
 @pytest.fixture()
-def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+def harness(spaces: Spaces, monkeypatch: pytest.MonkeyPatch) -> Any:
     """Wire a catalog + in-memory OTEL providers and keyword selection."""
-    _write_kit(tmp_path)
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": tmp_path})(),
-    )
+    _write_kit(spaces.folder())
+    spaces.sync()
     monkeypatch.setattr(resolver, "_settings_or_none", lambda: None)
 
     telemetry.reset_for_test()
@@ -74,7 +72,7 @@ def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     exporter = InMemorySpanExporter()
     tracer_provider = TracerProvider()
     tracer_provider.add_span_processor(SimpleSpanProcessor(exporter))
-    settings = type("S", (), {"metrics_section_level": True})()
+    settings = type("S", (), {})()
     telemetry.init_telemetry(
         settings,
         meter_provider=meter_provider,
@@ -140,19 +138,18 @@ def test_offers_and_linked_fetches_carry_the_rank(harness: Any) -> None:
     reader, _exporter = harness
     _resolve_and_record("add a FastAPI REST endpoint")
     selection_metrics.record_fetch(
-        kit="kit-alpha",
+        kit="crew/kit-alpha",
         version="v1",
         via="resources/read",
         session_id="s-1",
-        section_ids=["endpoints"],
     )
     selection_metrics.record_fetch(
-        kit="kit-alpha", version="v1", via="get_kit", session_id="s-2"
+        kit="crew/kit-alpha", version="v1", via="get_kit", session_id="s-2"
     )
     points = _points(reader)
 
     [offer] = points["qm.kit.offers"]
-    assert dict(offer.attributes) == {"kit": "kit-alpha", "rank": "1"}
+    assert dict(offer.attributes) == {"rank": "1"}
     fetches = {
         p.attributes["via"]: dict(p.attributes)
         for p in points["qm.kit.fetches"]
@@ -160,24 +157,21 @@ def test_offers_and_linked_fetches_carry_the_rank(harness: Any) -> None:
     assert fetches["resources/read"]["offered_rank"] == "1"
     # Another session was never offered the kit: a selection miss.
     assert fetches["get_kit"]["offered_rank"] == "none"
-    # Section-level metrics are on in this harness.
-    [section] = points["qm.section.fetches"]
-    assert section.attributes["section_id"] == "endpoints"
 
 
 def test_followups_and_domains_are_exported_without_names(
     harness: Any,
 ) -> None:
     """Ensure the exported figures say what became of the offered kits, once
-    each, and what the context did, and name no domain that is not
-    company-wide."""
+    each, and what the context did, and name neither kits nor domains:
+    whoever reads them may not be in the spaces."""
     reader, _exporter = harness
     kits = [
         {"name": name, "reasons": [], "mandatory": True}
         for name in ("team/kit", "other")
     ]
     selection_metrics.record_resolve(
-        {"kits": kits, "domains": [{"id": "team-secret", "score": 0.5}]},
+        {"kits": kits, "domain_outcomes": {"team/secret": "fits"}},
         response_tokens=1,
         session_id="s-1",
         conversation="c-1",
@@ -205,8 +199,9 @@ def test_followups_and_domains_are_exported_without_names(
         ("mandatory", "opened"): 1,
         ("mandatory", "maybe_opened"): 1,
     }
+    assert "team" not in str(points)
     [domain] = points["qm.context.domains"]
-    assert dict(domain.attributes) == {"domain": "(other)", "outcome": "fits"}
+    assert dict(domain.attributes) == {"outcome": "fits"}
 
 
 def test_catalog_gauges_report_the_catalog(harness: Any) -> None:
@@ -375,15 +370,13 @@ def test_records_are_noop_before_init() -> None:
     telemetry.record_gap_request()
     telemetry.record_gap_detected()
     telemetry.record_tool_call("get_kit", True, 1.0)
-    telemetry.record_fetch(
-        kit="x", via="get_kit", offered_rank="none", section_ids=[]
-    )
+    telemetry.record_fetch(via="get_kit", offered_rank="none")
     telemetry.record_resolve(
         engine="bm25",
         confidence="low",
         needs_clarification=False,
         candidates=0,
-        offers=[],
+        ranks=[],
         response_tokens=0,
         rerank=None,
         context={},

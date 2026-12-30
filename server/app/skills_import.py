@@ -26,8 +26,8 @@ are listed for the author, who copies what the kit needs to its ``scripts/`` or
 
 A new kit is created with its first major (``--major``, default ``v1``); an
 existing kit gets the major added, keeping its ``applicability.json`` and
-``CHANGELOG.md``. Writes go through the kit service, which validates
-everything before it lands. The command prints what the author must review:
+``CHANGELOG.md``. Everything is validated
+before it lands. The command prints what the author must review:
 the summary is the kit's description, which ``resolve_kits`` selects kits
 by.
 """
@@ -42,13 +42,7 @@ from typing import Any
 
 from fastmcp.skills import Skill
 
-from app.catalog.errors import (
-    CatalogConflictError,
-    CatalogNotFoundError,
-    CatalogValidationError,
-)
-from app.services import kit_service
-from app.services.kit_service import SectionInput
+from app.storage.kit_writes import SectionInput, create_kit, create_version
 
 BODY_SECTION_FILE = "skill.md"
 BODY_SECTION_TITLE = "Instructions"
@@ -230,22 +224,20 @@ def write_kit(plan: ImportPlan, kits_root: Path, major: str) -> bool:
     :param major: The major version label, e.g. ``"v1"``.
     :returns: ``True`` when a new kit was created, ``False`` when the major
         was added to an existing kit.
-    :raises CatalogConflictError: If the major already exists.
-    :raises CatalogValidationError: If the resulting kit is invalid.
-    :raises ValueError: If the name or major is not a valid label.
+    :raises FileExistsError: If the major already exists.
+    :raises ValueError: If the resulting kit, its name or the major is
+        invalid.
     """
     if (kits_root / plan.name).exists():
-        kit_service.create_version(
-            plan.name, major, plan.summary, plan.sections, root=kits_root
-        )
+        create_version(kits_root, plan.name, major, plan.summary, plan.sections)
         return False
-    kit_service.create_kit(
+    create_kit(
+        kits_root,
         plan.name,
+        major,
         default_applicability(plan),
         plan.summary,
         plan.sections,
-        version=major,
-        root=kits_root,
     )
     return True
 
@@ -305,13 +297,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         plan = plan_import(Skill.from_directory(args.skill_dir))
         created = write_kit(plan, args.kits_root, args.major)
-    except (
-        ValueError,
-        OSError,
-        CatalogConflictError,
-        CatalogNotFoundError,
-        CatalogValidationError,
-    ) as exc:
+    except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     action = "created kit" if created else "added major to kit"

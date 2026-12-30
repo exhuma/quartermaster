@@ -9,7 +9,9 @@ description = "OIDC-protected MCP server that serves AI instruction kits."
 license = "MIT"
 requires-python = ">=3.14"
 dependencies = [
+    "alembic>=1.20",
     "bm25s>=0.3",
+    "cryptography>=50.0.2",
     "fastapi>=0.115",
     # <4.3: app/skills/provider.py overrides private SkillManifestProvider
     # internals (see AGENTS.md); re-check them before widening.
@@ -17,10 +19,11 @@ dependencies = [
     "gouge>=2.2.5",
     "httpx>=0.28",
     "limits>=3.13",
+    "purveyor[runner] @ git+https://github.com/exhuma/purveyor@v0.3.0",
     "pydantic-settings>=2.7",
-    "pyjwt[crypto]>=2.10",
     "rich>=14",
-    "tomlkit>=0.15.3",
+    "sqlalchemy>=2.1.5",
+    "turnstile @ git+https://github.com/exhuma/turnstile@v0.1.0",
     "uvicorn[standard]>=0.34",
 ]
 
@@ -50,6 +53,8 @@ telemetry = [
 
 [dependency-groups]
 dev = [
+    # Signs the tokens of the tests' identity provider.
+    "pyjwt[crypto]>=2.15.1",
     "pytest>=8",
     "ruff>=0.6",
     "mypy>=1.11",
@@ -110,7 +115,11 @@ target-version = "py314"
 [tool.ruff.lint]
 # E (pycodestyle, incl. E501 line length), F (pyflakes), W (warnings),
 # I (import sorting), UP (pyupgrade). Do not blanket-suppress E501.
-select = ["E", "F", "W", "I", "UP"]
+# TID251 (banned imports) serves the migrations only, see below.
+select = ["E", "F", "W", "I", "UP", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"app".msg = "Migrations must keep working while the application changes."
 
 [tool.ruff.lint.per-file-ignores]
 # app/main.py deliberately calls configure_logging() before importing the
@@ -118,6 +127,7 @@ select = ["E", "F", "W", "I", "UP"]
 # those imports below the call — an intentional, documented exception to E402
 # (imports-not-at-top), not the line-length rule, which is never suppressed.
 "app/main.py" = ["E402"]
+"!app/migrations/**" = ["TID251"]
 
 [tool.mypy]
 python_version = "3.14"

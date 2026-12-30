@@ -24,8 +24,8 @@ is a template for such a file.
 
 :::{important}
 Keep files with secrets out of version control.
-The settings with secrets are `QM_LLM_API_KEY`, `QM_GITHUB_TOKEN`,
-`QM_GITLAB_TOKEN` and `QM_DEV_SHARED_SECRET`.
+The settings with secrets are `QM_OIDC_CLIENT_SECRET`, `QM_ENCRYPTION_KEY`,
+`QM_LLM_API_KEY`, `QM_GITHUB_TOKEN` and `QM_GITLAB_TOKEN`.
 :::
 
 ## Required settings
@@ -37,8 +37,7 @@ The server does not start without these settings.
   The public address of the server, as a browser reaches it: scheme, host and
   port if it is not the standard one, for example `https://qm.example.com`.
   Do not add a path.
-  The sign-in addresses of the web UI and the discovery documents for MCP
-  clients come from this value.
+  The discovery documents for MCP clients come from this value.
 
 `QM_OIDC_ISSUER`
 : Required, unless `QM_AUTH_DISABLED=true`.
@@ -51,18 +50,36 @@ The server does not start without these settings.
   The value that the `aud` claim of every access token must contain.
   It keeps out tokens for other applications.
 
+`QM_OIDC_CLIENT_ID`
+: Required, unless `QM_AUTH_DISABLED=true`.
+  The id of the confidential client that signs in the users of the web UI.
+
+`QM_OIDC_CLIENT_SECRET`
+: Required, unless `QM_AUTH_DISABLED=true`.
+  The secret of this client.
+
+`QM_ENCRYPTION_KEY`
+: Required.
+  The key that encrypts the secrets in the [database](#files-with-state): 32
+  bytes in url-safe Base64.
+  Create one with `openssl rand -base64 32 | tr '+/' '-_'`.
+  If you change it, everybody must sign in again, and the
+  [access tokens](sources.md#access-tokens) of sources must be entered again.
+
 ## Sign-in
+
+`QM_OIDC_SCOPE`
+: Optional, default `openid profile email offline_access`.
+  The scopes that the server requests when it signs in a user of the web UI,
+  separated by spaces.
+  Without `offline_access`, a session ends with its first access token.
 
 `QM_OIDC_USER_ID_CLAIM`
 : Optional, default `sub`.
   The claim that identifies a user permanently.
   Use `oid` for Microsoft Entra ID.
   Choose it before the first users sign in.
-  Private kits, private prompts and app tokens belong to its value.
-
-`QM_WEBUI_OIDC_CLIENT_ID`
-: Optional, default `quartermaster-webui`.
-  The public client id of the web UI.
+  With another claim, everybody is a new user without spaces and app tokens.
 
 `QM_MCP_CLIENT_ID`
 : Optional, default unset.
@@ -71,99 +88,71 @@ The server does not start without these settings.
 
 `QM_OAUTH_SCOPES`
 : Optional, default `openid profile email`.
-  The scopes that the web UI and MCP clients request, separated by spaces.
+  The scopes that the server tells MCP clients to request, separated by spaces.
+
+`QM_SESSION_IDLE_MINUTES`
+: Optional, default `480`, at least `1`.
+  A session in the web UI ends after this many minutes without a request.
+
+`QM_SESSION_MAX_HOURS`
+: Optional, default `24`, at least `1`.
+  A session in the web UI ends this many hours after the sign-in.
 
 `QM_APP_TOKEN_MAX_ABSENCE_DAYS`
 : Optional, default `30`, at least `1`.
   The number of days without a sign-in after which the
   [app tokens](authentication.md#app-tokens) of a user stop.
+  If no manager of a space signed in for this time, an admin can appoint another
+  one.
 
-`QM_TLS_CA_BUNDLE`
+`QM_EXTRA_CA_CERTS`
 : Optional, default unset.
-  The path of a PEM file with the certificate authorities for the connection to
-  the identity provider.
-  Set it if the provider uses an internal certificate authority.
-  Without it, the server uses the certificate authorities of the image.
-
-`QM_TLS_INSECURE_SKIP_VERIFY`
-: Optional, default `false`.
-  `true` turns off all certificate checks for the identity provider, also when
-  `QM_TLS_CA_BUNDLE` is set.
-  Use it for a short test only.
-  It lets an attacker on the network act as the identity provider.
-
-`QM_COPILOT_AUTH_ENABLED`
-: Optional, default `false`.
-  `true` accepts the fixed headers `X-Client-Id` and `X-Client-Secret` from
-  clients that cannot send a token.
-  See
-  [Clients without a browser](authentication.md#clients-without-a-browser).
-
-`QM_COPILOT_AUTH_TIMEOUT_SECONDS`
-: Optional, default `3.0`.
-  The time limit for the token request that checks these headers.
-
-`QM_COPILOT_AUTH_SCOPE`
-: Optional, default unset.
-  The scope of that token request.
-  Microsoft Entra ID needs `api://<api-client-id>/.default`.
+  Certificate authorities that the server trusts besides the usual ones when it
+  connects to the identity provider, and when the
+  [built-in runner](sources.md#the-built-in-runner) reads a source.
+  Set it if one of them uses an internal certificate authority.
+  Give the paths of PEM files, or of folders with `.pem` and `.crt` files,
+  separated by commas.
+  If a path does not exist, the server does not start.
 
 `QM_AUTH_DISABLED`
 : Optional, default `false`.
-  `true` turns off all sign-in and access control.
+  `true` turns off the sign-in: everybody who reaches the server is one user with
+  all rights.
   See
   [Running without authentication](operations.md#running-without-authentication-trusted-environments-only).
-  Use exactly the value `true`.
 
 ## Roles
 
-[Roles and teams](teams.md) describes the roles.
+[Roles](roles.md) describes them.
 
 `QM_ADMIN_ROLE`
 : Optional, default `ai-skill-admin`.
-  The role that may choose the kits that are mandatory for everybody, and that
-  may revoke all app tokens.
+  The role that manages what concerns all spaces, and that may revoke all app
+  tokens.
 
-`QM_EDITOR_ROLE`
-: Optional, default `ai-skill-editor`.
-  The role that may change the mandatory kits, offers and subscriptions of the
-  teams of the user.
+`QM_SPACE_CREATOR_ROLES`
+: Optional, default unset.
+  The roles that may create [spaces](../user/spaces.md), separated by commas.
+  Without this setting, everybody who is signed in may create one.
 
 `QM_ROLE_CLAIMS`
 : Optional, default
   `realm_access.roles,resource_access.{audience}.roles,roles`.
   The places in the token that list the roles.
-  See [the format](teams.md#settings).
+  See [the format](roles.md#settings).
 
-## Kit catalog
+## Kits
 
-`QM_KITS_ROOT`
-: Optional, default `/data/kits`.
-  The folder of the kit catalog.
-  The image contains no kits: mount your catalog at this path.
-  If the folder does not exist, the server has no kits and `/readyz` answers
-  503.
-
-`QM_KIT_LAYERS_FILE`
-: Optional, default unset.
-  The path of a TOML file that declares several [kit layers](kit-layers.md) and
-  the [teams](teams.md#declare-a-team).
-  With this setting, `QM_KITS_ROOT` has no effect.
-
-`QM_PRIVATE_KITS_ROOT`
-: Optional, default `/app/server/var/private-kits`.
-  The folder of the private kits of all users.
-  Set it to `/data/private-kits`.
-  The default is inside the container, and its content is lost when you replace
-  the container.
-  The folder must not overlap a folder with other kits.
+Kits and prompts come from [spaces](../user/spaces.md), so no setting names
+them.
 
 `QM_KNOWN_TOOLS_FILE`
 : Optional, default unset.
   The path of a text file with the tool IDs that your agents have, one per
   line.
   Lines that start with `#` are comments.
-  If a kit needs a tool that is not in the file, the catalog shows a warning.
+  If a kit needs a tool that is not in the file, agents get a warning with it.
   The kit stays usable.
   If the file is missing, the server does not start.
 
@@ -174,27 +163,34 @@ The server does not start without these settings.
   `all` lists every major version of every kit that the user may see.
   Agents can read each [kit as a skill](../user/skills.md) with both values.
 
-## Prompts catalog
+## Sources of spaces
 
-The shared [prompts catalog](../user/prompts-catalog.md) is optional.
-Private prompts work without it.
+[Sources and runners](sources.md) describes them.
 
-`QM_PROMPTS_ROOT`
+`QM_BUILT_IN_RUNNER`
+: Optional, default `true`.
+  `false` turns off the runner that comes with the server.
+  Then only runners on other machines read sources.
+
+`QM_RUNNER_CONFIG`
 : Optional, default unset.
-  The folder of the shared prompts catalog, for example `/data/prompts`.
+  The configuration file of the built-in runner: folders, access tokens and the
+  servers it may read from.
+  Without it, the runner reads from every server, and offers no folders.
+  If the file has a mistake, the server does not start.
 
-`QM_PROMPT_LAYERS_FILE`
+`QM_KITS_ROOT`
 : Optional, default unset.
-  The path of a TOML file that declares several prompt layers.
-  It has the format of the [kit layers file](kit-layers.md#the-layers-file).
-  With this setting, `QM_PROMPTS_ROOT` has no effect.
+  A folder with kits for everybody who can sign in.
+  The server creates the space `default` for it.
+  See [One folder for everybody](sources.md#one-folder-for-everybody).
+  It needs the built-in runner.
 
-`QM_PRIVATE_PROMPTS_ROOT`
-: Optional, default `/app/server/var/private-prompts`.
-  The folder of the private prompts of all users.
-  Set it to `/data/private-prompts`.
-  The default is inside the container, and its content is lost when you replace
-  the container.
+`QM_SERVE_PORT`
+: Optional, default `8000`.
+  The port at which the built-in runner finds this server on the same machine.
+  Set it only if you start the server on another port.
+  It does not change the port of the server.
 
 ## Files with state
 
@@ -202,10 +198,13 @@ Private prompts work without it.
 : Optional, default `/data/client_registry.json`.
   The file with the registered clients of the API.
 
-`QM_APP_TOKENS_PATH`
-: Optional, default `/data/app_tokens.json`.
-  The file with the app tokens.
-  It contains hashes, not the tokens.
+`QM_DATABASE_PATH`
+: Optional, default `/data/quartermaster.db`.
+  The SQLite database with the users, their sessions, the app tokens, and the
+  spaces with the files of their sources.
+  The server creates it at the first start, and updates it when a new release
+  needs that.
+  It contains hashes of the app tokens, not the tokens.
 
 The Metrics page has a [database of its own](#metrics-and-traces).
 
@@ -434,11 +433,6 @@ See [Observability](observability.md).
   Serves `/metrics` without an app token.
   Before you set it, make sure that only your monitoring can reach `/metrics`.
 
-`QM_METRICS_SECTION_LEVEL`
-: Optional, default `false`.
-  Also counts the requests for each section of a kit.
-  This adds many time series.
-
 `OTEL_EXPORTER_OTLP_ENDPOINT`
 : Optional, default unset.
   The base address of an OTLP collector, for example `http://collector:4318`.
@@ -491,24 +485,3 @@ Do not change them.
 `TIKTOKEN_CACHE_DIR`
 : Optional, default a folder inside the image.
   The vocabulary that the server uses to count tokens without a network.
-
-## Development only
-
-:::{danger}
-Do not set these variables on a server that other people can reach.
-With them, a caller can create a valid token without the identity provider.
-:::
-
-`QM_DEV_AUTH_ENABLED`
-: Optional, default `false`.
-  `true` adds addresses that give a token to every caller.
-
-`QM_DEV_SHARED_SECRET`
-: Optional, default unset.
-  The secret that signs these tokens.
-  Without it, the server refuses them.
-
-`QM_DEV_ROLES`
-: Optional, default unset (all roles from the settings).
-  The roles in these tokens, separated by commas.
-  An empty value gives no role.

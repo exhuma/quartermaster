@@ -17,31 +17,18 @@ beforeEach(() => {
 })
 
 describe('useKit', () => {
-  it('reads private kits from their own endpoint', async () => {
-    await useKit('a', true).getSection('v1', 'invariant')
+  it('names the space, and encodes names in paths', async () => {
+    const kit = { name: 'weird name', space: 'crew' }
+    await useKit(kit).getSection('v1', 'core')
     expect(mockApi.get).toHaveBeenCalledWith(
-      '/api/private-kits/a/versions/v1/sections/invariant'
-    )
-  })
-
-  it('encodes names in paths', async () => {
-    await useKit('weird name').getOutline('v1')
-    expect(mockApi.get).toHaveBeenCalledWith(
-      '/api/kits/weird%20name/versions/v1/outline'
-    )
-  })
-
-  it('reads the kit of a team from its layer', async () => {
-    await useKit('design/tone').getOutline('v1')
-    expect(mockApi.get).toHaveBeenCalledWith(
-      '/api/kits/layers/design/tone/versions/v1/outline'
+      '/api/kits/weird%20name/versions/v1/sections/core?space=crew'
     )
   })
 
   it('names both versions to compare', async () => {
-    await useKit('a').compareVersions('v1', 'v2')
+    await useKit({ name: 'a', space: 'crew' }).compareVersions('v1', 'v2')
     expect(mockApi.get).toHaveBeenCalledWith(
-      '/api/kits/a/compare?from=v1&to=v2'
+      '/api/kits/a/compare?space=crew&from=v1&to=v2'
     )
   })
 })

@@ -7,8 +7,8 @@ Why this exists: Quartermaster's intended UX is that *every* coding-task prompt
 makes the agent engage this MCP (resolve kits → load sections).
 Whether that actually happens is a host decision the server cannot force, and
 until now the server had **no** visibility into it — the ASGI-layer logs
-(:mod:`app.auth`, :mod:`app.user_agent`) see ``POST /kits/mcp`` as one opaque
-request and cannot tell which tool was called.
+(:mod:`app.middleware`) see ``POST /kits/mcp`` as one opaque request and cannot
+tell which tool was called.
 
 This middleware closes that gap. The server cannot see user prompts, but on
 the handshake-era protocol it sees exactly one ``initialize`` per session plus

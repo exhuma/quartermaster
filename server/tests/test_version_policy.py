@@ -8,25 +8,8 @@ import pytest
 
 from app.config import load_version_policy_from_toml
 from app.kits import resolve_effective_version
-
-
-def _write_kit_version(base: Path, kit: str, ver: str) -> None:
-    instr = base / kit / ver / "instructions"
-    instr.mkdir(parents=True)
-    (instr / "invariant.md").write_text("## Inv\nbody\n", encoding="utf-8")
-    (instr / "index.toml").write_text(
-        'summary = "s"\n\n[[sections]]\n'
-        'file = "invariant.md"\ntitle = "Inv"\ngloss = "g"\n'
-        "always_load = true\n",
-        encoding="utf-8",
-    )
-
-
-@pytest.fixture()
-def multi_kit_root(tmp_path: Path) -> Path:
-    for ver in ("v1", "v2", "v3"):
-        _write_kit_version(tmp_path, "kit-alpha", ver)
-    return tmp_path
+from app.visibility import folder_catalog
+from tests.catalogs import write_kit
 
 
 def test_load_version_policy_parses_kits_table(tmp_path: Path) -> None:
@@ -74,7 +57,7 @@ def test_load_version_policy_missing_file_is_empty(tmp_path: Path) -> None:
     ],
 )
 def test_policy_shapes_unpinned_version_and_note(
-    multi_kit_root: Path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     unpinned: str,
     policy: dict,
@@ -85,7 +68,6 @@ def test_policy_shapes_unpinned_version_and_note(
     ``min_version``."""
 
     class _Settings:
-        kits_root = multi_kit_root
         unpinned_policy = unpinned
         pin_profiles: list = []
 
@@ -93,5 +75,7 @@ def test_policy_shapes_unpinned_version_and_note(
             return {"kit-alpha": policy}
 
     monkeypatch.setattr("app.kits.get_settings", lambda: _Settings())
-    result = resolve_effective_version("kit-alpha")
+    write_kit(tmp_path, "kit-alpha", versions=("v1", "v2", "v3"))
+    (kit,) = folder_catalog(tmp_path).kits
+    result = resolve_effective_version(kit)
     assert (result.version, result.note) == (version, note)

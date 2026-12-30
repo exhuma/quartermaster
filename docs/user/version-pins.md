@@ -37,7 +37,8 @@ Tell the agent which pins to pass:
   pins={"module-auth-oidc": "v2", "module-fastapi": "v1"}.
   ```
 
-A pin for a kit of a team can use the full name, such as `"design/colours"`.
+A pin can use the full name of a kit, such as `"design/colours"`.
+If two spaces of the user have a kit of this name, only the full name works.
 
 ### What the user sees
 
@@ -58,6 +59,12 @@ In the response of `resolve_kits`, `version_note` of the kit contains the fact.
 
 ## Which version the server gives
 
+If your space [holds a kit of another space](spaces.md#hold-a-version) at a
+major, your agent gets this major only.
+No rule below can select another one, because the managers of the space decide
+what reaches its people.
+A pin to another major then has no effect, and `version_note` says so.
+
 For each kit, the first rule that applies decides:
 
 1. The `version` argument of `get_kit`.
@@ -66,7 +73,7 @@ For each kit, the first rule that applies decides:
 4. The rule for kits without a pin.
    This is `unpinned` of the matching profile, or else `QM_UNPINNED_POLICY`.
 
-If a pinned major does not exist, the server ignores the pin and uses the next
+If a pinned major is not available, the server ignores the pin and uses the next
 rule.
 `version_note` then names the pin that did not work.
 
@@ -123,7 +130,8 @@ An example is every agent of one platform.
 
 `pins`
 : One major for each kit, in the form `"v<N>"`.
-  Put the name of a team's kit in quotes: `"design/colours" = "v2"`.
+  Put a full name in quotes: `"design/colours" = "v2"`.
+  A name without a space counts for the kits of this name in all spaces.
 
 The server uses the first profile that matches and ignores the others.
 The pins of the caller come before the pins of a profile.
@@ -131,9 +139,7 @@ The pins of the caller come before the pins of a profile.
 :::{important}
 A profile that matches `azp` or `groups` does not apply to a caller with an app
 token.
-The server knows only the user id of that caller.
-For clients that send `X-Client-Id` and `X-Client-Secret`, the server knows the
-user id and `azp`.
+Only a token of the identity provider has claims.
 :::
 
 If the file is missing or not valid, the server does not start.
@@ -149,6 +155,9 @@ Set `QM_VERSION_POLICY_FILE` to its path:
 min_version = "v2"
 deprecated = ["v1"]
 ```
+
+A name without a space counts for the kits of this name in all spaces.
+For one space, use the full name: `[kits."design/colours"]`.
 
 `min_version`
 : The lowest major that a caller without a pin gets.

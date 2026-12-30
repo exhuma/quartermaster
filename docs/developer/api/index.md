@@ -18,17 +18,17 @@ The [contract](../contract.md) describes its endpoints.
 ```
 
 ```{eval-rst}
-.. automodule:: app.domains
+.. automodule:: app.source_catalog
 ```
 
 ```{eval-rst}
 .. automodule:: app.domain_ids
 ```
 
-## Roles, teams and visibility
+## Roles and visibility
 
 ```{eval-rst}
-.. automodule:: app.roles
+.. automodule:: app.sign_in
 ```
 
 ```{eval-rst}
@@ -41,10 +41,6 @@ The [contract](../contract.md) describes its endpoints.
 
 ```{eval-rst}
 .. automodule:: app.catalog_rules
-```
-
-```{eval-rst}
-.. automodule:: app.mandatory
 ```
 
 ## Resolver pipeline

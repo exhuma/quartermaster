@@ -36,27 +36,18 @@ describe('useKitMetrics', () => {
   it('fetches per-kit adoption with the default window/granularity', async () => {
     mockApi.get.mockResolvedValue(fakeAdoption())
     const { adoption, fetchAdoption } = useKitMetrics()
-    await fetchAdoption('kit-alpha')
+    await fetchAdoption({ name: 'kit-alpha', space: 'crew' })
     expect(mockApi.get).toHaveBeenCalledWith(
-      '/api/kits/kit-alpha/version-adoption?window=30d&granularity=1d'
+      '/api/kits/kit-alpha/version-adoption?space=crew&window=30d&granularity=1d'
     )
     expect(adoption.value?.versions).toEqual(['v1', 'v2'])
     expect(adoption.value?.buckets[0].counts).toEqual({ v1: 2, v2: 1 })
   })
 
-  it('url-encodes the kit name', async () => {
-    mockApi.get.mockResolvedValue(fakeAdoption())
-    const { fetchAdoption } = useKitMetrics()
-    await fetchAdoption('odd kit')
-    expect(mockApi.get).toHaveBeenCalledWith(
-      '/api/kits/odd%20kit/version-adoption?window=30d&granularity=1d'
-    )
-  })
-
   it('captures the error message on failure', async () => {
     mockApi.get.mockRejectedValue(new Error('boom'))
     const { adoption, error, fetchAdoption } = useKitMetrics()
-    await fetchAdoption('kit-alpha')
+    await fetchAdoption({ name: 'kit-alpha', space: 'crew' })
     expect(adoption.value).toBeNull()
     expect(error.value).toBe('boom')
   })

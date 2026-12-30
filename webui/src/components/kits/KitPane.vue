@@ -1,47 +1,50 @@
 <script setup lang="ts">
 // One kit: its sections on the left, the open section on the right.
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 
 import { errorMessage } from '@/api'
 import KitHeader from '@/components/kits/KitHeader.vue'
-import KitOffer from '@/components/kits/KitOffer.vue'
-import KitProvenance from '@/components/kits/KitProvenance.vue'
 import MarkdownView from '@/components/MarkdownView.vue'
 import { useKit } from '@/composables/useKit'
-import { useKitOrigin } from '@/composables/useKitOrigin'
-import { teamKitRoute, useKits } from '@/composables/useKits'
-import { fieldsText } from '@/format'
+import { spaceName } from '@/composables/useSpaces'
+import { fieldsText, inShort } from '@/format'
 import type { KitDetail, KitOutline, SectionContent } from '@/types/kit'
 
 const props = defineProps<{
+  space: string
   name: string
   /** The major version to show; the latest when empty. */
   version: string
-  isPrivate: boolean
+  /** Show it as its space offers it, to somebody who may not get it. */
+  offered?: boolean
+}>()
+defineSlots<{
+  /** Where the kit comes from, instead of the text for one's own kits. */
+  origin?(props: { detail: KitDetail }): unknown
 }>()
 
 const route = useRoute()
-const router = useRouter()
-const { fetchKits } = useKits()
-const api = useKit(props.name, props.isPrivate)
+const api = useKit(props, props.offered)
 
 const detail = ref<KitDetail | null>(null)
 const outline = ref<KitOutline | null>(null)
 const section = ref<SectionContent | null>(null)
 const error = ref('')
-/** What the last change did, for screen readers. */
-const message = ref('')
 
 const shownVersion = computed(
   () => props.version || (detail.value?.latest_version ?? '')
+)
+const subscribers = computed(() =>
+  (detail.value?.subscriptions ?? []).map(({ space, held }) =>
+    held ? `${spaceName(space)} (held at ${held})` : spaceName(space)
+  )
 )
 const sectionId = computed(() =>
   outline.value
     ? String(route.query.section ?? '') || outline.value.sections[0]?.id
     : undefined
 )
-const { text, link, git } = useKitOrigin(detail, props.isPrivate)
 
 async function attempt(work: () => Promise<void>): Promise<void> {
   error.value = ''
@@ -52,14 +55,10 @@ async function attempt(work: () => Promise<void>): Promise<void> {
   }
 }
 
-async function loadOutline(): Promise<void> {
-  outline.value = await api.getOutline(shownVersion.value)
-}
-
 onMounted(() =>
   attempt(async () => {
     detail.value = await api.getDetail()
-    await loadOutline()
+    outline.value = await api.getOutline(shownVersion.value)
   })
 )
 
@@ -69,43 +68,43 @@ watch([() => outline.value?.version, sectionId], ([, id]) =>
     if (id === sectionId.value) section.value = loaded
   })
 )
-
-/** Another address may lead to the kit now that a team of the user has it. */
-async function subscribed(text: string): Promise<void> {
-  message.value = text
-  await attempt(async () => {
-    await fetchKits()
-    detail.value = await api.getDetail()
-    await loadOutline()
-    const { offer } = detail.value
-    if (!offer) return
-    const { params } = teamKitRoute(offer.address, { team: offer.team.id })
-    if (params.name !== props.name) await router.replace({ params })
-  })
-}
 </script>
 
 <template>
   <v-alert v-if="error" type="error" class="mb-4" :text="error" />
 
   <template v-if="detail && outline">
-    <KitHeader
-      :name="name"
-      :detail="detail"
-      :version="shownVersion"
-      :is-private="isPrivate"
-    />
+    <KitHeader :detail="detail" :version="shownVersion" :offered="offered" />
     <p class="summary text-medium-emphasis">
       <MarkdownView :source="outline.summary" inline />
     </p>
     <p class="fields">{{ fieldsText(outline.domains) }}</p>
-    <KitProvenance :text="text" :link="link" :git="git" />
-    <KitOffer
-      v-if="detail.offer"
-      :offer="detail.offer"
-      @subscribed="subscribed"
-    />
-    <p class="d-sr-only" role="status">{{ message }}</p>
+    <slot name="origin" :detail="detail">
+      <p class="origin">
+        <template v-if="subscribers.length">
+          From the space <code>{{ space }}</code
+          >, by a subscription of {{ inShort(subscribers) }}.
+        </template>
+        <template v-else>
+          From
+          <router-link
+            :to="{ name: 'space', params: { slug: space } }"
+            class="text-primary"
+            >{{ spaceName(space) }}</router-link
+          >.
+        </template>
+        {{
+          detail.mandatory
+            ? `Mandatory for everybody who gets ${subscribers.length ? 'it' : 'the kits of this space'}.`
+            : 'Not mandatory.'
+        }}
+        <template v-if="detail.address !== detail.name">
+          Another space has a kit of this name, so agents call this one
+          <code>{{ detail.address }}</code
+          >.
+        </template>
+      </p>
+    </slot>
 
     <div class="columns">
       <nav aria-label="Sections">
@@ -137,7 +136,8 @@ async function subscribed(text: string): Promise<void> {
   margin: 4px 0 4px;
 }
 
-.fields {
+.fields,
+.origin {
   max-width: 80ch;
 }
 

@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from app.observability import local_store as ls
+from app.visibility import folder_catalog
 
 # A viewer who sees every kit the tests record, under its own name.
 _NAMES = {k: k for k in ("kit-a", "kit-b", "kit-c", "v", "old", "new")}
@@ -254,34 +255,23 @@ def test_rolling_window_prunes_old_events(
     assert {r["kit"] for r in s.kit_selection(0.0, _NAMES)} == {"new"}
 
 
-def test_structural_overlap_jaccard(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_structural_overlap_jaccard(tmp_path: Path) -> None:
     """Ensure overlap is the Jaccard of the kits' description words."""
-    from app.retrieval_documents import KitDocument
-
-    def _doc(name: str, text: str) -> KitDocument:
-        return KitDocument(
-            name=name,
-            version="v1",
-            text=text,
-            summary=text,
-            latest_version="v1",
-            mandatory=False,
-            requires_tools=(),
-            private=False,
+    for name, text in (
+        ("kit-a", "python fastapi backend"),
+        ("kit-b", "python django backend"),
+    ):
+        folder = tmp_path / name / "v1" / "instructions"
+        folder.mkdir(parents=True)
+        (folder / "a.md").write_text("Text.")
+        (folder / "index.toml").write_text(
+            f'summary = "{text}"\n[[sections]]\nfile = "a.md"\ntitle = "A"\n'
         )
-
-    docs = [
-        _doc("kit-a", "python fastapi backend"),
-        _doc("kit-b", "python django backend"),
-    ]
-    monkeypatch.setattr(
-        "app.retrieval_documents.build_documents", lambda _s: (docs, [])
-    )
-    result = ls.structural_overlap()
+    result = ls.structural_overlap(folder_catalog(tmp_path))
     assert result["kits"] == ["kit-a", "kit-b"]
-    # Shared: python, backend; union adds fastapi, django → 2/4.
+    # Shared: kit, python, backend; the union adds fastapi, django: 3/5.
     cell = next(c for c in result["cells"] if c["x"] == 0 and c["y"] == 1)
-    assert cell["value"] == pytest.approx(0.5)
+    assert cell["value"] == pytest.approx(0.6)
 
 
 def test_old_per_domain_snapshots_are_dropped(tmp_path: Path) -> None:

@@ -40,18 +40,22 @@ from fastmcp.skills.provider import (
 )
 from fastmcp.utilities.versions import VersionSpec
 from mcp.server.context import ServerRequestContext
+from mcp.shared.exceptions import MCPError
+from mcp.types import INVALID_PARAMS
 from pydantic import AnyUrl, ValidationError
 
 from app import selection_metrics
+from app.catalog.errors import AmbiguousNameError
 from app.config import get_settings
 from app.mcp_protocol import mcp_session_id
-from app.skills.catalog import KitSkill, kit_skill, visible_kit_majors
+from app.skills.catalog import KitSkill, kit_skill
 from app.skills.generate import (
     SKILL_FILE,
     SKILL_SCHEME,
     file_uri,
     parse_file_uri,
 )
+from app.visibility import VisibleCatalog, visible_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -77,11 +81,10 @@ def _session_id() -> str | None:
 def _record_read(skill: KitSkill, file: str) -> None:
     """Record a skill file read as a fetch of the kit."""
     selection_metrics.record_fetch(
-        kit=skill.key,
+        kit=skill.kit.key,
         version=skill.version,
         via="resources/read",
         session_id=_session_id(),
-        section_ids=list(skill.section_ids(file)),
     )
 
 
@@ -99,16 +102,19 @@ def _served(skill: KitSkill | None) -> _Served | None:
     try:
         manifest = SkillManifest(
             frontmatter=SkillFrontmatter.model_validate(
-                dict(skill.frontmatter)
+                dict(skill.content.frontmatter)
             ),
             files={
-                path: SkillFile(digest=skill.digests[path], size=len(data))
-                for path, data in skill.files.items()
+                path: SkillFile(digest=entry.digest, size=entry.size)
+                for path, entry in skill.content.entries.items()
             },
         )
     except ValidationError as exc:
         logger.warning(
-            "kit %r %s is not a valid skill: %s", skill.name, skill.version, exc
+            "kit %r %s is not a valid skill: %s",
+            skill.kit.name,
+            skill.version,
+            exc,
         )
         return None
     return _Served(skill, manifest)
@@ -117,16 +123,33 @@ def _served(skill: KitSkill | None) -> _Served | None:
 class KitSkillProvider(SkillManifestProvider):
     """Serve every kit major the caller can see as a skill."""
 
-    async def _skill(self, address: str, version: str) -> _Served | None:
-        """Look one kit major up once per request, off the event loop."""
+    async def _catalog(self) -> VisibleCatalog:
+        """Return what the caller sees, read once per request."""
 
-        async def load() -> _Served | None:
+        async def load() -> VisibleCatalog:
             # The worker thread runs in a copy of this context, so it sees
             # the request's caller.
-            skill = await anyio.to_thread.run_sync(kit_skill, address, version)
-            return _served(skill)
+            return await anyio.to_thread.run_sync(visible_catalog)
 
-        return await _once_per_request(self, f"kit:{version}/{address}", load)
+        return await _once_per_request(self, "catalog", load)
+
+    async def _skill(self, address: str, version: str) -> _Served | None:
+        """Look one kit major up once per request, off the event loop."""
+        catalog = await self._catalog()
+
+        async def load() -> _Served | None:
+            return _served(
+                await anyio.to_thread.run_sync(
+                    kit_skill, catalog, address, version
+                )
+            )
+
+        try:
+            return await _once_per_request(
+                self, f"kit:{version}/{address}", load
+            )
+        except AmbiguousNameError as exc:
+            raise MCPError(INVALID_PARAMS, str(exc)) from exc
 
     async def _skill_for_uri(self, uri: str) -> tuple[_Served, str] | None:
         """Return the skill and file a kit skill URI names, if visible."""
@@ -141,7 +164,11 @@ class KitSkillProvider(SkillManifestProvider):
 
     async def load_manifests(self) -> Mapping[str, SkillManifest]:
         """Return the manifest of every kit major the caller can see."""
-        majors = await anyio.to_thread.run_sync(visible_kit_majors)
+        majors = [
+            (kit.address, version)
+            for kit in (await self._catalog()).kits
+            for version in kit.kit.majors
+        ]
         manifests: dict[str, SkillManifest] = {}
         for address, version in majors:
             served = await self._skill(address, version)
@@ -152,11 +179,11 @@ class KitSkillProvider(SkillManifestProvider):
     async def read_file(self, resource: SkillFileResource) -> bytes:
         """Return a skill file's bytes and record what it delivered."""
         found = await self._skill_for_uri(str(resource.uri))
-        if found is None or found[1] not in found[0].skill.files:
+        if found is None or found[1] not in found[0].skill.content.entries:
             raise FileNotFoundError(f"Unknown skill file: {resource.uri}")
         served, file = found
         _record_read(served.skill, file)
-        return served.skill.files[file]
+        return await anyio.to_thread.run_sync(served.skill.read, file)
 
     # -----------------------------------------------------------------
     # Resources: targeted reads, listing per deployment
@@ -189,7 +216,7 @@ class KitSkillProvider(SkillManifestProvider):
             return SkillManifestResource(
                 uri=AnyUrl(uri),
                 name=f"{skill.path}/{_MANIFEST_FILE}",
-                description=f"File listing for {skill.name}",
+                description=f"File listing for {skill.kit.name}",
                 mime_type="application/json",
                 manifest=manifest,
             )
@@ -237,8 +264,8 @@ class KitSkillProvider(SkillManifestProvider):
         if not _listing_enabled():
             return []
         # Not FastMCP's listing: it rejects the whole catalog when one skill
-        # path is the parent of another, as for a company-wide kit named like
-        # a team. Their files stay distinct (see parse_file_uri).
+        # path is the parent of another, as for a kit named like a space.
+        # Their files stay distinct (see parse_file_uri).
         return [
             manifest.to_mcp_skill(path)
             for path, manifest in (await self.load_manifests()).items()
@@ -260,7 +287,7 @@ class KitSkillProvider(SkillManifestProvider):
             return None
         # skills/get is bound on the sessionless protocol only.
         selection_metrics.record_fetch(
-            kit=skill.key,
+            kit=skill.kit.key,
             version=skill.version,
             via="skills/get",
             session_id=None,

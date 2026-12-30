@@ -9,29 +9,25 @@ body, a top-level Markdown template and a shell script.
 import json
 import shutil
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from app import kits as kits_mod
-from app.skills import catalog as skills_catalog
+from app.kits import find_kit, read_kit, read_kit_outline
+from app.skills.catalog import kit_skill
 from app.skills_import import main, section_file_for
+from app.visibility import VisibleKit, folder_catalog
 
 _SAMPLE = Path(__file__).parent / "fixtures" / "skills" / "release-notes"
 
 
 @pytest.fixture()
-def kits_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """An empty kit catalog the kit read path is pointed at."""
-    root = tmp_path / "kits"
-    root.mkdir()
-    settings = SimpleNamespace(
-        kits_root=root, private_kits_root=tmp_path / "private"
-    )
-    monkeypatch.setattr("app.kits.get_settings", lambda: settings)
-    monkeypatch.setattr("app.private_kits.get_settings", lambda: settings)
-    skills_catalog.clear_cache()
-    return root
+def kits_root(tmp_path: Path) -> Path:
+    """An empty kit catalog."""
+    return tmp_path / "kits"
+
+
+def _kit(kits_root: Path) -> VisibleKit:
+    return find_kit("release-notes", folder_catalog(kits_root))
 
 
 def _import(kits_root: Path, *extra: str, source: Path = _SAMPLE) -> int:
@@ -44,7 +40,7 @@ def test_import_creates_a_loadable_kit(kits_root: Path) -> None:
     """
     assert _import(kits_root) == 0
 
-    outline = kits_mod.read_kit_outline("release-notes", "v1")
+    outline = read_kit_outline(_kit(kits_root), "v1")
     assert [(s["id"], s["always_load"]) for s in outline["sections"]] == [
         ("skill", True),
         ("references-style-guide", False),
@@ -70,7 +66,7 @@ def test_body_links_follow_renamed_files(kits_root: Path) -> None:
     """
     _import(kits_root)
 
-    body = kits_mod.read_kit("release-notes", "v1", sections=["skill"])
+    body = read_kit(_kit(kits_root), "v1", sections=["skill"])
     assert "[style guide](references-style-guide.md)" in body
 
 
@@ -80,14 +76,14 @@ def test_imported_kit_round_trips_as_a_skill(kits_root: Path) -> None:
     """
     _import(kits_root)
 
-    skill = skills_catalog.kit_skill("release-notes", "v1", subject=None)
+    skill = kit_skill(folder_catalog(kits_root), "release-notes", "v1")
     assert skill is not None
-    assert list(skill.files) == [
+    assert list(skill.content.entries) == [
         "SKILL.md",
         "references-style-guide.md",
         "template.md",
     ]
-    assert b"Group merged pull requests by theme." in skill.files["SKILL.md"]
+    assert b"Group merged pull requests by theme." in skill.read("SKILL.md")
 
 
 def test_import_reports_what_needs_review(
@@ -133,7 +129,7 @@ def test_import_adds_a_major_to_an_existing_kit(kits_root: Path) -> None:
     _import(kits_root)
 
     assert _import(kits_root, "--major", "v2") == 0
-    assert kits_mod.find_kit("release-notes").versions.keys() == {"v1", "v2"}
+    assert list(_kit(kits_root).kit.majors) == ["v1", "v2"]
 
 
 def test_folder_name_must_match_the_skill_name(
@@ -146,7 +142,24 @@ def test_folder_name_must_match_the_skill_name(
     shutil.copytree(_SAMPLE, misnamed)
 
     assert _import(kits_root, source=misnamed) == 1
-    assert list(kits_root.iterdir()) == []
+    assert not kits_root.exists()
+
+
+def test_quotes_in_the_text_survive(kits_root: Path, tmp_path: Path) -> None:
+    """
+    Ensure the written index.toml has a title and a summary as they were.
+    """
+    quoted = tmp_path / "release-notes"
+    quoted.mkdir()
+    (quoted / "SKILL.md").write_text(
+        "---\nname: release-notes\n"
+        'description: Say "hi" \\ ok\n---\n# He said "hi" \\ ok\n'
+    )
+
+    assert _import(kits_root, source=quoted) == 0
+    outline = read_kit_outline(_kit(kits_root))
+    assert outline["summary"] == 'Say "hi" \\ ok'
+    assert outline["sections"][0]["title"] == 'He said "hi" \\ ok'
 
 
 def test_files_mapping_to_one_section_are_rejected(

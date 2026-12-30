@@ -1,9 +1,7 @@
 # syntax=docker/dockerfile:1.7-labs
 # Build context is the repository ROOT — the releasable core is the server
-# plus the built web UI. The kit catalog is intentionally NOT copied in (it
-# is excluded by .dockerignore); supply it at runtime via a read/write
-# volume at /data/kits (the default QM_KITS_ROOT). The image can therefore be
-# published independently of any private kit content.
+# plus the built web UI. It contains no kits: they come from the sources of
+# spaces at runtime.
 #
 #   docker build -f server/Dockerfile . -t quartermaster
 #
@@ -36,8 +34,8 @@ WORKDIR /webui
 COPY webui/package.json webui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-# Build the static SPA. Runtime config is injected by the server at
-# /config.js, so the build is environment-agnostic — EXCEPT build identity
+# Build the static SPA. It asks the server for everything it must know, so the
+# build is environment-agnostic — EXCEPT build identity
 # (repo link + commit + build time), which is necessarily baked at build time
 # (module-github-link, module-release-metadata). Vite picks up VITE_* ARGs
 # automatically; each is optional and its UI element is hidden when unset.
@@ -59,6 +57,11 @@ WORKDIR /build
 
 # Install uv for fast, reproducible dependency resolution.
 RUN pip install --no-cache-dir uv==0.6.*
+
+# uv fetches the dependencies that are pinned to a git tag with git.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates git \
+    && rm -rf /var/lib/apt/lists/*
 
 # Copy only the dependency manifests first so Docker can cache this layer
 # independently of application code changes.
@@ -143,6 +146,13 @@ RUN /app/.venv/bin/sphinx-build -W -b html docs docs/_build/html
 # ---------------------------------------------------------------------------
 FROM python:3.14-slim AS final
 
+# The built-in runner reads the sources of spaces with git, which needs ssh for
+# addresses that start with ssh://.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends \
+       ca-certificates git openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+
 # Run as a non-root user for defence-in-depth. Give it a real home directory:
 # libraries that cache under $HOME (notably huggingface_hub and its xet
 # downloader, which write chunk caches + logs to ~/.cache/huggingface
@@ -168,13 +178,11 @@ COPY server/app/ /app/server/app/
 COPY --from=frontend /webui/dist /app/server/webui_dist
 COPY --from=docs /build/docs/_build/html /app/server/docs_dist
 
-# The kit catalog is supplied at runtime via a mounted volume. Create the
-# mount point and make /data writable by the non-root user so the
-# team rules, the app tokens and the client registry can be written there.
-RUN mkdir -p /data/kits && chown -R appuser:appuser /data
-ENV QM_KITS_ROOT=/data/kits
+# Everything the server keeps, such as the database with the kits of all
+# spaces: the mount point of a volume, writable by the non-root user.
+RUN mkdir -p /data && chown -R appuser:appuser /data
 ENV QM_CLIENT_REGISTRY_PATH=/data/client_registry.json
-ENV QM_APP_TOKENS_PATH=/data/app_tokens.json
+ENV QM_DATABASE_PATH=/data/quartermaster.db
 # Local metrics store (in-app dashboard, independent of OTEL) on the /data
 # volume so its rolling window survives container restarts.
 ENV QM_METRICS_LOCAL_DB_PATH=/data/metrics.db
@@ -206,9 +214,18 @@ ENV QM_APP_CHANNEL=$APP_CHANNEL
 
 ENV PATH="/app/.venv/bin:$PATH"
 
+# The kits of a source can be large texts. Give the memory of each back when it
+# goes: by default, glibc keeps it after a few syncs, and the server grows to
+# more than twice what it uses.
+ENV MALLOC_MMAP_THRESHOLD_=1048576
+
 EXPOSE 8000
 
-VOLUME ["/data/kits"]
+VOLUME ["/data"]
 
+# A runner always keeps a request open while it waits for work. Without a limit,
+# stopping would take until this ends, and Docker kills the server after ten
+# seconds.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", \
-     "--proxy-headers", "--forwarded-allow-ips=*"]
+     "--proxy-headers", "--forwarded-allow-ips=*", \
+     "--timeout-graceful-shutdown", "5"]

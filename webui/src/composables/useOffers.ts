@@ -1,29 +1,15 @@
-// The kits teams offer to each other, and which of the user's teams could
-// subscribe to them. Errors are thrown to the caller.
+// The kits that spaces offer to each other. Agents never hear of them.
 
 import { api } from '@/api'
-import type { Offer } from '@/types/offer'
-import type { OwnTeam } from '@/types/team'
+import type { Offer } from '@/types/subscription'
+import type { EntryRef } from './useKits'
 import { useLoading } from './useLoading'
 
 const { withLoading } = useLoading()
 
-/** Return every offer, the latest first. */
-export function getOffers(): Promise<Offer[]> {
-  return withLoading(api.get<Offer[]>('/api/offers'))
-}
+export const getOffers = () => withLoading(api.get<Offer[]>('/api/offers'))
 
-/** Return the major version a team of the user follows, if it subscribes. */
-export function versionOf(offer: Offer, team: string): string | undefined {
-  return offer.subscribed_by.find(({ id }) => id === team)?.version
-}
-
-/** Return the teams the user can give the latest version of an offered kit. */
-export function teamsToSubscribe(offer: Offer, teams: OwnTeam[]): OwnTeam[] {
-  return teams.filter(
-    ({ id, may_edit }) =>
-      may_edit &&
-      id !== offer.team.id &&
-      versionOf(offer, id) !== offer.latest_version
-  )
+/** Return the page to read an offered kit, before anybody subscribes. */
+export function offerRoute({ name, space }: EntryRef) {
+  return { name: 'offer', params: { space, name } }
 }

@@ -1,14 +1,15 @@
 # Quartermaster contract
 
 This page has the decisions that concern the server and the web UI together.
-Read it before you change the API, the authentication, the runtime
-configuration or the shared data types.
+Read it before you change the API, the authentication or the shared data types.
 If a change breaks a decision, update this page in the same pull request.
 
 The code follows these instruction kits: `stack-fastapi-vuetify`,
 `module-fastapi`, `module-api-design`, `module-auth-oidc`,
-`module-auth-oidc-python`, `module-auth-oidc-vue`, `module-vue-vuetify`,
-`module-runtime-config-spa` and `module-dev-auth-bypass`.
+`module-auth-oidc-python`, `module-auth-oidc-vue` and `module-vue-vuetify`.
+The sign-in comes from the library
+[turnstile](https://github.com/exhuma/turnstile), and spaces from the library
+[purveyor](https://github.com/exhuma/purveyor).
 
 ## Configuration
 
@@ -21,37 +22,53 @@ This section has only the rules that the code must follow.
   Invalid settings stop the startup.
 - OpenTelemetry reads its standard `OTEL_*` variables itself.
 - Some code runs before `Settings` exists, or without it.
-  It reads the environment directly: `QM_AUTH_DISABLED`, `QM_DEV_AUTH_ENABLED`,
-  `QM_WEBUI_DIST`, `QM_DOCS_DIST`, `QM_LOG_LEVEL`, `QM_LOG_CONFIG`,
-  `QM_APP_VERSION` and `QM_APP_CHANNEL`.
+  It reads the environment directly: `QM_WEBUI_DIST`, `QM_DOCS_DIST`,
+  `QM_LOG_LEVEL`, `QM_LOG_CONFIG`, `QM_APP_VERSION` and `QM_APP_CHANNEL`.
   `Settings` also reads `server/.env`, but this code does not.
   Start the server with `--env-file .env`, as in
   [Development](docs/developer/development.md#backend).
-- The build of the web UI reads variables with the prefix `VITE_`.
-  The server never reads them.
+- The build of the web UI reads variables with the prefix `VITE_`, only for its
+  version and the link to the source code.
+  One build runs with any configuration of the server.
 
-These settings concern the server and the web UI.
-The server puts them into `/config.js` ([Runtime config](#runtime-config-spa))
-or returns them from `GET /api/integration`:
+The web UI learns two things about the configuration at runtime:
 
-- `QM_RESOURCE_BASE_URL`: the public origin of the server.
-  The redirect addresses of the web UI, the OAuth metadata and the MCP address
-  come from it.
-- `QM_OIDC_ISSUER`: the identity provider that the web UI signs in at.
-  The server accepts only the tokens of this provider.
-- `QM_WEBUI_OIDC_CLIENT_ID` and `QM_MCP_CLIENT_ID`: the public client ids of the
-  web UI and of MCP clients.
-- `QM_OAUTH_SCOPES`: the scopes that the web UI requests, and that the server
-  tells MCP clients to request.
-- `QM_AUTH_DISABLED`: the web UI does not sign in, and the server accepts every
-  request.
-- `QM_COPILOT_AUTH_ENABLED`: the *Connect* page shows a guide for clients with
-  fixed headers.
+- `GET /auth/session` says whether somebody is signed in, and whether the server
+  runs without a sign-in (`fixed_user`).
+- `GET /api/integration` has the values for the setup of agents:
+  `QM_RESOURCE_BASE_URL`, `QM_OIDC_ISSUER`, `QM_MCP_CLIENT_ID` and
+  `QM_OAUTH_SCOPES`.
+
+## Database
+
+One SQLite file has the state of the sign-in, the spaces, their subscriptions
+and the files of all kits (`QM_DATABASE_PATH`).
+The libraries turnstile and purveyor own their tables, which start with
+`turnstile_` and `purveyor_`, and bring their migrations.
+All other tables belong to this application.
+Their migrations are in `app/migrations`, run after those of the libraries and
+can refer to their tables.
+A migration never imports from the application: it must do the same when the
+code has changed.
+The server runs all migrations at startup, before it answers the first request
+(`app.database`).
+A failed migration stops the startup.
+
+`QM_ENCRYPTION_KEY` protects the secrets in the database, such as sessions and
+the access tokens of sources.
+Each library gets its own key, derived from it (`app.keys`).
 
 ## Kit version resolution
 
 `resolve_kits` and `get_kit` serve one major version of each kit.
-The first rule that applies selects it (`app.kits.resolve_effective_version`):
+If the space of the caller holds a kit of another space at a major version
+([Offers and subscriptions](#offers-and-subscriptions)), the kit consists of
+this version only, for everything in this section.
+So the hold has priority over every pin, `version` and policy: the managers of
+the space decide what reaches its people.
+
+The first rule that applies selects the version
+(`app.kits.resolve_effective_version`):
 
 1. The `version` argument of `get_kit`.
 2. The pin of the caller: an entry in `pins` (`resolve_kits`), or `pin`
@@ -63,115 +80,233 @@ The first rule that applies selects it (`app.kits.resolve_effective_version`):
 
 - A pin of the caller has priority over the pin of a profile, also if its major
   version does not exist.
-- A pin to a major version that does not exist has no effect: rule 4 applies.
+- A pin to a major version that the caller does not have has no effect: rule 4
+  applies.
   The `version_note` of the kit names the pin.
+- A pin names a kit as `space/name` or by its bare name.
+  If both fit, `space/name` has priority.
+  A bare name that several visible kits have pins none of them, and `warnings`
+  names the candidates.
+- The files of the operator (`QM_VERSION_POLICY_FILE`, `QM_PIN_PROFILES_FILE`)
+  accept both forms too.
+  There, a bare name means every kit of this name.
 - `min_version` in `QM_VERSION_POLICY_FILE` raises a selection of rule 4 only.
 - In `resolve_kits`, a kit that is not served at its latest major version has a
   `version_note`, with or without a pin.
+  A held kit has none for newer versions: the agent cannot get them.
 - The server does not store the pins of callers.
   Callers send them with each call, from their prompt or from
   `.quartermaster.toml`.
 
 Pin profiles match the claims that `app.identity.current_claims()` returns:
 
-- for an access token: all claims
-- for a client with fixed headers: the user id claim and `azp`, both with the
-  client id
-- for an app token: the user id claim only
-- without authentication: `sub`
+- for an access token of the identity provider: all claims
+- for an app token, for the web UI and without a sign-in: none
 
-## Roles, teams and visibility
+## Roles
 
-**Roles** come from the caller's access token (`app.roles`).
+Roles come from the claims of the identity provider.
 `QM_ROLE_CLAIMS` lists the claim paths.
-The server stores roles only with app tokens.
-`app.authz` decides what a role allows:
+The database keeps the roles of the latest sign-in, for app tokens: these have
+the roles that their owner had then.
 
-- `QM_ADMIN_ROLE`: change the `catalog.toml` of company-wide kit layers, and list
-  and revoke all app tokens.
-  This role does not show the kits of teams.
-- `QM_EDITOR_ROLE`: change the `catalog.toml` of the caller's own teams.
-  Without a team, this role allows nothing.
-- The `role` of a layer: membership of that team.
-  It makes the kits of the team visible.
-- No roles, or malformed roles: read company-wide kits only.
-- With `QM_AUTH_DISABLED=true`, the local user has every role.
+- `QM_ADMIN_ROLE`: list and revoke all app tokens, manage the shared runners,
+  and appoint a manager for a space without one.
+  It shows no kits (`app.authz`).
+- `QM_SPACE_CREATOR_ROLES`: create spaces.
+- A role that is linked to a space has the permissions of the link.
+- With `QM_AUTH_DISABLED=true`, the local user is an admin.
 
-App tokens have the roles that their owner had at the latest sign-in, by the
-`iat` claim.
-A record without roles gives no rights.
+**Agents manage nothing.**
+Whoever sends a bearer token is an agent, whatever roles its user has.
+What changes something needs a person who is signed in to the web UI.
+What a kit or a prompt shows depends on the user and not on this difference.
 
-**Teams.**
-A kit layer with a `role` belongs to a team.
-The name of the layer is the team id, in lowercase kebab-case.
-If two company-wide layers have a kit of the same name, the last layer wins.
-The binding sections of the lower layers stay in the kit.
-The server never merges the layer of a team with another layer.
+## Kits and prompts of a caller
 
-**Visibility.**
-`app.visibility` decides what a caller sees.
-MCP tools, skills, the REST API and the metrics all use it.
-A caller sees these kits:
-
-- the kits of the company-wide layers
-- the kits of their teams
-- the kits that one of their teams subscribes to
-- their own private kits
-
+A caller gets the kits and prompts of the spaces in which they have the
+permission `read` ([Spaces](#spaces)), and the kits that these spaces
+[subscribe to](#offers-and-subscriptions).
+There are no others.
+`app.visibility` is the only place that decides this.
+MCP tools, skills, the REST API, the search, the metrics and the evaluation all
+use it.
 The server answers for a hidden kit exactly as for a kit that does not exist.
+Who has no kits at all gets `no_kits` from `resolve_kits`: a text for the user
+that says why, and what to do.
 
-**Kit addresses.**
-`team/name` always means the kit of that team.
-The name without a team belongs to the first of these kits:
+**Names.**
+`space/name` always means the kit of that space.
+The bare name works while exactly one visible kit has it.
+If several have it, the answer is an error that names the candidates as
+`space/name`: 409 in the REST API, an error in MCP.
+It names only what the caller sees.
+Lists contain the shortest name that works for the caller.
+Tools, pins and skill URIs accept both forms, and prompts have the same rules.
+In the REST API, `/api/kits/{name}?space={space}` is the full name.
 
-1. the caller's private kit
-2. the company-wide kit
-3. the kit of one of the caller's teams, in the order of the layers file
-4. a kit that these teams subscribe to, in the order of the layers file
+**One space, several sources.**
+Two sources of a space can have a kit of the same name.
+Then the first source in the order of the space counts, and the other kit is a
+problem of its source.
 
-A list contains each kit once.
-Tools, pins, skill URIs and the REST API accept both forms.
-The REST routes for shared kits (`/api/kits`) do not include private kits.
-These have their own routes under `/api/private-kits`.
+**`catalog.toml`** has the rules for the kits of a space (`app.catalog_rules`).
+A repository can have it in any folder.
+All of these files in a space count together.
 
-**Offers and subscriptions.**
-When a team offers a kit, nothing changes for the agents of other teams.
-An editor of another team subscribes that team to one major version.
-The members of that team then get this major version.
-This stops when the team unsubscribes or the owner withdraws the offer.
-A subscription to a kit that is not offered has no effect.
-
-Offers are for people, so only the REST API shows them:
-
-- `GET /api/offers`
-- the read routes of one kit under `/api/kits/layers/{team}/{name}`
-- `offers` in the answer of `/api/kit-suggestions`
-- the pages of a team under `/api/teams`
-
-MCP tools, skills and prompts never name an offer.
-
-**`catalog.toml`** at the root of a kit layer (`app.catalog_rules`) has these
-parts:
-
-- `mandatory`: kit addresses, as the audience of the layer sees them.
-- `[offer]`: a kit of the layer, with the day of the offer.
-- `[subscribe]`: `team/name`, with the major version.
+- `mandatory`: names of kits of this space.
+  They are mandatory for everybody who has `read`.
+- `[offer]`: a kit of this space, with the day of the offer.
+  `offer = "all"` offers every kit of the space, now and later.
+  An offer alone gives nobody the kit
+  ([Offers and subscriptions](#offers-and-subscriptions)).
 - `[domains.<id>]`: a domain with a `description`.
+  It belongs to this space: only the kits of this space can use it.
+  Lists contain the bare id, or `space/id` if several visible spaces have it.
 
-`[offer]` and `[subscribe]` have no effect in a company-wide layer.
-The server reads the file for each request.
-A malformed part counts as empty and adds a catalog warning, so a broken file
-offers nothing.
+A malformed part counts as empty.
 The server ignores a file of more than 256 KB.
-Changes through the API keep the comments and the format of the file.
+
+**Kits of other spaces.**
+A kit that comes through a subscription keeps the name `space/name` of its own
+space, and the rules for names apply to it.
+It is mandatory if its own space says so.
+Only the domains of its own space count for it.
+The subscriber gets nothing else of that space: no other kits, prompts, domains,
+members, problems or sources.
 
 **Broken kits.**
 The server never selects a kit that it cannot load.
 Examples are a malformed `index.toml` or `applicability.json`, one of more than
 256 KB, a missing section file, and a section file that is not UTF-8.
-Callers who see the layer get the kit in lists, with `broken` and the reason,
-and 409 for its content.
-For other teams, the kit does not exist.
+A source can have 2 MB of `catalog.toml`, `index.toml`, `applicability.json` and
+`eval-cases.yaml` files, in the order of their paths.
+A kit with a file beyond them is broken too, because it would lose its rules.
+Lists contain the kit with the reason in `error`, and its content answers 409.
+
+**Problems for authors** are shown at the source, to the managers of the space:
+broken kits and prompts, malformed parts of `catalog.toml`, unreadable
+`eval-cases.yaml` files, names that a space has twice, and names of kits and domains that it does not have.
+A kit at the top of a repository has no name, so it is a problem and no kit.
+Agents get warnings only about what changes their answer.
+
+**From a sync to the agents.**
+A sync takes effect as a whole, for every worker process in the same moment, or
+not at all (`app.spaces.content`).
+A request uses one state of all spaces for its whole answer.
+The files of a source are in the database and nowhere else.
+Each worker process keeps the text of the kits in memory.
+A script or another file of a kit is read when an agent asks for it.
+If a sync has changed or removed it since the agent loaded the kit, the answer
+is an error that says to load the kit again, never the file of another version.
+
+## Spaces
+
+A space is a group of people and what they share.
+The library purveyor has the rules (`app.spaces`).
+Its kits and prompts come from its sources.
+[Kits and prompts of a caller](#kits-and-prompts-of-a-caller) has what an agent
+gets of them.
+
+**Permissions.**
+A person has them as a member, through a linked role of the identity provider,
+or both.
+
+- `read`: the kits and prompts of the space reach the agents of this person.
+- `manage`: change the space and its people.
+  It does not include `read`.
+
+An admin has no permission in a space because of being an admin.
+A space that the caller has no permission in answers exactly like one that does
+not exist.
+
+**Who may do what.**
+
+- Everybody who is signed in creates spaces, unless `QM_SPACE_CREATOR_ROLES`
+  limits it to some roles.
+  The creator gets both permissions.
+- Managers invite people.
+  An invitation works once, for seven days, and gives its permissions only when
+  the person accepts it.
+- **Nobody gets `read` without agreeing.**
+  A manager can change what members may do, but only an invitation gives `read`
+  to somebody else.
+- **Only an admin who also manages the space links a role**, or changes or
+  removes a link.
+  A linked role puts the kits of the space into the agents of people who never
+  agreed to that.
+  Everybody who manages the space sees the links.
+- The role `*` in a link stands for everybody who is signed in.
+  The server links it itself in the space `default`, which it creates for
+  `QM_KITS_ROOT`, and links `manage` to the admin role there.
+- Managers add sources, and runners for the space.
+  Admins manage the shared runners, which work for every space that accepts
+  them.
+- A space always keeps a manager.
+  If none of them signed in for `QM_APP_TOKEN_MAX_ABSENCE_DAYS`, an admin can
+  appoint another user, who gets `manage` only.
+- Agents see the spaces of their user and the members.
+  They change nothing.
+
+The token of an invitation is a secret.
+It is in the body of requests, and in the part of the link after `#`, which
+browsers do not send.
+So it is never in an address that a server logs.
+
+**Sources and runners.**
+A source is a git repository, a GitLab server or a folder.
+Runners are programs that read sources and deliver their files, which the
+database keeps.
+They ask the server for work below `/api/runner`; the server never connects to
+them.
+[Sources and runners](docs/operator/sources.md) has the configuration.
+
+- Only the files that kits and prompts consist of arrive
+  (`app.spaces.runners.KIT_FILES`).
+- The API never returns the access token of a source.
+  It returns the token of a runner once, when a person creates it.
+- A space sees of a shared runner only what the space may use.
+- The server starts a runner of its own as a separate process, unless
+  `QM_BUILT_IN_RUNNER=false`.
+  With several worker processes, each starts one.
+  They are the same runner and share the work.
+
+## Offers and subscriptions
+
+A space offers kits to all others with `offer` in its `catalog.toml`.
+A manager of another space subscribes this space to them, and then its readers
+get these kits.
+The server stores subscriptions (`app.spaces.subscriptions`), but offers only
+in the files.
+
+- **What a space takes.**
+  Everything that the other space offers, now and later, or single kits.
+  Each kit can be held at a major version.
+  Without a hold, it follows new major versions.
+- **Several ways.**
+  A caller in several subscribing spaces has the major versions of all of them.
+  Whoever has `read` in the offering space has all of that space, whatever a
+  subscription holds.
+- **No chains.**
+  A space can offer only its own kits, and its `mandatory` can name only these.
+  Prompts cannot be offered.
+- **Who sees offers.**
+  Everybody who is signed in to the web UI sees which spaces offer kits, and
+  can read these kits before subscribing.
+  For agents, an offer that none of the caller's spaces took does not exist: it
+  is in no answer, error, warning or number.
+- **Who sees subscriptions.**
+  Everybody in the subscribing space sees them, and its managers change them.
+  The managers of the offering space see the names of the subscribing spaces,
+  and nothing else of them.
+- **When a kit is no longer there.**
+  The space ends the offer, loses the kit or the held major version, or is
+  deleted: from the next request on, agents do not get the kit.
+  The server never replaces a held version by another one.
+  The subscription stays and says what is missing, until a manager changes it.
+  It works again when the kit is back.
+  The server does not say if the other space was deleted or only offers nothing.
+- **Deleting a space** ends its own subscriptions.
 
 ## Caller context
 
@@ -179,10 +314,8 @@ For other teams, the kit does not exist.
 work is about, who it is for and its field.
 A major version of a kit can name domains with `domains = [...]` in
 `instructions/index.toml`.
-The `catalog.toml` files declare these domains.
-The layers merge in order, so a later layer can define a domain again.
-A kit that a team subscribes to brings its own domains.
-It never changes a domain that the caller's own layers declare.
+The `catalog.toml` files of the kit's space declare these domains.
+Another space can have a domain of the same id: this is a different domain.
 
 With a context, the server leaves out the kits that are made only for other
 domains, also mandatory kits.
@@ -194,7 +327,7 @@ These rules decide if a context fits a domain (`app.domain_matching`):
    The list of everyday fields is fixed.
    `QM_DOMAIN_MIN_SCORE` is the limit.
 2. The fit is clear only from `QM_DOMAIN_SURE_SCORE` on.
-3. The fit is also not clear if another domain is closer by more than
+3. The fit is also not clear if another domain of the space is closer by more than
    `QM_DOMAIN_MAX_GAP`.
    Such a distant domain fits only from `QM_DOMAIN_SURE_SCORE` on.
    Its kits come after the other kits, unless an LLM changed the order.
@@ -279,8 +412,9 @@ The server announces the extension and the `resources` capability.
 `resources/read` exists on all protocol versions.
 
 - **URI.**
-  `skill://v<N>/<kit>/<file>`, or `skill://v<N>/<team>/<kit>/<file>` for a kit
-  with the address `team/name`.
+  `skill://v<N>/<kit>/<file>`, or `skill://v<N>/<space>/<kit>/<file>` with
+  the full name.
+  `resolve_kits` and the lists contain the shortest one that works.
   `<file>` is `SKILL.md` or `<section-id>.md`.
   The name of the skill is the name of the kit.
   `skill://v<N>/<kit>/_manifest` is a JSON list of the files, for clients
@@ -292,7 +426,7 @@ The server announces the extension and the `resources` capability.
   Other causes are an invalid `applicability.json`, a section with the id
   `SKILL` that is not `always_load`, more than 512 files, and more than 16 MiB.
 - **`SKILL.md`.**
-  The server generates it from the merged kit, as for `get_kit`.
+  The server generates it from the kit, as for `get_kit`.
   - The frontmatter has this order: `name`, `description`, `metadata.version`
     (`v<N>`) and `metadata.requires-tools`.
     `description` is the summary from `index.toml`, with at most 1024
@@ -311,11 +445,13 @@ The server announces the extension and the `resources` capability.
   The digest of a file is `sha256:<hex>` of its bytes, and the size is their
   number.
   The same content always gives the same digest.
-  The server keeps generated skills in memory until a source file changes, so
-  the next request gets a changed kit.
+  The server keeps generated skills in memory.
+  After a sync, the next request gets the changed kit.
 - **Visibility.**
   A URI of a hidden kit does not exist for the caller: `skills/get` fails with
   `-32602`, and `resources/read` with "Resource not found".
+  A URI with an ambiguous bare name fails with `-32602`, and the message names
+  the candidates.
 - **Lists.**
   With `QM_SKILLS_LISTING=none`, `skills/list` and `resources/list` contain no
   kit.
@@ -341,6 +477,10 @@ The server announces the extension and the `resources` capability.
 `GET /api/openapi.json` is the OpenAPI document, and `/api/docs` shows it.
 Both are public.
 
+- **Runners.**
+  `/api/runner` is the interface of purveyor for runners, with its own media
+  type, errors and version.
+  Nothing else in this section applies to it.
 - **Media type.**
   Each request must send `Accept: application/vnd.instructions+json; v=1`.
   The server answers 406 to a request without it, also for `application/json`
@@ -357,16 +497,27 @@ Both are public.
   Collections and resources alternate, without verbs and file extensions.
 - **`POST`** that creates a resource answers 201, with its address in
   `Location`.
-  `POST /api/kit-suggestions` creates nothing and answers 200.
-  It takes the context in the body, because the context must not get into
-  addresses and logs.
+  `POST /api/kit-suggestions` and `POST /api/invitation-previews` create nothing
+  and answer 200.
+  They take the context and the token of the invitation in the body, because
+  these must not get into addresses and logs.
 - **`DELETE`** answers 204 without a body, also if the resource does not exist.
-- **Lists of a team.**
-  The mandatory kits, offers and subscriptions of `/api/teams/{id}`, and the
-  mandatory kits of `/api/company-catalog`, use `PUT` and `DELETE`.
-  `PUT` answers 201 if it changed the list, else 200.
-  `DELETE` answers 200.
-  Both return the new state of the page.
+- **Linked roles** of a space have the address
+  `/api/spaces/{space}/roles?role=<name>`, because the name of a role can contain
+  slashes.
+- **Subscriptions** have the address
+  `/api/spaces/{space}/subscriptions/{provider}`, with the short name of the
+  other space.
+  `PUT` creates one (201) or replaces it as a whole (200).
+  `GET /api/spaces/{space}/subscribers` has the names of the spaces that
+  subscribe to `{space}`.
+- **Offered kits.**
+  `GET /api/offers` lists them by space.
+  `offered=true` makes the routes below `/api/kits/{name}` read a kit as its
+  space offers it.
+  Both answer 403 to agents.
+- **Order of sources.**
+  `PUT /api/spaces/{space}/source-order` replaces it as a whole.
 - **`PATCH`** does not exist.
   If you add it, use JSON Merge Patch (RFC 7386) with the vendor media type, and
   write the decision here first.
@@ -377,21 +528,24 @@ Both are public.
   job is complete.
   Jobs are in the memory of one process.
   They do not survive a restart.
+  `POST /api/spaces/{space}/sources/{id}/syncs` answers 202 with the source.
+  Its `activity` and `last_status` show the progress.
 - **Rights.**
   403 means that the caller sees the resource but may not change it.
   404 means that the resource does not exist or that the caller may not see it,
   also for a write.
+  `DELETE` in a space answers 204 in this case.
 - **Client identification.**
-  A client that is not a browser must register its `User-Agent` with
-  `POST /api/clients`.
-  Without it, `/api` answers 403 and names this route.
+  The `User-Agent` of a client that is not a browser must be registered.
+  A person does that on the *Connect* page.
+  Without it, `/api` answers 403 and names this page.
   This identifies clients.
   It is not access control.
 - **Limits.**
-  A caller can create 10 app tokens in one minute, and an address can register
-  20 clients in one minute.
+  An address can register 20 clients in one minute.
   More requests get 429 with `Retry-After`.
-- **Errors** are `{"detail": "..."}`.
+- **Errors** are `{"detail": "..."}`, and `{"code": "...", "message": "..."}`
+  below `/auth`.
   If the request does not match the schema, the server answers 422 and `detail`
   is a list.
 
@@ -399,10 +553,10 @@ Both are public.
 | --- | --- |
 | 400 | An invalid name in the address |
 | 401 | No valid credential |
-| 403 | No right, a read-only layer or an unknown client |
+| 403 | No right, an agent, a request of another website or an unknown client |
 | 404 | Does not exist, or is hidden from the caller |
 | 406 | The media type is missing |
-| 409 | Conflict, a broken kit or a malformed `catalog.toml` |
+| 409 | Conflict, a name that several kits have, or a broken kit |
 | 422 | Invalid content |
 | 429 | Too many requests |
 | 503 | The identity provider does not answer |
@@ -412,59 +566,60 @@ Both are public.
 - **Provider.**
   The server accepts any OpenID Connect provider with a discovery document and
   JWT access tokens.
-  There is no `/auth/exchange` endpoint and no code for one provider only.
+  There is no code for one provider only.
 - **Protected paths.**
   `/api` and `/kits` need a credential.
+  Below `/api/runner`, this is the token of a runner, which purveyor checks.
+  This token opens nothing else, and no other credential opens `/api/runner`.
   `/metrics` needs an app token, unless `QM_METRICS_ALLOW_ANONYMOUS=true`.
-  These paths are public: the web UI, `/config.js`, `/changelog.json`, `/docs`,
+  These paths are public: the web UI, `/auth`, `/changelog.json`, `/docs`,
   `/api/docs`, `/api/openapi.json`, the health probes and `/.well-known/`.
-- **Access tokens.**
-  `JWTAuthMiddleware` checks RS256 and ES256 tokens with the signing keys of the
-  provider.
-  It finds the keys through the discovery document and loads new keys when the
-  provider changes them.
-  A token must have the correct `iss` and `aud`, a valid `exp` and the user id
-  claim.
-  If the server cannot check a token because the provider does not answer, it
-  answers 503.
+- **One place for all callers.**
+  `CallerMiddleware` asks the library who sends a request, and puts the answer
+  into the context (`app.identity`).
+  REST routes and MCP tools read it from there.
+  The MCP endpoint is a mounted ASGI application, so a dependency of a FastAPI
+  route cannot protect it.
+- **Web UI.**
+  The server signs the user in with the authorization code flow and PKCE, as a
+  confidential client.
+  The browser gets the cookie of a session and never sees a token.
+  The routes are below `/auth`.
+- **Requests that change something** need the header `X-CSRF-Protection: 1` and
+  must come from the server's own web UI.
+  Otherwise the server answers 403.
+- **End of a session.**
+  A 401 means that the session is over: the web UI asks the user to sign in
+  again.
+  A 503 means that the provider does not answer: the web UI offers to try again
+  and signs nobody out.
+- **Agents** send `Authorization: Bearer` with an access token of the provider or
+  with an app token.
+  An access token must have the correct `iss` and `aud`, a valid `exp` and the
+  user id claim.
+  The 401 of `/kits` and `/api` names the discovery document for MCP clients
+  (`resource_metadata`).
+- **Provider outage.**
+  If the server cannot check an access token because the provider does not
+  answer, it answers 503.
   A 401 would tell the client to sign in again, which does not help.
-- **Why middleware.**
-  The MCP endpoint is a mounted ASGI application, not a FastAPI route.
-  Therefore a route dependency cannot protect it.
-- **Fixed headers.**
-  With `QM_COPILOT_AUTH_ENABLED=true`, the server also accepts `X-Client-Id` and
-  `X-Client-Secret`.
-  It checks them at the provider with the `client_credentials` grant.
-  If the provider does not answer, the server answers 503.
-- **Sign-in in the web UI.**
-  The browser uses the authorization code flow with PKCE (S256).
-  The client is public and never has a client secret.
-- **Tokens in the web UI.**
-  `oidc-client-ts` keeps the tokens in `sessionStorage`.
-  They end with the browser tab, and tabs do not share them.
-  This is a decision: a short life of the tokens is more important than one
-  sign-in for all tabs.
-  The web UI renews its token without a new sign-in.
-  After a 401, it sends the user to the provider once.
-  If the next answer is also 401, it shows an error, so that it cannot redirect
-  forever.
 - **App tokens.**
-  The server creates them, stores only their hash and binds them to the user.
-  They are the password for HTTP Basic on `/metrics`, with any username.
-  They are also bearer tokens for `/api` and `/kits`.
+  A person creates them in the web UI.
+  The server stores only their hash.
+  They are also the password for HTTP Basic on `/metrics`, with any username.
   The server rejects an app token when its owner did not sign in for
   `QM_APP_TOKEN_MAX_ABSENCE_DAYS`.
-  An app token cannot create another app token.
-  Admins list and revoke all app tokens with `GET /api/admin/app-tokens` and
-  `DELETE /api/admin/app-tokens/{id}`.
-- **Bypass for development.**
-  Two settings control it, and both are off by default.
-  `QM_DEV_SHARED_SECRET` makes the server accept HS256 tokens.
-  `QM_DEV_AUTH_ENABLED` adds the routes `/auth/dev/*` that create them.
-  Never set them in production.
-- **No authentication.**
-  `QM_AUTH_DISABLED=true` removes all checks, also the client identification.
-  Every caller is the user `local` with every role.
+  Admins list and revoke all app tokens.
+- **Users** have an id of the server.
+  It belongs to the pair of `QM_OIDC_ISSUER` and the user id claim.
+  Memberships in spaces belong to this id.
+- **No sign-in.**
+  With `QM_AUTH_DISABLED=true`, everybody is the user `turnstile:fixed-user`,
+  an admin, and clients need no registration.
+  Agents still manage nothing.
+  The server answers only under `localhost` and the host name in
+  `QM_RESOURCE_BASE_URL`, so that another website cannot reach it through the
+  browser of a user.
 
 ## Shared data types
 
@@ -475,19 +630,3 @@ object.
 Therefore, change the interface and the server in the same pull request.
 Do not generate types from the OpenAPI document before the server declares its
 response models.
-
-(runtime-config-spa)=
-## Runtime config (SPA)
-
-One build of the web UI runs with any configuration.
-The server creates `/config.js` from `Settings`, and this file sets
-`window.__APP_CONFIG__`.
-In development the file is empty, and the web UI uses the `VITE_*` values of the
-build.
-
-`/config.js` contains only public values: the address of the provider, the
-client id, the redirect addresses, the scopes, the base address of the API, and
-`authDisabled`.
-The bypass for development is not in it.
-Only a build with the Vite development server can use this bypass, so the
-runtime configuration cannot turn it on.

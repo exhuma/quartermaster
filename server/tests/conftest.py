@@ -2,34 +2,46 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
-# The kit catalog is external and QM_KITS_ROOT is required (no in-repo
-# fallback). app.main builds the app, which
-# needs QM_KITS_ROOT, at import time, so provide a throwaway catalog dir for
-# the whole session before any test module imports the app. Individual
-# tests still override QM_KITS_ROOT via monkeypatch as needed.
-os.environ.setdefault(
-    "QM_KITS_ROOT", tempfile.mkdtemp(prefix="quartermaster-test-kits-")
-)
-# create_app() refuses to start on invalid settings, so the session needs a
-# minimal valid configuration (placeholder IdP; nothing contacts it).
+from app import session_ledger
+from app.config import get_settings
+from app.database import prepare_database
+from tests.catalogs import Spaces, signed_in
+from tests.space_people import Person
+
+# app.main builds the app at import time and refuses invalid settings, so the
+# session needs a minimal valid configuration (placeholder IdP; nothing contacts
+# it).
 os.environ.setdefault("QM_OIDC_ISSUER", "https://auth.example.test")
 os.environ.setdefault("QM_OIDC_AUDIENCE", "test")
+os.environ.setdefault("QM_OIDC_CLIENT_ID", "quartermaster-web")
+os.environ.setdefault("QM_OIDC_CLIENT_SECRET", "s3cret")
+os.environ.setdefault(
+    "QM_ENCRYPTION_KEY", base64.urlsafe_b64encode(bytes(32)).decode()
+)
+os.environ.setdefault(
+    "QM_DATABASE_PATH", f"{tempfile.mkdtemp(prefix='quartermaster-test-')}/db"
+)
 os.environ.setdefault("QM_RESOURCE_BASE_URL", "http://localhost:8000")
+# It is a process of its own, and asks a port that no test serves.
+os.environ.setdefault("QM_BUILT_IN_RUNNER", "false")
 
 
 _SIGNING_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -53,9 +65,8 @@ class FakeProvider:
         keys = {"keys": [{**jwk, "use": "sig", "kid": "key-1"}]}
         oauth = f"{origin}/{TENANT}/oauth2/v2.0"
         connect = f"{self.keycloak}/protocol/openid-connect"
-        # What the next client_credentials request gets: status and body.
-        self.token_response: tuple[int, dict[str, Any]] = (401, {})
-        self.token_requests: list[str] = []
+        # What the next request for tokens gets.
+        self.tokens: dict[str, str] = {}
         self.documents: dict[str, dict[str, Any]] = {
             f"/{TENANT}/v2.0/.well-known/openid-configuration": {
                 "issuer": self.entra,
@@ -74,6 +85,31 @@ class FakeProvider:
             },
             "/realms/acme/protocol/openid-connect/certs": keys,
         }
+
+    def person(self, client: TestClient, **claims: Any) -> dict[str, str]:
+        """
+        Sign a user in at the application, as their browser would.
+
+        :param client: A client of the application.
+        :param claims: Claims of their token, as for :meth:`keycloak_token`.
+        :returns: The headers their browser sends from then on.
+        """
+        login = client.get("/auth/login", follow_redirects=False)
+        asked = parse_qs(urlsplit(login.headers["location"]).query)
+        own = {"aud": asked["client_id"][0], "nonce": asked["nonce"][0]}
+        self.tokens = {
+            "access_token": self.keycloak_token(**claims),
+            "id_token": self.keycloak_token(**{**claims, **own}),
+            "refresh_token": "refresh",
+        }
+        back = client.get(
+            "/auth/callback",
+            params={"code": "code", "state": asked["state"][0]},
+            headers={"Cookie": login.headers["set-cookie"].partition(";")[0]},
+        )
+        assert back.status_code == 200, back.text
+        cookie = back.headers["set-cookie"].partition(";")[0]
+        return {"Cookie": cookie, "X-CSRF-Protection": "1"}
 
     @staticmethod
     def sign(claims: dict[str, Any], key: Any = _SIGNING_KEY) -> str:
@@ -120,8 +156,18 @@ class FakeProvider:
 
 
 @pytest.fixture
-def provider() -> Iterator[FakeProvider]:
-    """Run a :class:`FakeProvider` on a local port."""
+def provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[FakeProvider]:
+    """
+    Run a :class:`FakeProvider` on a local port, with an empty database.
+
+    The application creates the database when it starts to serve, which a
+    ``TestClient`` outside of a ``with`` block never does.
+    """
+    database = tmp_path / "database" / "quartermaster.db"
+    monkeypatch.setenv("QM_DATABASE_PATH", str(database))
+    prepare_database(database)
 
     class Handler(BaseHTTPRequestHandler):
         def _send(self, status: int, body: dict[str, Any]) -> None:
@@ -135,8 +181,8 @@ def provider() -> Iterator[FakeProvider]:
 
         def do_POST(self) -> None:
             length = int(self.headers["Content-Length"])
-            idp.token_requests.append(self.rfile.read(length).decode())
-            self._send(*idp.token_response)
+            self.rfile.read(length)
+            self._send(200, idp.tokens)
 
         def log_message(self, *_args: object) -> None:
             """Keep the test output clean."""
@@ -150,28 +196,41 @@ def provider() -> Iterator[FakeProvider]:
 
 
 @pytest.fixture()
+def spaces(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Spaces]:
+    """Spaces with sources, and somebody who reads them all calling."""
+    database = tmp_path / "database" / "quartermaster.db"
+    monkeypatch.setenv("QM_DATABASE_PATH", str(database))
+    monkeypatch.setenv("QM_EMBEDDINGS_ENABLED", "false")
+    get_settings.cache_clear()
+    prepare_database(database)
+    session_ledger.reset_for_tests()
+    with signed_in():
+        yield Spaces(tmp_path / "sources")
+    get_settings.cache_clear()
+
+
+@pytest.fixture()
 def full_app(
     tmp_path: Path, provider: Any, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[FastAPI]:
-    """The production application over empty catalogs."""
-    (tmp_path / "kits").mkdir()
-    (tmp_path / "prompts").mkdir()
+    """The production application without any spaces."""
     for key, value in {
         "OIDC_ISSUER": provider.keycloak,
         "OIDC_AUDIENCE": "quartermaster",
-        "KITS_ROOT": str(tmp_path / "kits"),
-        "PRIVATE_KITS_ROOT": str(tmp_path / "private-kits"),
-        "PROMPTS_ROOT": str(tmp_path / "prompts"),
-        "PRIVATE_PROMPTS_ROOT": str(tmp_path / "private-prompts"),
-        "APP_TOKENS_PATH": str(tmp_path / "tokens.json"),
         "METRICS_LOCAL_DB_PATH": str(tmp_path / "metrics.db"),
+        "CLIENT_REGISTRY_PATH": str(tmp_path / "clients.json"),
         "EMBEDDINGS_ENABLED": "false",
         "WEBUI_DIST": "/nonexistent",
     }.items():
         monkeypatch.setenv(f"QM_{key}", value)
-    from app.config import get_settings
     from app.main import create_app
 
     get_settings.cache_clear()
     yield create_app()
     get_settings.cache_clear()
+
+
+@pytest.fixture()
+def person(full_app: FastAPI, provider: Any) -> Callable[..., Person]:
+    """``person(name, *roles)`` signs somebody in."""
+    return lambda name, *roles: Person(full_app, provider, name, *roles)

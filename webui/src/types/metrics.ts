@@ -1,5 +1,7 @@
 // The payloads of server/app/routers/metrics.py, as far as the UI uses them.
 
+import type { EntryName } from './kit'
+
 export type MetricsWindow = '24h' | '7d' | '30d'
 
 /** Size of one time bucket. */
@@ -15,9 +17,8 @@ export interface MetricsMeta {
   store_enabled: boolean
 }
 
-/** Use of one kit. Kits of the catalog nobody used are listed with zeros. */
-export interface KitSelection {
-  kit: string
+/** Use of one kit. Kits of the user that nobody used are listed with zeros. */
+export interface KitSelection extends EntryName {
   /** How often a search suggested the kit. */
   offered: number
   /** How often an agent opened it. */
@@ -86,7 +87,7 @@ export interface MetricsOverview {
   tool_latency: ToolLatency[]
 }
 
-/** Use of each version of one kit (GET /api/kits/{name}/version-adoption). */
+/** Use of each version of one kit (`/api/kits/{name}/version-adoption`). */
 export interface KitVersionAdoption {
   meta: MetricsMeta & { kit: string; available_versions: string[] }
   granularity: MetricsGranularity

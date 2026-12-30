@@ -15,6 +15,7 @@ from collections.abc import Callable
 from app.eval.jobs import EvalJob, EvalJobStore
 from app.eval.runner import run_resolution_eval
 from app.identity import current_sub
+from app.visibility import visible_catalog
 
 VALID_CASE_SETS = ("catalog", "authored", "all")
 
@@ -46,7 +47,9 @@ def start_resolution_eval(cases: str = "all", limit: int = 0) -> EvalJob:
     def _work() -> None:
         _store.mark_running(job.id)
         try:
-            report = run_resolution_eval(which=cases, limit=limit)
+            report = run_resolution_eval(
+                visible_catalog(), which=cases, limit=limit
+            )
         except Exception as exc:  # noqa: BLE001 - surface as a failed job
             _store.mark_failed(job.id, str(exc))
         else:

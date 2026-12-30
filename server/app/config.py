@@ -9,7 +9,6 @@ import os
 import tomllib
 from collections.abc import Mapping
 from functools import lru_cache
-from itertools import combinations
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
@@ -19,6 +18,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
+    SecretStr,
     StringConstraints,
     ValidationError,
     computed_field,
@@ -26,200 +26,6 @@ from pydantic import (
     model_validator,
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
-
-from app.catalog_rules import validate_team_id
-from app.roles import parse_claim_path
-
-
-class KitLayerConfig(BaseModel):
-    """
-    Configuration for a single named kit layer.
-
-    Layers are ordered base → overlay (first entry = lowest priority).
-    A kit name present in multiple layers is owned entirely by the
-    highest-priority layer that contains it (kit-level shadowing), except
-    for sections the base layer marks ``binding = true`` — those always
-    appear in the merged kit even when shadowed.
-
-    :param name: URL-safe identifier, e.g. ``"company"`` or ``"team-local"``.
-        Used as the layer path segment in ``/api/kits/layers/{name}``.
-    :param path: Local filesystem path to the kit catalog root for this layer.
-    :param readonly: When true, changes of this layer's ``catalog.toml`` are
-        rejected with HTTP 403.
-    :param readonly_rest: The same setting under another name, which wins over
-        :attr:`readonly` when set.
-    :param role: Token role that makes a caller a member of the team this
-        layer belongs to. ``None``: the layer is company-wide. A layer with
-        a role is a team's catalog and its name is the team id.
-    :param title: Display name of the team (default: the layer name).
-    :param source_url: Link to the git repository a read-only team catalog
-        comes from.
-    """
-
-    name: str
-    path: Path
-    readonly: bool = False
-    readonly_rest: bool | None = None
-    role: str | None = None
-    title: str | None = None
-    source_url: str | None = None
-
-    @property
-    def company_wide(self) -> bool:
-        """Whether the layer belongs to no team (it has no role)."""
-        return self.role is None
-
-    @property
-    def rest_readonly(self) -> bool:
-        """Effective read-only state for the REST surface."""
-        return (
-            self.readonly if self.readonly_rest is None else self.readonly_rest
-        )
-
-
-def load_layers_from_toml(
-    file_path: Path, *, kits: bool = True
-) -> list[KitLayerConfig]:
-    """
-    Parse an ordered list of kit layers from a TOML config file.
-
-    The file lists layers base → overlay as an array of tables::
-
-        # /data/layers.toml
-        [[layer]]
-        name = "company"
-        path = "company-kits"   # relative → resolved against this file's dir
-        readonly = true         # its catalog.toml is changed at its source
-
-        [[layer]]
-        name = "design"          # a team's catalog: the name is the team id
-        path = "/data/design-kits"
-        role = "team-design"     # token role of the team's members
-        title = "Design team"    # optional display name
-        source_url = "https://git.example.com/design/kits"  # optional
-
-    ``role``, ``title`` and ``source_url`` are for kit layers only
-    (*kits* false, for prompt layers, rejects them). A layer with a role
-    has a lowercase kebab-case name; a layer without one is company-wide.
-
-    Relative ``path`` values are resolved against the **directory of the
-    TOML file** (not the process CWD), so a self-contained
-    ``layers.toml`` plus sibling catalog directories is portable. Absolute
-    paths are used as-is.
-
-    :param file_path: Path to the layers TOML file.
-    :param kits: Whether the file lists kit layers (teams allowed).
-    :returns: Ordered, non-empty list of :class:`KitLayerConfig`.
-    :raises FileNotFoundError: If *file_path* does not exist.
-    :raises ValueError: If the document is malformed or defines no layers, or
-        a team's folder overlaps another layer's.
-    """
-    if not file_path.exists():
-        raise FileNotFoundError(
-            f"QM_KIT_LAYERS_FILE points at a missing file: {file_path}"
-        )
-    try:
-        raw = tomllib.loads(file_path.read_text(encoding="utf-8"))
-    except tomllib.TOMLDecodeError as exc:
-        raise ValueError(
-            f"Kit layers file {file_path} is not valid TOML: {exc}"
-        ) from exc
-
-    entries = raw.get("layer")
-    if not isinstance(entries, list) or not entries:
-        raise ValueError(
-            f"Kit layers file {file_path} must define at least one "
-            f"[[layer]] entry"
-        )
-
-    base_dir = file_path.resolve().parent
-    layers: list[KitLayerConfig] = []
-    seen_names: set[str] = set()
-    for pos, entry in enumerate(entries):
-        if not isinstance(entry, dict):
-            raise ValueError(
-                f"Kit layers file {file_path}: [[layer]] #{pos} must be a table"
-            )
-        name = str(entry.get("name", "")).strip()
-        path_str = str(entry.get("path", "")).strip()
-        readonly = bool(entry.get("readonly", False))
-        readonly_rest = (
-            bool(entry["readonly_rest"]) if "readonly_rest" in entry else None
-        )
-        if not name or not path_str:
-            raise ValueError(
-                f"Kit layers file {file_path}: [[layer]] #{pos} must set "
-                f"both 'name' and 'path'"
-            )
-        if name in seen_names:
-            raise ValueError(
-                f"Kit layers file {file_path}: duplicate layer name {name!r}"
-            )
-        seen_names.add(name)
-        team = _team_fields(entry, name, kits, f"{file_path}: [[layer]] #{pos}")
-        layer_path = Path(path_str)
-        if not layer_path.is_absolute():
-            layer_path = (base_dir / layer_path).resolve()
-        layers.append(
-            KitLayerConfig(
-                name=name,
-                path=layer_path,
-                readonly=readonly,
-                readonly_rest=readonly_rest,
-                **team,
-            )
-        )
-    _require_teams_apart(layers, file_path)
-    return layers
-
-
-def _overlap(one: Path, other: Path) -> bool:
-    """Return whether two folders are the same or one lies in the other,
-    symbolic links followed."""
-    one, other = one.resolve(), other.resolve()
-    return one.is_relative_to(other) or other.is_relative_to(one)
-
-
-def _require_teams_apart(layers: list[KitLayerConfig], file_path: Path) -> None:
-    """
-    Check that no folder of a team overlaps the folder of another layer.
-
-    Who may see a file is decided by the layer it is reached through, so in
-    overlapping folders one team's files would be open to others. Company-wide
-    layers may overlap: everybody sees them all.
-
-    :raises ValueError: Naming the first two layers that do.
-    """
-    for a, b in combinations(layers, 2):
-        if not (a.company_wide and b.company_wide) and _overlap(a.path, b.path):
-            raise ValueError(
-                f"Kit layers file {file_path}: the folders of the layers "
-                f"{a.name!r} and {b.name!r} overlap ({a.path} and {b.path}). "
-                f"A layer with a 'role' needs a folder of its own, neither "
-                f"inside another layer's nor around it."
-            )
-
-
-def _team_fields(
-    entry: dict[str, Any], name: str, kits: bool, where: str
-) -> dict[str, str]:
-    """Validate and return the team keys of a ``[[layer]]`` entry."""
-    given = {k: entry[k] for k in ("role", "title", "source_url") if k in entry}
-    if not given:
-        return {}
-    if not kits:
-        raise ValueError(
-            f"Layers file {where}: {', '.join(given)} are for kit layers only"
-        )
-    for key, value in given.items():
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"{where}: {key!r} must be a non-empty string")
-    if "role" in given:
-        validate_team_id(name, f"{where}: layer name (a team id)")
-    url = given.get("source_url")
-    if url is not None and urlparse(url).scheme not in ("http", "https"):
-        raise ValueError(f"{where}: 'source_url' must be an http(s) URL")
-    return {k: v.strip() for k, v in given.items()}
 
 
 def load_version_policy_from_toml(
@@ -424,7 +230,7 @@ def load_pin_profiles_from_toml(file_path: Path) -> list[PinProfile]:
 # Server package root (server/), used for dev-only default data paths.
 _SERVER_ROOT = Path(__file__).resolve().parents[1]
 _CLIENT_REGISTRY_DEFAULT = _SERVER_ROOT / "var" / "client_registry.json"
-_APP_TOKENS_DEFAULT = _SERVER_ROOT / "var" / "app_tokens.json"
+_DATABASE_DEFAULT = _SERVER_ROOT / "var" / "quartermaster.db"
 # Built web-UI assets. Empty/missing → the SPA is simply not served (the
 # API and MCP still work); the Docker image points this at the built dist.
 _WEBUI_DIST_DEFAULT = _SERVER_ROOT / "webui_dist"
@@ -434,22 +240,40 @@ _WEBUI_DIST_DEFAULT = _SERVER_ROOT / "webui_dist"
 _DOCS_DIST_DEFAULT = _SERVER_ROOT / "docs_dist"
 _EMBEDDINGS_CACHE_DEFAULT = _SERVER_ROOT / "var" / "embeddings"
 _METRICS_LOCAL_DB_DEFAULT = _SERVER_ROOT / "var" / "metrics.db"
-_PRIVATE_KITS_DEFAULT = _SERVER_ROOT / "var" / "private-kits"
-_PRIVATE_PROMPTS_DEFAULT = _SERVER_ROOT / "var" / "private-prompts"
 
-# Settings of older releases, and what replaces them. The first four belong to
-# releases that only supported Keycloak.
-_REPLACED_SETTINGS = {
+_SPACES = "the sources of a space"
+_OWN_SPACE = "a space of the person"
+_APP_TOKENS = "app tokens"
+_CA_CERTS = "QM_EXTRA_CA_CERTS"
+_DEVELOPMENT = "the identity provider for development in deploy/dev"
+
+# Settings of older releases, and what to use instead (None: nothing). They
+# stop the startup, so that nobody relies on one without an effect.
+_REMOVED_SETTINGS = {
     "QM_KEYCLOAK_URL": "QM_OIDC_ISSUER",
     "QM_KEYCLOAK_REALM": "QM_OIDC_ISSUER",
     "QM_KEYCLOAK_AUDIENCE": "QM_OIDC_AUDIENCE",
-    "QM_WEBUI_KEYCLOAK_CLIENT_ID": "QM_WEBUI_OIDC_CLIENT_ID",
-    "QM_INITIAL_EDITORS": (
-        "QM_ADMIN_ROLE, a role that the identity provider grants"
-    ),
-    "QM_ROLE_STORE_PATH": (
-        "QM_ROLE_CLAIMS: roles now come from the identity provider's tokens"
-    ),
+    "QM_WEBUI_KEYCLOAK_CLIENT_ID": "QM_OIDC_CLIENT_ID",
+    "QM_WEBUI_OIDC_CLIENT_ID": "QM_OIDC_CLIENT_ID",
+    "QM_TLS_CA_BUNDLE": _CA_CERTS,
+    "QM_TLS_INSECURE_SKIP_VERIFY": _CA_CERTS,
+    "QM_INITIAL_EDITORS": "QM_ADMIN_ROLE",
+    "QM_ROLE_STORE_PATH": "QM_ROLE_CLAIMS",
+    "QM_EDITOR_ROLE": None,
+    "QM_KIT_LAYERS_FILE": _SPACES,
+    "QM_PROMPTS_ROOT": _SPACES,
+    "QM_PROMPT_LAYERS_FILE": _SPACES,
+    "QM_PRIVATE_KITS_ROOT": _OWN_SPACE,
+    "QM_PRIVATE_PROMPTS_ROOT": _OWN_SPACE,
+    "QM_APP_TOKENS_PATH": "QM_DATABASE_PATH",
+    "QM_COPILOT_AUTH_ENABLED": _APP_TOKENS,
+    "QM_COPILOT_AUTH_TIMEOUT_SECONDS": _APP_TOKENS,
+    "QM_COPILOT_AUTH_SCOPE": _APP_TOKENS,
+    "QM_DAV_REQUIRE_TLS": None,
+    "QM_METRICS_SECTION_LEVEL": None,
+    "QM_DEV_AUTH_ENABLED": _DEVELOPMENT,
+    "QM_DEV_SHARED_SECRET": _DEVELOPMENT,
+    "QM_DEV_ROLES": _DEVELOPMENT,
 }
 
 
@@ -461,68 +285,75 @@ class Settings(BaseSettings):
     Required variables must be present; optional variables fall back to
     the declared default.
 
-    :param auth_disabled: When true, run fully auth-less (all authentication
-        and authorization off) for trusted environments — the JWT middleware
-        and User-Agent gate are not installed, every caller is a single
-        synthetic local operator with full access, and the OIDC well-known
-        routes are not served.
-        Makes ``oidc_issuer``/``oidc_audience`` optional. **Never enable in
-        production.** Defaults false; logs a loud startup warning when on.
+    :param auth_disabled: When true, run without any sign-in, for trusted
+        environments (``QM_AUTH_DISABLED``): whoever reaches the server is one
+        and the same user with all rights, the User-Agent gate is off, and the
+        OAuth discovery documents are not served. The server then answers only
+        under ``localhost`` and the host name in ``resource_base_url``. No
+        identity provider is needed. **Never enable in production.** Logs a
+        loud startup warning when on.
     :param oidc_issuer: Issuer URL of the OpenID Connect provider
         (``QM_OIDC_ISSUER``), exactly as its discovery document and the
         ``iss`` claim of its tokens state it. The endpoints and signing keys
-        are discovered from it (:mod:`app.oidc`).  Required unless
-        ``auth_disabled`` is true.
+        are discovered from it. This and the next three settings are required
+        to start the server, unless ``auth_disabled`` is true
+        (:mod:`app.sign_in`).
     :param oidc_audience: Value the ``aud`` claim of an access token must
         contain (``QM_OIDC_AUDIENCE``), so that tokens issued for other
-        applications are rejected.  Required unless ``auth_disabled`` is true.
+        applications are rejected.
+    :param oidc_client_id: Client id of this server at the provider
+        (``QM_OIDC_CLIENT_ID``), with which it signs in the users of the web
+        UI.
+    :param oidc_client_secret: Secret of that client
+        (``QM_OIDC_CLIENT_SECRET``). Never logged or served.
+    :param oidc_scope: Whitespace-separated scopes the server requests when it
+        signs in a user of the web UI (``QM_OIDC_SCOPE``). ``offline_access``
+        asks for a refresh token; without one a session ends with its first
+        access token.
     :param oidc_user_id_claim: Token claim that identifies a user for good
-        (``QM_OIDC_USER_ID_CLAIM``, default ``sub``). Private kits, app
-        tokens and metrics are keyed on its value, so changing it on a running
-        deployment detaches users from what they own.
+        (``QM_OIDC_USER_ID_CLAIM``, default ``sub``). Users are recognised by
+        its value, so changing it on a running deployment makes everybody a
+        new user.
     :param role_claims: Where an access token lists the caller's roles
-        (``QM_ROLE_CLAIMS``), as claim paths whose values are merged; the
-        syntax is described in :mod:`app.roles`. A claim holds a list of role
+        (``QM_ROLE_CLAIMS``), as claim paths whose values are merged. A path
+        lists the keys down to the claim, separated by dots; a dot that
+        belongs to a key is written ``\\.``. ``{audience}`` stands for
+        ``oidc_audience`` and never splits a key. A claim holds a list of role
         names or a single one. The default covers Keycloak (realm roles, and
         roles of this server's own client) and Entra ID (``roles``). Give a
         comma-separated list or a JSON array.
-    :param editor_role: Role that lets a member of a team change which kits
-        the team gets and offers (``QM_EDITOR_ROLE``, default
-        ``ai-skill-editor``).
-    :param admin_role: Role that lets a caller change the company-wide
-        catalogs and manage everybody's app tokens (``QM_ADMIN_ROLE``, default
-        ``ai-skill-admin``).
-    :param tls_ca_bundle: Optional path to a PEM CA bundle used to verify
-        the identity provider's TLS certificate on outbound calls.  Set this
-        when the provider is served by a private/internal CA that is not in
-        the system trust store.  Ignored when ``tls_insecure_skip_verify`` is
-        true.
-    :param tls_insecure_skip_verify: When true, disables TLS certificate
-        and hostname verification for outbound identity provider calls.
-        **For quick POC/testing only — never use in production.**  Takes
-        precedence over ``tls_ca_bundle``.
-    :param kits_root: Path to a single-root kit catalog directory.
-        Single-root option; set ``QM_KITS_ROOT`` when you have one catalog.
-        Superseded by ``kit_layers_file`` / ``QM_KIT_LAYERS_FILE`` for
-        multi-root layered setups — if both are set, ``kit_layers_file`` wins.
-        At least one of ``kits_root`` or ``kit_layers_file`` is required.
-    :param kit_layers_file: Path to a TOML file listing named kit layers
-        (``QM_KIT_LAYERS_FILE``), ordered base → overlay::
-
-            [[layer]]
-            name = "company"
-            path = "company-kits"   # relative → resolved against this file
-            readonly = true
-
-            [[layer]]
-            name = "team"
-            path = "team-kits"
-
-        Relative layer ``path`` values are resolved against the file's own
-        directory.  If set, ``kits_root`` is ignored.
-    :param webui_oidc_client_id: Public client id used by the browser web UI for
-        the OIDC authorization-code + PKCE flow.  Advertised to the SPA via
-        runtime config.
+    :param admin_role: Role that lets a person manage shared runners, link
+        roles to spaces and manage everybody's app tokens (``QM_ADMIN_ROLE``,
+        default ``ai-skill-admin``). It shows no kits by itself.
+    :param space_creator_roles: Roles that may create spaces
+        (``QM_SPACE_CREATOR_ROLES``, comma-separated). Without any, everybody
+        who is signed in may.
+    :param built_in_runner: Whether the server starts a runner of its own,
+        which reads the sources of the spaces that accept shared runners
+        (``QM_BUILT_IN_RUNNER``, default on).
+    :param runner_config: Configuration file of that runner, for folders,
+        access tokens and the hosts it may read from (``QM_RUNNER_CONFIG``).
+    :param kits_root: Folder with kits for everybody who can sign in
+        (``QM_KITS_ROOT``). The server creates a space for it
+        (:mod:`app.spaces.default_space`).
+    :param serve_port: Port on which this server listens (``QM_SERVE_PORT``),
+        where the built-in runner asks for work. It does not change the port.
+    :param encryption_key: Key that encrypts the secrets in the database, such
+        as the provider's tokens of a browser session
+        (``QM_ENCRYPTION_KEY``): 32 bytes in url-safe Base64. Required to
+        start the server.
+    :param database_path: The SQLite database of the application
+        (``QM_DATABASE_PATH``; :mod:`app.database`). Defaults to a dev-only
+        path under ``server/var/``; the Docker image sets
+        ``/data/quartermaster.db``.
+    :param session_idle_minutes: A browser session ends after this many
+        minutes without a request (``QM_SESSION_IDLE_MINUTES``).
+    :param session_max_hours: A browser session ends this many hours after the
+        sign-in, however active it is (``QM_SESSION_MAX_HOURS``).
+    :param extra_ca_certs: PEM files, and folders with ``*.pem`` and ``*.crt``
+        files, whose certificate authorities the server trusts besides the
+        usual ones when it calls the identity provider or reads a source
+        (``QM_EXTRA_CA_CERTS``, comma-separated).
     :param mcp_client_id: Public client id that MCP clients sign in with
         (``QM_MCP_CLIENT_ID``), shown in the setup snippets of the Connect
         page. Set it when the provider does not let clients register
@@ -540,45 +371,19 @@ class Settings(BaseSettings):
         ``/docs``. When it does not exist the docs site is simply not mounted
         (the API and MCP are unaffected). The Docker image points this at the
         HTML produced by the docs build stage.
-    :param app_tokens_path: Path to the JSON file storing hashed per-user
-        app tokens. Defaults to a dev-only path under ``server/var/``;
-        set to a writable data-volume path in production.
-    :param app_token_max_absence_days: Days without a login at the identity
-        provider after which a user's app tokens are rejected
-        (``QM_APP_TOKEN_MAX_ABSENCE_DAYS``, default 30). The next login
-        reactivates them.
+    :param app_token_max_absence_days: Days without a sign-in after which a
+        user's app tokens are rejected (``QM_APP_TOKEN_MAX_ABSENCE_DAYS``,
+        default 30). The next sign-in reactivates them.
     :param resource_base_url: Public origin (scheme + host, no path) of
         this server, e.g. ``https://instructions.example.com``.  Used
         to construct the OAuth metadata URLs and ``WWW-Authenticate``
         headers that enable OAuth-aware clients to discover the identity
         provider automatically.  Must not include a trailing slash or path.
-    :param oauth_scopes: Whitespace-separated list of OAuth scopes the web UI
-        requests and the well-known documents advertise, so that OAuth
-        clients (e.g. VS Code) request the same ones.  Some providers only
-        issue a token for this server when one of its own scopes is
+    :param oauth_scopes: Whitespace-separated list of OAuth scopes that the
+        well-known documents tell MCP clients to request.  Some providers
+        only issue a token for this server when one of its own scopes is
         requested (Entra ID: ``api://<client id>/<scope>``).  Defaults to
         ``openid profile email``.
-    :param dev_auth_enabled: Dev-only gate. When true, the ``/auth/dev/*``
-        token-minting router is mounted so the app can run locally without
-        an IdP. **Must be unset/false in production** (deploy invariant);
-        when false the dev routes are a plain 404, not merely rejected.
-    :param dev_shared_secret: Dev-only HS256 signing secret. When set, the
-        middleware accepts self-minted HS256 dev tokens (still enforcing the
-        same ``iss``/``aud`` as real tokens); when unset, HS256 tokens are
-        rejected outright — which is the safe default. **Never commit a
-        value and never set it in production.**
-    :param dev_roles: Dev-only. Roles that dev tokens carry
-        (``QM_DEV_ROLES``, comma-separated or a JSON array). Unset: every
-        configured role; empty: none.
-    :param copilot_auth_enabled: When true, allow fixed-header
-        authentication for clients that cannot present a bearer token.
-        Header credentials are validated against the IDP token
-        endpoint. This supplements (but does not replace) JWT bearer
-        validation.
-    :param copilot_auth_timeout_seconds: Timeout for token-endpoint
-        requests used for fixed-header validation.
-    :param copilot_auth_scope: ``scope`` sent with those requests. Unset by
-        default; Entra ID requires one (``api://<client id>/.default``).
     :param github_owner: Optional GitHub repository owner used when
         materializing kit extension requests as repository issues.
     :param github_repo: Optional GitHub repository name used when
@@ -676,13 +481,10 @@ class Settings(BaseSettings):
         push is configured separately via the standard ``OTEL_*`` env vars
         and needs no Quartermaster toggle. Default false.
     :param metrics_allow_anonymous: When false (default), the ``/metrics``
-        endpoint requires app-token HTTP Basic auth
+        endpoint requires an app token as the HTTP Basic password
         (Prometheus supports this via ``basic_auth``). Set true only
         when ``/metrics`` is isolated at the network layer (internal
         interface, firewall, or reverse-proxy auth).
-    :param metrics_section_level: When true, emit per-section fetch metrics
-        (``qm.section.fetches``). Off by default to bound metric
-        cardinality on large catalogs.
     :param metrics_local_enabled: When true (default), record usage events into
         a local SQLite store that feeds the in-app Metrics dashboard. This is
         independent of OpenTelemetry, so the dashboard works even when OTLP is
@@ -694,16 +496,6 @@ class Settings(BaseSettings):
     :param metrics_local_retention_days: How many days of usage events the local
         store keeps before pruning (default 30). Long-term history is delegated
         to OpenTelemetry; this store is a short, capped complement.
-    :param prompts_root: Path to a single-root prompts catalog directory
-        (``QM_PROMPTS_ROOT``). Mirrors ``kits_root`` but for the separate
-        prompts catalog. Superseded by ``prompt_layers_file`` when both are
-        set. Unlike kits, **no prompt root is required** — a deployment with
-        neither ``prompts_root`` nor ``prompt_layers_file`` configured is a
-        legitimate steady state: the user's personal private-overlay prompts
-        still work with zero operator configuration.
-    :param prompt_layers_file: Path to a TOML file listing named prompt
-        layers (``QM_PROMPT_LAYERS_FILE``), in the same ``[[layer]]`` shape
-        as ``kit_layers_file``. If set, ``prompts_root`` is ignored.
     :param mcp_instructions_file: Path to a Markdown file
         (``QM_MCP_INSTRUCTIONS_FILE``) whose content replaces the bundled MCP
         ``instructions`` string. Read once at startup and served verbatim as
@@ -730,9 +522,6 @@ class Settings(BaseSettings):
         (default) lists no kit, ``all`` lists every major of every kit the
         caller can see. ``skills/get`` and ``resources/read`` serve every
         visible kit major either way. Read per request.
-    :param private_prompts_root: Owner-scoped root for private prompts (never
-        the shared catalog), mirroring ``private_kits_root``. In production,
-        point this at a writable data volume.
     """
 
     # All environment variables are prefixed with the application name
@@ -745,27 +534,29 @@ class Settings(BaseSettings):
         case_sensitive=False,
         env_file=".env",
         env_file_encoding="utf-8",
+        # Errors go to the log, and the input has the secrets.
+        hide_input_in_errors=True,
     )
 
-    # The issuer and audience are required for the normal (authenticated)
-    # deployment, but optional when auth is disabled (``auth_disabled`` below).
-    # The ``_validate_auth_config`` model validator enforces them only when
-    # auth is on, so a trusted no-auth deployment needs no IdP at all.
+    # What the sign-in needs is optional here, so that offline commands work
+    # without it; the server checks it when it starts (app.sign_in).
     oidc_issuer: str = ""
     oidc_audience: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: SecretStr = SecretStr("")
+    oidc_scope: str = "openid profile email offline_access"
     oidc_user_id_claim: str = Field(default="sub", min_length=1)
-    tls_ca_bundle: Path | None = None
-    tls_insecure_skip_verify: bool = False
-    kits_root: Path | None = None
-    kit_layers_file: Path | None = None
+    extra_ca_certs: Annotated[tuple[Path, ...], NoDecode] = ()
+    encryption_key: SecretStr = SecretStr("")
+    database_path: Path = _DATABASE_DEFAULT
+    session_idle_minutes: int = Field(default=480, ge=1)
+    session_max_hours: int = Field(default=24, ge=1)
     resource_base_url: str
-    webui_oidc_client_id: str = "quartermaster-webui"
     mcp_client_id: str | None = None
     client_registry_path: Path = _CLIENT_REGISTRY_DEFAULT
-    app_tokens_path: Path = _APP_TOKENS_DEFAULT
     app_token_max_absence_days: int = Field(default=30, ge=1)
     # Authorization: which token claims list roles, and which roles matter
-    # (see app.roles and app.authz).
+    # (see app.sign_in and app.authz).
     role_claims: Annotated[list[str], NoDecode] = Field(
         default=[
             "realm_access.roles",
@@ -774,42 +565,23 @@ class Settings(BaseSettings):
         ],
         min_length=1,
     )
-    editor_role: str = Field(default="ai-skill-editor", min_length=1)
     admin_role: str = Field(default="ai-skill-admin", min_length=1)
-    # Owner-only private kits live under a per-owner subtree of this root
-    # (never the public catalog), so a missed enumeration path cannot leak
-    # them. In production, point this at a writable data volume.
-    private_kits_root: Path = _PRIVATE_KITS_DEFAULT
-    # Prompts catalog (separate from kits): a personal/team library of
-    # reusable agent instructions, exposed as native MCP prompts. Unlike
-    # kits, no root is required — see effective_prompt_layers.
-    prompts_root: Path | None = None
-    prompt_layers_file: Path | None = None
-    private_prompts_root: Path = _PRIVATE_PROMPTS_DEFAULT
+    space_creator_roles: Annotated[frozenset[str], NoDecode] = frozenset()
+    # Runners read the sources of spaces (app/spaces/runners.py).
+    built_in_runner: bool = True
+    runner_config: Path | None = None
+    kits_root: Path | None = None
+    serve_port: int = Field(default=8000, ge=1, le=65535)
     webui_dist: Path = _WEBUI_DIST_DEFAULT
     docs_dist: Path = _DOCS_DIST_DEFAULT
-    # Fully auth-less mode for trusted environments. When true, ALL
-    # authentication and authorization are turned off: the JWT middleware and
-    # the User-Agent gate are not installed, every caller is treated as a
-    # single synthetic local operator, and the OIDC well-known routes are not
-    # served. The OIDC config becomes optional (see the validator). Defaults
-    # off; the app logs a loud warning at startup when it is on. **For trusted
-    # environments only — never enable in production.**
+    # No sign-in at all: whoever reaches the server is the same user with all
+    # rights. **For trusted environments only — never enable in production.**
     auth_disabled: bool = False
-    # Dev-only auth bypass (module-dev-auth-bypass). Both default off; never
-    # set in production. dev_shared_secret has NO default — an unset secret
-    # is what makes HS256 rejection the safe default.
-    dev_auth_enabled: bool = False
-    dev_shared_secret: str | None = None
-    dev_roles: Annotated[list[str] | None, NoDecode] = None
     oauth_scopes: Annotated[list[str], NoDecode] = [
         "openid",
         "profile",
         "email",
     ]
-    copilot_auth_enabled: bool = False
-    copilot_auth_timeout_seconds: float = 3.0
-    copilot_auth_scope: str | None = None
     github_owner: str | None = None
     github_repo: str | None = None
     github_token: str | None = None
@@ -859,7 +631,6 @@ class Settings(BaseSettings):
     # Prometheus pull endpoint and its auth posture are Quartermaster toggles.
     metrics_prometheus_enabled: bool = False
     metrics_allow_anonymous: bool = False
-    metrics_section_level: bool = False
     # Always-on local metrics store (independent of OTEL) feeding the in-app
     # Metrics dashboard. Short rolling window; long-term history is OTEL's job.
     metrics_local_enabled: bool = True
@@ -889,22 +660,13 @@ class Settings(BaseSettings):
     # Optional operator-supplied replacement for the bundled MCP instructions.
     mcp_instructions_file: Path | None = None
 
-    # Layers parsed from ``kit_layers_file`` once, at validation time, so the
-    # file is read a single time and ``effective_layers`` stays cheap.
-    _file_layers: list[KitLayerConfig] | None = PrivateAttr(default=None)
-    # Same caching, for the separate prompts catalog's ``prompt_layers_file``.
-    _prompt_file_layers: list[KitLayerConfig] | None = PrivateAttr(default=None)
-
     @field_validator(
-        "tls_ca_bundle",
-        "kits_root",
-        "kit_layers_file",
-        "prompts_root",
-        "prompt_layers_file",
         "pin_profiles_file",
         "version_policy_file",
         "known_tools_file",
         "mcp_instructions_file",
+        "runner_config",
+        "kits_root",
         mode="before",
     )
     @classmethod
@@ -919,7 +681,9 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("role_claims", "dev_roles", mode="before")
+    @field_validator(
+        "role_claims", "extra_ca_certs", "space_creator_roles", mode="before"
+    )
     @classmethod
     def _split_comma_separated(cls, value: object) -> object:
         """Accept a comma-separated list in addition to a JSON array."""
@@ -933,13 +697,29 @@ class Settings(BaseSettings):
             return [s.strip() for s in stripped.split(",") if s.strip()]
         return value
 
-    @field_validator("role_claims")
+    @field_validator("extra_ca_certs")
     @classmethod
-    def _check_claim_paths(cls, value: list[str]) -> list[str]:
-        """Refuse a malformed claim path at startup."""
-        for path in value:
-            parse_claim_path(path, audience="audience")
+    def _check_ca_certs_exist(cls, value: tuple[Path, ...]) -> tuple[Path, ...]:
+        """Refuse a path that does not exist; the files are read later."""
+        missing = [str(path) for path in value if not path.exists()]
+        if missing:
+            raise ValueError(f"does not exist: {', '.join(missing)}")
         return value
+
+    @field_validator("kits_root")
+    @classmethod
+    def _check_kits_root(cls, value: Path | None) -> Path | None:
+        """Refuse what is no folder, and return the absolute path."""
+        if value is not None and not value.is_dir():
+            raise ValueError(f"is not a folder: {value}")
+        return value and value.absolute()
+
+    @model_validator(mode="after")
+    def _check_kits_root_is_read(self) -> Settings:
+        """Refuse a folder that no runner would read."""
+        if self.kits_root is not None and not self.built_in_runner:
+            raise ValueError("QM_KITS_ROOT needs QM_BUILT_IN_RUNNER=true")
+        return self
 
     @field_validator("oauth_scopes", mode="before")
     @classmethod
@@ -953,73 +733,24 @@ class Settings(BaseSettings):
 
     @model_validator(mode="before")
     @classmethod
-    def _reject_replaced_settings(cls, data: dict[str, Any]) -> dict[str, Any]:
-        """Name the new setting for a replaced one that is still set.
+    def _reject_removed_settings(cls, data: dict[str, Any]) -> dict[str, Any]:
+        """Name every setting of an older release that is still set.
 
         *data* holds unknown settings of a ``.env`` file only, so the
         environment is checked too.
         """
         names = {name.lower() for name in (*data, *os.environ)}
-        for old, new in _REPLACED_SETTINGS.items():
-            if old.lower() in names:
-                raise ValueError(f"{old} was replaced by {new}.")
+        found = [
+            f"{old} (use {new})" if new else old
+            for old, new in _REMOVED_SETTINGS.items()
+            if old.lower() in names
+        ]
+        if found:
+            raise ValueError(
+                "Remove these settings, which no longer exist: "
+                + ", ".join(found)
+            )
         return data
-
-    @model_validator(mode="after")
-    def _validate_auth_config(self) -> Settings:
-        """Require the provider's issuer and an audience unless auth is off."""
-        if not self.auth_disabled and not (
-            self.oidc_issuer and self.oidc_audience
-        ):
-            raise ValueError(
-                "QM_OIDC_ISSUER and QM_OIDC_AUDIENCE are required (they "
-                "replace QM_KEYCLOAK_URL, QM_KEYCLOAK_REALM and "
-                "QM_KEYCLOAK_AUDIENCE), unless QM_AUTH_DISABLED=true "
-                "(auth-less mode for trusted environments only)."
-            )
-        return self
-
-    @model_validator(mode="after")
-    def _validate_kit_config(self) -> Settings:
-        """Ensure a kit root is configured, apart from private kits."""
-        if self.kit_layers_file is not None:
-            self._file_layers = load_layers_from_toml(self.kit_layers_file)
-
-        if self.kits_root is None and self._file_layers is None:
-            raise ValueError(
-                "No kit catalog configured. Set either QM_KIT_LAYERS_FILE "
-                "(a TOML layers file) or QM_KITS_ROOT (a single catalog "
-                "directory — a local checkout in dev, /data/kits in "
-                "production)."
-            )
-
-        for layer in self.effective_layers:
-            if _overlap(layer.path, self.private_kits_root):
-                raise ValueError(
-                    f"The folder of the kit layer {layer.name!r} "
-                    f"({layer.path}) and the one of the users' private kits, "
-                    f"QM_PRIVATE_KITS_ROOT ({self.private_kits_root}), "
-                    f"overlap. Neither may lie inside the other: whoever may "
-                    f"open the layer could read the private kits."
-                )
-        return self
-
-    @model_validator(mode="after")
-    def _validate_prompt_config(self) -> Settings:
-        """Validate the optional prompts-catalog layer configuration.
-
-        Unlike kits, prompts remain valid with **zero** layers configured
-        (no ``prompt_layers_file``, no ``prompts_root``) — the caller's
-        private overlay alone is a legitimate steady state that needs no
-        operator config. So this only parses/validates
-        ``prompt_layers_file`` when it is actually set; there is no
-        "at least one of prompts_root/prompt_layers_file" requirement.
-        """
-        if self.prompt_layers_file is not None:
-            self._prompt_file_layers = load_layers_from_toml(
-                self.prompt_layers_file, kits=False
-            )
-        return self
 
     @model_validator(mode="after")
     def _load_pin_profiles(self) -> Settings:
@@ -1057,73 +788,15 @@ class Settings(BaseSettings):
         return self._pin_profiles
 
     @property
-    def effective_layers(self) -> list[KitLayerConfig]:
-        """
-        Return the ordered list of kit layers (base → overlay, last =
-        highest priority).
-
-        Precedence: layers from ``kit_layers_file`` (TOML) win; failing that,
-        ``kits_root`` is wrapped in a single ``"default"`` layer for
-        single-root deployments.
-
-        :returns: Non-empty list of :class:`KitLayerConfig`, lowest
-            priority first.
-        """
-        if self._file_layers is not None:
-            return self._file_layers
-        # kits_root is guaranteed non-None here by the model validator
-        return [KitLayerConfig(name="default", path=self.kits_root)]  # type: ignore[arg-type]
-
-    @property
     def all_roles(self) -> frozenset[str]:
         """
         Return every role this deployment gives a meaning to.
 
-        The local operator of an auth-less server holds them all, as do dev
-        tokens by default.
+        The user of a server without sign-in holds them all.
 
-        :returns: The editor and admin role and the roles of all teams.
+        :returns: The admin role and the roles that may create spaces.
         """
-        teams = {layer.role for layer in self.effective_layers if layer.role}
-        return frozenset({self.editor_role, self.admin_role, *teams})
-
-    @property
-    def effective_prompt_layers(self) -> list[KitLayerConfig]:
-        """
-        Return the ordered list of prompt layers (base → overlay), or ``[]``.
-
-        Mirrors :attr:`effective_layers`'s precedence (``prompt_layers_file``
-        wins, else ``prompts_root`` is wrapped in a single ``"default"``
-        layer) but, unlike kits, returns an **empty list** rather than
-        raising when neither is configured — a deployment served purely by
-        each caller's private overlay is a valid steady state.
-
-        :returns: Possibly-empty list of :class:`KitLayerConfig`, lowest
-            priority first.
-        """
-        if self._prompt_file_layers is not None:
-            return self._prompt_file_layers
-        if self.prompts_root is not None:
-            return [KitLayerConfig(name="default", path=self.prompts_root)]
-        return []
-
-    def require_catalog_folders(self) -> None:
-        """
-        Raise ValueError if the folder of a kit or prompt layer is missing.
-
-        Called when the server starts, not when the settings are read, so
-        that offline commands work without the catalog.
-        """
-        for kind, layers in (
-            ("kit", self.effective_layers),
-            ("prompt", self.effective_prompt_layers),
-        ):
-            for layer in layers:
-                if not layer.path.is_dir():
-                    raise ValueError(
-                        f"The folder of the {kind} layer {layer.name!r} "
-                        f"({layer.path}) does not exist."
-                    )
+        return self.space_creator_roles | {self.admin_role}
 
     def version_policy(self) -> dict[str, dict[str, Any]]:
         """

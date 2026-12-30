@@ -9,79 +9,59 @@ vi.mock('@/api', () => ({
 
 import { api } from '@/api'
 import KitPane from '@/components/kits/KitPane.vue'
-import KitOffer from '@/components/kits/KitOffer.vue'
-import { useTeams } from '@/composables/useTeams'
-import type { Offer } from '@/types/offer'
-import type { TeamSummary } from '@/types/team'
 
 const sections = [
   { id: 'core', title: 'Core' },
   { id: 'tools', title: 'Tools' },
 ]
-/** The version agents get, and the offer of the kit if there is one. */
-let latest = 'v1'
-let offer: Offer | null = null
+let address = 'demo'
 let domains: string[] = []
-let companyGit: TeamSummary['git'] = null
-let source = { kind: 'team', team: 'design', title: 'Design' }
+let subscriptions: { space: string; held: string | null }[] = []
 
-async function open(query = '', name = 'demo') {
+async function open(query = '') {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       {
-        path: '/kit/:name',
+        path: '/kit/:space/:name',
         component: KitPane,
-        props: { name, version: '', isPrivate: false },
+        props: { space: 'crew', name: 'demo', version: '' },
       },
+      { path: '/', name: 'kits', component: { template: '<div />' } },
       {
-        path: '/catalog',
-        name: 'kits',
-        component: KitPane,
-        props: { name, version: '', isPrivate: false },
+        path: '/spaces/:slug',
+        name: 'space',
+        component: { template: '<div />' },
       },
-      { path: '/teams/:id', name: 'team', component: { template: '<div />' } },
     ],
   })
-  await router.push(`/kit/demo${query}`)
+  await router.push(`/kit/crew/demo${query}`)
   const wrapper = mount(RouterView, { global: { plugins: [router] } })
   await flushPromises()
   return { wrapper }
 }
 
 beforeEach(() => {
-  latest = 'v1'
-  offer = null
+  address = 'demo'
   domains = []
-  companyGit = null
-  useTeams().teams.value = [
-    {
-      id: 'design',
-      title: 'Design',
-      may_edit: true,
-      editable_here: true,
-      git: null,
-    },
-  ]
-  source = { kind: 'team', team: 'design', title: 'Design' }
-  vi.mocked(api.get).mockImplementation(async (path: string) => {
-    if (path === '/api/company-catalog') {
-      return { id: null, may_edit: true, editable_here: false, git: companyGit }
-    }
+  subscriptions = []
+  vi.mocked(api.get).mockImplementation(async (url: string) => {
+    const [path, query] = url.split('?')
+    expect(query).toBe('space=crew')
     if (path.endsWith('/outline')) {
-      const version = path.split('/').at(-2)
-      return { summary: `Demo ${version}`, version, domains, sections }
+      return { summary: 'Demo', version: 'v1', domains, sections }
     }
     const id = path.split('/sections/')[1]
     if (id) return { id, title: id, gloss: '', body: `# Text of ${id}` }
     return {
       name: 'demo',
-      versions: ['v1', 'v2'].slice(0, offer ? 2 : 1),
-      latest_version: latest,
-      source,
-      mandatory: false,
-      mandatory_by: [],
-      offer,
+      space: 'crew',
+      address,
+      versions: ['v1'],
+      latest_version: 'v1',
+      mandatory: true,
+      subscriptions,
+      applicability: {},
     }
   })
 })
@@ -97,11 +77,25 @@ describe('KitPane', () => {
     expect(wrapper.find('article h1').text()).toBe('Text of tools')
   })
 
-  it('names where the kit comes from and links to where it is changed', async () => {
-    const { wrapper } = await open()
-    const line = wrapper.find('.provenance')
-    expect(line.text()).toContain('From Design. Not offered to other teams.')
-    expect(line.find('a').text()).toBe('Change in Design')
+  it('names the space, and what agents call a kit that has a namesake', async () => {
+    const line = async () => (await open()).wrapper.find('.origin')
+    expect((await line()).find('a').attributes('href')).toBe('/spaces/crew')
+    expect((await line()).text()).toContain('Mandatory for everybody')
+    expect((await line()).text()).not.toContain('Another space')
+    address = 'crew/demo'
+    expect((await line()).text()).toContain('agents call this one crew/demo')
+  })
+
+  it('names the subscribing spaces instead of a page nobody may open', async () => {
+    subscriptions = [
+      { space: 'legal', held: 'v1' },
+      { space: 'events', held: null },
+    ]
+    const line = (await open()).wrapper.find('.origin')
+    expect(line.find('a').exists()).toBe(false)
+    expect(line.text().replace(/\s+/g, ' ')).toContain(
+      'From the space crew, by a subscription of legal (held at v1) and events.'
+    )
   })
 
   it.each([
@@ -115,56 +109,5 @@ describe('KitPane', () => {
     domains = tags
     const { wrapper } = await open()
     expect(wrapper.find('.fields').text()).toBe(text)
-  })
-
-  it('gives a kit of another team no link', async () => {
-    source = { kind: 'subscribed', team: 'programming', title: 'Programming' }
-    const { wrapper } = await open()
-    const line = wrapper.find('.provenance')
-    expect(line.text()).toContain('From Programming. Subscribed.')
-    expect(line.find('a').exists()).toBe(false)
-  })
-
-  it('tells of a newer version and shows it after the switch', async () => {
-    source = { kind: 'subscribed', team: 'programming', title: 'Programming' }
-    offer = {
-      address: 'programming/demo',
-      team: { id: 'programming', title: 'Programming' },
-      description: '',
-      since: '2026-12-01',
-      latest_version: 'v2',
-      subscribers: 1,
-      subscribed_by: [{ id: 'design', title: 'Design', version: 'v1' }],
-    }
-    const { wrapper } = await open('', 'programming/demo')
-    expect(wrapper.text()).toContain('v2 is available. Design gets v1.')
-    expect(wrapper.find('.summary').text()).toBe('Demo v1')
-
-    latest = 'v2'
-    wrapper.findComponent(KitOffer).vm.$emit('subscribed', 'Done.')
-    await flushPromises()
-    expect(wrapper.find('.summary').text()).toBe('Demo v2')
-    expect(api.get).toHaveBeenCalledWith(
-      '/api/kits/layers/programming/demo/versions/v2/sections/core'
-    )
-  })
-
-  it.each([
-    ['the user may not change its team', { may_edit: false }],
-    ['its team is managed in git', { editable_here: false }],
-  ])('offers no link when %s', async (_reason, change) => {
-    Object.assign(useTeams().teams.value[0], change)
-    const { wrapper } = await open()
-    expect(wrapper.find('.provenance a').exists()).toBe(false)
-  })
-
-  it('links to the git repository of a kit that is managed there', async () => {
-    const url = 'https://git.example.com/design/kits'
-    source = { kind: 'company-wide', team: null, title: null } as never
-    companyGit = { source_url: url, rules_file: 'catalog.toml' }
-    const { wrapper } = await open()
-    const line = wrapper.find('.provenance')
-    expect(line.text()).toContain('Managed in git: change it in kits.')
-    expect(line.find('a').attributes('href')).toBe(url)
   })
 })

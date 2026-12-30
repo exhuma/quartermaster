@@ -28,8 +28,8 @@ You can use this data in three ways:
 
 The page shows the last 24 hours, 7 days or 30 days.
 All signed-in users can open it.
-The totals cover all users, but the page names only the kits and domains that
-the viewer may see.
+The totals cover all users, but the page names only the kits and domains of the
+spaces that the viewer gets the kits of.
 
 :::{figure} /_static/img/metrics-page.png
 :alt: The Metrics page of the web UI for the last 7 days. A row of figures is at the top. The cards below show the suggested kits that agents opened, the most suggested kits, the searches over time and what the context left out.
@@ -227,7 +227,7 @@ In the tables, metrics without a unit count things.
 
 ### Catalog
 
-These gauges cover the company-wide kits.
+These gauges cover the kits of all spaces.
 
 | Metric | Type | Unit | Meaning |
 | --- | --- | --- | --- |
@@ -280,9 +280,8 @@ Labels of `qm.resolve.calls`:
 
 Labels of the other metrics:
 
-`domain` and `outcome` of `qm.context.domains`
-: The id of a company-wide domain, or `(other)` for the domains of teams.
-  The outcome is `fits`, `unclear` or `left_out`.
+`outcome` of `qm.context.domains`
+: `fits`, `unclear` or `left_out`.
 
 `outcome` of `qm.rerank.duration`
 : `changed` or `unchanged` for the order of the kits, or `failed`.
@@ -291,17 +290,13 @@ Labels of the other metrics:
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
-| `qm.kit.offers` | counter | `kit`, `rank` | Suggested kits |
-| `qm.kit.fetches` | counter | `kit`, `via`, `offered_rank` | Opened kits |
+| `qm.kit.offers` | counter | `rank` | Suggested kits |
+| `qm.kit.fetches` | counter | `via`, `offered_rank` | Opened kits |
 | `qm.kit.followups` | counter | `kind`, `event` | Kits per conversation |
-| `qm.section.fetches` | counter | `kit`, `section_id`, `via` | Opened sections |
 
-`qm.section.fetches` needs `QM_METRICS_SECTION_LEVEL=true` and covers the
-company-wide kits.
-
-`kit`
-: The name of a company-wide kit.
-  `(team)` stands for all kits of teams, `(private)` for all private kits.
+These metrics name no kit, no domain and no space, because their readers may not
+be in the space.
+The [*Metrics* page](#the-metrics-page) has the figures for each kit.
 
 `rank`
 : The position in the answer, from `1`.
@@ -368,7 +363,7 @@ This result can be a little too high, because a kit can have both events.
 Show the number of `listed` kits next to the share.
 A share of five kits has little meaning.
 
-**Searches with a context, and the result per domain:**
+**Searches with a context, and what it did:**
 
 ```promql
 sum(increase(qm_resolve_calls_total{context_source="agent"}[7d]))
@@ -376,7 +371,7 @@ sum(increase(qm_resolve_calls_total{context_source="agent"}[7d]))
 ```
 
 ```promql
-sum by (domain, outcome) (increase(qm_context_domains_total[7d]))
+sum by (outcome) (increase(qm_context_domains_total[7d]))
 ```
 
 **Position of the opened kits.**
@@ -388,21 +383,10 @@ sum by (offered_rank) (
 )
 ```
 
-**Kits that the search misses:**
+**Opened kits that the search missed:**
 
 ```promql
-sum by (kit) (increase(qm_kit_fetches_total{offered_rank="none"}[30d]))
-```
-
-**Suggested and opened, per kit.**
-A kit that is not in the first result was never suggested:
-
-```promql
-sum by (kit) (increase(qm_kit_offers_total[30d]))
-```
-
-```promql
-sum by (kit) (increase(qm_kit_fetches_total[30d]))
+sum(increase(qm_kit_fetches_total{offered_rank="none"}[30d]))
 ```
 
 **Size of an answer, 95th percentile:**
@@ -455,11 +439,11 @@ sum by (tool) (rate(qm_tool_calls_total{ok="false"}[1h]))
 These rows give a good overview:
 
 1. **Search quality:** opened kits found by search, position of the opened kits,
-   kits that the search misses.
-2. **Kits:** suggested and opened, per kit.
+   opened kits that the search missed.
+2. **Kits:** suggested and opened.
 3. **Size:** size of an answer next to the size of the catalog.
 4. **Search:** searches by engine, weak matches, LLM requests, kit requests.
-5. **Agents:** share of opened kits by kind, results per domain.
+5. **Agents:** share of opened kits by kind, what the contexts did.
 6. **Tools:** duration and error rate by tool.
 
 Useful alerts are `qm_embeddings_ready == 0` for more than 15 minutes, and a

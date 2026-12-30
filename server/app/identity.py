@@ -1,102 +1,95 @@
-"""Per-request caller identity, propagated via context variables.
+"""Per-request caller identity, propagated via a context variable.
 
-The authenticated caller's stable subject (`sub`), a human-readable label,
-the caller's validated token claims and their roles are resolved by
-:class:`~app.auth.JWTAuthMiddleware` and stored on ``request.state``. REST
-route handlers can read them directly from the request, but the services below
-them and the FastMCP tool functions never receive the
-Starlette ``Request`` — so identity must reach them another way.
+Services and the FastMCP tool functions never receive the Starlette
+``Request``, so who sends it must reach them another way. This module holds
+that channel: :class:`~app.caller_middleware.CallerMiddleware` sets the caller
+in the same task that runs the application, and everything below reads it with
+the ``current_*`` functions.
 
-This module holds that channel: :class:`~contextvars.ContextVar` values that
-:class:`~app.identity_middleware.IdentityMiddleware` sets **in the same task
-that runs the application** (plain ASGI, not a ``BaseHTTPMiddleware`` whose
-downstream runs in a separate task where the contextvar would not propagate).
-Kit discovery/read helpers fall back to
-:func:`current_sub` so that owner-scoped private kits surface for the caller
-without threading a ``subject`` argument through every call site.
-
-Mirrors the correlation-id pattern in :mod:`app.logging_config`, but uses
+Mirrors the correlation-id pattern in :mod:`app.logging_config`, but uses a
 token-returning ``set``/``reset`` because ASGI apps can nest and each wrapper
 must restore exactly the previous value on the way out.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from contextvars import ContextVar, Token
 from types import MappingProxyType
 from typing import Any
 
-# The caller's stable user id (claim ``QM_OIDC_USER_ID_CLAIM``). ``None``
-# outside an authenticated request — callers MUST treat that as "public only".
-_auth_sub: ContextVar[str | None] = ContextVar("auth_sub", default=None)
-# A human-readable label (preferred_username/email/sub) for UIs and logs.
-_auth_label: ContextVar[str | None] = ContextVar("auth_label", default=None)
-# The caller's validated token claims (read-only). Server-side pin profiles
-# match on them; empty outside an authenticated request.
-_NO_CLAIMS: Mapping[str, Any] = MappingProxyType({})
-_auth_claims: ContextVar[Mapping[str, Any]] = ContextVar(
-    "auth_claims", default=_NO_CLAIMS
-)
-# The caller's roles, on which app.authz decides. Empty outside an
-# authenticated request: no roles, no rights.
-_auth_roles: ContextVar[frozenset[str]] = ContextVar(
-    "auth_roles", default=frozenset()
-)
+from purveyor.identity import Principal
+from turnstile.identity import Caller
+
+#: A role that everybody has in spaces who is signed in, whatever the provider
+#: says. It is in no other list of roles.
+EVERYBODY = "*"
+
+# ``None`` outside an authenticated request: callers MUST treat that as
+# "public only", with no roles and no rights.
+_caller: ContextVar[Caller | None] = ContextVar("caller", default=None)
 
 
-IdentityTokens = tuple[Token, Token, Token, Token]
+def set_caller(caller: Caller | None) -> Token[Caller | None]:
+    """Bind the caller for the current task.
 
-
-def set_identity(
-    sub: str | None,
-    label: str | None,
-    claims: Mapping[str, Any] | None = None,
-    roles: Collection[str] = (),
-) -> IdentityTokens:
-    """Bind the current task's caller identity.
-
-    :param sub: Stable IdP subject, or ``None`` for an unauthenticated caller.
-    :param label: Human-readable label, or ``None``.
-    :param claims: The caller's validated token claims, or ``None`` for none.
-    :param roles: The caller's roles.
-    :returns: Reset tokens for :func:`reset_identity`.
+    :param caller: Who sends the request, or ``None`` for nobody.
+    :returns: Reset token for :func:`reset_caller`.
     """
-    return (
-        _auth_sub.set(sub),
-        _auth_label.set(label),
-        _auth_claims.set(MappingProxyType(dict(claims or {}))),
-        _auth_roles.set(frozenset(roles)),
+    return _caller.set(caller)
+
+
+def reset_caller(token: Token[Caller | None]) -> None:
+    """Restore the caller from before the matching :func:`set_caller`.
+
+    :param token: The token returned by :func:`set_caller`.
+    """
+    _caller.reset(token)
+
+
+def current_caller() -> Caller | None:
+    """Return who sends the request, or ``None`` outside a request."""
+    return _caller.get()
+
+
+def current_principal() -> Principal | None:
+    """Return the caller as the library for spaces knows them, or ``None``
+    outside a request."""
+    caller = _caller.get()
+    if caller is None:
+        return None
+    user = caller.user
+    return Principal(
+        subject=user.id,
+        display_name=user.display_name,
+        roles=user.roles | {EVERYBODY},
+        is_admin=user.is_admin,
     )
 
 
-def reset_identity(tokens: IdentityTokens) -> None:
-    """Restore the identity captured before the matching :func:`set_identity`.
-
-    :param tokens: The tokens returned by :func:`set_identity`.
-    """
-    sub_token, label_token, claims_token, roles_token = tokens
-    _auth_sub.reset(sub_token)
-    _auth_label.reset(label_token)
-    _auth_claims.reset(claims_token)
-    _auth_roles.reset(roles_token)
-
-
 def current_sub() -> str | None:
-    """Return the caller's stable subject, or ``None`` outside a request."""
-    return _auth_sub.get()
+    """Return the caller's user id, or ``None`` outside a request."""
+    caller = _caller.get()
+    return caller.user.id if caller else None
 
 
 def current_label() -> str | None:
-    """Return the caller's display label, or ``None`` outside a request."""
-    return _auth_label.get()
+    """Return the caller's display name, or ``None`` outside a request."""
+    caller = _caller.get()
+    return caller.user.display_name if caller else None
 
 
 def current_claims() -> Mapping[str, Any]:
-    """Return the caller's validated token claims (empty outside a request)."""
-    return _auth_claims.get()
+    """Return the verified claims of the caller's provider token.
+
+    :returns: The claims (read-only), empty for an agent token, for an
+        auth-less server and outside a request.
+    """
+    caller = _caller.get()
+    return MappingProxyType(dict(caller.claims) if caller else {})
 
 
 def current_roles() -> frozenset[str]:
     """Return the caller's roles (empty outside a request)."""
-    return _auth_roles.get()
+    caller = _caller.get()
+    return caller.user.roles if caller else frozenset()

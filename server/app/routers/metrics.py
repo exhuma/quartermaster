@@ -20,18 +20,16 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable
-from typing import Annotated, Any
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 
-from app import domains as domains_mod
 from app import telemetry
-from app.kits import find_kit, visible_catalog
+from app.kits import find_kit
 from app.media_types import VendorJSONResponse, require_vendor_accept
 from app.observability import followup_tables, local_store
-from app.services.kit_access import KitPlace, readable_kit
-from app.services.kit_service import list_versions
-from app.visibility import VisibleKit, shared_view
+from app.services.kit_service import address
+from app.visibility import VisibleKit, visible_catalog
 
 router = APIRouter(
     prefix="/api",
@@ -93,42 +91,21 @@ _EMPTY_HEALTH: dict[str, Any] = {
 }
 
 
-def _visible_names() -> dict[str, str]:
-    """
-    Return what the caller calls each shared kit they may see, by the key
-    it is recorded under (:attr:`app.visibility.VisibleKit.key`).
-
-    Events of any other kit must not be named to them: hidden ones, private
-    ones and those that no longer exist, which cannot be told apart.
-    """
-    try:
-        catalog = visible_catalog(shared_view())
-        return {key: kit.address for key, kit in catalog.by_key.items()}
-    except Exception:  # noqa: BLE001 - the dashboard never fails on this
-        return {}
-
-
-def _visible_domains() -> set[str]:
-    """Return the ids of the domains the caller's shared kits may have."""
-    try:
-        registry, _problems = domains_mod.load_registry(shared_view())
-        return set(registry)
-    except Exception:  # noqa: BLE001 - the dashboard never fails on this
-        return set()
-
-
 def _with_catalog_kits(
-    rows: list[dict[str, Any]], names: Iterable[str]
+    rows: list[dict[str, Any]], kits: Iterable[VisibleKit]
 ) -> list[dict[str, Any]]:
-    """Add every kit among *names* the window never named, with zeros.
+    """Name the kits of *rows*, and add every other one of *kits* with zeros.
 
     So a kit no resolve offered shows up as ``offered: 0`` (never offered)
     instead of being missing.
     """
-    seen = {row["kit"] for row in rows}
-    return rows + [
-        {"kit": n, "offered": 0, "fetched": 0, "fetched_unoffered": 0}
-        for n in sorted(set(names) - seen)
+    by_address = {kit.address: kit for kit in kits}
+    known = [{**by_address[row["kit"]].names, **row} for row in rows]
+    seen = {row["kit"] for row in known}
+    none = {"offered": 0, "fetched": 0, "fetched_unoffered": 0}
+    return known + [
+        {**by_address[address].names, "kit": address, **none}
+        for address in sorted(set(by_address) - seen)
     ]
 
 
@@ -141,8 +118,10 @@ def build_overview(
     (``1h``/``1d``) sets the bucket size of the time-series (tokens + catalog
     growth). When the local store is disabled/unavailable the event-derived
     series are empty, but the static structural-overlap matrix is still
-    computed from the catalog. Kits are named as the request's caller
-    addresses them, and only those the caller may see.
+    computed from the catalog. Kits and domains are named as the request's
+    caller addresses them, and only those the caller may see. Events of any
+    other are not named to them: they cannot be told from those of kits that
+    no longer exist.
     """
     window_seconds = local_store._WINDOWS.get(
         window, local_store._WINDOWS[local_store.DEFAULT_WINDOW]
@@ -153,7 +132,9 @@ def build_overview(
     now = time.time()
     cutoff = now - window_seconds
 
-    names = _visible_names()
+    catalog = visible_catalog()
+    names = {kit.key: kit.address for kit in catalog.kits}
+    domains = {key: domain.id for key, domain in catalog.domains.items()}
     store = local_store.get_store()
     if store is not None:
         kit_selection = store.kit_selection(cutoff, names)
@@ -164,9 +145,7 @@ def build_overview(
         co_occurrence = store.co_occurrence(cutoff, names)
         catalog_growth = store.catalog_growth(cutoff, granularity)
         followups = followup_tables.kit_followups(store, cutoff)
-        context_use = followup_tables.context_use(
-            store, cutoff, _visible_domains()
-        )
+        context_use = followup_tables.context_use(store, cutoff, domains)
     else:
         kit_selection = []
         selection_quality = _EMPTY_QUALITY
@@ -187,7 +166,7 @@ def build_overview(
             "store_enabled": store is not None,
             "otel_status": _otel_status(),
         },
-        "kit_selection": _with_catalog_kits(kit_selection, names.values()),
+        "kit_selection": _with_catalog_kits(kit_selection, catalog.kits),
         "selection_quality": selection_quality,
         "kit_followups": followups,
         "context_use": context_use,
@@ -195,7 +174,7 @@ def build_overview(
         "resolve_health": resolve_health,
         "tool_latency": tool_latency,
         "co_occurrence": co_occurrence,
-        "structural_overlap": local_store.structural_overlap(shared_view()),
+        "structural_overlap": local_store.structural_overlap(catalog),
         "catalog_growth": catalog_growth,
     }
 
@@ -216,6 +195,7 @@ def metrics_overview(
 @router.get("/kits/{name}/version-adoption")
 def kit_version_adoption(
     name: str,
+    space: str | None = None,
     window: str = _WINDOW,
     granularity: str = _GRANULARITY,
 ) -> dict[str, Any]:
@@ -225,27 +205,7 @@ def kit_version_adoption(
     ``kit_version_uses`` telemetry, so it only reflects usage recorded
     since version pinning shipped (empty until data accrues).
     """
-    return build_version_adoption(
-        find_kit(name, shared_view()), window, granularity
-    )
-
-
-@router.get("/kits/layers/{layer_id}/{name}/version-adoption")
-def kit_version_adoption_in_layer(
-    layer_id: str,
-    name: str,
-    place: Annotated[KitPlace, Depends(readable_kit)],
-    window: str = _WINDOW,
-    granularity: str = _GRANULARITY,
-) -> dict[str, Any]:
-    """Return version-adoption for a kit addressed by its layer.
-
-    Uses of a company-wide kit are recorded by name, whichever layer owns it
-    at the time.
-    """
-    list_versions(*place)  # 404 when the layer does not hold the kit
-    catalog = visible_catalog(shared_view())
-    kit = catalog.find(f"{layer_id}/{name}") or find_kit(name, catalog)
+    kit = find_kit(address(name, space), visible_catalog())
     return build_version_adoption(kit, window, granularity)
 
 
@@ -268,7 +228,9 @@ def build_version_adoption(
 
     store = local_store.get_store()
     if store is not None:
-        adoption = store.version_adoption(kit.key, cutoff, granularity)
+        # Who has a kit held at a major sees nothing of its other ones.
+        only = kit.kit.majors if kit.through else None
+        adoption = store.version_adoption(kit.key, cutoff, granularity, only)
     else:
         adoption = {
             "granularity": granularity,
@@ -284,7 +246,7 @@ def build_version_adoption(
             "generated_at": now,
             "retention_days": retention,
             "store_enabled": store is not None,
-            "available_versions": list(kit.versions),
+            "available_versions": list(kit.kit.majors),
         },
         **adoption,
     }

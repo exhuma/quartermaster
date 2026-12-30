@@ -1,33 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import type { RouteLocationNormalized } from 'vue-router'
 
-import { userManager } from '@/auth/oidc'
-import { authDisabled, devAuth } from '@/config'
+import { keepInvitation } from '@/composables/useInvitation'
 
-// Protected routes require a live OIDC session. Store the target path as
-// `state` so the callback can return the user there after login. Exported
-// so it can be unit-tested without driving a full navigation.
-export async function authGuard(to: RouteLocationNormalized): Promise<boolean> {
-  if (to.meta.requiresAuth) {
-    // Auth-less mode: no OIDC session exists and none is needed, so every
-    // protected route is freely navigable (the backend enforces nothing).
-    if (authDisabled) {
-      return true
-    }
-    // Dev-only bypass: `devAuth` folds to literal `false` in production, so
-    // this short-circuit is removed from the production build entirely.
-    if (devAuth) {
-      return true
-    }
-    const user = await userManager.getUser()
-    if (!user || user.expired) {
-      await userManager.signinRedirect({ state: to.fullPath })
-      return false
-    }
-  }
-  return true
-}
-
+// Without a session, the app shell shows the sign-in instead of these pages.
 const requiresAuth = { requiresAuth: true }
 
 const router = createRouter({
@@ -43,34 +18,9 @@ const router = createRouter({
       meta: requiresAuth,
     },
     {
-      path: '/kit/:name/:version?',
+      path: '/kit/:space/:name/:version?',
       name: 'kit',
       component: () => import('@/views/KitsView.vue'),
-      meta: requiresAuth,
-    },
-    {
-      path: '/private-kit/:name/:version?',
-      name: 'private-kit',
-      component: () => import('@/views/KitsView.vue'),
-      meta: requiresAuth,
-    },
-    {
-      path: '/teams',
-      name: 'teams',
-      component: () => import('@/views/TeamsView.vue'),
-      meta: requiresAuth,
-    },
-    {
-      path: '/teams/:id',
-      name: 'team',
-      component: () => import('@/views/TeamsView.vue'),
-      meta: requiresAuth,
-    },
-    {
-      // Not below `/teams`, where every name may be a team.
-      path: '/company-catalog',
-      name: 'company-catalog',
-      component: () => import('@/views/TeamsView.vue'),
       meta: requiresAuth,
     },
     {
@@ -80,20 +30,52 @@ const router = createRouter({
       meta: requiresAuth,
     },
     {
+      path: '/offers/:space/:name/:version?',
+      name: 'offer',
+      component: () => import('@/views/OffersView.vue'),
+      meta: requiresAuth,
+    },
+    {
+      path: '/spaces',
+      name: 'spaces',
+      component: () => import('@/views/SpacesView.vue'),
+      meta: requiresAuth,
+    },
+    {
+      path: '/spaces/:slug',
+      name: 'space',
+      component: () => import('@/views/SpacesView.vue'),
+      meta: requiresAuth,
+    },
+    {
+      // Not below `/spaces`, where every name may be a space.
+      path: '/admin/shared-runners',
+      name: 'shared-runners',
+      component: () => import('@/views/SpacesView.vue'),
+      meta: requiresAuth,
+    },
+    {
+      path: '/admin/unmanaged-spaces',
+      name: 'unmanaged-spaces',
+      component: () => import('@/views/SpacesView.vue'),
+      meta: requiresAuth,
+    },
+    {
+      // The link that managers send, with the token after `#`.
+      path: '/invitation',
+      name: 'invitation',
+      component: () => import('@/views/InvitationView.vue'),
+      meta: requiresAuth,
+    },
+    {
       path: '/prompts',
       name: 'prompts',
       component: () => import('@/views/PromptsView.vue'),
       meta: requiresAuth,
     },
     {
-      path: '/prompt/:name',
+      path: '/prompt/:space/:name',
       name: 'prompt',
-      component: () => import('@/views/PromptsView.vue'),
-      meta: requiresAuth,
-    },
-    {
-      path: '/private-prompt/:name',
-      name: 'private-prompt',
       component: () => import('@/views/PromptsView.vue'),
       meta: requiresAuth,
     },
@@ -121,15 +103,15 @@ const router = createRouter({
       name: 'changelog',
       component: () => import('@/views/ChangelogView.vue'),
     },
-    {
-      path: '/auth/callback',
-      name: 'auth-callback',
-      component: () => import('@/views/AuthCallbackView.vue'),
-    },
     { path: '/:unknown(.*)*', redirect: { name: 'kits' } },
   ],
 })
 
-router.beforeEach(authGuard)
+// Takes the token out of the address, which the browser keeps in its history.
+router.beforeEach((to) => {
+  if (to.name !== 'invitation' || !to.hash) return
+  keepInvitation(to.hash.slice(1))
+  return { name: 'invitation', replace: true }
+})
 
 export default router

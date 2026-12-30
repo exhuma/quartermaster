@@ -5,8 +5,6 @@
 
 import { ref } from 'vue'
 
-import { apiBaseUrl } from '@/config'
-
 // The shape clproc's JSON renderer emits (see app/changelog.py). Only the
 // fields the UI uses are typed; unused keys (simple_version/full_version) are
 // left off intentionally.
@@ -38,7 +36,7 @@ export function useChangelog() {
   async function fetchChangelog(): Promise<void> {
     error.value = null
     try {
-      const resp = await fetch(`${apiBaseUrl}/changelog.json`, {
+      const resp = await fetch('/changelog.json', {
         headers: { Accept: 'application/json' },
       })
       if (!resp.ok) {

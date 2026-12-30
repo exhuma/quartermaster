@@ -10,7 +10,7 @@ import { formatDate } from '@/format'
 
 const { tokens, fetchTokens, mint, revoke } = useAppTokens()
 
-const label = ref('')
+const name = ref('')
 const created = ref<MintedToken | null>(null)
 const revoking = ref<AppToken | null>(null)
 const error = ref('')
@@ -26,8 +26,8 @@ async function attempt(work: () => Promise<void>): Promise<void> {
 
 const create = () =>
   attempt(async () => {
-    created.value = await mint(label.value)
-    label.value = ''
+    created.value = await mint(name.value.trim())
+    name.value = ''
   })
 
 onMounted(() => attempt(fetchTokens))
@@ -36,16 +36,23 @@ onMounted(() => attempt(fetchTokens))
 <template>
   <h1>App tokens</h1>
   <p>
-    For agents that can't sign in by themselves. A token acts as you. It stops
-    working when you haven't signed in here for a while, and works again after
-    you do.
+    For agents that can't sign in by themselves. An agent with a token sees the
+    same kits as you and cannot change anything. A token stops working when you
+    haven't signed in here for a while, and works again after you do.
   </p>
 
   <v-alert v-if="error" type="error" class="mt-4" :text="error" />
 
   <form class="d-flex align-center ga-3 mt-4" @submit.prevent="create">
-    <v-text-field v-model="label" label="What is it for? (optional)" />
-    <v-btn type="submit" color="primary" variant="flat">Create token</v-btn>
+    <v-text-field v-model="name" label="What is it for?" maxlength="200" />
+    <v-btn
+      type="submit"
+      color="primary"
+      variant="flat"
+      :disabled="!name.trim()"
+    >
+      Create token
+    </v-btn>
   </form>
   <div v-if="created" class="mt-4" role="status">
     <strong>Copy the new token now. It won't be shown again.</strong>
@@ -62,8 +69,8 @@ onMounted(() => attempt(fetchTokens))
     </thead>
     <tbody>
       <tr v-for="token in tokens" :key="token.id">
-        <td>{{ token.label || 'No label' }}</td>
-        <td>{{ formatDate(token.created) }}</td>
+        <td>{{ token.name }}</td>
+        <td>{{ formatDate(token.created_at) }}</td>
         <td class="text-right">
           <v-btn color="error" @click="revoking = token">Revoke</v-btn>
         </td>
@@ -75,7 +82,7 @@ onMounted(() => attempt(fetchTokens))
   <ConfirmDialog
     :model-value="!!revoking"
     title="Revoke this token?"
-    :text="`Whatever uses “${revoking?.label || 'this token'}” loses access at once.`"
+    :text="`Whatever uses “${revoking?.name}” loses access at once.`"
     action="Revoke"
     @update:model-value="revoking = null"
     @confirm="revoking && attempt(() => revoke(revoking!.id))"

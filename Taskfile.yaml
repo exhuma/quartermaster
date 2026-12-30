@@ -4,12 +4,12 @@
 #   task setup   # create server/.env and install backend + frontend deps
 #   task run     # run the backend and frontend together
 #
-# Note: this project has no database, so there is no migration step — storage
-# is entirely file-backed (TOML + JSON on disk).
+# The backend creates and migrates its database (server/var) at every start, so
+# there is no migration step.
 version: '3'
 
-# Load backend config so tasks can honor a QM_KITS_ROOT set in server/.env (see
-# the `backend` task). A missing file is fine — it's created by `task setup`.
+# The settings of the backend. A missing file is fine — it's created by
+# `task setup`.
 dotenv: ['server/.env']
 
 tasks:
@@ -20,16 +20,16 @@ tasks:
     silent: true
 
   setup:
-    desc: Create server/.env from the example and install all dependencies
+    desc: Create the development settings and install all dependencies
     cmds:
       - task: env
       - task: install
 
   env:
-    desc: Create server/.env from server/.env.example if it does not exist
+    desc: Create server/.env for development if it does not exist
     dir: server
     cmds:
-      - cp .env.example .env
+      - cp ../deploy/dev/server.env .env
     status:
       # Already set up when .env exists — nothing to do.
       - test -f .env
@@ -59,41 +59,13 @@ tasks:
     deps:
       - env
     dir: server
-    # The kit catalog lives in a SEPARATE repo and is not bundled here, and the
-    # app has no built-in default for it. Point QM_KITS_ROOT at a local dev
-    # catalog (server/var/kits — gitignored) so the backend boots out of the
-    # box; override it by setting QM_KITS_ROOT in server/.env to point at your
-    # real kit-catalog checkout.
-    #
-    # `task run` is a local-dev command, so it also enables the dev-auth bypass
-    # (module-dev-auth-bypass) so a fresh clone is usable with NO identity provider: the
-    # SPA auto-logs-in via the server's /auth/dev token endpoint. These are
-    # DEV-ONLY — never used by the Docker/uvicorn production path, and inert
-    # unless BOTH are set. Override or disable per-run via server/.env or the
-    # shell (e.g. QM_DEV_AUTH_ENABLED=false task run).
-    env:
-      QM_KITS_ROOT: '{{.QM_KITS_ROOT | default "var/kits"}}'
-      QM_DEV_AUTH_ENABLED: '{{.QM_DEV_AUTH_ENABLED | default "true"}}'
-      # Static (not per-invocation random): uvicorn --reload restarts workers,
-      # and a changing secret would invalidate already-issued dev tokens.
-      QM_DEV_SHARED_SECRET: '{{.QM_DEV_SHARED_SECRET | default "local-dev-only-secret-change-for-shared-use"}}'
-      # Dev tokens carry every configured role, so the UI is fully usable out
-      # of the box. Set QM_DEV_ROLES (comma-separated; empty for none) in
-      # server/.env to try the app with fewer rights.
     cmds:
-      - mkdir -p "$QM_KITS_ROOT"
-      - uv run uvicorn app.main:app --reload
+      # The runner always keeps a request open, and a reload must not wait for it.
+      - uv run uvicorn app.main:app --reload --env-file .env --timeout-graceful-shutdown 1
 
   frontend:
     desc: Run the Vue/Vuetify dev server on http://localhost:5173
     dir: webui
-    # Enable the frontend half of the dev-auth bypass so `task run` auto-logs-in
-    # locally without an identity provider (pairs with the backend task's QM_DEV_AUTH_ENABLED).
-    # Vite reads VITE_-prefixed vars straight from the process env, so no
-    # webui/.env file is needed. Dev-only: it folds to `false` in any production
-    # build (import.meta.env.DEV is false there). Override via VITE_DEV_AUTH.
-    env:
-      VITE_DEV_AUTH: '{{.VITE_DEV_AUTH | default "true"}}'
     preconditions:
       - sh: test -d node_modules
         msg: 'Frontend deps are not installed — run `task install` (or `task setup`) first.'
@@ -101,10 +73,36 @@ tasks:
       - npm run dev
 
   run:
-    desc: Run the backend and frontend together
+    desc: >-
+      Run the backend and frontend together, with a local identity provider that
+      keeps running (stop it with `task dev:idp:down`)
+    cmds:
+      - task: dev:idp
+      - task: servers
+
+  servers:
+    internal: true
     deps:
       - backend
       - frontend
+
+  dev:idp:
+    desc: >-
+      Start the identity provider with the test users of
+      deploy/dev/identity-provider.yaml on http://localhost:5556
+    status:
+      - test -n "$(docker ps -q -f name=^/quartermaster-idp$ -f status=running)"
+    cmds:
+      - >-
+        docker run -d --rm --name quartermaster-idp -p 127.0.0.1:5556:5556
+        -v "{{.ROOT_DIR}}/deploy/dev/identity-provider.yaml:/etc/dex/identity-provider.yaml:ro"
+        docker.io/dexidp/dex:v2.45.0
+        dex serve /etc/dex/identity-provider.yaml
+
+  dev:idp:down:
+    desc: Stop the local identity provider
+    cmds:
+      - docker stop quartermaster-idp >/dev/null 2>&1 || true
 
   check:
     desc: Run the backend checks CI runs (ruff, ruff format, mypy, pytest)

@@ -1,93 +1,481 @@
 # Upgrading
 
 This page lists what you must change when you move to a newer Quartermaster
-release. Each section stands on its own: read the one for your role.
+release.
+It is for people who run a server, who write kits, and who connect agents or
+other programs.
 
-- **[Operators](#upgrade-operators-context)** run the container.
-- **[Catalog maintainers](#upgrade-catalog-context)** own a kit catalog
-  repository.
-- **[Downstream repositories and agents](#upgrade-agents-context)** call
-  Quartermaster from an `AGENTS.md`-guided coding agent, a hook, or their own
-  MCP client.
+1. Find the section of the release that you run now.
+   A release without a section needs no steps.
+2. If there are other sections above it, do their steps too, from the bottom to
+   the top.
+   You do not have to start the releases between.
 
-Every step ends with a **Check** that tells you whether it worked.
-
-Find the section of the release that you run now.
-Do its steps first, then the steps of each section above it.
-A release without a section needs no steps.
+Each step ends with a **Check** that tells you whether it worked.
 
 ## Upgrading from 2026.12.26-beta.1
 
-The server only reads kits and prompts.
-You change them where they are kept: in the git repository or the folder of the
-catalog.
-WebDAV, the editors of the web UI, and the routes and tools that changed kits or
-prompts are gone.
+Kits and prompts now come from [spaces](user/spaces.md).
+A space is a group of people, and its *sources* are the git repositories or
+folders with its kits.
+The mounted catalog, layers and teams are gone.
 
-Do these steps before you start the new release:
+| Area | What changes |
+| --- | --- |
+| Kits | No agent gets a kit until you have created the first space |
+| Catalog | The server only reads it. WebDAV and the editors of the web UI are gone |
+| Users | Everybody is a new user. App tokens stop working |
+| Private kits and prompts | They are not taken over |
+| Subscriptions of teams | They are not taken over. You set them up again |
+| Sign-in | The server needs a client with a secret, an encryption key and a database in `/data` |
+| Agents | They cannot change anything, whatever roles their user has |
+| Metrics | The exported metrics no longer name kits and domains |
 
-1. **Make sure that the authors can change the files.**
-   Give everybody who wrote kits or shared prompts in the web UI or over WebDAV
-   access to the git repository or the folder behind `QM_KITS_ROOT`,
-   `QM_KIT_LAYERS_FILE`, `QM_PROMPTS_ROOT` or `QM_PROMPT_LAYERS_FILE`.
-   [Authoring kits](user/authoring-kits.md) and
-   [Prompts](user/prompts-catalog.md#files-of-shared-prompts) describe the
-   files.
-   If you update the folder from git, first put the changes that people made on
-   the server into the repository.
+### Operators
 
-   **Check:** one of the authors changes a file, and the web UI shows the new
-   text.
-2. **Remove `QM_DAV_REQUIRE_TLS`** from the environment and from every `.env`
-   file.
-   A `.env` file that the server reads itself stops the startup if it contains
-   this setting.
+Steps 1 to 7 are preparations, and the old release keeps running.
+From step 8 until the end of step 11, agents get no kits.
+The examples continue the files `compose.yaml` and `.env` of
+[Operations](operator/operations.md#start-the-server-with-compose-and-traefik),
+with the kits below `/srv`.
 
-   **Check:** `docker compose config` does not show the setting.
-3. **Remove `readonly_webdav`** from the layers files.
-   The server ignores it.
-   Set `readonly = true` if nobody may change the `catalog.toml` of the layer in
-   the web UI.
-   All layers of a layers file can now be `readonly`.
+#### Step 1: Decide on the spaces
 
-   **Check:** `grep readonly_webdav` finds nothing in the files.
-4. **Create the folder of `QM_PROMPTS_ROOT`** if you set it and the folder does
-   not exist yet. It can be empty.
-   The server no longer creates it, and a missing folder of a kit or prompt
-   layer stops the startup.
+Each group of people that shares kits becomes one space:
 
-   **Check:** `docker compose exec quartermaster ls /data/prompts` shows no
-   error. Use your own path if it is different.
-5. **Ask users to remove the network drive** from their computers.
-   App tokens for agents and Prometheus keep working.
+| Before | After |
+| --- | --- |
+| `QM_KITS_ROOT`, and all layers without a `role` | One space for everybody, for example `company` |
+| `QM_PROMPTS_ROOT` | The same space |
+| A layer with a `role` | A space with the name of the layer as its short name |
 
-After the start:
+If all your kits are for everybody and lie in one folder, you can keep
+`QM_KITS_ROOT`: the server then
+[creates the space](operator/sources.md#one-folder-for-everybody), with the short
+name `default`.
+Leave this space out in the later steps.
 
-- **Private kits and private prompts** that exist stay readable for their
-  owners.
-  To change or delete one, change its files on the server, in the folders
-  `QM_PRIVATE_KITS_ROOT` and `QM_PRIVATE_PROMPTS_ROOT`.
-  Each owner has a folder there.
-  Its name is the start of the SHA-256 hash of the user id:
+With these short names, addresses such as `design/colours` and version pins stay
+as they are.
 
-  ```bash
-  printf %s "<user-id>" | sha256sum | cut -c1-16
-  ```
+For each folder, decide where the space reads it from:
 
-- **The roles** `QM_ADMIN_ROLE` and `QM_EDITOR_ROLE` stay necessary for the
-  mandatory kits, offers and subscriptions on the *Teams* page.
-  Admins also manage the app tokens of all users.
+- **From its git repository**, if there is one.
+  The server then needs no copy of it.
+  For a private repository, create an access token that can only read.
+- **From a folder on the host.**
 
-Agents and scripts must stop using these parts:
+The files are now the only place to change kits.
+Give everybody who wrote kits in the web UI or over WebDAV access to the
+repository or the folder.
+If you use a repository, first add to it what people changed on the server.
+
+**Check:** you have a list of spaces, each with a repository or folders.
+
+#### Step 2: Adapt the files
+
+The running release needs the old form.
+So work in a copy of each folder, or in a branch of the repository:
+
+```bash
+sudo cp -r /srv/kit-catalog /srv/company-kits
+sudo chmod -R a+rX /srv/company-kits
+```
+
+1. **Prompts** must be in a folder with the name `prompts`.
+   Move your prompts into the folder `prompts` of the company-wide kits, for
+   example to `/srv/company-kits/prompts/release-notes.md`.
+2. **`[subscribe]`** in `catalog.toml`: write the entries down for step 12, then
+   remove the table.
+3. **`mandatory`** can name only kits of the same space, without the name of the
+   space.
+   Remove the others.
+   What is mandatory in the company-wide space stays mandatory for everybody who
+   gets its kits.
+   A kit of another team is mandatory only if its own space says so.
+4. **`[offer]`** can stay.
+   It offers the kits to all other spaces.
+5. **`[domains.…]`** counts only for the kits of the same space.
+   If the kits of a team have a domain of the company-wide `catalog.toml`, copy
+   its table into the `catalog.toml` of the team.
+6. **`binding`** has no effect any more.
+   Find it with `grep -rn --include=index.toml '^ *binding' /srv/company-kits`.
+   If a later layer replaced the kit, copy the marked sections into the kit that
+   replaced it.
+   Remove the line everywhere.
+
+If you use a repository and a job updates the folder of the old release from
+it, stop this job before you merge the branch.
+
+**Check:** the catalog check of the new release ends with `Errors: 0` for each
+folder.
+Replace `<version>` with the release that you install:
+
+```bash
+docker run --rm -v /srv/company-kits:/kits:ro \
+  ghcr.io/exhuma/quartermaster:<version> \
+  python -m app.catalog_check --kits-root /kits
+```
+
+#### Step 3: Save the private kits and prompts
+
+Copy them to the host while the old release runs:
+
+```bash
+docker compose cp quartermaster:/data/private-kits ./private-kits
+docker compose cp quartermaster:/data/private-prompts ./private-prompts
+```
+
+The paths are the values of `QM_PRIVATE_KITS_ROOT` and
+`QM_PRIVATE_PROMPTS_ROOT`.
+If a folder does not exist, nobody has any.
+
+There is one folder for each person.
+Its name is the start of the SHA-256 hash of the user id at the identity
+provider, in Keycloak the *ID* on the page of the user:
+
+```bash
+printf %s "<user-id>" | sha256sum | cut -c1-16
+```
+
+Give each folder to its owner, who can put it into a git repository.
+Prompts must be in a folder `prompts` there, too.
+
+**Check:** `ls private-kits` lists one folder for each owner.
+
+#### Step 4: Prepare the runner
+
+The server starts a [runner](operator/sources.md) that reads the sources.
+Write its configuration to `runner.toml`, beside `compose.yaml`:
+
+```toml
+# The runner reads from no other servers.
+[hosts."git.example.com"]
+spaces = ["*"]
+
+# An access token for private repositories, chosen by its name.
+[credentials.kits-read]
+token_env = "KITS_GIT_TOKEN"
+hosts = ["git.example.com"]
+spaces = ["company", "design"]
+
+# A folder of the host.
+[folders.company-kits]
+path = "/srv/company-kits"
+spaces = ["company"]
+```
+
+`spaces` has the short names of step 1.
+Leave out the parts that you do not need.
+
+:::{warning}
+Everybody who is signed in can create a space and add a source to it.
+Without `[hosts]`, the runner reads for them from every server that
+Quartermaster can reach.
+Keep `[hosts]`, or limit who can create spaces with
+`QM_SPACE_CREATOR_ROLES`.
+`QM_BUILT_IN_RUNNER=false` turns the runner off, for a
+[runner on another machine](operator/sources.md#a-runner-on-another-machine).
+:::
+
+**Check:** the file names each folder and each server of your list.
+
+#### Step 5: Create the client of the web UI
+
+The server signs the users in itself, with a client that has a secret.
+The public client of the MCP clients (`QM_MCP_CLIENT_ID`) stays as it is.
+
+- **Keycloak:** create the new client `quartermaster-web`, as in
+  [step 2 of Keycloak](operator/authentication.md#keycloak).
+  Do not change the old client `quartermaster-webui`: the old release needs it.
+- **Entra ID:** add the platform *Web* with the address
+  `https://qm.example.com/auth/callback` and a client secret to the *API*
+  registration.
+  The client registration stays for the MCP clients.
+
+**Check:** you have the id and the secret of the client.
+The identity provider shows the redirect address
+`https://qm.example.com/auth/callback` for it.
+
+#### Step 6: Change the settings
+
+1. Keep the old files.
+   You need them to go back:
+
+   ```bash
+   cp .env .env.old
+   cp compose.yaml compose.yaml.old
+   ```
+
+2. Add the new settings to `.env`:
+
+   ```bash
+   QM_OIDC_CLIENT_ID=quartermaster-web
+   QM_OIDC_CLIENT_SECRET=<client-secret>
+   QM_ENCRYPTION_KEY=<encryption-key>
+   QM_RUNNER_CONFIG=/etc/quartermaster/runner.toml
+   KITS_GIT_TOKEN=<token>
+   ```
+
+   `openssl rand -base64 32 | tr '+/' '-_'` creates the encryption key.
+   Keep a copy of it in your password store: a backup of the server is
+   incomplete without it.
+   The key is necessary also with `QM_AUTH_DISABLED=true`.
+3. If you set `QM_OAUTH_SCOPES`, the web UI used it too.
+   Now set `QM_OIDC_SCOPE` to the same scopes for the web UI, and add
+   `offline_access`.
+   For Entra ID, [the example](operator/authentication.md#microsoft-entra-id)
+   has the values.
+4. Remove the settings that no longer exist:
+
+   | Removed | Use instead |
+   | --- | --- |
+   | `QM_WEBUI_OIDC_CLIENT_ID` | `QM_OIDC_CLIENT_ID` |
+   | `QM_TLS_CA_BUNDLE` | `QM_EXTRA_CA_CERTS`. The runner uses it too |
+   | `QM_TLS_INSECURE_SKIP_VERIFY` | `QM_EXTRA_CA_CERTS`, with your certificate authority |
+   | `QM_KITS_ROOT`, unless you decided in step 1 to keep it | Sources of spaces |
+   | `QM_KIT_LAYERS_FILE`, `QM_PROMPTS_ROOT`, `QM_PROMPT_LAYERS_FILE` | Sources of spaces |
+   | `QM_PRIVATE_KITS_ROOT`, `QM_PRIVATE_PROMPTS_ROOT` | A space of the person |
+   | `QM_EDITOR_ROLE` | Access to the repository or the folder |
+   | `QM_APP_TOKENS_PATH` | `QM_DATABASE_PATH`, default `/data/quartermaster.db` |
+   | `QM_COPILOT_AUTH_ENABLED`, `QM_COPILOT_AUTH_TIMEOUT_SECONDS`, `QM_COPILOT_AUTH_SCOPE` | App tokens |
+   | `QM_METRICS_SECTION_LEVEL`, `QM_DAV_REQUIRE_TLS` | None |
+   | `QM_DEV_AUTH_ENABLED`, `QM_DEV_SHARED_SECRET`, `QM_DEV_ROLES` | None |
+
+**Check:** this command prints nothing:
+
+```bash
+docker compose config | grep -E \
+  'QM_(WEBUI_OIDC|TLS_|KIT_|PROMPT|PRIVATE_|EDITOR|APP_TOKENS|COPILOT|METRICS_SEC|DAV|DEV_)'
+```
+
+#### Step 7: Change `compose.yaml`
+
+1. Set the new version in `image`.
+2. Remove the mounts of the old catalog and the layers file, and add those of
+   `runner.toml`:
+
+   ```yaml
+       volumes:
+         - qm-data:/data
+         - ./runner.toml:/etc/quartermaster/runner.toml:ro
+         - /srv/company-kits:/srv/company-kits:ro
+   ```
+
+   Keep `/data` on a volume.
+   It now has the users, the spaces and all kits.
+   The user with the number 1001 must be able to read the other files.
+
+The proxy must pass the `Host` header on unchanged and send
+`X-Forwarded-Proto: https`.
+Traefik does both by default.
+[Limit the calls of the sign-in](operator/operations.md#limit-the-calls-of-the-sign-in)
+if the server is reachable from the internet.
+
+**Check:** `docker compose config` shows the volume at `/data`, `runner.toml`,
+and each folder that it names.
+
+#### Step 8: Back up and start
+
+1. Stop the server and back up the volume:
+
+   ```bash
+   docker compose stop
+   docker run --rm -v qm-data:/data:ro -v "$PWD":/backup alpine \
+     tar czf /backup/qm-data.tar.gz -C /data .
+   ```
+
+   `tar tzf qm-data.tar.gz` must list the files of the server.
+   If it lists only `./`, your volume has another name, and Docker made a new,
+   empty one: find yours with `docker volume ls`.
+
+2. Start the new release:
+
+   ```bash
+   docker compose pull
+   docker compose up -d
+   ```
+
+**Check:** `curl -s https://qm.example.com/healthz` contains
+`"probe":"healthz","status":"ok"`.
+If the server does not start, `docker compose logs quartermaster` names the
+setting that is wrong.
+
+#### Step 9: Sign in
+
+Sign in to the web UI with a user that has the
+[admin role](operator/roles.md).
+
+**Check:** the *Kits* page says "You are in no space yet", and the menu has *App
+tokens*.
+Without *App tokens*, you are not an admin.
+Under *Spaces* → *Shared runners*, `built-in` is online and shows your folders,
+servers and tokens.
+
+#### Step 10: Create the spaces
+
+Do this for each space of your list:
+
+1. Select *Spaces* → *New space*.
+   Enter the short name exactly as in `runner.toml`.
+   Nobody can change it later.
+2. On the page of the space, select *Add a source*:
+
+   - *Git repository*: enter the address.
+     If the repository is private, select *A token that a runner has* under
+     *Access token*, then `kits-read`.
+   - *Folder on a runner*: select its name, for example `company-kits`.
+
+   If two layers had a kit with the same name, add the later layer first.
+   The first source wins, and the other source shows the kit as a problem.
+
+**Check:** after a few seconds, the page of the space lists its kits, and the
+source shows how many files were read.
+
+#### Step 11: Give people access
+
+A role does not give anybody kits until you link it to a space:
+
+| Before | After |
+| --- | --- |
+| Everybody who is signed in got the company-wide kits | Link a role that everybody has |
+| The role of a team | Link this role to the space of the team |
+| Service accounts got the company-wide kits | Link a role that they have. They cannot accept an invitation |
+| The editor role | Access to the repository or the folder |
+| The admin role | Nothing. Admins get only the kits of spaces that they are in |
+
+1. On the page of the space, select *Link a role*.
+   Enter the role exactly as the token has it, and leave *Gets the kits* on.
+   Only an admin who also manages the space can do this.
+   If you do not have a role for everybody, create one at the identity provider.
+   In Keycloak, every user has the realm role `default-roles-<realm>`.
+2. For single people, select *Invite somebody* and send them the link.
+3. Invite a second person with *Manages the space* to each space.
+
+You created the spaces, so your own agents get the kits of all of them.
+To change that, select *Change* beside your name and turn *Gets the kits* off.
+You still get the kits of a space if you have a role that is linked to it.
+
+**Check:** somebody with the role of a team signs in and sees the kits of the
+team and the company-wide kits on the *Kits* page.
+An agent of this person calls `resolve_kits`, and the answer names kits.
+
+#### Step 12: Subscribe again
+
+For each entry of `[subscribe]` that you wrote down in step 2:
+
+1. Open *Offers* and select the kit.
+2. Select *Subscribe*, and then the space of the team.
+3. Beside the kit, select *Hold v1* (or the version that the entry had) to stay
+   at this version, as before.
+   With *Newest version*, the space follows new ones.
+
+[Kits of other spaces](user/spaces.md#kits-of-other-spaces) has the details.
+
+**Check:** the page of the space lists the kits under *Subscriptions*, without
+a line in red.
+
+#### Step 13: Repair what used a token or a metric
+
+- **Prometheus:** create a new [app token](operator/authentication.md#app-tokens)
+  and put it into the configuration.
+- **Dashboards and alerts:** those by kit or domain stay empty.
+  The labels `kit` and `domain` and the metric `qm.section.fetches` are gone.
+  The *Metrics* page of the web UI has the figures for each kit.
+- **Users:** tell them what to do, see [Users and agents](#upgrade-users-spaces).
+
+**Check:** Prometheus shows the target as up.
+
+#### Step 14: Clean up
+
+Do this when you are sure that you will not go back.
+
+1. Delete the files of the old release from the volume:
+
+   ```bash
+   docker compose exec quartermaster rm -rf \
+     /data/app_tokens.json /data/private-kits /data/private-prompts
+   ```
+
+   If other folders of the old catalog were in the volume, delete them too.
+
+2. Delete the old folders with kits, `.env.old`, `compose.yaml.old`, the backup
+   and the copies of the private kits.
+3. Delete the client `quartermaster-webui` at Keycloak.
+   In Entra ID, delete the platform *Single-page application* of the client
+   registration.
+
+#### Going back to 2026.12.26-beta.1
+
+The old release cannot use what people do in the new one: spaces, users and new
+app tokens are lost.
+
+```bash
+docker compose down
+cp .env.old .env
+cp compose.yaml.old compose.yaml
+docker run --rm -v qm-data:/data -v "$PWD":/backup alpine \
+  sh -c 'find /data -mindepth 1 -delete && tar xzf /backup/qm-data.tar.gz -C /data'
+docker compose up -d
+```
+
+The old folders and the old client at the identity provider must still exist.
+If you merged the changes of step 2 into a repository, revert them there.
+
+**Check:** the *Kits* page lists the kits, and an old app token works again.
+
+(upgrade-users-spaces)=
+### Users and agents
+
+People do these steps after the operator has given them access:
+
+- **Web UI:** sign in again.
+- **Agents that sign in through the browser** keep working.
+- **Agents with an app token:** create a new token under *Connect → App tokens*.
+- **Copilot on GitHub:** an agent that sent `X-Client-Id` and `X-Client-Secret`
+  needs an app token.
+  [Connect your agent](user/connecting-an-agent.md#copilot-coding-agent) has the
+  configuration.
+- **VS Code:** move the server from `.vscode/mcp.json` to `.mcp.json` in the root
+  of the project before February 2027.
+  VS Code then stops reading the old file.
+  [Connect your agent](user/connecting-an-agent.md#vs-code) has the new format.
+- **Private kits:** if you want them back, put the files that you get from the
+  operator into a git repository.
+  Then [create a space](user/spaces.md#create-a-space) and add the repository.
+- **Network drive with the kits:** remove it from your computer.
+
+Several of your spaces can have a kit or prompt with the same name.
+`get_kit("colours")` then fails and names the choices, such as
+`design/colours`.
+
+**Check:** ask an agent to call `resolve_kits`.
+If you have no kits, the field `no_kits` says what to do.
+
+### Code that calls the server
 
 | Removed | Use instead |
 | --- | --- |
-| MCP tools `create_catalog_prompt`, `update_catalog_prompt`, `delete_catalog_prompt` | The files of the prompts catalog |
-| `POST`, `PUT` and `DELETE` below `/api/kits`, `/api/prompts`, `/api/private-kits` and `/api/private-prompts` | The files of the catalog |
-| The address `/dav/` | The files of the catalog |
-| `editable` and `editable_here` of a kit, `webdav_readonly` of a layer | None |
+| MCP tools `create_catalog_prompt`, `update_catalog_prompt`, `delete_catalog_prompt` | The files in the source |
+| `POST`, `PUT` and `DELETE` below `/api/kits` and `/api/prompts` | The files in the source |
+| `/dav/` | The files in the source |
+| `/api/private-kits`, `/api/private-prompts`, `/api/kits/layers`, `/api/prompts/layers` | `/api/kits` and `/api/prompts` |
+| `/api/teams`, `/api/company-catalog` | `/api/spaces`, and `/api/spaces/{space}/subscriptions` |
+| The former answer of `/api/offers` | The same address. It lists the offered kits by space |
+| `/api/kits/{name}/applicability` | `applicability` in `/api/kits/{name}` |
+| `source`, `editable`, `editable_here` and `broken` of a kit or prompt, `source_layer` of a prompt | `space` and `error` |
+| `editor` of `GET /api/me` | None |
+| `/api/app-tokens` and `/api/admin/app-tokens` | The web UI |
+| `/config.js` | None |
+| `webui_client_id`, `copilot_auth_enabled` and `client_registration_url` of `GET /api/integration` | None |
 
-**Check:** `GET /readyz` answers 200, and the *Kits* page lists all kits.
+- If several kits have a name, the answer of the REST API is 409.
+  `?space=design` selects one.
+- Changes with an access token or an app token get 403.
+  This concerns `POST` and `DELETE` of `/api/clients`, and all changes of spaces.
+  A person does them in the web UI.
+
+**Check:** the calls of your code get no 403, 404 or 409.
 
 ## Upgrading from 2026.12.24-beta.1
 
@@ -116,8 +504,8 @@ No step is required.
 
 ## Upgrading from 2026.12.10
 
-This release takes roles from your identity provider, gives teams their own
-kits, and leaves out kits that do not fit what the work is about.
+This release takes roles from your identity provider, and leaves out kits that do
+not fit what the work is about.
 **It needs one step before the upgrade**: create the admin role at the identity
 provider.
 In short:
@@ -125,25 +513,20 @@ In short:
 | Area | What changes |
 | --- | --- |
 | Roles | They come from the access token. The stored role list and the *Users* page are gone. |
-| Editors | Whoever edits company-wide kits or shared prompts needs the admin role. |
 | Settings | `QM_INITIAL_EDITORS` and `QM_ROLE_STORE_PATH` stop the startup. |
 | Kits | `always_select` has no effect. `mandatory` in `catalog.toml` replaces it. |
 | Agents | They say what the work is about, and get no kits for other fields. |
 | API | `/api/roles` is gone, and some answers have another shape. |
-| WebDAV | Changing files needs the admin role. |
 
-(upgrade-operators-context)=
 ### Operators
 
 #### Step 1: Create the admin role (before the upgrade)
 
 1. Create the role `ai-skill-admin` at your identity provider, as a realm or
    client role in Keycloak or as an app role in Entra.
-   [Roles and teams](operator/teams.md#create-the-roles-in-keycloak) has the
+   [Roles](operator/roles.md#create-the-roles-in-keycloak) has the
    steps.
-2. Give it to everybody who was an editor.
-   They are listed on the *Users* page of the running release, and in
-   `QM_INITIAL_EDITORS`.
+2. Give it to the people who run the server.
 3. If you use another name or another claim, prepare `QM_ADMIN_ROLE` or
    `QM_ROLE_CLAIMS`.
 
@@ -152,17 +535,6 @@ The running release ignores the role, so you can do this at any time.
 **Check:** the *access* token of such a user for Quartermaster lists the role.
 In Keycloak: *Clients → quartermaster-webui → Client scopes → Evaluate →
 Generated access token*.
-
-:::{warning}
-Without this step, nobody can change company-wide kits or shared prompts after
-the upgrade.
-Agents still get their kits.
-You need no rollback to repair it: create and assign the role, then sign out
-and in.
-If you cannot change the identity provider quickly, set `QM_ADMIN_ROLE` to a
-role that these people already have in their token, and restart.
-Everybody with that role is then an admin.
-:::
 
 #### Step 2: Remove the old settings
 
@@ -193,18 +565,6 @@ docker inspect quartermaster --format '{{join .Config.Env "\n"}}' \
 
 prints nothing for the new container.
 
-#### Step 2b: Keep private kits outside the kit folders
-
-The server does not start if a folder of kits (`QM_KITS_ROOT`, or a layer in
-`QM_KIT_LAYERS_FILE`) lies inside the one of the private kits
-(`QM_PRIVATE_KITS_ROOT`) or contains it.
-2026.12.10 accepted that, and everybody with an app token could then read the
-private kits of all users over WebDAV.
-Move one of the folders and adjust its setting.
-
-**Check:** the two paths, such as `/data/kits` and `/data/private-kits`, do not
-start with each other.
-
 (upgrade-mandatory-kits)=
 #### Step 3: List mandatory kits
 
@@ -222,7 +582,6 @@ Find them with, in the root of the catalog:
 grep -l '"always_select": *true' */applicability.json
 ```
 
-With several kit layers, put each kit into the file of its own layer.
 2026.12.10 ignores the file, so you can add it before the upgrade.
 Leave `always_select` in place until you are sure that you will not go back.
 The server lists it as a catalog warning until then.
@@ -235,67 +594,45 @@ The kits come with `"mandatory": true`.
 Start the new release.
 Then let everybody who uses an app token open the web UI or sign in with an
 agent once.
-App tokens from before the upgrade have no roles until their owner signs in:
-they read company-wide kits but cannot change anything over WebDAV.
 
 **Check:**
 
 - `GET /readyz` answers 200.
-- An admin sees *App tokens* in the menu and an edit button on a company-wide
-  kit.
-- An admin's network drive accepts a changed file.
+- An admin sees *App tokens* in the menu.
 
 #### Step 5: Check who can do what
 
-- **Editors without the admin role** can change nothing until there are teams.
 - **App tokens of everybody** are on the page *App tokens*, for admins.
 - **A role that you take away** stays in the owner's app tokens until the next
   sign-in.
-  See [When a role is taken away](operator/teams.md#when-a-role-is-taken-away).
+  See [When a role is taken away](operator/roles.md#when-a-role-is-taken-away).
 - **Scripts** that called `/api/roles` must change the role at the identity
   provider instead.
 
-**Check:** a user without a role opens a company-wide kit and sees no edit
-button.
+**Check:** a user without a role does not see *App tokens* in the menu.
 
-#### Step 6 (optional): Teams and domains
+#### Step 6 (optional): Domains
 
-- To give teams their own kits, add `role` to their layers and create one role
-  per team: [Roles and teams](operator/teams.md#declare-a-team).
-  A layer with a `role` is hidden from everybody else.
-- To leave out kits by the context of the work, the catalog declares domains:
-  see [Catalog maintainers](#upgrade-catalog-context).
-  `QM_DOMAIN_MIN_SCORE`, `QM_DOMAIN_MAX_GAP` and `QM_DOMAIN_SURE_SCORE` tune it, and the defaults suit
-  the default embedding model.
-
-**Check:** a member of the team sees its kits in the web UI, and a user outside
-the team does not.
+To leave out kits by the context of the work, the catalog declares domains: see
+[Catalog maintainers](#upgrade-catalog-context).
+`QM_DOMAIN_MIN_SCORE`, `QM_DOMAIN_MAX_GAP` and `QM_DOMAIN_SURE_SCORE` tune it,
+and the defaults suit the default embedding model.
 
 #### Dashboards
 
 - `qm.resolve.calls` has a new label `context_source`: `agent` when the call had
   a context, else `none`.
   Sums over the other labels are unchanged.
-- The label `kit` names company-wide kits only.
-  Kits of teams count as `(team)`, and private kits as `(private)`.
-- `qm.section.fetches` counts sections of company-wide kits only.
 
 **Check:** `context_source` appears on `qm.resolve.calls` after the first call of
 an agent.
 
 #### Going back to 2026.12.10
 
-:::{danger}
-2026.12.10 ignores `role` in the layers file and treats every layer as
-company-wide: **everybody then sees the kits of all teams.**
-Take the team layers out of the layers file before you start it.
-:::
-
-1. Remove the team layers from the layers file.
-2. Set `QM_INITIAL_EDITORS` and `QM_ROLE_STORE_PATH` again.
-3. Remove the settings that are new, such as `QM_ADMIN_ROLE`.
+1. Set `QM_INITIAL_EDITORS` and `QM_ROLE_STORE_PATH` again.
+2. Remove the settings that are new, such as `QM_ADMIN_ROLE`.
    2026.12.10 does not start if they are in a `.env` file.
-4. Start the old release.
+3. Start the old release.
 
 It ignores `catalog.toml`: mandatory kits work only if `always_select` is still
 in place.
@@ -320,9 +657,9 @@ docker run --rm -v "$PWD:/data/kits:ro" \
   python -m app.catalog_check --kits-root /data/kits
 ```
 
-reports no error and no `mandatory-unknown` warning.
-A `manifest-keys` warning names the kits that still have `always_select`.
-A `load` error names a kit that agents no longer get: 2026.12.10 still offered
+reports no error.
+An `ignored-keys` warning names the kits that still have `always_select`.
+A `broken-kit` error names a kit that agents no longer get: 2026.12.10 still offered
 a kit with a section file that is no UTF-8 text.
 
 #### Step 2 (optional): Declare domains
@@ -345,7 +682,6 @@ details.
 **Check:** the catalog check reports no `unknown-domain` error, and the kit
 finder in the web UI shows what a context leaves out.
 
-(upgrade-agents-context)=
 ### Repositories and agents
 
 #### Step 1: Fix the context in `AGENTS.md` (optional)
@@ -397,14 +733,14 @@ They include `context`.
 | reasons `empty_task`, `no_match` | also `no_context`, with kits |
 | `always-select` in `reasons` | `mandatory` |
 
-- A kit name may contain a slash: `team/name`.
+- A kit name may contain a slash: `space/name`.
   Pins and `get_kit` take the name as it is.
 - `already_delivered` depends on the `session_id` you pass, no longer on the MCP
   session. Without it, every response is complete. Reading a skill file no
   longer counts as delivered.
 - `gap` is `null` when the context fits no domain and kits were left out: the
   catalog has nothing for this work, and nothing is missing.
-- The skill address of a team's kit is `skill://v<N>/<team>/<kit>/SKILL.md`.
+- The skill address of such a kit is `skill://v<N>/<space>/<kit>/SKILL.md`.
 
 **Check:** `grep -rnE 'always[-_]select'` finds nothing in your code and prompts.
 
@@ -413,18 +749,11 @@ They include `context`.
 | Route | Change |
 | --- | --- |
 | `/api/roles` | Gone. |
-| `GET /api/me` | `{sub, label, admin, editor}` instead of `role`. |
-| `GET /api/kits` | `editable` depends on the caller. |
-| `GET /api/kits/layers` | No `path`; only layers the caller may see. |
-| `GET /api/prompts/layers` | No `path`. |
+| `GET /api/me` | `{sub, label, admin}` instead of `role`. |
 | `GET /api/kit-suggestions` | `delivery` is `mandatory` instead of `always`. |
 | `GET /api/admin/app-tokens` | Needs the admin role. |
 
-- `editable` says whether the caller may change the kit.
-  `editable_here` has the old meaning: the server accepts changes to this layer.
 - `POST /api/kit-suggestions` takes `{task, context}`.
-- Changing a company-wide kit or shared prompt needs the admin role, else the
-  answer is 403.
 
 **Check:** `grep -rnE 'api/roles|\.role\b'` finds no use of the old routes and
 fields in your code.

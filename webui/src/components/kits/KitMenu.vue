@@ -1,16 +1,12 @@
 <script setup lang="ts">
-// More about a shared kit than its text.
+// More about a kit than its text.
 import { ref } from 'vue'
 
 import KitHistoryDialog from '@/components/kits/KitHistoryDialog.vue'
 import KitSelectionDialog from '@/components/kits/KitSelectionDialog.vue'
 import type { KitDetail } from '@/types/kit'
 
-defineProps<{
-  /** The address of the kit: its name, or `team/name`. */
-  name: string
-  detail: KitDetail
-}>()
+defineProps<{ detail: KitDetail }>()
 
 const history = ref(false)
 const selection = ref(false)
@@ -27,11 +23,6 @@ const selection = ref(false)
     </v-list>
   </v-menu>
 
-  <KitHistoryDialog
-    v-if="history"
-    v-model="history"
-    :name="name"
-    :detail="detail"
-  />
-  <KitSelectionDialog v-if="selection" v-model="selection" :name="name" />
+  <KitHistoryDialog v-if="history" v-model="history" :detail="detail" />
+  <KitSelectionDialog v-if="selection" v-model="selection" :detail="detail" />
 </template>

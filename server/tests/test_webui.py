@@ -1,11 +1,10 @@
 """
-Tests for serving the built SPA and its runtime config.js.
+Tests for serving the built SPA.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -14,56 +13,12 @@ from fastapi.testclient import TestClient
 from app import webui
 
 
-def _fake_settings() -> SimpleNamespace:
-    return SimpleNamespace(
-        auth_disabled=False,
-        server_origin="https://instructions.example.com",
-        oidc_issuer="https://auth.example.com/realms/master",
-        webui_oidc_client_id="quartermaster-webui",
-        oauth_scopes=["openid", "profile", "email"],
-    )
-
-
-def _fake_noauth_settings() -> SimpleNamespace:
-    """Auth-less settings: no provider config to read at all."""
-    return SimpleNamespace(
-        auth_disabled=True,
-        server_origin="http://localhost:8000",
-        # Deliberately no oidc_issuer/client_id/scopes: runtime_config must
-        # not touch them in auth-less mode.
-    )
-
-
-def test_render_config_js_shape() -> None:
-    js = webui.render_config_js(_fake_settings())
-    assert js.startswith("window.__APP_CONFIG__ = ")
-    cfg = webui.runtime_config(_fake_settings())
-    assert cfg["authDisabled"] is False
-    assert cfg["oidcAuthority"] == "https://auth.example.com/realms/master"
-    assert cfg["oidcClientId"] == "quartermaster-webui"
-    assert cfg["oidcRedirectUri"].endswith("/auth/callback")
-    assert cfg["apiBaseUrl"] == ""
-
-
-def test_runtime_config_auth_disabled_omits_oidc() -> None:
-    """Auth-less runtime config advertises the flag and no OIDC values."""
-    cfg = webui.runtime_config(_fake_noauth_settings())
-    assert cfg["authDisabled"] is True
-    assert cfg["apiBaseUrl"] == ""
-    assert "oidcAuthority" not in cfg
-    assert "oidcClientId" not in cfg
-    # Rendering must not raise despite absent provider config.
-    js = webui.render_config_js(_fake_noauth_settings())
-    assert '"authDisabled": true' in js
-
-
 def test_no_build_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("QM_WEBUI_DIST", "/nonexistent/dist")
     app = FastAPI()
     webui.mount_webui(app)
     # No SPA routes were added.
-    paths = {getattr(r, "path", "") for r in app.routes}
-    assert "/config.js" not in paths
+    assert TestClient(app).get("/").status_code == 404
 
 
 @pytest.fixture()
@@ -73,7 +28,6 @@ def spa_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     (dist / "index.html").write_text("<!doctype html><title>app</title>")
     (dist / "assets" / "app.js").write_text("console.log('hi')")
     monkeypatch.setenv("QM_WEBUI_DIST", str(dist))
-    monkeypatch.setattr(webui, "get_settings", _fake_settings)
     app = FastAPI()
 
     @app.get("/api/kits")
@@ -97,22 +51,18 @@ def test_spa_fallback_serves_index(spa_app: TestClient) -> None:
     assert "<title>app</title>" in resp.text
 
 
-def test_config_js_served(spa_app: TestClient) -> None:
-    resp = spa_app.get("/config.js")
-    assert resp.status_code == 200
-    assert "application/javascript" in resp.headers["content-type"]
-    assert "window.__APP_CONFIG__" in resp.text
-
-
 def test_assets_served(spa_app: TestClient) -> None:
     resp = spa_app.get("/assets/app.js")
     assert resp.status_code == 200
     assert "console.log" in resp.text
 
 
-def test_unknown_api_path_is_404_not_shell(spa_app: TestClient) -> None:
-    # The fallback must not swallow unknown API paths.
-    resp = spa_app.get("/api/does-not-exist")
+@pytest.mark.parametrize("path", ["/api/none", "/auth/none", "/kits/none"])
+def test_unknown_server_path_is_404_not_shell(
+    spa_app: TestClient, path: str
+) -> None:
+    """Ensure the fallback does not answer for the server's own paths."""
+    resp = spa_app.get(path)
     assert resp.status_code == 404
     assert "<title>" not in resp.text
 

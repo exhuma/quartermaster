@@ -4,9 +4,10 @@ import { computed } from 'vue'
 
 import type { KitSelection } from '@/types/metrics'
 import ChartCard from '@/components/ChartCard.vue'
+import { kitRoute } from '@/composables/useKits'
 
 const props = defineProps<{
-  /** The kits of the catalog. */
+  /** The kits of the user. */
   kits: KitSelection[]
 }>()
 
@@ -34,12 +35,9 @@ const groups = computed(() =>
     :help="group.help"
   >
     <ul class="names">
-      <li v-for="kit in group.kits" :key="kit.kit">
-        <router-link
-          :to="{ name: 'kit', params: { name: kit.kit } }"
-          class="text-primary"
-        >
-          {{ kit.kit }}
+      <li v-for="kit in group.kits" :key="kit.address">
+        <router-link :to="kitRoute(kit)" class="text-primary">
+          {{ kit.address }}
         </router-link>
       </li>
     </ul>
@@ -48,6 +46,7 @@ const groups = computed(() =>
 
 <style scoped>
 .names {
+  overflow-wrap: anywhere;
   columns: 220px;
   list-style: none;
   margin: 0;

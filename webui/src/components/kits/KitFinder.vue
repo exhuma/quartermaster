@@ -8,25 +8,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { errorMessage } from '@/api'
 import KitHighlights from '@/components/kits/KitHighlights.vue'
 import KitSuggestion from '@/components/kits/KitSuggestion.vue'
-import OfferRow from '@/components/offers/OfferRow.vue'
 import { useKitFinder } from '@/composables/useKitFinder'
-import { kitRoute, useKits } from '@/composables/useKits'
 import { inWords } from '@/format'
-import type {
-  KitInfo,
-  KitSuggestion as SuggestedKit,
-  KitSuggestions,
-} from '@/types/kit'
-
-const props = defineProps<{
-  /** The kits the user can see, their private ones first. */
-  kits: KitInfo[]
-}>()
+import type { KitSuggestion as SuggestedKit, KitSuggestions } from '@/types/kit'
 
 const route = useRoute()
 const router = useRouter()
 const { context, suggest } = useKitFinder()
-const { fetchKits } = useKits()
 
 const asked = computed(() => String(route.query.task ?? ''))
 const task = ref('')
@@ -90,17 +78,10 @@ function leftOut(left: KitSuggestions['context']['left_out']): string {
 
 const announcement = computed(() => {
   if (!found.value) return ''
-  const { kits, offers } = found.value
-  const more = offers.length ? ` ${offers.length} more offered.` : ''
-  return kits.length
-    ? `${kits.length} ${kits.length === 1 ? 'kit' : 'kits'} found.${more}`
-    : `No kit fits this task.${more}`
+  const { kits } = found.value
+  if (!kits.length) return 'No kit fits this task.'
+  return `${kits.length} ${kits.length === 1 ? 'kit' : 'kits'} found.`
 })
-
-function pageOf(name: string) {
-  const isPrivate = props.kits.find((kit) => kit.name === name)?.private
-  return kitRoute({ name, private: !!isPrivate })
-}
 
 async function load(): Promise<void> {
   const value = asked.value
@@ -126,11 +107,6 @@ watch(
   },
   { immediate: true }
 )
-
-/** The kit is one the agent gets now, so ask again. */
-async function subscribed(): Promise<void> {
-  await Promise.all([fetchKits(), load()])
-}
 
 function find(): void {
   const value = (task.value ?? '').trim()
@@ -170,7 +146,7 @@ function find(): void {
     <p class="d-sr-only" role="status">{{ announcement }}</p>
 
     <v-alert v-if="error" type="error" :text="error" />
-    <KitHighlights v-else-if="!asked" :page-of="pageOf" />
+    <KitHighlights v-else-if="!asked" />
     <p v-else-if="!found" class="text-medium-emphasis">Searching…</p>
     <template v-else>
       <p v-if="!found.kits.length">
@@ -184,27 +160,12 @@ function find(): void {
         <ul>
           <KitSuggestion
             v-for="kit in group.kits"
-            :key="kit.name"
+            :key="kit.address"
             :kit="kit"
-            :to="pageOf(kit.name)"
           />
         </ul>
       </section>
       <p v-if="aboutContext" class="mt-5 about-context">{{ aboutContext }}</p>
-      <section v-if="found.offers.length" class="mt-7 offers">
-        <h2>Offered by other teams, not subscribed</h2>
-        <p class="text-medium-emphasis">
-          These fit as well, but your agent does not get them.
-        </p>
-        <ul>
-          <OfferRow
-            v-for="offer in found.offers"
-            :key="offer.address"
-            :offer="offer"
-            @subscribed="subscribed"
-          />
-        </ul>
-      </section>
     </template>
   </div>
 </template>

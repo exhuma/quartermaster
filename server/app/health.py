@@ -4,7 +4,7 @@ Three endpoints with distinct semantics:
 
 - ``GET /livez`` — process liveness only; never calls external dependencies.
 - ``GET /readyz`` — readiness to serve core traffic; checks only the required
-  dependency (the kit catalog at ``kits_root``).
+  dependency, the database that holds the users, spaces and kits.
 - ``GET /healthz`` — summarized operational health; adds the optional identity
   provider check (discovery and signing keys) and, when OTLP export is
   configured, a passive per-signal telemetry-export check (reflecting the
@@ -23,15 +23,16 @@ from datetime import UTC, datetime
 
 import httpx
 from fastapi.responses import JSONResponse
+from purveyor.spaces.models import Space
 from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from turnstile.tls import trust
 
 from app import telemetry
 from app.config import Settings, get_settings
-from app.oidc import (
-    IDPUnavailableError,
-    build_ssl_context,
-    provider_metadata,
-)
+from app.database import reading
+from app.oidc import IDPUnavailableError, provider_metadata
 
 OK = "ok"
 DEGRADED = "degraded"
@@ -66,14 +67,18 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _check_kits_root(settings: Settings) -> ComponentHealth:
-    """Check all configured kit catalog layers are present and readable."""
+def _check_database(settings: Settings) -> ComponentHealth:
+    """Check that the database answers and is prepared."""
     start = time.monotonic()
-    layers = settings.effective_layers
-    ok = all(layer.path.is_dir() for layer in layers)
+    try:
+        with reading(settings.database_path) as session:
+            session.execute(select(Space.id).limit(1))
+        ok = True
+    except SQLAlchemyError:
+        ok = False
     latency = round((time.monotonic() - start) * 1000)
     return ComponentHealth(
-        name="kit-catalog",
+        name="database",
         kind="storage",
         required=True,
         status=OK if ok else FAIL,
@@ -91,7 +96,7 @@ def _check_identity_provider(settings: Settings) -> ComponentHealth:
         resp = httpx.get(
             provider_metadata(settings).jwks_uri,
             timeout=_PROVIDER_TIMEOUT_SECONDS,
-            verify=build_ssl_context(settings) or True,
+            verify=trust(settings.extra_ca_certs),
         )
         if resp.status_code == 200:
             status, reason = OK, "ok"
@@ -165,10 +170,13 @@ async def livez() -> JSONResponse:
     return _response(body)
 
 
-async def readyz() -> JSONResponse:
-    """Readiness — required dependencies only (the kit catalog)."""
+def readyz() -> JSONResponse:
+    """Readiness — required dependencies only (the database).
+
+    Synchronous, so that a slow disk does not hold up other requests.
+    """
     settings = get_settings()
-    components = [_check_kits_root(settings)]
+    components = [_check_database(settings)]
     required_bad = any(
         c.required and c.status in (FAIL, UNKNOWN) for c in components
     )
@@ -190,7 +198,7 @@ def healthz() -> JSONResponse:
     """
     settings = get_settings()
     components = [
-        _check_kits_root(settings),
+        _check_database(settings),
         _check_identity_provider(settings),
         *_check_otlp(),
     ]

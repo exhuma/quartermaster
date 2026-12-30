@@ -6,7 +6,7 @@ Three dedicated middlewares applied to every request/response:
   contextvar, emits one structured log line per request, echoes the ID back,
   and clears it in all code paths.
 - :class:`SecurityHeadersMiddleware` — sets the three mandatory security
-  headers on every response.
+  headers on every response, and keeps answers of the REST API out of caches.
 - :class:`VersionHeaderMiddleware` — stamps ``X-Quartermaster-Version`` (the
   version is injected at construction, never read from global state here).
 
@@ -28,6 +28,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.logging_config import clear_correlation_id, set_correlation_id
+from app.spaces import is_runner_path
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,12 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             )
             clear_correlation_id()
             raise
-        logger.info(
+        # A runner asks for work twice a minute, all day.
+        routine = (
+            is_runner_path(request.url.path) and response.status_code < 400
+        )
+        logger.log(
+            logging.DEBUG if routine else logging.INFO,
             "%s %s from %s -> %d (%.1f ms)",
             request.method,
             request.url.path,
@@ -79,7 +85,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers.setdefault(
+            "Referrer-Policy", "strict-origin-when-cross-origin"
+        )
+        if request.url.path.startswith("/api/"):
+            # The session cookie decides what these answers contain.
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
 

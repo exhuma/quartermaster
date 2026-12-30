@@ -33,11 +33,13 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 
+from app.catalog_totals import catalog_totals
 from app.observability import followup_tables
+from app.visibility import VisibleCatalog
 
 logger = logging.getLogger("app.observability")
 
@@ -418,8 +420,8 @@ class LocalMetricsStore:
                 if row is not None:
                     return
             # Compute the (potentially slow) stats outside the lock.
-            stats = _compute_catalog_stats()
-            if not stats["kits"]:
+            stats = catalog_totals()
+            if not stats.kits:
                 return
             with self._lock:
                 conn = self._conn
@@ -431,10 +433,10 @@ class LocalMetricsStore:
                     "VALUES (?, ?, ?, ?, ?)",
                     (
                         day,
-                        stats["kits"],
-                        stats["sections"],
-                        stats["total_tokens"],
-                        stats["always_load_tokens"],
+                        stats.kits,
+                        stats.sections,
+                        stats.total_tokens,
+                        stats.always_load_tokens,
                     ),
                 )
                 conn.commit()
@@ -595,9 +597,14 @@ class LocalMetricsStore:
         ]
 
     def version_adoption(
-        self, kit: str, cutoff: float, granularity: str = "1d"
+        self,
+        kit: str,
+        cutoff: float,
+        granularity: str = "1d",
+        only: Collection[str] | None = None,
     ) -> dict[str, Any]:
-        """Per-bucket count of which major versions of *kit* were served.
+        """Per-bucket count of which major versions of *kit* were served;
+        *only* leaves out all others.
 
         *kit* is the recorded key (:attr:`app.visibility.VisibleKit.key`),
         not the address a caller uses.
@@ -622,6 +629,8 @@ class LocalMetricsStore:
         by_day: dict[str, dict[str, int]] = {}
         versions: set[str] = set()
         for r in rows:
+            if only is not None and r["version"] not in only:
+                continue
             versions.add(r["version"])
             by_day.setdefault(r["day"], {})[r["version"]] = r["uses"]
         ordered_versions = sorted(versions, key=lambda v: _version_sort_key(v))
@@ -828,32 +837,29 @@ def _snapshot_point(bucket: str, row: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _kit_word_sets(subject: Any) -> dict[str, set[str]]:
-    """Return each visible kit's description words: the stopword-free tokens
+def _kit_word_sets(catalog: VisibleCatalog) -> dict[str, set[str]]:
+    """Return each kit's description words: the stopword-free tokens
     of its latest major's retrieval document (name, summary, section titles
     and glosses). Used for structural distinctness."""
     from app.retrieval_documents import build_documents
     from app.retrieval_index import tokenize
 
     docs = [
-        d for d in build_documents(subject)[0] if d.version == d.latest_version
+        d for d in build_documents(catalog)[0] if d.version == d.kit.kit.latest
     ]
     tokens = tokenize([d.text for d in docs])
     return {d.name: set(t) for d, t in zip(docs, tokens, strict=True)}
 
 
-def structural_overlap(subject: Any = None) -> dict[str, Any]:
+def structural_overlap(catalog: VisibleCatalog) -> dict[str, Any]:
     """Structural distinctness: pairwise description-word Jaccard.
-
-    *subject* says whose kits take part (:func:`app.kits.visible_catalog`);
-    by default the company-wide ones.
 
     Static (needs no usage data), so it works on day one. A bright off-diagonal
     cell = two kits describe overlapping work → they compete for the same
     tasks in selection, or are redundant.
     """
     try:
-        sets = _kit_word_sets(subject)
+        sets = _kit_word_sets(catalog)
     except Exception:  # noqa: BLE001
         logger.debug("structural_overlap failed", exc_info=True)
         return {"kits": [], "cells": []}
@@ -868,41 +874,6 @@ def structural_overlap(subject: Any = None) -> dict[str, Any]:
             cells.append({"x": i, "y": j, "value": jaccard})
             cells.append({"x": j, "y": i, "value": jaccard})
     return {"kits": kits, "cells": cells}
-
-
-def _compute_catalog_stats() -> dict[str, int]:
-    """Kit/section/token tallies of the company-wide kits, for the snapshot.
-
-    Walks the catalog like ``telemetry._compute_catalog_stats`` but returns
-    a plain dict and lives here so the local store never depends on OTEL
-    being importable/initialised.
-    """
-    from app.kits import iter_catalog, read_kit, read_kit_outline
-    from app.tokens import count_tokens, estimate_tokens_from_bytes
-
-    stats = {
-        "kits": 0,
-        "sections": 0,
-        "total_tokens": 0,
-        "always_load_tokens": 0,
-    }
-    for info, _applicability in iter_catalog():
-        stats["kits"] += 1
-        outline = read_kit_outline(info.name, subject=None)
-        version = outline["version"]
-        for section in outline["sections"]:
-            try:
-                body = read_kit(
-                    info.name, version, [section["id"]], subject=None
-                )
-                toks = count_tokens(body)
-            except Exception:  # noqa: BLE001
-                toks = estimate_tokens_from_bytes(section["bytes"])
-            stats["sections"] += 1
-            stats["total_tokens"] += toks
-            if section["always_load"]:
-                stats["always_load_tokens"] += toks
-    return stats
 
 
 # ---------------------------------------------------------------------------

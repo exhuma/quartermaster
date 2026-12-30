@@ -35,10 +35,11 @@ _FAKE_REPORT = {
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     # Run the job inline (no thread) with a stubbed runner for determinism.
     monkeypatch.setattr(eval_service, "_submit", lambda work: work())
+    monkeypatch.setattr(eval_service, "visible_catalog", lambda: None)
     monkeypatch.setattr(
         eval_service,
         "run_resolution_eval",
-        lambda which, limit: {
+        lambda catalog, which, limit: {
             **_FAKE_REPORT,
             "params": {"cases": which, "limit": limit},
         },
@@ -103,7 +104,7 @@ def test_invalid_cases_rejected(client: TestClient) -> None:
 def test_failed_run_surfaces_error(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def _boom(which: str, limit: int) -> dict[str, Any]:
+    def _boom(*_args: Any, **_options: Any) -> dict[str, Any]:
         raise RuntimeError("catalog unreadable")
 
     monkeypatch.setattr(eval_service, "run_resolution_eval", _boom)

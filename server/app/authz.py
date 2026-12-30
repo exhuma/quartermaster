@@ -1,85 +1,67 @@
-"""Authorization: what a caller may do, decided from their roles.
+"""Authorization: what a caller may do.
 
-The auth *middleware* proves who the caller is and reads their roles from the
-token (:mod:`app.roles`); this module decides what those roles allow. It is
+The sign-in proves who the caller is and reads their roles from the claims of
+the provider (:mod:`app.sign_in`); this module decides what that allows. It is
 the single place that knows, so all routes share one definition.
 
-Two roles matter. The **admin** role covers what belongs to everybody: the
-company-wide catalogs and the server-wide functions. The **editor** role
-covers a team's own catalog and only counts for members of that team; neither
-role replaces the other.
+**Agents manage nothing**: whatever changes something or shows data of admins
+needs a person, signed in with a browser. Beyond that the **admin** role covers
+the server-wide functions. It gives no kits: what somebody may do in a space is
+decided by the space (:mod:`app.spaces.library`), and what they may read by
+:mod:`app.visibility`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection
-
-from app.catalog.errors import CatalogAccessError
-from app.config import KitLayerConfig, get_settings
-from app.identity import current_roles
+from app.config import get_settings
+from app.identity import current_caller, current_roles
 
 
 class AccessDeniedError(Exception):
-    """Raised when the caller lacks the role an action needs (→ 403)."""
+    """Raised when the caller may not do this (→ 403)."""
 
 
-class PrivateKitAccessError(CatalogAccessError):
-    """Raised when a caller references a private kit they do not own.
+def is_person() -> bool:
+    """Return whether a person sends the request, and not an agent."""
+    caller = current_caller()
+    return caller is not None and caller.in_person
 
-    Mapped to **404** (not 403) so the server never confirms that another
-    user's private kit exists.
+
+def is_admin() -> bool:
+    """Return whether the caller is a person with the role
+    ``QM_ADMIN_ROLE``."""
+    caller = current_caller()
+    return caller is not None and caller.user.is_admin
+
+
+def require_person() -> None:
+    """FastAPI dependency letting only people through, no agents.
+
+    :raises AccessDeniedError: When an agent sends the request (→ 403).
     """
+    if not is_person():
+        raise AccessDeniedError(
+            "Agents cannot do this. Use the web interface in a browser."
+        )
 
 
-def is_admin(roles: Collection[str]) -> bool:
-    """Return whether *roles* include the admin role (``QM_ADMIN_ROLE``).
-
-    :param roles: The caller's roles, e.g.
-        :func:`app.identity.current_roles`.
-    """
-    return get_settings().admin_role in roles
-
-
-def is_editor(roles: Collection[str]) -> bool:
-    """Return whether *roles* include the editor role (``QM_EDITOR_ROLE``).
-
-    This alone allows nothing: see :func:`may_edit_layer`.
-
-    :param roles: The caller's roles.
-    """
-    return get_settings().editor_role in roles
-
-
-def may_edit_layer(roles: Collection[str], layer: KitLayerConfig) -> bool:
-    """Return whether *roles* allow changing *layer*.
-
-    A company-wide layer needs the admin role; a team's layer needs the editor
-    role and membership of that team. Whether the layer is read-only is a
-    separate question.
-
-    :param roles: The caller's roles.
-    :param layer: The configured layer to change.
-    """
-    if layer.role is None:
-        return is_admin(roles)
-    return is_editor(roles) and layer.role in roles
-
-
-def admin_required() -> AccessDeniedError:
-    """Return the error for a caller without the admin role."""
-    return AccessDeniedError(
-        f"This requires the {get_settings().admin_role!r} role."
+def may_create_spaces() -> bool:
+    """Return whether the caller is a person who may create spaces: with one
+    of the roles in ``QM_SPACE_CREATOR_ROLES``, or anybody if it is empty."""
+    wanted = get_settings().space_creator_roles
+    return is_person() and (
+        not wanted or not wanted.isdisjoint(current_roles())
     )
 
 
-def layer_right_required(layer: KitLayerConfig) -> AccessDeniedError:
-    """Return the error for a caller who may see *layer* but not change it."""
-    if layer.role is None:
-        return admin_required()
-    return AccessDeniedError(
-        f"This requires the {get_settings().editor_role!r} role and "
-        f"membership of the team {layer.name!r}."
-    )
+def require_space_creator() -> None:
+    """FastAPI dependency letting only those through who may create spaces.
+
+    :raises AccessDeniedError: When the caller may not (→ 403).
+    """
+    require_person()
+    if not may_create_spaces():
+        raise AccessDeniedError("Your roles do not let you create spaces.")
 
 
 def require_admin() -> None:
@@ -87,5 +69,8 @@ def require_admin() -> None:
 
     :raises AccessDeniedError: When the caller is not an admin (→ 403).
     """
-    if not is_admin(current_roles()):
-        raise admin_required()
+    require_person()
+    if not is_admin():
+        raise AccessDeniedError(
+            f"This requires the {get_settings().admin_role!r} role."
+        )

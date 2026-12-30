@@ -16,11 +16,12 @@ from typing import Any
 
 import pytest
 
-from app import resolver, session_ledger
+from app import resolver
 from app.config import PinProfile
 from app.context_filter import ContextFilter
-from app.identity import reset_identity, set_identity
 from app.retrieval import CallerScope
+from app.visibility import VisibleCatalog
+from tests.catalogs import Spaces, signed_in
 
 
 def _write_kit_version(
@@ -46,16 +47,13 @@ def _write_kit_version(
     (instr / "index.toml").write_text("\n".join(lines), encoding="utf-8")
 
 
-def _write_manifest(base: Path, kit: str, manifest: dict) -> None:
-    (base / kit / "applicability.json").write_text(
-        json.dumps(manifest), encoding="utf-8"
-    )
-
-
-@pytest.fixture()
-def kit_root(tmp_path: Path) -> Path:
+@pytest.fixture(autouse=True)
+def kit_root(spaces: Spaces, monkeypatch: pytest.MonkeyPatch) -> Path:
+    # No embeddings, no LLM: keyword selection only.
+    monkeypatch.setattr(resolver, "_settings_or_none", lambda: None)
+    root = spaces.folder()
     _write_kit_version(
-        tmp_path,
+        root,
         "kit-alpha",
         "v1",
         summary="Alpha summary.",
@@ -81,34 +79,8 @@ def kit_root(tmp_path: Path) -> Path:
             },
         ],
     )
-    _write_manifest(
-        tmp_path,
-        "kit-alpha",
-        {},
-    )
-    return tmp_path
-
-
-@pytest.fixture(autouse=True)
-def _use_kit_root(
-    kit_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake_settings = type(
-        "S",
-        (),
-        {
-            "kits_root": kit_root,
-            "private_kits_root": tmp_path / "private-kits",
-        },
-    )()
-    monkeypatch.setattr("app.kits.get_settings", lambda: fake_settings)
-    # Authenticated-caller resolves also consult the private-kit overlay,
-    # which reads settings independently of app.kits.get_settings.
-    monkeypatch.setattr("app.private_kits.get_settings", lambda: fake_settings)
-    # No embeddings, no LLM: keyword selection only.
-    monkeypatch.setattr(resolver, "_settings_or_none", lambda: None)
-    # Isolate the in-memory session dedup ledger between tests.
-    session_ledger.reset_for_tests()
+    spaces.sync()
+    return root
 
 
 def test_empty_task_raises() -> None:
@@ -136,6 +108,7 @@ def test_response_has_full_schema() -> None:
         "coverage",
         "context_filter",
         "domains",
+        "domain_outcomes",
         "kits",
         "requires_tools",
         "version_report",
@@ -168,6 +141,18 @@ def test_gap_reported_when_no_kit_matches(
         "file_hint": "No issue backend configured.",
     }
     assert calls == ["x"]
+
+
+def test_kits_without_a_word_match_nothing(spaces: Spaces) -> None:
+    """Ensure descriptions of single letters only, which the keyword search
+    leaves out, are a gap and no error."""
+    shutil.rmtree(spaces.folder())
+    section = {"file": "a.md", "title": "t", "gloss": "g", "body": "Rules."}
+    _write_kit_version(spaces.folder(), "k", "v1", "x", [section])
+    spaces.sync()
+    out = resolver.resolve_kits(task="train a pytorch model on GPUs")
+    assert out["kits"] == []
+    assert out["gap"]["reason"] == "no-catalog-match"
 
 
 def test_gap_file_hint_reflects_backend_availability(
@@ -208,9 +193,12 @@ def test_hybrid_assembly_inlines_always_load_and_lists_rest() -> None:
 
 
 def test_preview_tells_how_each_kit_is_delivered(
-    monkeypatch: pytest.MonkeyPatch,
+    spaces: Spaces, kit_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ensure the preview matches the response and records no usage."""
+    for name in ("kit-beta", "kit-rules"):
+        shutil.copytree(kit_root / "kit-alpha", kit_root / name)
+    spaces.sync()
     selection = {
         "confidence": "medium",
         "candidates": [
@@ -271,7 +259,7 @@ def test_what_the_context_did_is_diagnostics_only() -> None:
         "candidates": [],
         "context_filter": ContextFilter("applied", {"finance": 0.7}),
     }
-    full = resolver.assemble("t", "bm25", selection)
+    full = resolver.assemble("t", "bm25", selection, catalog=VisibleCatalog({}))
     assert full["domains"] == [{"id": "finance", "score": 0.7}]
     assert full["context_filter"] == "applied"
     assert (
@@ -300,10 +288,10 @@ def test_max_sections_per_kit_bounds_on_demand_list() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _add_kit_alpha_v2(kit_root: Path) -> None:
+def _add_kit_alpha_v2(spaces: Spaces) -> None:
     """Promote the fixture's single-version kit-alpha to v1 + v2."""
     _write_kit_version(
-        kit_root,
+        spaces.folder(),
         "kit-alpha",
         "v2",
         summary="Alpha v2 summary.",
@@ -323,15 +311,16 @@ def _add_kit_alpha_v2(kit_root: Path) -> None:
             },
         ],
     )
+    spaces.sync()
 
 
 def _alpha(out: dict) -> dict:
     return next(k for k in out["kits"] if k["name"] == "kit-alpha")
 
 
-def test_newest_major_is_served_without_note(kit_root: Path) -> None:
+def test_newest_major_is_served_without_note(spaces: Spaces) -> None:
     """Ensure older majors of a kit are no reason to report anything."""
-    _add_kit_alpha_v2(kit_root)
+    _add_kit_alpha_v2(spaces)
     out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
     alpha = _alpha(out)
     assert alpha["version"] == "v2"
@@ -339,9 +328,9 @@ def test_newest_major_is_served_without_note(kit_root: Path) -> None:
     assert out["version_report"] is None
 
 
-def test_pin_below_newest_is_noted_and_reported(kit_root: Path) -> None:
+def test_pin_below_newest_is_noted_and_reported(spaces: Spaces) -> None:
     """Ensure a pin holds the kit back and the newer major is reported."""
-    _add_kit_alpha_v2(kit_root)
+    _add_kit_alpha_v2(spaces)
     out = resolver.resolve_kits(
         task="add a FastAPI REST endpoint",
         pins={"kit-alpha": "v1"},
@@ -355,10 +344,10 @@ def test_pin_below_newest_is_noted_and_reported(kit_root: Path) -> None:
 
 
 def test_caller_pins_combine_with_profile_policy(
-    kit_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    spaces: Spaces, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ensure caller pins win over a matching profile in a full resolve."""
-    _add_kit_alpha_v2(kit_root)
+    _add_kit_alpha_v2(spaces)
     profile = PinProfile.model_validate(
         {
             "name": "platform",
@@ -370,29 +359,24 @@ def test_caller_pins_combine_with_profile_policy(
         "S",
         (),
         {
-            "kits_root": kit_root,
-            "private_kits_root": tmp_path / "private-kits",
             "unpinned_policy": "earliest",
             "pin_profiles": [profile],
             "version_policy": lambda self: {},
         },
     )()
     monkeypatch.setattr("app.kits.get_settings", lambda: settings)
-    tokens = set_identity(None, None, {"azp": "platform"})
-    try:
+    with signed_in(azp="platform"):
         by_profile = _alpha(resolver.resolve_kits(task=_TASK))
         by_caller = _alpha(
             resolver.resolve_kits(task=_TASK, pins={"kit-alpha": "v1"})
         )
-    finally:
-        reset_identity(tokens)
     # The profile's "latest" policy serves v2...
     assert by_profile["version"] == "v2"
     # ...and the caller's own pin holds the kit back on v1.
     assert by_caller["version"] == "v1"
 
 
-def test_single_version_kit_has_no_note(kit_root: Path) -> None:
+def test_single_version_kit_has_no_note(spaces: Spaces) -> None:
     # kit-alpha is single-version in the base fixture.
     out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
     alpha = _alpha(out)
@@ -468,10 +452,10 @@ def test_dedup_no_session_id_always_inlines(
 
 
 def test_dedup_keys_on_version(
-    monkeypatch: pytest.MonkeyPatch, kit_root: Path
+    monkeypatch: pytest.MonkeyPatch, spaces: Spaces
 ) -> None:
     monkeypatch.setattr(resolver, "get_settings", lambda: _dedup_settings())
-    _add_kit_alpha_v2(kit_root)
+    _add_kit_alpha_v2(spaces)
     # Deliver v1's always_load, then resolve v2 in the same session.
     resolver.resolve_kits(task=_TASK, pins={"kit-alpha": "v1"}, session_id="s")
     v2 = _alpha(
@@ -522,23 +506,24 @@ def test_dedup_ledger_error_degrades_to_full_inline(
 # ---------------------------------------------------------------------------
 
 
-def _set_requires_tools(kit_root: Path, kit: str, tools: list[str]) -> None:
-    path = kit_root / kit / "applicability.json"
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    manifest["requires_tools"] = tools
-    path.write_text(json.dumps(manifest), encoding="utf-8")
+def _set_requires_tools(folder: Path, kit: str, tools: list[str]) -> None:
+    (folder / kit / "applicability.json").write_text(
+        json.dumps({"requires_tools": tools})
+    )
 
 
-def test_kit_without_requires_tools_has_no_field(kit_root: Path) -> None:
+def test_kit_without_requires_tools_has_no_field(spaces: Spaces) -> None:
     out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
     assert out["requires_tools"] == []
     assert all("requires_tools" not in kit for kit in out["kits"])
 
 
-def test_requires_tools_is_per_kit_and_a_sorted_union(kit_root: Path) -> None:
+def test_requires_tools_is_per_kit_and_a_sorted_union(spaces: Spaces) -> None:
+    kit_root = spaces.folder()
     shutil.copytree(kit_root / "kit-alpha", kit_root / "kit-gamma")
     _set_requires_tools(kit_root, "kit-alpha", ["mail.send", "files/read"])
     _set_requires_tools(kit_root, "kit-gamma", ["files/read", "calendar.add"])
+    spaces.sync()
 
     out = resolver.resolve_kits(task="add a FastAPI REST endpoint")
 

@@ -2,32 +2,27 @@
 
 A **kit** is a guide for agents, in one or more major versions.
 The server selects a kit by its descriptions and gives its text to agents.
-All kits together, in one folder on the server, are the **kit catalog**.
+A folder with kits is a **kit catalog**, usually the content of a git repository.
 
 This page tells you how to write a kit, how to check it and how to change it.
 
 ## Where the kits are kept
 
-Quartermaster only reads kits.
-You write and change them where your catalog is kept:
+Kits come from the [sources](spaces.md#add-a-source) of a space: a git repository,
+projects of a GitLab server, or a folder.
+Quartermaster only reads them.
+You write and change them there.
+Ask a manager of the space if you do not know where a source is.
 
-- in a git repository, if your operator updates the server from one;
-- in the folder on the server.
-
-You need access to the repository or the folder.
-Ask your operator if you do not know where the catalog is.
 The steps on this page use a git repository.
 In a folder without git, change the files in the same way.
 
-Agents get your changes as soon as the files on the server change, without a
-restart.
+Agents get your changes after the server has read the source again: after a few
+minutes, or at once if a manager selects *Read now*.
 
 ## Write a kit
 
-If your catalog is in git, the kit page in the web UI can show *Managed in git*
-and the name of the repository.
-
-1. Clone the catalog repository and create a branch.
+1. Clone the repository and create a branch.
 2. Create the files of the kit.
    [Files of a kit](#files-of-a-kit) describes them.
    To start from an Agent Skill, use the
@@ -37,12 +32,10 @@ and the name of the repository.
    kits.
 5. Commit the files and merge the branch.
 
-The operator decides when the server gets the merged files.
-
 ## Files of a kit
 
 ```text
-catalog.toml                optional: domains, mandatory kits, offers
+catalog.toml                optional: domains, mandatory and offered kits
 eval-cases.yaml             optional: cases for the evaluation
 <kit-name>/
   CHANGELOG.md              changes of each version
@@ -59,10 +52,13 @@ eval-cases.yaml             optional: cases for the evaluation
       …
 ```
 
+- The kits can be in any folder of the source, for example in `kits/`.
 - The name of the folder is the name of the kit.
   Use lowercase letters, digits and single hyphens, at most 64 characters.
 - The server finds a major version if `v<N>/instructions/index.toml` exists.
   `N` is a whole number from 1.
+- If a source has two kits with the same name, the first one counts, in the order
+  of their paths.
 - `CHANGELOG.md` is not necessary to load the kit.
   Without it, agents cannot compare versions.
 - The server does not give other files to agents.
@@ -118,12 +114,6 @@ gloss = "Install the packages, start Alembic, connect the session factory."
   Use it for rules that always apply.
   Put long code examples into other sections.
 
-`binding`
-: Optional, `false` by default.
-  `true` keeps the section if a later layer replaces the kit.
-  It has no effect on a server with one catalog.
-  See [Binding sections](../operator/kit-layers.md#binding-sections).
-
 Write the summary and each gloss as full descriptions.
 Do not copy the first words of the text, and do not write only "Overview".
 
@@ -150,9 +140,9 @@ The platform of the agent decides what to do with them.
 - Each ID occurs only once.
 
 An ID that breaks these rules makes the kit unusable.
-Other keys in the file have no effect, and the catalog warnings name them.
-If the operator set `QM_KNOWN_TOOLS_FILE`, the warnings also name IDs that are
-not in that list.
+Other keys in the file have no effect, and the source shows them as a problem.
+If the operator set `QM_KNOWN_TOOLS_FILE`, agents get a warning with a kit that
+needs a tool which is not in that list.
 
 ### `scripts/` and `assets/` (optional)
 
@@ -172,16 +162,13 @@ A client such as Claude Code saves a file and gives the agent only the path.
 - Put commands for daily work into a section with `always_load`.
   Agents often do not open the other sections.
 
-If a kit is in more than one layer, agents get the files of the last layer.
-If an earlier layer has a `binding` section in the kit, agents get its files
-too, and these win over files with the same name.
-
 The web UI and the REST API do not show the files.
 Change them where your catalog is kept.
 
 ### Limits
 
-- `catalog.toml`, `index.toml` and `applicability.json`: 256 KB each.
+- `catalog.toml`, `index.toml`, `applicability.json` and `eval-cases.yaml`:
+  256 KB each, and 2 MB for all of them in a source.
 - One major version of a kit: 512 files and 16 MiB.
 
 ## How descriptions select a kit
@@ -207,8 +194,8 @@ An agent says what its work is about, the
 The server then leaves out the kits that are only for other fields.
 If your catalog has one audience, you do not need domains.
 
-**Declare the fields** as domains in `catalog.toml`, beside the folders of the
-kits:
+**Declare the fields** as domains in a file `catalog.toml`.
+It can be in any folder of the source, usually beside the folders of the kits:
 
 ```toml
 [domains.software-development]
@@ -252,46 +239,65 @@ Commas, colons and full stops separate the phrases.
 - Do not use a phrase that fits every field, such as "planning", "team" or
   "projects" alone.
 
-Several catalogs can declare the same domain.
-The description in the later layer applies.
-The description of a team applies only to people who see kits of that team.
+The domains count for the kits of the same space.
+If two `catalog.toml` files of a space describe the same domain, the first one
+counts, and the source shows the other as a problem.
 
 **Check:** try different contexts with
-[the kit finder](teams.md#try-what-an-agent-gets), or
+[the kit finder](web-ui.md#try-what-an-agent-gets), or
 [measure them](evaluating-kits.md#cases-with-a-context).
 The server ignores a tag that no `catalog.toml` declares.
 The [catalog check](#check-the-catalog) finds such a tag.
 
-## Mandatory kits and offers
+## Mandatory kits
 
-Three more parts of `catalog.toml` decide who gets a kit:
+`mandatory` in `catalog.toml` lists the kits that everybody who gets the kits of
+the space needs, for every task:
 
 ```toml
-# Kits that agents always get, for every task.
 mandatory = ["tone-of-voice", "brand-colours"]
-
-# Kits that other teams can subscribe to: kit = the day of the offer.
-[offer]
-ux-principles = 2026-12-01
-
-# Kits of other teams that this team uses: "team/kit" = major version.
-[subscribe]
-"programming/accessibility" = "v1"
 ```
 
 - Agents get a mandatory kit with every response, as a description at the end.
-  In the catalog of a team, it is mandatory for the team.
-  In a company-wide catalog, it is mandatory for everybody.
-  Keep the list short, because each entry makes every response longer.
-- `[offer]` and `[subscribe]` work only in the catalog of a team.
-  Other teams get an offered kit only after they subscribe.
-- A subscriber gets every change that you make in the same major version.
-  If the other teams must agree to a change, add a new major version.
+- Name kits of the same space, without the name of the space.
+  They can be in another source of this space.
+- If the space has several `catalog.toml` files, their lists are added together.
+- Keep the list short, because each entry makes every response longer.
 
-You can edit all three on the [Teams page](teams.md#the-teams-page).
-The web UI keeps the comments in the file.
-[Roles and teams](../operator/teams.md#mandatory-kits-offers-and-domains) has
-the full rules.
+## Offer kits to other spaces
+
+`offer` in `catalog.toml` lists the kits that [other spaces can subscribe
+to](spaces.md#kits-of-other-spaces), each with the day of the offer:
+
+```toml
+[offer]
+tone-of-voice = 2026-12-29
+brand-colours = 2026-12-29
+```
+
+To offer every kit of the space, now and later, write this instead:
+
+```toml
+offer = "all"
+```
+
+- Everybody who is signed in to the web UI can find and read an offered kit.
+  Agents get it only after a manager of one of their spaces subscribed to it.
+- If a kit that you offer is also in `mandatory`, it is mandatory for the
+  subscribers too.
+- You can offer only kits of the same space.
+  Prompts cannot be offered.
+- Write `offer = "all"` and `mandatory` above the first `[…]` table.
+  Below it, TOML reads them as a part of this table, and they have no effect.
+- The page of the space shows its managers the offered kits and the spaces that
+  subscribe.
+- To end an offer, remove the kit from the list.
+  After the next sync, the subscribers do not get the kit any more.
+
+Other people now depend on the kit, so add a new major version when you
+[change it](#change-a-kit) in a way that breaks their work.
+Subscribers get the new major by itself, unless they hold an older one.
+A major that you delete is gone for those who hold it.
 
 ## Change a kit
 
@@ -310,7 +316,6 @@ To add a major version:
 3. Add an entry at the top of `CHANGELOG.md`.
 
 Agents without a [pin](version-pins.md) then get `v2`.
-Teams that subscribe to the kit stay on `v1` until they switch.
 
 Each entry in `CHANGELOG.md` has a heading `## v<version>`:
 
@@ -333,23 +338,19 @@ Otherwise the comparison of versions does not find the entry.
 
 The catalog check finds kits that the server cannot load, and descriptions that
 do not work well.
-It needs only the folder that contains the kits.
-From the root of the catalog repository, with the kits in `kits/`:
+It needs only the files, in the folder that a source would read.
+From the root of the repository:
 
 ```bash
-docker run --rm -v "$PWD/kits:/data/kits:ro" \
+docker run --rm -v "$PWD:/kits:ro" \
   ghcr.io/exhuma/quartermaster:alpha \
-  python -m app.catalog_check --kits-root /data/kits
+  python -m app.catalog_check --kits-root /kits
 ```
 
 Use the version tag of your server instead of `alpha`, so that the check has the
 same rules.
 
-`--team <id>`
-: Checks the catalog of a team.
-  `<id>` is the name of the layer of the team.
-  Without this option, the check reports `[offer]` and `[subscribe]` as errors,
-  because they have no effect in a company-wide catalog.
+The report also lists the kits that the folder offers to other spaces.
 
 `--strict`
 : Makes the quality findings errors.
@@ -359,30 +360,42 @@ same rules.
 
 The command ends with the status 1 if there is an error.
 
-Errors:
+Errors, which the source of a space shows too:
 
-`load`
-: The server cannot load `index.toml`, a section file or `applicability.json`.
+`broken-kit`, `broken-prompt`
+: The server cannot load `index.toml`, a section file, `applicability.json` or
+  the prompt.
+
+`kit-name`
+: The name of the folder cannot be the name of a kit.
+  Or `v<N>` lies at the top, so that no folder names the kit.
+
+`duplicate-kit`, `duplicate-prompt`
+: Another kit or prompt has the same name and comes first.
+
+`catalog-file`
+: A part of `catalog.toml` is not valid and has no effect.
+
+`cases-file`
+: The server cannot load `eval-cases.yaml`.
+
+`unknown-kit`
+: `mandatory` or `offer` names a kit that does not exist.
+  If the kit is in another source of the space, this is correct, and the source
+  does not show it.
+
+`unknown-domain`, `domain-declared-twice`
+: No `catalog.toml` declares a tag in `domains`, or two describe it differently.
+
+`no-content`
+: The folder contains no kit and no prompt.
+
+An error that only the check reports:
 
 `skill`
 : The server cannot give the kit as a [skill](skills.md).
-  The name is not valid, a section has the name `SKILL`, or the kit is above a
+  The name is too long, a section has the name `SKILL`, or the kit is above a
   [limit](#limits).
-
-`manifest`
-: `applicability.json` is not valid.
-
-`unknown-domain`
-: No `catalog.toml` declares a tag in `domains`.
-
-`catalog`
-: A part of `catalog.toml` is not valid and has no effect.
-
-`offer-unknown-kit`
-: `[offer]` names a kit that is not in the folder.
-
-`empty`
-: The folder contains no kit.
 
 Warnings:
 
@@ -390,16 +403,12 @@ Warnings:
 : The server ignores a file or folder in `scripts/` or `assets/`.
   See [the rules](#scripts-and-assets-optional).
 
-`manifest-keys`
+`ignored-keys`
 : `applicability.json` has keys without an effect.
 
 `unknown-tools`
 : `requires_tools` has an ID that is not in the file of `QM_KNOWN_TOOLS_FILE`.
   The check does this only if the variable is set.
-
-`mandatory-unknown`
-: `mandatory` names a kit that is not in the folder.
-  Another catalog can have it.
 
 `description-short`, `description-truncated`
 : The summary has fewer than 20 or more than 1024 characters.
@@ -420,15 +429,15 @@ not find.
 
 ### Check every push
 
-Add a step to the GitHub Actions workflow of the catalog repository:
+Add a step to the GitHub Actions workflow of the repository:
 
 ```yaml
 - uses: actions/checkout@v4
 - name: Check the catalog
   run: >
-    docker run --rm -v "$PWD/kits:/data/kits:ro"
+    docker run --rm -v "$PWD:/kits:ro"
     ghcr.io/exhuma/quartermaster:alpha
-    python -m app.catalog_check --kits-root /data/kits --strict
+    python -m app.catalog_check --kits-root /kits --strict
 ```
 
 The image is public, so the workflow needs no secret.
@@ -438,7 +447,7 @@ The image is public, so the workflow needs no secret.
 The server reads the files as they are.
 If a kit does not load, agents do not get it.
 The web UI shows it as *Cannot be loaded*, with the reason.
-Teams that subscribe to the kit do not see it until you repair it.
+The source shows it as a problem.
 
 ## Evaluate the catalog
 

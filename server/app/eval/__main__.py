@@ -5,9 +5,8 @@ point it at, and prints the report. The folder *is* the catalog, so this
 evaluates not-yet-deployed kits in any domain.
 
     uv run python -m app.eval --kits-root ./my-kits      # evaluate a folder
-    QM_KITS_ROOT=./my-kits uv run python -m app.eval     # same, via env
-    uv run python -m app.eval --cases authored           # only authored cases
-    uv run python -m app.eval --limit 5 --json           # smoke run, JSON
+    uv run python -m app.eval --kits-root ./my-kits --cases authored
+    uv run python -m app.eval --kits-root ./my-kits --limit 5 --json
 
 Evaluate the impact of an edit by diffing against a saved baseline report:
 
@@ -39,27 +38,14 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-# The eval only needs a kit root; Settings still requires these auth/server
-# values. Default them to inert placeholders so the CLI runs standalone with
-# nothing but a kit folder. Real deployments set them for real.
-_PLACEHOLDER_ENV = {
-    "QM_OIDC_ISSUER": "https://placeholder.invalid",
-    "QM_OIDC_AUDIENCE": "placeholder",
-    "QM_RESOURCE_BASE_URL": "http://localhost",
-}
+if TYPE_CHECKING:
+    from app.visibility import VisibleCatalog
 
-
-def _prepare_env(kits_root: str | None) -> None:
-    for key, value in _PLACEHOLDER_ENV.items():
-        os.environ.setdefault(key, value)
-    if kits_root:
-        os.environ["QM_KITS_ROOT"] = str(Path(kits_root).resolve())
-    # get_settings() is an lru_cache singleton; drop any cached instance so our
-    # env changes take effect on the first read inside the runner.
-    from app.config import get_settings
-
-    get_settings.cache_clear()
+# Settings requires the address of a server. This placeholder lets the CLI run
+# with nothing but a kit folder.
+_PLACEHOLDER_ENV = {"QM_RESOURCE_BASE_URL": "http://localhost"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -69,8 +55,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument(
         "--kits-root",
-        default=None,
-        help="kit folder to evaluate (else $QM_KITS_ROOT)",
+        type=Path,
+        required=True,
+        help="kit folder to evaluate",
     )
     p.add_argument(
         "--limit", type=int, default=0, help="cap number of cases (0 = all)"
@@ -106,14 +93,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = p.parse_args(argv)
 
-    _prepare_env(args.kits_root)
-    _warm_embeddings()
-    if args.selection:
-        return _run_selection(args)
-    if args.contexts:
-        return _run_contexts(args)
+    for key, value in _PLACEHOLDER_ENV.items():
+        os.environ.setdefault(key, value)
+    # The settings are read when these are imported.
+    from app.visibility import folder_catalog
 
-    # Import after env is prepared (runner reads settings lazily per call).
+    catalog = folder_catalog(args.kits_root)
+    _warm_embeddings(catalog)
+    if args.selection:
+        return _run_selection(args, catalog)
+    if args.contexts:
+        return _run_contexts(args, catalog)
+
     from rich.console import Console
 
     from .render import build_progress, render_diff, render_report
@@ -132,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
 
     with progress:
         report = run_resolution_eval(
-            which=args.cases, limit=args.limit, on_progress=on_progress
+            catalog, which=args.cases, limit=args.limit, on_progress=on_progress
         )
         progress.update(task_id, description="Complete")
 
@@ -163,24 +154,27 @@ def main(argv: list[str] | None = None) -> int:
     return 1 if report["totals"]["failed"] else 0
 
 
-def _warm_embeddings() -> None:
+def _warm_embeddings(catalog: VisibleCatalog) -> None:
     """Load the embedding model, as the server's startup warmup does.
 
     Until it is ready, selection runs without embeddings (engine ``bm25``).
     """
     from app import embeddings
     from app.config import get_settings
+    from app.retrieval_documents import build_documents
 
     print("Loading embedding model…", file=sys.stderr, flush=True)
-    embeddings.warm_up(get_settings())
+    documents, _warnings = build_documents(catalog)
+    embeddings.warm_up(get_settings(), [doc.text for doc in documents])
 
 
-def _run_selection(args: argparse.Namespace) -> int:
+def _run_selection(args: argparse.Namespace, catalog: VisibleCatalog) -> int:
     """Run the selection comparison and print it (text or JSON)."""
     from .runner import run_selection_eval
     from .selection import format_selection_text
 
     report = run_selection_eval(
+        catalog,
         args.selection,
         pipelines=args.pipeline,
         self_probes=not args.no_self_probes,
@@ -192,13 +186,13 @@ def _run_selection(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run_contexts(args: argparse.Namespace) -> int:
+def _run_contexts(args: argparse.Namespace, catalog: VisibleCatalog) -> int:
     """Measure the contexts and print the result (text or JSON)."""
     from app.config import get_settings
 
     from .contexts import format_context_text, run_context_eval
 
-    report = run_context_eval(args.contexts, get_settings())
+    report = run_context_eval(catalog, args.contexts, get_settings())
     if args.json:
         print(json.dumps(report, indent=2))
     else:

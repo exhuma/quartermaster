@@ -1,98 +1,70 @@
-"""Native FastMCP ``Provider`` exposing the prompts catalog as MCP prompts.
+"""
+Native FastMCP ``Provider`` exposing the prompts of spaces as MCP prompts.
 
 MCP-spec prompts are *user-invoked* (clients surface them as slash commands
 or a prompt gallery), distinct from the ``list_catalog_prompts`` /
 ``get_catalog_prompt`` MCP *tools* in ``app.main`` that an autonomous agent
-calls itself. Both surfaces read the same catalog
-(:mod:`app.prompt_catalog`), live, on every call — there is no cache, so a
-changed file is visible on the very next list/get, without a server restart
-(mirrors "kit reads are uncached").
+calls itself. Both show what :mod:`app.visibility` gives the caller at this
+moment.
 
 Per FastMCP's precedence rule, statically decorator-registered prompts (the
 canned templates in ``app.prompts``, registered via
 ``app.main._register_canned_prompts``) always win over a provider-sourced
-prompt of the same name. A catalog prompt with the name of a canned one is
-therefore not reachable as a native MCP prompt, only through the tools.
+prompt of the same name. A prompt with the name of a canned one is
+therefore reachable as a native MCP prompt as ``space/name`` only.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
+import anyio
 from fastmcp.prompts import Prompt
 from fastmcp.server.providers import Provider
 from fastmcp.utilities.versions import VersionSpec
+from mcp.shared.exceptions import MCPError
+from mcp.types import INVALID_PARAMS
 
-from app.prompt_catalog import (
-    PromptNotFoundError,
-    PromptValidationError,
-    list_all_prompts,
-    read_prompt,
-)
+from app.catalog.errors import AmbiguousNameError
+from app.prompt_catalog import PromptText
+from app.visibility import visible_catalog
 
 
 class PromptsCatalogProvider(Provider):
-    """Sources MCP prompts dynamically from the prompts catalog.
-
-    Visibility is per-caller: the shared catalog layers plus the calling
-    subject's own private overlay (resolved from the identity contextvar via
-    :mod:`app.prompt_catalog`'s ``CTX_SUBJECT`` default — no explicit
-    ``subject`` argument is threaded through here).
-    """
+    """Sources MCP prompts dynamically from the caller's spaces."""
 
     async def _list_prompts(self) -> Sequence[Prompt]:
-        """Return every visible catalog prompt as a FastMCP ``Prompt``.
-
-        Broken (malformed frontmatter) entries are skipped — they are
-        surfaced for fixing in the REST and MCP-tool listings instead,
-        not served as content.
-        """
-        prompts: list[Prompt] = []
-        for info in list_all_prompts():
-            if info.broken:
-                continue
-            try:
-                prompts.append(_to_mcp_prompt(info.name))
-            except PromptNotFoundError, PromptValidationError:
-                # Raced with a concurrent delete/edit between the listing
-                # scan and the read below; drop it from this listing rather
-                # than fail the whole call.
-                continue
-        return prompts
+        """Return every visible prompt that can be read. The web UI shows
+        what is wrong with the others."""
+        catalog = await anyio.to_thread.run_sync(visible_catalog)
+        return [
+            _to_mcp_prompt(entry.address, entry.prompt.text)
+            for entry in catalog.prompts
+            if entry.prompt.error is None
+        ]
 
     async def _get_prompt(
         self, name: str, version: VersionSpec | None = None
     ) -> Prompt | None:
-        """Return a single prompt by name, or ``None`` when not found.
-
-        ``None`` tells FastMCP "I don't have it" so it can keep searching
-        other providers, per :class:`~fastmcp.server.providers.Provider`
-        semantics — this covers both a genuinely unknown name and a broken
-        (malformed frontmatter) one.
-        """
+        """Return a single prompt by name, or ``None`` when not found or
+        broken, so that FastMCP asks its other providers."""
+        catalog = await anyio.to_thread.run_sync(visible_catalog)
         try:
-            return _to_mcp_prompt(name)
-        except PromptNotFoundError, PromptValidationError:
+            entry = catalog.find_prompt(name)
+        except AmbiguousNameError as exc:
+            raise MCPError(INVALID_PARAMS, str(exc)) from exc
+        if entry is None or entry.prompt.error is not None:
             return None
+        return _to_mcp_prompt(name, entry.prompt.text)
 
 
-def _to_mcp_prompt(name: str) -> Prompt:
-    """Fetch *name*'s live content and wrap it as a FastMCP ``Prompt``.
-
-    :raises PromptNotFoundError: If *name* does not exist for the caller.
-    :raises PromptValidationError: If the prompt's frontmatter is malformed.
-    """
-    detail = read_prompt(name)
-
-    # Bind the body per-call via a default arg so each Prompt returns its own
-    # text (avoids late-binding closure capture), mirroring
-    # app.main._register_canned_prompts.
-    def _render(_body: str = detail.body) -> str:
-        return _body
+def _to_mcp_prompt(address: str, text: PromptText) -> Prompt:
+    def render() -> str:
+        return text.body
 
     return Prompt.from_function(
-        _render,
-        name=detail.name,
-        title=detail.title or None,
-        description=detail.description or None,
+        render,
+        name=address,
+        title=text.title or None,
+        description=text.description or None,
     )

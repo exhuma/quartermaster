@@ -1,8 +1,8 @@
 # Multi-domain fixture catalog
 
 A small kit catalog for measuring kit selection when one deployment serves
-kits for several domains. `QM_KITS_ROOT` (or `--kits-root`) can point at
-this folder; nothing else in the test suite reads it.
+kits for several domains. Point `--kits-root` at this folder; nothing else in
+the test suite reads it.
 
 It holds three domains, declared in `catalog.toml`:
 

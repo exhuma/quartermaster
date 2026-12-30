@@ -21,23 +21,22 @@ beforeEach(() => {
 
 describe('useAppTokens', () => {
   it('mints a token and refreshes the list', async () => {
-    mockApi.post.mockResolvedValue({ id: '1', token: 'secret', label: 'l' })
-    mockApi.get.mockResolvedValue([{ id: '1', label: 'l' }])
+    mockApi.post.mockResolvedValue({ id: '1', name: 'l', token: 'secret' })
+    mockApi.get.mockResolvedValue({ tokens: [{ id: '1', name: 'l' }] })
     const { mint, tokens } = useAppTokens()
     const minted = await mint('l')
     expect(minted.token).toBe('secret')
-    expect(mockApi.post).toHaveBeenCalledWith('/api/app-tokens', {
-      label: 'l',
-    })
+    expect(mockApi.post).toHaveBeenCalledWith('/auth/tokens', { name: 'l' })
+    expect(mockApi.get).toHaveBeenCalledWith('/auth/tokens')
     expect(tokens.value).toHaveLength(1)
   })
 
-  it('revokes by id then refreshes', async () => {
+  it('revokes by id and refreshes the list of everybody for admins', async () => {
     mockApi.delete.mockResolvedValue(null)
-    mockApi.get.mockResolvedValue([])
-    const { revoke } = useAppTokens()
+    mockApi.get.mockResolvedValue({ tokens: [] })
+    const { revoke } = useAppTokens({ everyone: true })
     await revoke('abc')
-    expect(mockApi.delete).toHaveBeenCalledWith('/api/app-tokens/abc')
-    expect(mockApi.get).toHaveBeenCalled()
+    expect(mockApi.delete).toHaveBeenCalledWith('/auth/tokens/abc')
+    expect(mockApi.get).toHaveBeenCalledWith('/auth/tokens?everyone=true')
   })
 })

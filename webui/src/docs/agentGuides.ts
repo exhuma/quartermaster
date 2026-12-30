@@ -123,19 +123,22 @@ function claudeChat(url: string, clientId: string | null): GuideStep[] {
   ]
 }
 
+// `.mcp.json` in the root of the project, which other agents read as well.
 function vsCode(url: string, clientId: string | null): GuideStep {
   const server = {
     type: 'http',
     url,
-    ...(clientId ? { oauth: { clientId } } : {}),
+    ...(clientId ? { oauthClientId: clientId } : {}),
   }
   return {
     title: 'Add the server',
-    text: 'VS Code opens the browser to sign you in.',
+    text:
+      'Create this file in the root of your project. VS Code opens the ' +
+      'browser to sign you in. The file has no secrets, so you can commit it.',
     snippets: [
       {
-        file: '.vscode/mcp.json',
-        code: json({ servers: { [MCP_SERVER_NAME]: server } }),
+        file: '.mcp.json',
+        code: json({ mcpServers: { [MCP_SERVER_NAME]: server } }),
       },
     ],
   }
@@ -174,16 +177,33 @@ function opencode(url: string, clientId: string | null): GuideStep[] {
   ]
 }
 
+// The agent that works on GitHub itself. It cannot open a browser, and GitHub
+// passes it only the secrets whose names start with COPILOT_MCP_.
+function copilot(url: string): GuideStep {
+  const secret = 'COPILOT_MCP_QUARTERMASTER_TOKEN'
+  const server = {
+    type: 'http',
+    url,
+    tools: ['resolve_kits', 'get_kit'],
+    headers: { Authorization: `Bearer $${secret}` },
+  }
+  return {
+    title: 'Add the server with an app token',
+    text:
+      'Create the token under “App tokens”. In the repository on GitHub, open ' +
+      'Settings > Copilot > MCP servers and enter this configuration. Then ' +
+      `create the secret ${secret} for the agent, with the token as its value.`,
+    snippets: [{ code: json({ mcpServers: { [MCP_SERVER_NAME]: server } }) }],
+  }
+}
+
 /** Return the setup guides for this server, the most used agents first. */
 export function agentGuides(
-  info: Pick<
-    IntegrationInfo,
-    'mcp_url' | 'mcp_client_id' | 'copilot_auth_enabled' | 'agents_md_block'
-  >
+  info: Pick<IntegrationInfo, 'mcp_url' | 'mcp_client_id' | 'agents_md_block'>
 ): AgentGuide[] {
   const { mcp_url: url, mcp_client_id: clientId } = info
   const AGENTS_MD_STEP = agentsMdStep(info.agents_md_block)
-  const guides: AgentGuide[] = [
+  return [
     {
       id: 'claude-code',
       title: 'Claude Code',
@@ -204,43 +224,27 @@ export function agentGuides(
       title: 'opencode',
       steps: [...opencode(url, clientId), AGENTS_MD_STEP],
     },
-  ]
-  if (info.copilot_auth_enabled) {
-    guides.push({
+    {
       id: 'copilot',
-      title: 'Copilot',
+      title: 'Copilot on GitHub',
+      steps: [copilot(url), AGENTS_MD_STEP],
+    },
+    {
+      id: 'other',
+      title: 'Other agents',
       steps: [
         {
           title: 'Add the server',
-          text: 'Copilot sends these headers instead of signing in.',
+          text:
+            'Use the streamable HTTP transport. If the agent cannot sign in by ' +
+            'itself, create an app token and send it as a header.',
           snippets: [
             { code: url },
-            {
-              code:
-                'X-Client-Id: <your-client-id>\n' +
-                'X-Client-Secret: <your-client-secret>',
-            },
+            { code: 'Authorization: Bearer <app-token>' },
           ],
         },
+        AGENTS_MD_STEP,
       ],
-    })
-  }
-  guides.push({
-    id: 'other',
-    title: 'Other agents',
-    steps: [
-      {
-        title: 'Add the server',
-        text:
-          'Use the streamable HTTP transport. If the agent cannot sign in by ' +
-          'itself, create an app token and send it as a header.',
-        snippets: [
-          { code: url },
-          { code: 'Authorization: Bearer <app-token>' },
-        ],
-      },
-      AGENTS_MD_STEP,
-    ],
-  })
-  return guides
+    },
+  ]
 }

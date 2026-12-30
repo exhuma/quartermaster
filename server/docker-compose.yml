@@ -13,9 +13,9 @@
 #
 # Build:
 #   Build context is the repository root (one level up) — the core image is
-#   the server plus the built web UI. The kit catalog is NOT baked in (it is
-#   excluded by .dockerignore) and is supplied at runtime via the volume
-#   below. Run from this directory: docker compose build
+#   the server plus the built web UI. It contains no kits: people add them in
+#   the web UI, as sources of a space.
+#   Run from this directory: docker compose build
 
 services:
   quartermaster:
@@ -31,16 +31,16 @@ services:
         VITE_APP_BUILD_TIME: ${VITE_APP_BUILD_TIME:-}
     restart: unless-stopped
     env_file: .env
-    environment:
-      # The kit catalog is mounted at /data/kits (see volumes below);
-      # point the server at it. Overrides any QM_KITS_ROOT in .env.
-      - QM_KITS_ROOT=/data/kits
     volumes:
-      # ADAPT: bind-mount your kit catalog here. The catalog is NOT part of
-      # this repo; point this at your own (possibly private) kit-catalog
-      # checkout. Changed files are immediately visible to the MCP — no
-      # restart required.
-      - /path/to/your/kit-catalog:/data/kits
+      # The database with the spaces and their kits, and other files that the
+      # server keeps.
+      - quartermaster-data:/data
+      # To read kits from folders of this machine, or to offer access tokens for
+      # private repositories: a configuration of the built-in runner
+      # (QM_RUNNER_CONFIG=/etc/quartermaster/runner.toml), and the folders it
+      # names. See docs/operator/sources.md.
+      # - ./runner.toml:/etc/quartermaster/runner.toml:ro
+      # - /path/to/your/kits:/srv/kits:ro
     networks:
       - traefik-proxy
     labels:
@@ -56,9 +56,12 @@ services:
       - "traefik.http.services.quartermaster\
          .loadbalancer.server.port=8000"
     # No Traefik authentication middleware — auth terminates inside the
-    # application via JWTAuthMiddleware. The single router above already
+    # application. The single router above already
     # covers every path on the host, including the web UI, /api and the MCP
     # mount.
+
+volumes:
+  quartermaster-data:
 
 networks:
   traefik-proxy:

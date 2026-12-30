@@ -3,59 +3,65 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import CatalogList from '@/components/CatalogList.vue'
+import EmptyCatalog from '@/components/EmptyCatalog.vue'
 import PromptPane from '@/components/prompts/PromptPane.vue'
 import SplitView from '@/components/SplitView.vue'
-import { usePrompts } from '@/composables/usePrompts'
+import { promptRoute, usePrompts } from '@/composables/usePrompts'
+import { useSpaces } from '@/composables/useSpaces'
 
 const route = useRoute()
 const { prompts, loaded, error, fetchPrompts } = usePrompts()
+const { loaded: spacesLoaded, fetchSpaces } = useSpaces()
 
+const space = computed(() => String(route.params.space ?? ''))
 const name = computed(() => String(route.params.name ?? ''))
-const isPrivate = computed(() => route.name === 'private-prompt')
 const query = ref('')
+const term = computed(() => (query.value ?? '').trim().toLowerCase())
 
-function promptRoute(prompt: { name: string; private: boolean }) {
-  return {
-    name: prompt.private ? 'private-prompt' : 'prompt',
-    params: { name: prompt.name },
-  }
-}
-
-const entries = computed(() => {
-  const term = (query.value ?? '').trim().toLowerCase()
-  return prompts.value
+const entries = computed(() =>
+  prompts.value
     .filter((p) =>
-      `${p.name} ${p.title} ${p.description}`.toLowerCase().includes(term)
+      `${p.name} ${p.title} ${p.description}`.toLowerCase().includes(term.value)
     )
     .map((p) => ({
-      name: p.name,
-      private: p.private,
-      to: promptRoute(p),
+      ...p,
       description: p.description || p.title,
-      error: p.broken ? (p.error ?? 'unknown error') : null,
+      to: promptRoute(p),
     }))
-})
+)
 
-onMounted(fetchPrompts)
+const empty = computed(
+  () =>
+    loaded.value &&
+    spacesLoaded.value &&
+    !error.value &&
+    !prompts.value.length &&
+    !name.value
+)
+
+onMounted(() => Promise.all([fetchPrompts(), fetchSpaces()]))
 </script>
 
 <template>
-  <SplitView :open="!!name" :back="{ name: 'prompts' }">
+  <EmptyCatalog v-if="empty" noun="prompts" />
+  <SplitView v-else :open="!!name" :back="{ name: 'prompts' }">
     <template #list>
       <CatalogList
-        v-model:search="query"
+        :search="query ?? ''"
         :entries="entries"
-        :loaded="loaded"
+        :searching="!!term"
         noun="prompts"
+        :current="name ? { name, space } : null"
+        @update:search="query = $event"
       />
     </template>
 
     <v-alert v-if="error" type="error" class="mb-4" :text="error" />
     <PromptPane
       v-if="name"
-      :key="`${isPrivate}/${name}`"
+      :key="`${space}/${name}`"
+      :space="space"
       :name="name"
-      :is-private="isPrivate"
     />
     <p v-else class="text-medium-emphasis">Select a prompt to read it.</p>
   </SplitView>

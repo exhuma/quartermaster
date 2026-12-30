@@ -1,709 +1,216 @@
 """
-Tests for versioned kit discovery and content access.
+Tests for finding, reading and versioning the kits of a folder.
 """
 
 from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
+from app.config import get_settings
+from app.kit_changes import compare_kit_versions
+from app.kit_index import BrokenKitError, validate_manifest
 from app.kits import (
-    KitApplicability,
     KitNotFoundError,
     KitSectionNotFoundError,
     KitVersionNotFoundError,
-    _catalog_entries,
-    _kit_version_paths,
-    _load_kit_index,
-    _parse_changelog,
-    _parse_version_tuple,
-    _validate_manifest,
-    _version_key,
-    compare_kit_versions,
-    iter_catalog,
-    list_all_kits,
+    find_kit,
+    kit_info,
     read_kit,
     read_kit_outline,
     resolve_effective_version,
+    usable_kits,
 )
+from app.visibility import VisibleKit, folder_catalog
+from tests.catalogs import write_kit
 
 
-def _write_kit_version(
-    base: Path,
-    kit: str,
-    ver: str,
-    summary: str,
-    sections: list[dict],
-) -> None:
-    """Create ``base/<kit>/<ver>/instructions/`` with index.toml + files.
-
-    Each section dict has ``file``, ``title``, ``body`` and optional
-    ``gloss`` / ``always_load``.
-    """
-    instr = base / kit / ver / "instructions"
-    instr.mkdir(parents=True)
-    lines = [f'summary = "{summary}"', ""]
-    for s in sections:
-        (instr / s["file"]).write_text(s["body"], encoding="utf-8")
-        lines += [
-            "[[sections]]",
-            f'file = "{s["file"]}"',
-            f'title = "{s["title"]}"',
-            f'gloss = "{s.get("gloss", s["title"])}"',
-            f"always_load = {'true' if s.get('always_load') else 'false'}",
-            "",
-        ]
-    (instr / "index.toml").write_text("\n".join(lines), encoding="utf-8")
-
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _fresh_settings() -> Iterator[None]:
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture()
-def kit_root(tmp_path: Path) -> Path:
-    """Create a temporary kits root with two versioned kits."""
-    # kit-alpha  v1 and v2
-    for ver in ("v1", "v2"):
-        _write_kit_version(
-            tmp_path,
-            "kit-alpha",
-            ver,
-            summary=f"Alpha {ver} summary.",
-            sections=[
-                {
-                    "file": "overview.md",
-                    "title": "Overview",
-                    "gloss": "What this kit is",
-                    "body": f"# Agent instructions: kit-alpha {ver}\n",
-                },
-                {
-                    "file": "invariant.md",
-                    "title": "Architecture invariants",
-                    "gloss": "Non-negotiables",
-                    "always_load": True,
-                    "body": (
-                        f"## Architecture invariants\n\nKeep {ver} layered.\n"
-                    ),
-                },
-                {
-                    "file": "tooling.md",
-                    "title": "Tooling",
-                    "gloss": "Project setup",
-                    "body": "## Tooling\n\nUse uv.\n",
-                },
-            ],
-        )
-    # kit-beta  v1 only
-    _write_kit_version(
-        tmp_path,
-        "kit-beta",
-        "v1",
-        summary="Beta summary.",
-        sections=[
-            {
-                "file": "overview.md",
-                "title": "Overview",
-                "body": "# Agent instructions: kit-beta\n",
-            }
-        ],
-    )
-
-    # kit-alpha has a manifest; kit-beta has none (the file is optional).
-    (tmp_path / "kit-alpha" / "applicability.json").write_text(
-        json.dumps({"requires_tools": ["git.tag"]}), encoding="utf-8"
-    )
+def root(tmp_path: Path) -> Path:
+    """A folder with ``alpha`` (two majors) and ``beta`` (one)."""
+    write_kit(tmp_path, "alpha", "plan", ("v1", "v2"))
+    write_kit(tmp_path, "beta", "build")
     return tmp_path
 
 
-@pytest.fixture()
-def kit_with_changelog(tmp_path: Path) -> Path:
-    """Create a kit root with a CHANGELOG.md for compare tests."""
-    _write_kit_version(
-        tmp_path,
-        "my-kit",
-        "v1",
-        summary="My kit summary.",
-        sections=[
-            {
-                "file": "overview.md",
-                "title": "Overview",
-                "body": "# Agent instructions: my-kit\n",
-            }
-        ],
-    )
-    changelog = tmp_path / "my-kit" / "CHANGELOG.md"
-    changelog.write_text(
-        "# Changelog: my-kit\n\n"
-        "## v2.0.0 — Major refactor\n\n"
-        "### Breaking Changes\n\n"
-        "- Replaced authentication flow with new OAuth2 scheme.\n\n"
-        "## v1.2.0 — Feature additions\n\n"
-        "- Added export endpoint.\n\n"
-        "## v1.1.0 — Minor fixes\n\n"
-        "- Fixed typo in README.\n\n"
-        "## v1.0.0 — Initial release\n\n"
-        "- Initial release of my-kit.\n",
-        encoding="utf-8",
-    )
-    return tmp_path
+def _kit(root: Path, name: str = "alpha") -> VisibleKit:
+    return find_kit(name, folder_catalog(root))
 
 
-@pytest.fixture()
-def kit_root_with_broken_manifest(kit_root: Path) -> Path:
-    """A kit root where one kit's applicability.json is malformed JSON."""
-    (kit_root / "kit-beta" / "applicability.json").write_text(
-        "{ not json",
-        encoding="utf-8",
-    )
-    return kit_root
+# --- finding ----------------------------------------------------------------
 
 
-@pytest.fixture()
-def kit_root_with_broken_index(kit_root: Path) -> Path:
-    """A kit root where one kit's index.toml references a missing file."""
-    index = kit_root / "kit-beta" / "v1" / "instructions" / "index.toml"
-    index.write_text(
-        'summary = "Beta summary."\n\n'
-        "[[sections]]\n"
-        'file = "overview.md"\n'
-        'title = "Overview"\n'
-        'gloss = "g"\n'
-        "always_load = false\n\n"
-        "[[sections]]\n"
-        'file = "gone.md"\n'  # references a section file that does not exist
-        'title = "Gone"\n'
-        'gloss = "g"\n'
-        "always_load = false\n",
-        encoding="utf-8",
-    )
-    return kit_root
+def test_kits_lie_in_any_folder(tmp_path: Path) -> None:
+    """Ensure a kit is found at any depth, its majors in numeric order, and a
+    folder that is no major version does not make a kit."""
+    write_kit(tmp_path / "team" / "kits", "deep", "dig", ("v10", "v9"))
+    write_kit(tmp_path, "flat", "paint")
+    write_kit(tmp_path, "draft", "guess", ("main",))
+    kits = {kit.name: kit for kit in folder_catalog(tmp_path).kits}
+    assert set(kits) == {"deep", "flat"}
+    info = kit_info(kits["deep"])
+    assert info.versions == ("v9", "v10")
+    assert info.latest_version == "v10"
+    assert info.description == "How to dig, v10."
 
 
-# ---------------------------------------------------------------------------
-# _load_kit_index
-# ---------------------------------------------------------------------------
-
-
-def test_load_kit_index_parses_sections(kit_root: Path) -> None:
-    index_path = kit_root / "kit-alpha" / "v1" / "instructions" / "index.toml"
-    index = _load_kit_index(index_path, "kit-alpha")
-    assert index.summary == "Alpha v1 summary."
-    assert [s.id for s in index.sections] == [
-        "overview",
-        "invariant",
-        "tooling",
-    ]
-    invariant = next(s for s in index.sections if s.id == "invariant")
-    assert invariant.always_load is True
-    assert invariant.title == "Architecture invariants"
-
-
-def test_load_kit_index_rejects_malformed_toml(tmp_path: Path) -> None:
-    bad = tmp_path / "index.toml"
-    bad.write_text("summary = \nsections = [", encoding="utf-8")
-    with pytest.raises(ValueError):
-        _load_kit_index(bad, "broken")
-
-
-def test_load_kit_index_rejects_missing_section_file(tmp_path: Path) -> None:
-    instr = tmp_path / "instructions"
-    instr.mkdir()
-    (instr / "index.toml").write_text(
-        'summary = "s"\n\n[[sections]]\nfile = "gone.md"\n'
-        'title = "Gone"\ngloss = "g"\nalways_load = false\n',
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError):
-        _load_kit_index(instr / "index.toml", "kit")
-
-
-# ---------------------------------------------------------------------------
-# _version_key
-# ---------------------------------------------------------------------------
-
-
-def test_version_key_numeric() -> None:
-    assert _version_key("v3") == 3
-    assert _version_key("v10") == 10
-
-
-def test_version_key_invalid_returns_zero() -> None:
-    assert _version_key("main") == 0
-    assert _version_key("v") == 0
-
-
-# ---------------------------------------------------------------------------
-# _parse_version_tuple
-# ---------------------------------------------------------------------------
+def test_a_missing_kit_is_not_found(root: Path) -> None:
+    """Ensure a name that no kit has is an error of its own."""
+    with pytest.raises(KitNotFoundError):
+        find_kit("gamma", folder_catalog(root))
 
 
 @pytest.mark.parametrize(
-    "version, expected",
+    ("file", "content", "reason"),
     [
-        ("v1", (1,)),
-        ("v1.2", (1, 2)),
-        ("v1.2.3", (1, 2, 3)),
-        ("1.0.0", (1, 0, 0)),
+        ("v1/instructions/index.toml", "summary = ", "Index for kit 'beta'"),
+        ("v1/instructions/rules.md", None, "rules.md"),
+        ("applicability.json", "{ not json", "Manifest for kit 'beta'"),
     ],
 )
-def test_parse_version_tuple(version: str, expected: tuple[int, ...]) -> None:
-    assert _parse_version_tuple(version) == expected
-
-
-# ---------------------------------------------------------------------------
-# _kit_version_paths
-# ---------------------------------------------------------------------------
-
-
-def test_kit_version_paths_finds_versioned_kits(
-    kit_root: Path,
+def test_a_broken_kit_does_not_take_the_others_with_it(
+    root: Path, file: str, content: str | None, reason: str
 ) -> None:
-    paths = _kit_version_paths(kit_root)
-    assert set(paths.keys()) == {"kit-alpha", "kit-beta"}
-    assert set(paths["kit-alpha"].keys()) == {"v1", "v2"}
-    assert set(paths["kit-beta"].keys()) == {"v1"}
+    """Ensure a kit that cannot be loaded is listed with the reason and never
+    offered, while the others stay usable."""
+    path = root / "beta" / file
+    path.write_text(content) if content else path.unlink()
+    catalog = folder_catalog(root)
+
+    broken = kit_info(find_kit("beta", catalog))
+    assert broken.error is not None and reason in broken.error
+    assert broken.versions == ("v1",)
+
+    kits, warnings = usable_kits(catalog)
+    assert [kit.name for kit in kits] == ["alpha"]
+    assert warnings == [{"kit": "beta", "error": broken.error}]
 
 
-def test_kit_version_paths_versions_sorted(kit_root: Path) -> None:
-    paths = _kit_version_paths(kit_root)
-    assert list(paths["kit-alpha"].keys()) == ["v1", "v2"]
+def test_a_broken_older_major_cannot_be_read(root: Path) -> None:
+    """Ensure a major that is broken raises, while the newest one works."""
+    (root / "alpha/v1/instructions/index.toml").write_text("")
+    with pytest.raises(BrokenKitError):
+        read_kit(_kit(root), "v1")
+    assert "Always plan" in read_kit(_kit(root), "v2")
 
 
-def test_kit_version_paths_ignores_non_version_dirs(
-    tmp_path: Path,
-) -> None:
-    # A directory named "main" should be ignored.
-    bad_dir = tmp_path / "kit-bad" / "main" / "instructions"
-    bad_dir.mkdir(parents=True)
-    (bad_dir / "index.toml").write_text('summary = "x"\n', encoding="utf-8")
-    paths = _kit_version_paths(tmp_path)
-    assert "kit-bad" not in paths
+# --- reading ----------------------------------------------------------------
 
 
-# ---------------------------------------------------------------------------
-# list_all_kits (via patched settings)
-# ---------------------------------------------------------------------------
+def test_read_kit_serves_whole_kits_and_single_sections(root: Path) -> None:
+    """Ensure sections come in document order whatever order is asked, and
+    the newest major is the default."""
+    folder = root / "alpha"
+    (folder / "v1/instructions/rules.md").write_text("## Rules\n\nOld.\n")
+    kit = _kit(root)
+    rules, more = "## Rules\n\nAlways plan.", "## More\n\nSometimes plan."
+    assert read_kit(kit) == f"{rules}\n\n{more}\n"
+    assert read_kit(kit, sections=["more", "rules"]) == read_kit(kit)
+    assert read_kit(kit, sections=["more"]) == f"{more}\n"
+    assert "Old." in read_kit(kit, "v1")
 
 
-def test_list_all_kits(kit_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    kits = list_all_kits()
-    names = [k.name for k in kits]
-    assert "kit-alpha" in names
-    assert "kit-beta" in names
-
-
-def test_list_all_kits_latest_version(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    alpha = next(k for k in list_all_kits() if k.name == "kit-alpha")
-    assert alpha.latest_version == "v2"
-    assert alpha.versions == ["v1", "v2"]
-
-
-def test_list_all_kits_description_from_latest(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    alpha = next(k for k in list_all_kits() if k.name == "kit-alpha")
-    assert alpha.description == "Alpha v2 summary."
-
-
-def test_list_all_kits_flags_broken_index_without_crashing(
-    kit_root_with_broken_index: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A single malformed kit index must not abort the whole catalog: the good
-    # kit still loads, and the bad one is returned flagged as broken.
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root_with_broken_index})(),
-    )
-    kits = list_all_kits()
-    by_name = {k.name: k for k in kits}
-    assert "kit-alpha" in by_name and "kit-beta" in by_name
-
-    alpha = by_name["kit-alpha"]
-    assert alpha.broken is False and alpha.error is None
-
-    beta = by_name["kit-beta"]
-    assert beta.broken is True
-    assert beta.error and "gone" in beta.error
-    # Path-derived metadata still populated for the broken kit.
-    assert beta.versions == ["v1"]
-    assert beta.latest_version == "v1"
-
-
-def test_broken_kit_excluded_from_selection(
-    kit_root_with_broken_index: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The broken kit must never be offered to the selector/resolver, but the
-    # catalog scan itself must not raise.
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root_with_broken_index})(),
-    )
-    entries, warnings = _catalog_entries()
-    entry_names = [info.name for info, _ in entries]
-    assert "kit-alpha" in entry_names
-    assert "kit-beta" not in entry_names
-    assert any(w["kit"] == "kit-beta" for w in warnings)
-
-
-# ---------------------------------------------------------------------------
-# read_kit (via patched settings)
-# ---------------------------------------------------------------------------
-
-
-def test_read_kit_latest_by_default(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    content = read_kit("kit-alpha")
-    assert "v2" in content
-
-
-def test_read_kit_specific_version(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    content = read_kit("kit-alpha", "v1")
-    assert "v1" in content
-    assert "v2" not in content
-
-
-def test_read_kit_not_found(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    with pytest.raises(KitNotFoundError):
-        read_kit("nonexistent")
-
-
-def test_read_kit_version_not_found(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
+def test_read_kit_names_what_is_missing(root: Path) -> None:
+    """Ensure an unknown major and an unknown section are told apart, and
+    the latter names the valid ones."""
     with pytest.raises(KitVersionNotFoundError):
-        read_kit("kit-alpha", "v99")
+        read_kit(_kit(root), "v99")
+    with pytest.raises(KitSectionNotFoundError) as failed:
+        read_kit(_kit(root), sections=["rules", "nope"])
+    assert failed.value.unknown == ["nope"]
+    assert failed.value.valid == ["rules", "more"]
 
 
-def test_read_kit_full_concatenates_sections(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    content = read_kit("kit-alpha", "v1")
-    # All three sections appear, in document order.
-    assert (
-        content.index("kit-alpha v1")
-        < content.index("Architecture invariants")
-        < content.index("Tooling")
-    )
-
-
-def test_read_kit_sections_subset_in_order(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    # Request out of order; result follows document order.
-    content = read_kit("kit-alpha", "v1", sections=["tooling", "invariant"])
-    assert "Tooling" in content
-    assert "Architecture invariants" in content
-    assert "Agent instructions" not in content  # overview excluded
-    assert content.index("Architecture invariants") < content.index("Tooling")
-
-
-def test_read_kit_unknown_section_raises(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    with pytest.raises(KitSectionNotFoundError) as exc:
-        read_kit("kit-alpha", "v1", sections=["nope"])
-    assert "nope" in exc.value.unknown
-    assert "invariant" in exc.value.valid
-
-
-# ---------------------------------------------------------------------------
-# read_kit_outline
-# ---------------------------------------------------------------------------
-
-
-def test_read_kit_outline_lists_sections(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    outline = read_kit_outline("kit-alpha")
-    assert outline["name"] == "kit-alpha"
+def test_outline_lists_sections_without_their_text(root: Path) -> None:
+    """Ensure the outline has all an agent needs to choose sections."""
+    outline = read_kit_outline(_kit(root))
+    assert outline["name"] == "alpha"
     assert outline["version"] == "v2"
-    assert outline["summary"] == "Alpha v2 summary."
-    ids = [s["id"] for s in outline["sections"]]
-    assert ids == ["overview", "invariant", "tooling"]
-    invariant = next(s for s in outline["sections"] if s["id"] == "invariant")
-    assert invariant["always_load"] is True
-    assert invariant["bytes"] > 0
-    assert "gloss" in invariant
+    assert outline["summary"] == "How to plan, v2."
+    assert outline["sections"] == [
+        {
+            "id": "rules",
+            "title": "Rules: plan",
+            "gloss": "When you plan.",
+            "always_load": True,
+            "bytes": len("## Rules\n\nAlways plan.\n"),
+        },
+        {
+            "id": "more",
+            "title": "More: plan",
+            "gloss": "Before you plan.",
+            "always_load": False,
+            "bytes": len("## More\n\nSometimes plan.\n"),
+        },
+    ]
 
 
-def test_read_kit_outline_not_found(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
+# --- comparing majors -------------------------------------------------------
+
+_CHANGELOG = """# Changelog
+
+## v2.0.0 — Major refactor
+
+- Replaced the authentication flow.
+
+## v1.10.0 — Feature
+
+- Renamed several API routes.
+
+## v1.2.0 — Docs
+
+- Improved therapist scheduling wording (userXfacing).
+
+## v1.0.0 — Initial release
+
+- First release.
+"""
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "versions", "user_facing"),
+    [
+        ("v1.0.0", "v2.0.0", ["v1.2.0", "v1.10.0", "v2.0.0"], True),
+        ("v1.2.0", "v1.10.0", ["v1.10.0"], True),
+        # Words that only contain a keyword do not count.
+        ("v1", "v1.2.0", ["v1.0.0", "v1.2.0"], False),
+    ],
+)
+def test_compare_kit_versions(
+    root: Path, start: str, end: str, versions: list[str], user_facing: bool
 ) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
+    """Ensure the changes after *start* up to *end* come oldest first, with a
+    warning when users will notice them."""
+    (root / "alpha" / "CHANGELOG.md").write_text(_CHANGELOG)
+    result = compare_kit_versions(_kit(root), start, end)
+    assert [c["version"] for c in result["changes"]] == versions
+    assert result["user_facing_warning"] is user_facing
+
+
+# --- applicability.json -----------------------------------------------------
+
+
+def test_manifest_keeps_tools_and_names_ignored_keys() -> None:
+    """Ensure tool ids keep order and case, the longest one is accepted, and
+    keys without an effect are only named."""
+    tools = ["Mail.send", "srv-1/read_file", "ns:cap", "a" * 200]
+    manifest = validate_manifest(
+        {"requires_tools": tools, "priority": 70, "always_select": True}, "x"
     )
-    with pytest.raises(KitNotFoundError):
-        read_kit_outline("nonexistent")
-
-
-# ---------------------------------------------------------------------------
-# _parse_changelog
-# ---------------------------------------------------------------------------
-
-
-def test_parse_changelog_sections() -> None:
-    content = (
-        "# Changelog\n\n"
-        "## v2.0.0 — Big change\n\nAdded feature X.\n\n"
-        "## v1.0.0 — Initial\n\nFirst release.\n"
-    )
-    sections = _parse_changelog(content)
-    assert list(sections.keys()) == ["v2.0.0", "v1.0.0"]
-    assert "feature X" in sections["v2.0.0"]
-    assert "First release" in sections["v1.0.0"]
-
-
-def test_parse_changelog_empty() -> None:
-    assert _parse_changelog("") == {}
-
-
-# ---------------------------------------------------------------------------
-# compare_kit_versions (via patched settings)
-# ---------------------------------------------------------------------------
-
-
-def test_compare_kit_versions_range(
-    kit_with_changelog: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_with_changelog})(),
-    )
-    result = compare_kit_versions("my-kit", "v1.0.0", "v1.2.0")
-    versions = [c["version"] for c in result["changes"]]
-    assert "v1.1.0" in versions
-    assert "v1.2.0" in versions
-    assert "v1.0.0" not in versions  # exclusive lower bound
-    assert "v2.0.0" not in versions  # above upper bound
-
-
-def test_compare_kit_versions_user_facing_warning(
-    kit_with_changelog: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_with_changelog})(),
-    )
-    # v2.0.0 section mentions "authentication"
-    result = compare_kit_versions("my-kit", "v1.2.0", "v2.0.0")
-    assert result["user_facing_warning"] is True
-
-
-def test_compare_kit_versions_no_user_facing_warning(
-    kit_with_changelog: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_with_changelog})(),
-    )
-    # v1.1.0 only mentions a README typo fix — not user-facing
-    result = compare_kit_versions("my-kit", "v1.0.0", "v1.1.0")
-    assert result["user_facing_warning"] is False
-
-
-def test_compare_kit_versions_kit_not_found(
-    kit_with_changelog: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_with_changelog})(),
-    )
-    with pytest.raises(KitNotFoundError):
-        compare_kit_versions("missing-kit", "v1.0.0", "v2.0.0")
-
-
-def test_compare_kit_versions_no_changelog(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    with pytest.raises(FileNotFoundError):
-        compare_kit_versions("kit-alpha", "v1", "v2")
-
-
-def test_compare_kit_versions_oldest_first(
-    kit_with_changelog: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_with_changelog})(),
-    )
-    result = compare_kit_versions("my-kit", "v1.0.0", "v2.0.0")
-    versions = [c["version"] for c in result["changes"]]
-    # Should be in ascending order
-    tuples = [_parse_version_tuple(v) for v in versions]
-    assert tuples == sorted(tuples)
-
-
-# ---------------------------------------------------------------------------
-# V2 discovery APIs
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Catalog robustness (partial load)
-# ---------------------------------------------------------------------------
-
-
-def test_catalog_entries_collects_warnings(
-    kit_root_with_broken_manifest: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root_with_broken_manifest})(),
-    )
-    entries, warnings = _catalog_entries()
-    names = [info.name for info, _ in entries]
-    assert names == ["kit-alpha"]
-    assert len(warnings) == 1
-    assert warnings[0]["kit"] == "kit-beta"
-    assert "error" in warnings[0]
-
-
-def test_missing_manifest_means_defaults(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Ensure a kit without applicability.json loads with the defaults."""
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    entries, warnings = _catalog_entries()
-    manifests = {info.name: app for info, app in entries}
-    assert manifests["kit-beta"] == KitApplicability()
-    assert manifests["kit-alpha"].requires_tools == ["git.tag"]
-    assert warnings == []
-
-
-def test_trait_keys_load_with_one_catalog_warning(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Ensure manifests with the removed trait keys still load and share
-    one warning naming the keys and the upgrading guide."""
-    for kit in ("kit-alpha", "kit-beta"):
-        (kit_root / kit / "applicability.json").write_text(
-            json.dumps({"domains": ["api"], "priority": 70}),
-            encoding="utf-8",
-        )
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root})(),
-    )
-    entries, warnings = _catalog_entries()
-    assert [info.name for info, _ in entries] == ["kit-alpha", "kit-beta"]
-    assert entries[0][1].ignored_keys == ("domains", "priority")
-    assert len(warnings) == 1
-    message = warnings[0]["error"]
-    assert warnings[0]["kit"] == "*"
-    assert "2 kit(s) (kit-alpha, kit-beta)" in message
-    assert "domains, priority" in message
-    assert "Upgrading" in message
-
-
-def test_catalog_entries_strict_raises(
-    kit_root_with_broken_manifest: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": kit_root_with_broken_manifest})(),
-    )
-    with pytest.raises(ValueError):
-        _catalog_entries(strict=True)
-
-
-# ---------------------------------------------------------------------------
-# Selector scoring model
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Manifest validation
-# ---------------------------------------------------------------------------
-
-
-def _base_manifest_dict(**overrides: object) -> dict:
-    """A minimal, valid ``applicability.json`` body for validator tests."""
-    return dict(overrides)
-
-
-def test_validate_manifest_always_select_has_no_effect() -> None:
-    """The removed key still loads but only counts as an ignored key."""
-    applicability = _validate_manifest(
-        _base_manifest_dict(always_select=True), "kit-x"
-    )
-    assert applicability.ignored_keys == ("always_select",)
-
-
-def test_validate_manifest_requires_tools_defaults_empty() -> None:
-    applicability = _validate_manifest(_base_manifest_dict(), "kit-x")
-    assert applicability.requires_tools == []
-
-
-def test_validate_manifest_requires_tools_keeps_order_and_case() -> None:
-    tools = ["Mail.send", "srv-1/read_file", "ns:cap"]
-    applicability = _validate_manifest(
-        _base_manifest_dict(requires_tools=tools), "kit-x"
-    )
-    assert applicability.requires_tools == tools
+    assert manifest.requires_tools == tools
+    assert manifest.ignored_keys == ("always_select", "priority")
+    assert validate_manifest({}, "x").requires_tools == []
 
 
 @pytest.mark.parametrize(
@@ -723,261 +230,81 @@ def test_validate_manifest_requires_tools_keeps_order_and_case() -> None:
 def test_validate_manifest_rejects_bad_requires_tools(
     value: object, message: str
 ) -> None:
+    """Ensure malformed tool ids are refused with the kit and the field."""
     with pytest.raises(ValueError, match=message) as excinfo:
-        _validate_manifest(_base_manifest_dict(requires_tools=value), "kit-x")
+        validate_manifest({"requires_tools": value}, "kit-x")
     assert "kit-x" in str(excinfo.value)
     assert "requires_tools" in str(excinfo.value)
 
 
-def test_validate_manifest_accepts_max_length_tool_id() -> None:
-    tool = "a" * 200
-    applicability = _validate_manifest(
-        _base_manifest_dict(requires_tools=[tool]), "kit-x"
-    )
-    assert applicability.requires_tools == [tool]
-
-
-def _catalog_with_tools(root: Path, tools: list[str]) -> Path:
-    path = root / "kit-alpha" / "applicability.json"
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    manifest["requires_tools"] = tools
-    path.write_text(json.dumps(manifest), encoding="utf-8")
-    return root
-
-
-def _stub_settings(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("known", "warned"),
+    [("mail.send\n", True), ("mail.send\nfiles/read\n", False), (None, False)],
+)
+def test_unknown_required_tools_warn_but_keep_the_kit(
     root: Path,
-    known_tools: frozenset[str] | None,
+    monkeypatch: pytest.MonkeyPatch,
+    known: str | None,
+    warned: bool,
 ) -> None:
-    settings = type("S", (), {"kits_root": root, "known_tools": known_tools})()
-    monkeypatch.setattr("app.kits.get_settings", lambda: settings)
-
-
-def test_unknown_required_tool_warns_but_keeps_the_kit(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _catalog_with_tools(kit_root, ["mail.send", "files/read"])
-    _stub_settings(monkeypatch, kit_root, frozenset({"mail.send"}))
-
-    entries, warnings = _catalog_entries()
-
-    assert "kit-alpha" in [info.name for info, _ in entries]
-    assert len(warnings) == 1
-    assert warnings[0]["kit"] == "kit-alpha"
-    assert "files/read" in warnings[0]["error"]
-    assert "mail.send" not in warnings[0]["error"]
-
-
-def test_known_required_tools_do_not_warn(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _catalog_with_tools(kit_root, ["mail.send"])
-    _stub_settings(monkeypatch, kit_root, frozenset({"mail.send"}))
-
-    _, warnings = _catalog_entries()
-
-    assert warnings == []
-
-
-def test_no_known_tools_setting_disables_the_check(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _catalog_with_tools(kit_root, ["anything/goes"])
-    _stub_settings(monkeypatch, kit_root, None)
-
-    _, warnings = _catalog_entries()
-
-    assert warnings == []
-
-
-# ---------------------------------------------------------------------------
-# Changelog user-facing keyword detection
-# ---------------------------------------------------------------------------
-
-
-def test_compare_kit_versions_no_false_positive_substring(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Words that merely contain a keyword as a substring must not trip
-    the user-facing warning (the old `user.facing` wildcard did)."""
-    instructions = tmp_path / "my-kit" / "v1" / "instructions"
-    instructions.mkdir(parents=True)
-    (instructions / "index.toml").touch()
-    (tmp_path / "my-kit" / "CHANGELOG.md").write_text(
-        "# Changelog: my-kit\n\n"
-        "## v1.1.0 — Docs\n\n"
-        "- Improved therapist scheduling wording (userXfacing).\n\n"
-        "## v1.0.0 — Initial\n\n- First release.\n",
-        encoding="utf-8",
+    """Ensure only tools missing from the operator's list are warned about."""
+    (root / "alpha" / "applicability.json").write_text(
+        json.dumps({"requires_tools": ["mail.send", "files/read"]})
     )
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": tmp_path})(),
-    )
-    result = compare_kit_versions("my-kit", "v1.0.0", "v1.1.0")
-    assert result["user_facing_warning"] is False
+    if known is not None:
+        (root / "tools.txt").write_text(known)
+        monkeypatch.setenv("QM_KNOWN_TOOLS_FILE", str(root / "tools.txt"))
 
+    kits, warnings = usable_kits(folder_catalog(root))
 
-def test_compare_kit_versions_routes_is_user_facing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    instructions = tmp_path / "my-kit" / "v1" / "instructions"
-    instructions.mkdir(parents=True)
-    (instructions / "index.toml").touch()
-    (tmp_path / "my-kit" / "CHANGELOG.md").write_text(
-        "# Changelog: my-kit\n\n"
-        "## v1.1.0 — Routing\n\n- Renamed several API routes.\n\n"
-        "## v1.0.0 — Initial\n\n- First release.\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": tmp_path})(),
-    )
-    result = compare_kit_versions("my-kit", "v1.0.0", "v1.1.0")
-    assert result["user_facing_warning"] is True
-
-
-# ---------------------------------------------------------------------------
-# Real catalog integrity (the shipped kits/ directory)
-# ---------------------------------------------------------------------------
-
-
-# Resolve the catalog from KITS_ROOT (the production knob), falling back to
-# this repo's bundled kits/ for a source checkout. These integration tests
-# require the catalog to be present; the released core ships without it, so
-# they skip cleanly when no catalog is mounted.
-_REAL_KITS_ROOT = Path(
-    os.environ.get(
-        "QM_KITS_ROOT", str(Path(__file__).resolve().parents[2] / "kits")
-    )
-)
-
-# The catalog is "present" only if it actually holds kits — an existing but
-# empty directory (e.g. the throwaway KITS_ROOT used in CI) does not count,
-# so these integration tests skip cleanly when no real catalog is mounted.
-_REAL_CATALOG_PRESENT = _REAL_KITS_ROOT.is_dir() and any(
-    _REAL_KITS_ROOT.glob("*/applicability.json")
-)
-
-requires_real_catalog = pytest.mark.skipif(
-    not _REAL_CATALOG_PRESENT,
-    reason=f"kit catalog not present at {_REAL_KITS_ROOT}",
-)
-
-
-@pytest.fixture()
-def real_kits(monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": _REAL_KITS_ROOT})(),
-    )
-    return _REAL_KITS_ROOT
-
-
-@requires_real_catalog
-def test_real_catalog_loads(real_kits: Path) -> None:
-    kits = list_all_kits()
-    assert len(kits) >= 26
-    # Every kit's index loads and yields a non-empty summary + sections.
-    for kit in kits:
-        outline = read_kit_outline(kit.name)
-        assert outline["summary"]
-        assert outline["sections"]
-        # Full read concatenates without error and is non-trivial.
-        assert len(read_kit(kit.name)) > 0
-
-
-@requires_real_catalog
-def test_real_catalog_manifests_load(real_kits: Path) -> None:
-    assert len(iter_catalog()) >= 26
-
-
-@requires_real_catalog
-def test_real_kit_sections_are_retrievable(real_kits: Path) -> None:
-    outline = read_kit_outline("module-database-postgresql")
-    ids = [s["id"] for s in outline["sections"]]
-    assert "architecture-invariants" in ids
-    assert any(s["always_load"] for s in outline["sections"])
-    subset = read_kit(
-        "module-database-postgresql", sections=["architecture-invariants"]
-    )
-    full = read_kit("module-database-postgresql")
-    assert "Architecture invariants" in subset
-    assert len(subset) < len(full)
-
-
-# ---------------------------------------------------------------------------
-# resolve_effective_version + version notes
-# ---------------------------------------------------------------------------
-
-
-def _use_root(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    monkeypatch.setattr(
-        "app.kits.get_settings",
-        lambda: type("S", (), {"kits_root": root})(),
+    assert [kit.name for kit in kits] == ["alpha", "beta"]
+    assert [w["kit"] for w in warnings] == (["alpha"] if warned else [])
+    assert all(
+        "files/read" in w["error"] and "mail.send" not in w["error"]
+        for w in warnings
     )
 
 
-def test_effective_version_single_version_no_note(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _use_root(monkeypatch, kit_root)
-    served, note, _pinned = resolve_effective_version("kit-beta")
-    assert served == "v1"
-    assert note is None
+# --- which version is served ------------------------------------------------
 
 
-def test_effective_version_unpinned_multi_serves_latest_no_note(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _use_root(monkeypatch, kit_root)
-    served, note, _pinned = resolve_effective_version("kit-alpha")
-    assert served == "v2"
-    assert note is None
-
-
-def test_effective_version_valid_pin_no_note(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _use_root(monkeypatch, kit_root)
-    served, note, pinned = resolve_effective_version("kit-alpha", pin="v2")
-    assert served == "v2"
-    assert note is None
-    assert pinned is True
-
-
-def test_effective_version_invalid_pin_falls_back_with_note(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _use_root(monkeypatch, kit_root)
-    served, note, _pinned = resolve_effective_version("kit-alpha", pin="v9")
-    assert served == "v2"
-    assert note is not None
-    assert "pinned v9 does not exist" in note
-
-
-def test_effective_version_explicit_version_wins(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _use_root(monkeypatch, kit_root)
-    served, note, _pinned = resolve_effective_version("kit-alpha", version="v1")
-    assert served == "v1"
-    assert note is None
-
-
-def test_effective_version_explicit_unknown_version_raises(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _use_root(monkeypatch, kit_root)
+def test_effective_version(root: Path) -> None:
+    """Ensure an explicit version beats a pin, a pin beats the newest major,
+    and a kit below its newest major gets a note."""
+    kit = _kit(root)
+    note = "v1 is not the newest; v2 is available."
+    assert resolve_effective_version(kit) == ("v2", None, False)
+    assert resolve_effective_version(kit, pin="v2") == ("v2", None, True)
+    assert resolve_effective_version(kit, pin="v1") == ("v1", note, True)
+    assert resolve_effective_version(kit, version="v1", pin="v2") == (
+        "v1",
+        None,
+        False,
+    )
     with pytest.raises(KitVersionNotFoundError):
-        resolve_effective_version("kit-alpha", version="v9")
+        resolve_effective_version(kit, version="v9")
 
 
-def test_effective_version_unknown_kit_raises(
-    kit_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _use_root(monkeypatch, kit_root)
-    with pytest.raises(KitNotFoundError):
-        resolve_effective_version("does-not-exist")
+def test_a_stale_pin_is_named_and_falls_back(root: Path) -> None:
+    """Ensure a pin to a removed major never fails a request."""
+    served, note, pinned = resolve_effective_version(_kit(root), pin="v9")
+    assert (served, pinned) == ("v2", False)
+    assert note == "The pinned v9 is not available; v2 is used instead."
+
+
+# --- a real catalog ---------------------------------------------------------
+
+
+@pytest.mark.skipif(
+    "QM_TEST_CATALOG" not in os.environ,
+    reason="QM_TEST_CATALOG names no folder with a real kit catalog",
+)
+def test_a_real_catalog_loads() -> None:
+    """Ensure every major of a real catalog can be served."""
+    catalog = folder_catalog(Path(os.environ["QM_TEST_CATALOG"]))
+    assert catalog.kits
+    assert usable_kits(catalog)[1] == []
+    for kit in catalog.kits:
+        for version in kit.kit.majors:
+            assert read_kit_outline(kit, version)["sections"]
+            assert read_kit(kit, version)

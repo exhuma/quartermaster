@@ -18,9 +18,9 @@ Outer FastAPI application that:
   catalog prompts as native MCP prompts. The mount ships server-level
   ``instructions`` (see :data:`MCP_INSTRUCTIONS`); clients receive them in
   the MCP ``initialize`` response.
-- Applies :class:`~app.auth.JWTAuthMiddleware` to every request,
-  protecting the ``/kits/mcp`` mount while leaving the public endpoints
-  open.
+- Serves the sign-in of the web UI below ``/auth`` (:mod:`app.sign_in`).
+- Applies :class:`~app.caller_middleware.CallerMiddleware` to every request,
+  protecting ``/api`` and ``/kits`` while leaving the public endpoints open.
 
 Start the server from the ``server/`` directory:
 
@@ -35,8 +35,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
-import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -49,18 +47,27 @@ from app.logging_config import configure_logging
 configure_logging()
 
 from fastapi import FastAPI, Request, Response
+from fastapi.concurrency import contextmanager_in_threadpool
 from fastapi.responses import JSONResponse
 from fastmcp import Context, FastMCP
 from fastmcp.skills.provider import SkillCatalogProvider
 from mcp.types import ToolAnnotations
+from purveyor import errors as space_errors
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+from turnstile.web import add_error_handler
 
 logger = logging.getLogger(__name__)
 
 from app import conversation, selection_metrics, telemetry
 from app import health as health_probes
-from app.auth import JWTAuthMiddleware, NoAuthMiddleware
-from app.authz import AccessDeniedError, PrivateKitAccessError
+from app.authz import AccessDeniedError
+from app.caller_middleware import CallerMiddleware
+from app.catalog.errors import (
+    AmbiguousNameError,
+    CatalogNotFoundError,
+    CatalogValidationError,
+)
 from app.catalog.mcp_prompts_provider import PromptsCatalogProvider
 from app.changelog import load_changelog_json
 from app.clarification import (
@@ -69,30 +76,19 @@ from app.clarification import (
     no_kit_matched,
 )
 from app.config import Settings, get_settings
+from app.database import prepare_database
 from app.docs_site import mount_docs
 from app.eval.jobs import EvalJobNotFoundError
 from app.identity import current_sub
-from app.identity_middleware import IdentityMiddleware
+from app.kit_changes import compare_kit_versions as _compare_kit_versions
+from app.kit_index import BrokenKitError
+from app.kit_search import search_catalog
 from app.kits import (
-    BrokenKitError,
-    CatalogRulesWriteError,
-    KitConflictError,
-    KitLayerNotFoundError,
-    KitLayerReadonlyError,
-    KitNotFoundError,
-    KitSectionNotFoundError,
-    KitVersionNotFoundError,
-    TeamNotFoundError,
+    files_of,
     find_kit,
     read_kit,
-    read_kit_files,
     read_kit_outline,
     resolve_effective_version,
-    search_catalog,
-    visible_catalog,
-)
-from app.kits import (
-    compare_kit_versions as _compare_kit_versions,
 )
 from app.mcp_logging import ToolCallAuditMiddleware
 from app.mcp_protocol import client_supports_elicitation, mcp_session_id
@@ -108,13 +104,6 @@ from app.notifications import gap_tools_enabled
 from app.notifications import request_kit_extension as _request_kit_extension
 from app.observability import local_store
 from app.oidc import IDPUnavailableError, provider_metadata
-from app.prompt_catalog import (
-    PromptLayerNotFoundError,
-    PromptNotFoundError,
-    PromptValidationError,
-)
-from app.prompt_catalog import list_all_prompts as list_all_catalog_prompts
-from app.prompt_catalog import read_prompt as read_catalog_prompt
 from app.prompts import get_canned_prompt as _get_canned_prompt
 from app.prompts import list_canned_prompts as _list_canned_prompts
 from app.resolver import (
@@ -124,13 +113,10 @@ from app.resolver import (
 )
 from app.resolver import resolve_kits as _resolve_kits
 from app.routers import (
-    app_tokens,
     clients,
     integration,
     kits_admin,
-    kits_layers,
     prompts_admin,
-    prompts_layers,
 )
 from app.routers import (
     eval as eval_router,
@@ -142,31 +128,36 @@ from app.routers import (
     metrics as metrics_router,
 )
 from app.routers import (
-    offers as offers_router,
-)
-from app.routers import (
-    private_kits as private_kits_router,
-)
-from app.routers import (
-    private_prompts as private_prompts_router,
+    runners as runners_router,
 )
 from app.routers import (
     search as search_router,
 )
 from app.routers import (
-    teams as teams_router,
+    sources as sources_router,
 )
+from app.routers import (
+    spaces as spaces_router,
+)
+from app.routers import (
+    subscriptions as subscriptions_router,
+)
+from app.services.kit_service import find_prompt
+from app.sign_in import build_sign_in
 from app.skills.catalog import link_search_results
 from app.skills.guide import guide_skill
 from app.skills.provider import KitSkillProvider
-from app.storage import app_tokens as app_tokens_store
-from app.storage.kit_writes import KitPathError
+from app.spaces import RUNNER_PREFIX
+from app.spaces.content import read_kit_file
+from app.spaces.default_space import create_default_space
+from app.spaces.runners import built_in_runner, runner_app
+from app.spaces.upkeep import start_upkeep
 from app.telemetry import ContextSource
 from app.templating import load_asset
 from app.tokens import count_tokens
 from app.user_agent import UserAgentMiddleware
 from app.version import app_version
-from app.visibility import VisibleCatalog
+from app.visibility import VisibleKit, visible_catalog
 from app.webui import mount_webui
 
 # ---------------------------------------------------------------------------
@@ -249,53 +240,15 @@ def _gap_tools_enabled() -> bool:
     return gap_tools_enabled(settings)
 
 
-def _warm_embeddings() -> None:
-    """Eagerly warm the embedding model in the background (best-effort).
-
-    Moves the fastembed model load + kit-document embedding off the first
-    ``resolve_kits`` request (the cold start that otherwise times out in a
-    fresh pod) and onto a dedicated startup thread (see
-    :func:`_start_embeddings_warmup`). Any failure is swallowed: the resolver
-    still selects kits by keyword at request time, so a cold or missing
-    model must never block the app from starting or serving traffic.
-    """
-    from app import embeddings
-
-    try:
-        logger.info(
-            "warming embedding model at startup; this may take a while…"
-        )
-        if embeddings.warm_up(get_settings()):
-            logger.info("embedding model warmed at startup")
-    except Exception:  # noqa: BLE001 - warmup must not block startup
-        logger.warning("embedding warmup skipped", exc_info=True)
-
-
-def _start_embeddings_warmup() -> threading.Thread:
-    """Spawn the embedding warmup on a dedicated, throwaway daemon thread.
-
-    Deliberately not ``asyncio.to_thread`` / the shared default executor:
-    that pool is reused by per-request blocking work (e.g. ``_resolve_once``),
-    and the warmup thread's OS scheduling priority is lowered (see
-    ``app.embeddings._apply_warmup_niceness``) — a pooled thread could later
-    be reused to serve a real request and carry that lowered priority with
-    it. A dedicated thread dies with the warmup and never returns to a pool.
-    Not awaited: the caller (the app lifespan) proceeds immediately so
-    startup is never gated on this finishing.
-    """
-    thread = threading.Thread(
-        target=_warm_embeddings, name="embeddings-warmup", daemon=True
-    )
-    thread.start()
-    return thread
-
-
 _GAP_TOOLS_ENABLED = _gap_tools_enabled()
 # The bundled text; create_app() replaces it with the deployment's own
 # instructions when QM_MCP_INSTRUCTIONS_FILE is set.
 MCP_INSTRUCTIONS = _build_mcp_instructions(gap_enabled=_GAP_TOOLS_ENABLED)
 
 mcp = FastMCP("quartermaster", instructions=MCP_INSTRUCTIONS)
+# A name that several spaces use, or a database that cannot be read, must not
+# look as if there were no such prompt or skill.
+mcp.provider_error_strategy = "raise"
 # Audit per-session tool-call sequences so engagement can be measured (see
 # app/mcp_logging.py). Registered here so it wraps every tool defined below.
 mcp.add_middleware(ToolCallAuditMiddleware())
@@ -315,7 +268,7 @@ def search_kit_content(query: str, limit: int = 8) -> dict:
     Complements ``resolve_kits``, which matches a task against kit
     descriptions, for literal-phrase lookups — e.g. finding which kit
     documents a specific config key, error message, or code pattern.
-    Searches kit name, summary, applicability fields, and every section's
+    Searches kit name, summary, and every section's
     title/gloss/body.
 
     :param query: Free-text search phrase.
@@ -329,8 +282,9 @@ def search_kit_content(query: str, limit: int = 8) -> dict:
         ids to ``get_kit``. Both are absent for a kit not served as a
         skill.
     """
-    result = search_catalog(query, limit=limit)
-    link_search_results(result["results"])
+    catalog = visible_catalog()
+    result = search_catalog(query, catalog, limit)
+    link_search_results(result["results"], catalog)
     return result
 
 
@@ -366,7 +320,7 @@ async def evaluate_catalog(cases: str = "all", limit: int = 0) -> dict:
     Evaluate how well THIS instance's kit catalog resolves.
 
     Runs the resolution-eval corpus (one probe per kit major, plus any
-    author-supplied ``eval-cases.yaml`` at the catalog root) through the
+    author-supplied ``eval-cases.yaml`` of your spaces) through the
     in-process kit selection and returns a scored report: failing cases and
     cross-kit interference (a kit out-ranking another on its own probe). Use
     this for a deployed
@@ -388,7 +342,9 @@ async def evaluate_catalog(cases: str = "all", limit: int = 0) -> dict:
             f"unknown case set {cases!r}; expected one of {CASE_SETS}"
         )
     # The runner is CPU-bound (embedding inference); keep the event loop free.
-    return await anyio.to_thread.run_sync(run_resolution_eval, cases, limit)
+    return await anyio.to_thread.run_sync(
+        lambda: run_resolution_eval(visible_catalog(), cases, limit)
+    )
 
 
 def _register_canned_prompts() -> None:
@@ -422,11 +378,9 @@ def _register_canned_prompts() -> None:
 
 _register_canned_prompts()
 
-# Dynamic prompts catalog: a personal/team library of reusable agent
-# instructions, sourced live (uncached) from app.prompt_catalog on every
-# list/get. Static canned prompts registered just above always take
-# precedence over same-named provider prompts (see
-# app.catalog.mcp_prompts_provider for the collision-avoidance note).
+# The prompts of the caller's spaces: reusable agent instructions. The canned
+# prompts registered just above always take precedence over same-named provider
+# prompts (see the note on collisions in app.catalog.mcp_prompts_provider).
 mcp.add_provider(PromptsCatalogProvider())
 
 # Every kit major as an MCP skill (SEP-2640) at skill://v<N>/<kit>/, generated
@@ -512,40 +466,30 @@ if _GAP_TOOLS_ENABLED:
 
 
 # ---------------------------------------------------------------------------
-# Prompts catalog: shared and private reusable agent instructions,
-# separate from the static canned templates above (app.prompts / list_prompts
-# / get_prompt). See app.prompt_catalog for the domain module and
+# The prompts of spaces: reusable agent instructions, separate from the static
+# canned templates above (app.prompts / list_prompts / get_prompt). See
 # app.catalog.mcp_prompts_provider for the native MCP prompt surface these
 # tools complement.
 # ---------------------------------------------------------------------------
 
 
-def _prompt_dict(detail: Any) -> dict[str, Any]:
-    """Render a ``PromptDetail`` as the ``{name, title, description, body}``
-    shape returned by the MCP prompt tools."""
-    return {
-        "name": detail.name,
-        "title": detail.title,
-        "description": detail.description,
-        "body": detail.body,
-    }
-
-
 @mcp.tool(annotations=_READ_ONLY)
 def list_catalog_prompts() -> list[dict]:
     """
-    List prompts from the shared catalog plus the caller's private overlay.
+    List the prompts of the user's spaces.
 
-    :returns: ``{name, title, description, source_layer}`` per entry.
+    :returns: ``{name, title, description, space}`` per prompt. *name* is
+        ``space/name`` where several spaces have a prompt of that name.
     """
     return [
         {
-            "name": p.name,
-            "title": p.title,
-            "description": p.description,
-            "source_layer": p.source_layer,
+            "name": entry.address,
+            "title": entry.prompt.text.title,
+            "description": entry.prompt.text.description,
+            "space": entry.space,
         }
-        for p in list_all_catalog_prompts()
+        for entry in visible_catalog().prompts
+        if entry.prompt.error is None
     ]
 
 
@@ -554,15 +498,21 @@ def get_catalog_prompt(name: str) -> dict:
     """
     Return a single catalog prompt's metadata and body.
 
-    :param name: Prompt name from ``list_catalog_prompts``.
+    :param name: Prompt name from ``list_catalog_prompts``, or ``space/name``.
     :returns: ``{name, title, description, body}``.
-    :raises ValueError: If *name* is unknown.
+    :raises ValueError: If *name* is unknown, or several spaces have it.
     """
     try:
-        detail = read_catalog_prompt(name)
-    except PromptNotFoundError as exc:
+        entry = find_prompt(name, visible_catalog())
+        text = entry.prompt.text
+    except (CatalogNotFoundError, CatalogValidationError) as exc:
         raise ValueError(str(exc)) from exc
-    return _prompt_dict(detail)
+    return {
+        "name": entry.address,
+        "title": text.title,
+        "description": text.description,
+        "body": text.body,
+    }
 
 
 def _settings_or_none() -> Any:
@@ -766,8 +716,7 @@ async def resolve_kits(
         *context* out offers every kit and, once per conversation, returns a
         ``needs_clarification`` with reason ``"no_context"``.
     :param limit: Maximum number of retrieved kits to return. Mandatory
-        kits (``mandatory`` in the ``catalog.toml`` of a company-wide layer
-        or of one of the user's teams) are appended after this cut and
+        kits (every space can name some) are appended after this cut and
         flagged ``mandatory``, so the response may
         contain more than *limit* kits.
     :param max_sections_per_kit: Cap on non-``always_load`` sections offered
@@ -798,8 +747,9 @@ async def resolve_kits(
     :returns: A lean ``{confidence, kits, requires_tools, version_report,
         needs_clarification, warnings, gap, session_id, next_step}``, plus
         ``left_out_by_context``
-        when your *context* left kits out and ``unsure_by_context`` when it
-        fits a field only just. *confidence* is ``"low"`` when
+        when your *context* left kits out, ``unsure_by_context`` when it
+        fits a field only just, and ``no_kits`` when this user has no kits at
+        all: it says why, and what to tell them. *confidence* is ``"low"`` when
         the listed kits probably do not apply or no kit matched the task,
         else ``"medium"``.
         *session_id* identifies this conversation; it is missing when the
@@ -926,18 +876,16 @@ async def resolve_kits(
     return payload
 
 
-def _kit_file_text(
-    name: str, version: str, file: str, catalog: VisibleCatalog
-) -> str:
+def _kit_file_text(kit: VisibleKit, version: str, file: str) -> str:
     """Return the text of one file of a kit, for ``get_kit``."""
-    files = read_kit_files(name, version, catalog)
+    files = files_of(kit, version)
     if file not in files:
         raise ValueError(
-            f"Kit {name!r} has no file {file!r}. "
+            f"Kit {kit.address!r} has no file {file!r}. "
             f"Files: {', '.join(files) or 'none'}"
         )
     try:
-        return files[file].decode("utf-8")
+        return read_kit_file(kit.space, files[file]).decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError(
             f"{file!r} is not text: read it as a resource"
@@ -979,7 +927,8 @@ def get_kit(
     default its newest major).
 
     :param name: Kit name, e.g. ``stack-fastapi-vuetify`` or
-        ``module-auth-local``, or ``team/name`` for a team's kit.
+        ``module-auth-local``, or
+        ``space/name`` when several spaces have one of that name.
     :param version: Explicit major version override, e.g. ``"v1"``.
     :param sections: Optional section ids (see above). When omitted, the
         full instructions are returned.
@@ -996,23 +945,18 @@ def get_kit(
         *version* is not available, or if a section id or *file* is unknown.
     """
     try:
-        catalog = visible_catalog()
-        kit = find_kit(name, catalog)
+        kit = find_kit(name, visible_catalog())
         served, _note, pinned = resolve_effective_version(
-            name, version=version, pin=pin, subject=catalog
+            kit, version=version, pin=pin
         )
         if file is not None:
-            return _kit_file_text(name, served, file, catalog)
-        markdown = read_kit(name, served, sections, subject=catalog)
-    except KitNotFoundError as exc:
-        raise ValueError(str(exc)) from exc
-    except KitVersionNotFoundError as exc:
-        raise ValueError(str(exc)) from exc
-    except KitSectionNotFoundError as exc:
+            return _kit_file_text(kit, served, file)
+        markdown = read_kit(kit, served, sections)
+    except CatalogNotFoundError as exc:
         raise ValueError(str(exc)) from exc
     session_id = conversation.known(session_id)
     if session_id is not None:
-        outline = read_kit_outline(name, served, subject=catalog)
+        outline = read_kit_outline(kit, served)
         conversation.record_opened(
             session_id,
             kit.key,
@@ -1025,7 +969,6 @@ def get_kit(
         via="get_kit",
         session_id=mcp_session_id(ctx),
         conversation=session_id,
-        section_ids=sections or [],
     )
     local_store.record_kit_version_use(
         kit=kit.key,
@@ -1062,7 +1005,7 @@ def compare_kit_versions(
         flows, API shapes, URL routes, passwords, tokens, sessions, or
         database schemas).  Review carefully before upgrading.
 
-    :param name: Kit name, e.g. ``module-auth-oidc``, or ``team/name``.
+    :param name: Kit name, e.g. ``module-auth-oidc``, or ``space/name``.
     :param from_version: One end of the version range (exclusive),
         e.g. ``"v1.0.0"`` or ``"v1"``.
     :param to_version: Other end of the version range (inclusive),
@@ -1083,10 +1026,9 @@ def compare_kit_versions(
         the kit has no ``CHANGELOG.md``.
     """
     try:
-        return _compare_kit_versions(name, from_version, to_version)
-    except KitNotFoundError as exc:
-        raise ValueError(str(exc)) from exc
-    except FileNotFoundError as exc:
+        kit = find_kit(name, visible_catalog())
+        return _compare_kit_versions(kit, from_version, to_version)
+    except CatalogNotFoundError as exc:
         raise ValueError(str(exc)) from exc
 
 
@@ -1138,8 +1080,8 @@ async def metrics_endpoint() -> Response:
     Serves the OpenTelemetry metrics in Prometheus exposition format. Mounted
     only when ``QM_METRICS_PROMETHEUS_ENABLED`` is set and the Prometheus
     reader is available. Secured by app-token HTTP Basic in
-    :class:`~app.auth.JWTAuthMiddleware` unless ``QM_METRICS_ALLOW_ANONYMOUS``
-    is set.
+    :class:`~app.caller_middleware.CallerMiddleware` unless
+    ``QM_METRICS_ALLOW_ANONYMOUS`` is set.
 
     :returns: Prometheus exposition response.
     """
@@ -1259,21 +1201,15 @@ def oauth_authorization_server_metadata() -> JSONResponse:
 # thin routers let domain exceptions propagate and we translate here.)
 _EXCEPTION_STATUS: dict[type[Exception], int] = {
     AccessDeniedError: 403,
-    PrivateKitAccessError: 404,
-    KitNotFoundError: 404,
-    KitVersionNotFoundError: 404,
-    KitSectionNotFoundError: 404,
-    KitLayerNotFoundError: 404,
-    KitConflictError: 409,
+    CatalogNotFoundError: 404,
+    CatalogValidationError: 422,
+    AmbiguousNameError: 409,
     BrokenKitError: 409,
-    CatalogRulesWriteError: 500,
-    TeamNotFoundError: 404,
-    KitPathError: 400,
-    KitLayerReadonlyError: 403,
     EvalJobNotFoundError: 404,
-    PromptNotFoundError: 404,
-    PromptLayerNotFoundError: 404,
-    PromptValidationError: 422,
+    space_errors.NotFoundError: 404,
+    space_errors.ForbiddenError: 403,
+    space_errors.ConflictError: 409,
+    space_errors.InvalidError: 422,
 }
 
 
@@ -1300,17 +1236,16 @@ def create_app() -> FastAPI:
     """
     Build and return the outer FastAPI application.
 
-    Wires the public health/well-known endpoints and the ``/api`` admin
+    Wires the public health/well-known endpoints, the sign-in and the ``/api``
     routers, mounts the FastMCP streamable-HTTP app at ``/kits/mcp``, and
-    applies :class:`~app.auth.JWTAuthMiddleware` last so it wraps every
-    route.
+    adds the middleware last so it wraps every route.
 
     :returns: Fully assembled FastAPI application.
     """
     # Invalid settings stop startup here, with pydantic's message, instead
     # of surfacing later as failing requests.
     settings = get_settings()
-    settings.require_catalog_folders()
+    sign_in = build_sign_in(settings)
     telemetry.init_telemetry(settings)
     serve_metrics = (
         settings.metrics_prometheus_enabled and telemetry.prometheus_enabled()
@@ -1319,51 +1254,44 @@ def create_app() -> FastAPI:
         settings, gap_enabled=_GAP_TOOLS_ENABLED
     )
 
-    # Auth-less mode gate (QM_AUTH_DISABLED). Read from the environment directly
-    # — like the dev-auth gate below — so the decision never depends on a fully
-    # validated Settings object (which is exactly what auth-less mode relaxes).
-    auth_disabled = os.environ.get("QM_AUTH_DISABLED", "").lower() in (
-        "1",
-        "true",
-        "yes",
-    )
-
     mcp_app = mcp.http_app(path="/mcp")
 
     @contextlib.asynccontextmanager
     async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
-        """Init the local metrics store, warm embeddings, run FastMCP lifespan.
+        """Prepare the databases, warm embeddings, run FastMCP lifespan.
 
+        The application's database comes first: without it nobody could sign
+        in, so a failure there stops the server before it serves anything.
         Composed (not replacing) so the OTEL-independent dashboard store is
         opened once at startup; a failure here never blocks the app (init is
-        itself best-effort). The embedding warmup runs on a dedicated
-        background thread (:func:`_start_embeddings_warmup`) that is started
-        but never awaited, so startup completes — and k8s marks the pod
+        itself best-effort). Embeddings are loaded on a thread of their own
+        (:mod:`app.spaces.upkeep`) that is started but never awaited, so
+        startup completes — and k8s marks the pod
         Ready, and uvicorn opens its listening socket — immediately.
         ``resolve_kits`` selects by keyword only until warmup finishes in
         the background, then picks up embeddings automatically
         (``app.embeddings.is_ready``).
+
+        The built-in runner is a process of its own. It asks this server for
+        work as soon as the socket is open, and stops with it.
         """
+        await run_in_threadpool(prepare_database, settings.database_path)
+        await run_in_threadpool(create_default_space, settings)
         try:
             local_store.init(get_settings())
         except Exception:  # noqa: BLE001 - metrics must not block startup
             logger.warning("local metrics store init skipped", exc_info=True)
-        try:
-            app_tokens_store.start_absence_period(
-                get_settings().app_tokens_path
-            )
-        except OSError, ValueError:
-            logger.exception(
-                "Could not update the app tokens; older ones stay rejected"
-            )
-        _start_embeddings_warmup()
-        async with mcp_app.lifespan(app):
+        start_upkeep()
+        async with (
+            contextmanager_in_threadpool(built_in_runner(settings)),
+            mcp_app.lifespan(app),
+        ):
             yield
 
     # Swagger docs are enabled so the vendor media-type contract is
     # discoverable. They live under ``/api`` so the root ``/docs`` path is free
     # for the rendered documentation site (see ``app.docs_site``); both Swagger
-    # paths are re-exempted from auth (``app.auth._PUBLIC_PATHS``) and the
+    # paths are exempted from auth (``app.caller_middleware``) and the
     # User-Agent gate so they stay publicly loadable in a browser as before.
     application = FastAPI(
         title="Quartermaster MCP",
@@ -1380,7 +1308,7 @@ def create_app() -> FastAPI:
     # (before ``mount_webui``) so it beats the SPA history fallback; the
     # ``.json`` suffix keeps it distinct from the client-side ``/changelog``
     # route. It is public by virtue of sitting outside the protected prefixes
-    # (see app.auth).
+    # (see app.caller_middleware).
     application.add_api_route(
         "/changelog.json", changelog_json, methods=["GET"]
     )
@@ -1390,10 +1318,9 @@ def create_app() -> FastAPI:
         "/healthz", health_probes.healthz, methods=["GET"]
     )
     # OAuth discovery docs describe how to authenticate against the identity
-    # provider, so they are meaningless (and read now-optional OIDC config) in
-    # auth-less mode — skip registering them so they 404 like any other unknown
-    # path.
-    if not auth_disabled:
+    # provider, so without a sign-in they are not registered and 404 like any
+    # other unknown path.
+    if not settings.auth_disabled:
         application.add_api_route(
             "/.well-known/oauth-protected-resource",
             oauth_protected_resource_metadata,
@@ -1410,46 +1337,28 @@ def create_app() -> FastAPI:
             methods=["GET"],
         )
 
+    # The sign-in of the web UI and the agent tokens. Its routes check their
+    # callers themselves.
+    application.include_router(sign_in.router(), prefix="/auth")
+
     # /api admin + integration + client-registration routers (protected
-    # by the JWT + User-Agent middleware).
-    # kits_layers must be registered before kits_admin so that the more-specific
-    # /api/kits/layers/* paths are matched before /api/kits/{name}.
-    application.include_router(kits_layers.router)
+    # by the caller + User-Agent middleware).
     application.include_router(kits_admin.router)
-    # prompts_layers must be registered before prompts_admin so that the
-    # more-specific /api/prompts/layers/* paths are matched before
-    # /api/prompts/{name}, mirroring the kits_layers/kits_admin ordering.
-    application.include_router(prompts_layers.router)
     application.include_router(prompts_admin.router)
     application.include_router(integration.router)
     application.include_router(eval_router.router)
     application.include_router(clients.router)
-    application.include_router(app_tokens.router)
     application.include_router(metrics_router.router)
     application.include_router(me_router.router)
-    application.include_router(private_kits_router.router)
-    application.include_router(private_prompts_router.router)
     application.include_router(search_router.router)
-    application.include_router(teams_router.router)
-    application.include_router(offers_router.router)
+    application.include_router(spaces_router.router)
+    application.include_router(sources_router.router)
+    application.include_router(subscriptions_router.router)
+    application.include_router(runners_router.router)
+    # Programs with tokens of their own call it, in a format of its own.
+    application.mount(RUNNER_PREFIX, runner_app(settings))
 
-    # Dev-only auth bypass: the token-minting router is imported and mounted
-    # ONLY when explicitly enabled, so /auth/dev/* is a plain 404 in
-    # production. Read from the environment directly so app construction does
-    # not require a fully-validated Settings object.
-    if os.environ.get("QM_DEV_AUTH_ENABLED", "").lower() in (
-        "1",
-        "true",
-        "yes",
-    ):
-        from app.routers import auth_dev
-
-        application.include_router(auth_dev.router)
-        logger.warning(
-            "DEV AUTH ENABLED: /auth/dev/* mounted. Never set "
-            "QM_DEV_AUTH_ENABLED in production."
-        )
-
+    add_error_handler(application)
     _register_exception_handlers(application)
 
     application.mount("/kits", mcp_app)
@@ -1457,7 +1366,7 @@ def create_app() -> FastAPI:
     # Prometheus pull endpoint. Mounted only when this app enables it and the
     # reader installed (the telemetry extra is present). Added before the SPA
     # fallback so it is never shadowed; secured (or left anonymous) by
-    # JWTAuthMiddleware per QM_METRICS_ALLOW_ANONYMOUS.
+    # CallerMiddleware per QM_METRICS_ALLOW_ANONYMOUS.
     if serve_metrics:
         application.add_api_route("/metrics", metrics_endpoint, methods=["GET"])
 
@@ -1466,8 +1375,8 @@ def create_app() -> FastAPI:
     # the SPA history fallback's catch-all route.
     mount_docs(application)
 
-    # Serve the built SPA + /config.js (no-op when there is no build). The
-    # SPA fallback route is added last so it never shadows /api, /kits, the
+    # Serve the built SPA (no-op when there is no build). The SPA fallback
+    # route is added last so it never shadows /api, /auth, /kits, the
     # well-known docs, Swagger, or the /docs site.
     mount_webui(application)
 
@@ -1481,27 +1390,23 @@ def create_app() -> FastAPI:
     #                      even 401/403 responses carry them.
     #   UserAgent        - rejects unregistered non-browser clients before any
     #                      token work (clear pointer to the registration route).
-    #   JWTAuth          - validates the bearer token.
-    #   Identity         - innermost: binds the caller JWTAuth found to context
-    #                      variables, in the task that runs the application
-    #                      (see app.identity_middleware).
+    #   Caller           - innermost: finds out who sends the request and binds
+    #                      them to a context variable, in the task that runs
+    #                      the application (see app.caller_middleware).
     #
-    # Auth-less mode (QM_AUTH_DISABLED) swaps the JWT middleware for
-    # NoAuthMiddleware (which stamps a synthetic local operator holding every
-    # role and does no token work) and drops the User-Agent gate entirely —
-    # the two auth/auth surfaces a trusted environment wants off. Everything
-    # outside stays identical.
-    application.add_middleware(IdentityMiddleware)
-    if auth_disabled:
+    # Without a sign-in (QM_AUTH_DISABLED) every caller is the same user, and
+    # the User-Agent gate is off as well.
+    application.add_middleware(
+        CallerMiddleware, sign_in=sign_in, settings=settings
+    )
+    if settings.auth_disabled:
         logger.warning(
             "AUTH DISABLED: all authentication and authorization are OFF "
             "(QM_AUTH_DISABLED). Every caller has full access. "
             "For trusted environments only — never set QM_AUTH_DISABLED in "
             "production."
         )
-        application.add_middleware(NoAuthMiddleware)
     else:
-        application.add_middleware(JWTAuthMiddleware)
         application.add_middleware(UserAgentMiddleware)
     application.add_middleware(SecurityHeadersMiddleware)
     application.add_middleware(VersionHeaderMiddleware, version=app_version())

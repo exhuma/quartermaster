@@ -8,10 +8,9 @@ BM25 index per set of texts, and the embedding of each text with the cosine
 similarity of a query to a set of texts.
 
 Embeddings are cached per text, keyed by the SHA-256 of the embedding model
-id and the text: in memory, and on disk under ``<cache_dir>/documents/``
-for public texts (private ones stay in memory only). Editing one text
-re-embeds that text and nothing else. A BM25 index is rebuilt when the set
-of text digests changes.
+id and the text: in memory, and on disk under
+``<cache_dir>/documents/``. Editing one text re-embeds that text and nothing
+else. A BM25 index is rebuilt when the set of texts changes.
 """
 
 from __future__ import annotations
@@ -20,10 +19,10 @@ import hashlib
 import json
 import logging
 import threading
-from collections import OrderedDict
 from collections.abc import Sequence
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 import bm25s
 import numpy as np
@@ -31,39 +30,6 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 _MEMO_MAX = 8192
-# One index per distinct set of texts. Callers see different kits depending on
-# their teams and private kits, so this is about how many such combinations are
-# active at once, not about catalogs. An index of 300 documents of 120 words
-# takes about a megabyte and is rebuilt in well under a tenth of a second.
-_BM25_CACHE_MAX = 32
-
-
-class EmbeddedText(Protocol):
-    """A text to embed: its content and visibility."""
-
-    @property
-    def text(self) -> str:
-        """The text."""
-        ...
-
-    @property
-    def private(self) -> bool:
-        """Whether the text is private (its embedding never goes to disk)."""
-        ...
-
-
-class IndexedText(EmbeddedText, Protocol):
-    """A text of a BM25 index, which is found again by its digest."""
-
-    @property
-    def digest(self) -> str:
-        """SHA-256 of :attr:`text`."""
-        ...
-
-
-def text_digest(text: str) -> str:
-    """Return the SHA-256 hex digest of *text*."""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 # --- embeddings, cached per text ---------------------------------------------
@@ -96,35 +62,34 @@ def _write_vector(path: Path, vector: list[float]) -> None:
 
 
 def document_vectors(
-    embedder: Any, docs: Sequence[EmbeddedText], cache_dir: Path
+    embedder: Any, docs: Sequence[str], cache_dir: Path
 ) -> list[list[float]]:
     """
     Return one embedding per text, encoding only uncached ones.
 
     :param embedder: An :class:`app.embeddings.Embedder`.
     :param docs: The texts.
-    :param cache_dir: The embeddings cache directory; vectors of public
-        texts are stored under ``documents/`` there.
+    :param cache_dir: The embeddings cache directory; the vectors are
+        stored under ``documents/`` there.
     :returns: Vectors in input order.
     """
-    keys = [_vector_key(embedder.model_id, d.text) for d in docs]
+    keys = [_vector_key(embedder.model_id, d) for d in docs]
     vectors: dict[str, list[float]] = {}
     missing: list[int] = []
     store = cache_dir / "documents"
-    for i, (doc, key) in enumerate(zip(docs, keys, strict=True)):
+    for i, key in enumerate(keys):
         cached = _memo.get(key)
-        if cached is None and not doc.private:
+        if cached is None:
             cached = _read_vector(store / f"{key}.json")
         if cached is None:
             missing.append(i)
         else:
             vectors[key] = cached
     if missing:
-        encoded = embedder.encode([docs[i].text for i in missing])
+        encoded = embedder.encode([docs[i] for i in missing])
         for i, vector in zip(missing, encoded, strict=True):
             vectors[keys[i]] = vector
-            if not docs[i].private:
-                _write_vector(store / f"{keys[i]}.json", vector)
+            _write_vector(store / f"{keys[i]}.json", vector)
     with _memo_lock:
         if len(_memo) + len(vectors) > _MEMO_MAX:
             _memo.clear()
@@ -133,7 +98,7 @@ def document_vectors(
 
 
 def cosines(
-    embedder: Any, text: str, docs: Sequence[EmbeddedText], cache_dir: Path
+    embedder: Any, text: str, docs: Sequence[str], cache_dir: Path
 ) -> np.ndarray:
     """
     Return the cosine similarity of *text* to each of *docs*.
@@ -154,9 +119,6 @@ def cosines(
 
 # --- BM25, rebuilt when the text set changes ---------------------------------
 
-_bm25_cache: OrderedDict[tuple[str, ...], bm25s.BM25] = OrderedDict()
-_bm25_lock = threading.Lock()
-
 
 def tokenize(texts: list[str]) -> list[list[str]]:
     """Return the BM25 tokens of each text (lowercase, English stopwords
@@ -167,25 +129,24 @@ def tokenize(texts: list[str]) -> list[list[str]]:
     return [list(t) for t in tokens]  # type: ignore[union-attr]
 
 
-def bm25_index(docs: Sequence[IndexedText]) -> bm25s.BM25:
+# One index per distinct set of texts. Callers see different kits depending on
+# their spaces, so this is about how many such combinations are active at once.
+# An index of 300 documents of 120 words takes about a megabyte and is rebuilt
+# in well under a tenth of a second.
+@lru_cache(maxsize=32)
+def bm25_index(docs: tuple[str, ...]) -> bm25s.BM25:
     """
     Return the BM25 index of *docs*, built once per set of texts.
 
     :param docs: The texts, in the order their scores are wanted.
     :returns: The index; ``get_scores`` follows the order of *docs*.
     """
-    key = tuple(d.digest for d in docs)
-    with _bm25_lock:
-        index = _bm25_cache.get(key)
-        if index is not None:
-            _bm25_cache.move_to_end(key)
-            return index
+    tokens = tokenize(list(docs))
+    if not any(tokens):
+        # A word that no task has: an index without words is an error.
+        tokens = [[""]] * len(docs)
     index = bm25s.BM25()
-    index.index(tokenize([d.text for d in docs]), show_progress=False)
-    with _bm25_lock:
-        _bm25_cache[key] = index
-        while len(_bm25_cache) > _BM25_CACHE_MAX:
-            _bm25_cache.popitem(last=False)
+    index.index(tokens, show_progress=False)
     return index
 
 
@@ -193,17 +154,13 @@ def clear_caches() -> None:
     """Drop the in-memory vector memo and BM25 indexes (test hook)."""
     with _memo_lock:
         _memo.clear()
-    with _bm25_lock:
-        _bm25_cache.clear()
+    bm25_index.cache_clear()
 
 
 __all__ = [
-    "EmbeddedText",
-    "IndexedText",
     "bm25_index",
     "clear_caches",
     "cosines",
     "document_vectors",
-    "text_digest",
     "tokenize",
 ]

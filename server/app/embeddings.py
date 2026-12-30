@@ -9,11 +9,11 @@ offered on demand. The real model is loaded lazily via ``fastembed`` (ONNX,
 no torch); when the dependency or model is unavailable :func:`get_embedder`
 returns ``None`` and both degrade to keyword matching.
 
-:func:`warm_up` runs from a dedicated background thread at startup (see
-``app.main``), not on the request path: it caps onnxruntime's thread count
-(``embeddings_threads``) so a single embed burst can't claim every core on
-the host, lowers that thread's OS scheduling priority
-(``embeddings_warmup_niceness``), embeds the public kit documents, and only
+:func:`warm_up` runs from a dedicated background thread
+(:mod:`app.spaces.upkeep`), not on the request path: it caps onnxruntime's
+thread count (``embeddings_threads``) so a single embed burst can't claim
+every core on the host, lowers that thread's OS scheduling priority
+(``embeddings_warmup_niceness``), embeds the kit documents, and only
 flips :func:`is_ready` once warmed — until then, callers run without
 embeddings rather than race the background thread into a second, concurrent
 model load.
@@ -31,6 +31,7 @@ import logging
 import math
 import os
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -243,38 +244,39 @@ def _apply_warmup_niceness(settings: Any) -> None:
     logger.info("embedding warmup thread niceness set to %s", applied)
 
 
-def _warm_documents(embedder: Embedder, cache_dir: Path) -> None:
-    """Embed the public kit documents of :mod:`app.retrieval_documents`;
-    best-effort.
+def _warm_documents(
+    embedder: Embedder, cache_dir: Path, texts: Sequence[str]
+) -> None:
+    """Embed the kit documents; best-effort.
 
     Updates :func:`warmup_progress`: ``(0, n)`` before, ``(n, n)`` after.
     """
-    from app.retrieval_documents import build_documents
     from app.retrieval_index import document_vectors
 
     try:
-        docs, _warnings = build_documents(None)
-        _warmup_progress.total = len(docs)
+        _warmup_progress.total = len(texts)
         _warmup_progress.done = 0
-        document_vectors(embedder, docs, cache_dir)
-        _warmup_progress.done = len(docs)
+        document_vectors(embedder, texts, cache_dir)
+        _warmup_progress.done = len(texts)
     except Exception as exc:  # noqa: BLE001 - warmup must not fail on it
         logger.warning("could not warm kit document embeddings: %s", exc)
 
 
-def warm_up(settings: Any) -> bool:
+def warm_up(settings: Any, texts: Sequence[str]) -> bool:
     """
-    Eagerly load the embedding model and embed the public kit documents.
+    Eagerly load the embedding model and embed kit documents.
 
-    Called from a dedicated background thread at startup so the first
-    ``resolve_kits`` request does not pay the lazy model load and the
-    catalog embedding (the cold start that, unmitigated, times out the first
-    request in a fresh pod). It then forces one encode so the in-memory ONNX
-    session is live even when every document vector came from the disk
-    cache. On success, flips the readiness flag :func:`is_ready` reports, so
-    the resolver only starts using embeddings once this returns.
+    Called from a dedicated background thread at startup, and again when a
+    source brought new files, so that no ``resolve_kits`` request pays the
+    lazy model load and the embedding of a whole catalog (the cold start that,
+    unmitigated, times out the first request). It then forces one encode so
+    the in-memory ONNX session is live even when every document vector came
+    from the disk cache. On success, flips the readiness flag :func:`is_ready`
+    reports, so the resolver only starts using embeddings once this returns.
 
     :param settings: Application settings (reads ``embeddings_cache_dir``).
+    :param texts: The documents of the kits
+        (:func:`app.retrieval_documents.build_documents`).
     :returns: ``True`` if the embedder was warmed, ``False`` when embeddings
         are disabled or the dependency/model is unavailable.
     """
@@ -283,7 +285,7 @@ def warm_up(settings: Any) -> bool:
     if embedder is None:
         return False
     cache_dir = Path(getattr(settings, "embeddings_cache_dir", "."))
-    _warm_documents(embedder, cache_dir)
+    _warm_documents(embedder, cache_dir, texts)
     embedder.encode(["warmup"])
     _ready_event.set()
     return True

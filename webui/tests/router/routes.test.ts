@@ -1,15 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-// Importing the real router runs `router.beforeEach(authGuard)`, which pulls in
-// the OIDC user manager. Stub it (mirrors tests/router/guard.test.ts) so the
-// route table can be inspected without a live IdP.
-vi.mock('@/auth/oidc', () => ({
-  userManager: {
-    getUser: vi.fn(),
-    signinRedirect: vi.fn().mockResolvedValue(undefined),
-  },
-}))
-
+import { useInvitation } from '@/composables/useInvitation'
 import router from '@/router'
 
 describe('router table', () => {
@@ -22,6 +13,15 @@ describe('router table', () => {
     const resolved = router.resolve('/catalog')
     expect(resolved.name).toBe('kits')
     expect(resolved.meta.requiresAuth).toBe(true)
+  })
+
+  it('takes the token of an invitation out of the address and keeps it', async () => {
+    await router.push('/invitation#inv_secret')
+    expect(router.currentRoute.value.fullPath).toBe('/invitation')
+    expect(window.location.href).not.toContain('inv_secret')
+    expect(useInvitation().token.value).toBe('inv_secret')
+    // The sign-in leaves the page and comes back.
+    expect(sessionStorage.getItem('qm.invitation')).toBe('inv_secret')
   })
 
   it('serves a public changelog at /changelog', () => {

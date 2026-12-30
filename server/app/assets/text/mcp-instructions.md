@@ -41,6 +41,7 @@ only on the way ("add login" becomes OIDC).
 - `needs_clarification`: ask the user its `question` and call again with the
   answer. The reason `no_context` is an instruction for you instead. If nobody
   can answer, pass `interactive=false`.
+- `no_kits`: tell the user what it says, then work without kits.
 
 **Other tools:** `search_kit_content` finds a literal phrase, such as a config
 key or an error message. If your instructions list kit pins, pass them on every

@@ -19,27 +19,26 @@ catalog: only the fused top candidates reach the reranker, and only the top
 *limit* reach the caller.
 
 Document embeddings and BM25 indexes are cached by
-:mod:`app.retrieval_index`: editing one kit re-embeds that kit's documents
-and nothing else.
+:mod:`app.retrieval_index`: a sync that changes one kit re-embeds that
+kit's documents and nothing else.
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from app.catalog.layering import CTX_SUBJECT
 from app.context_filter import filter_by_context
-from app.kits import visible_catalog
 from app.rerank import rerank, rerank_outcome
 from app.retrieval_documents import KitDocument, build_documents
 from app.retrieval_index import bm25_index, cosines, tokenize
+from app.visibility import VisibleCatalog
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +111,7 @@ def _cosines(
     task: str, docs: Sequence[KitDocument], embedder: Any, cache_dir: Path
 ) -> np.ndarray | None:
     try:
-        return cosines(embedder, task, docs, cache_dir)
+        return cosines(embedder, task, [d.text for d in docs], cache_dir)
     except Exception as exc:  # noqa: BLE001 - embeddings must never break it
         logger.warning("embedding retrieval failed, BM25 only: %s", exc)
         return None
@@ -148,7 +147,7 @@ def retrieve(
         return []
     query = tokenize([task])[0]
     bm25 = (
-        np.asarray(bm25_index(docs).get_scores(query))
+        np.asarray(bm25_index(tuple(d.text for d in docs)).get_scores(query))
         if query
         else np.zeros(len(docs))
     )
@@ -215,16 +214,16 @@ def _entry(
 ) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "name": doc.name,
-        "latest_version": doc.latest_version,
+        "latest_version": doc.kit.kit.latest,
         "score": score,
         "confidence": confidence,
         "reasons": reasons,
         "summary": doc.summary,
     }
-    if doc.mandatory:
+    if doc.kit.mandatory:
         entry["mandatory"] = True
-    if doc.requires_tools:
-        entry["requires_tools"] = list(doc.requires_tools)
+    if tools := doc.kit.kit.manifest.requires_tools:
+        entry["requires_tools"] = list(tools)
     return entry
 
 
@@ -270,7 +269,7 @@ def _mandatory(
     """Return the entries of the mandatory kits not *chosen*."""
     forced: dict[str, dict[str, Any]] = {}
     for doc in docs:
-        if doc.mandatory and doc.name not in chosen:
+        if doc.kit.mandatory and doc.name not in chosen:
             forced.setdefault(
                 doc.name, _entry(doc, 0.0, "low", [MANDATORY_REASON])
             )
@@ -279,9 +278,9 @@ def _mandatory(
 
 def select_hybrid(
     task: str,
+    catalog: VisibleCatalog,
     *,
     limit: int = 8,
-    subject: Any = CTX_SUBJECT,
     settings: Any = None,
     backend: Any = CONFIGURED,
     scope: CallerScope | None = None,
@@ -297,9 +296,8 @@ def select_hybrid(
     A successful rerank decides instead of the score.
 
     :param task: The task text.
+    :param catalog: What the caller sees.
     :param limit: Maximum number of retrieved kits.
-    :param subject: As for
-        :func:`app.retrieval_documents.build_documents`.
     :param settings: Application settings; ``None`` runs BM25 alone with the
         default candidate count, and no context leaves anything out.
     :param backend: The LLM backend for the rerank: the configured one by
@@ -326,13 +324,11 @@ def select_hybrid(
     embedder, cache_dir, backend = _runtime(settings, backend)
     scope = scope or CallerScope()
     context = (scope.context or "").strip() or None
-    catalog = visible_catalog(subject)
     docs, warnings = build_documents(catalog)
     docs, context_filter = filter_by_context(
         docs,
         context,
         pins=scope.pins,
-        subject=catalog,
         settings=settings,
         embedder=embedder,
     )
@@ -377,47 +373,6 @@ def select_hybrid(
     }
 
 
-def retrieve_fitting(
-    task: str,
-    subject: Any,
-    names: Collection[str],
-    *,
-    context: str | None,
-    settings: Any,
-) -> list[str]:
-    """
-    Return which of some kits fit *task* and *context*, best first.
-
-    Unlike :func:`select_hybrid`, which always lists the closest kits, this
-    keeps only those that fit by themselves: with embeddings, a kit must
-    reach ``selection_min_score``; without, share a keyword. No rerank.
-
-    :param task: The task text.
-    :param subject: A view that has the kits, as for
-        :func:`app.retrieval_documents.build_documents`.
-    :param names: The addresses of the kits to choose from.
-    :param context: What the work is about; ``None`` for none.
-    :param settings: As for :func:`select_hybrid`.
-    """
-    embedder, cache_dir, _ = _runtime(settings, None)
-    catalog = visible_catalog(subject)
-    docs, _warnings = build_documents(catalog)
-    docs, _filter = filter_by_context(
-        [doc for doc in docs if doc.name in names],
-        (context or "").strip() or None,
-        pins={},
-        subject=catalog,
-        settings=settings,
-        embedder=embedder,
-    )
-    floor = getattr(settings, "selection_min_score", 0.0)
-    return [
-        hit.doc.name
-        for hit in retrieve(task, docs, embedder=embedder, cache_dir=cache_dir)
-        if hit.cosine is None or hit.cosine >= floor
-    ]
-
-
 __all__ = [
     "MANDATORY_REASON",
     "ENGINE_BM25",
@@ -427,6 +382,5 @@ __all__ = [
     "CallerScope",
     "Hit",
     "retrieve",
-    "retrieve_fitting",
     "select_hybrid",
 ]

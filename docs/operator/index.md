@@ -8,12 +8,12 @@ You use the published container image and do not build it.
 - **[Configuration](configuration.md)**: all settings, with their defaults.
 - **[Authentication](authentication.md)**: connect your identity provider, such
   as Keycloak or Microsoft Entra ID, and register the clients.
-- **[Roles and teams](teams.md)**: decide who sees which kits, and who
-  chooses the mandatory ones.
-- **[Kit layers](kit-layers.md)**: combine kits from several folders.
+- **[Roles](roles.md)**: who is an admin, and who can create spaces.
+- **[Sources and runners](sources.md)**: where the content of spaces comes from,
+  and what their managers can read from.
 - **[Observability](observability.md)**: metrics, traces and the dashboard for
   Grafana.
-- **[Upgrading](../upgrading.md)**: the settings and mounts to change for a
+- **[Upgrading](../upgrading.md)**: the settings to change for a
   newer release.
 
 ```{toctree}
@@ -23,7 +23,7 @@ You use the published container image and do not build it.
 operations
 configuration
 authentication
-teams
-kit-layers
+roles
+sources
 observability
 ```

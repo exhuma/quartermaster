@@ -3,9 +3,9 @@ Leave out the kits made for other work than the caller's.
 
 A caller may say what the work is about, who it is for and its field (the
 ``context`` of ``resolve_kits``). Kits tagged with a catalog domain
-(:mod:`app.domains`) that the context fits (:mod:`app.domain_matching`) and
-untagged kits stay; the others leave the candidates before anything is
-ranked, mandatory kits included.
+(``[domains.<id>]`` in a ``catalog.toml``) that the context fits
+(:mod:`app.domain_matching`) and untagged kits stay; the others leave the
+candidates before anything is ranked, mandatory kits included.
 
 This is about relevance, not about access: :mod:`app.visibility` alone
 decides what a caller may see, whatever the context. So where the context
@@ -14,9 +14,8 @@ stays, and what was left out is named in the response, for the agent to call
 again with a clearer context.
 
 A context may also fit a domain only just, or much less than another domain.
-The kits made for it stay, but the
-caller knows the work better than a similarity does: such kits are marked as
-*unsure*, for the agent to judge.
+The kits made for it stay, but the caller knows the work better than a
+similarity does: such kits are marked as *unsure*, for the agent to judge.
 """
 
 from __future__ import annotations
@@ -26,7 +25,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from app import domains as domains_mod
 from app.domain_matching import MatchRule, match_domains
 from app.retrieval_documents import KitDocument, served_domains
 
@@ -78,7 +76,6 @@ def filter_by_context(
     context: str | None,
     *,
     pins: Mapping[str, str],
-    subject: Any,
     settings: Any,
     embedder: Any,
 ) -> tuple[list[KitDocument], ContextFilter]:
@@ -92,7 +89,6 @@ def filter_by_context(
         (:func:`app.retrieval_documents.build_documents`).
     :param context: What the work is about; ``None`` keeps every kit.
     :param pins: The caller's per-kit major-version pins.
-    :param subject: As for :func:`~app.retrieval_documents.build_documents`.
     :param settings: Application settings; needed with an *embedder* only.
     :param embedder: An embedder, or ``None`` when none is ready.
     """
@@ -101,12 +97,12 @@ def filter_by_context(
     skipped = list(docs), ContextFilter("skipped")
     if embedder is None:
         return skipped
-    tags = served_domains(docs, pins, subject)
-    registry, _problems = domains_mod.load_registry(subject)
+    tags = served_domains(docs, pins)
+    declared = {domain.id: domain for doc in docs for domain in doc.domains}
     served = sorted({tag for own in tags.values() for tag in own})
     matched = match_domains(
         context,
-        [registry[domain_id] for domain_id in served],
+        [declared[domain_id] for domain_id in served],
         rule=MatchRule(
             settings.domain_min_score,
             settings.domain_max_gap,
@@ -148,7 +144,7 @@ def _count(
     docs: Sequence[KitDocument], dropped: Mapping[str, tuple[str, ...]]
 ) -> dict[str, LeftOut]:
     """Return how many *dropped* kits there are, by domain."""
-    mandatory = {doc.name for doc in docs if doc.mandatory}
+    mandatory = {doc.name for doc in docs if doc.kit.mandatory}
     by_domain: dict[str, list[str]] = {}
     for kit, tags in dropped.items():
         for tag in tags:

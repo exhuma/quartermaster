@@ -1,334 +1,200 @@
 """
-Tests for who sees which kit, and under which address.
+Tests for who sees which kit and prompt, and under which address.
 
-``test_hidden_kits`` checks that no surface shows more than this.
+``test_hidden_kits`` checks that no surface shows more than this, and
+``test_names`` what the surfaces make of an ambiguous name.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from fastmcp import Client
+from purveyor.spaces.models import RoleGrant, Space
+from sqlalchemy import select
 
-from app import retrieval_index, session_ledger
-from app.catalog.layering import PRIVATE_LAYER_NAME
-from app.config import get_settings
-from app.domains import load_registry
-from app.kits import KitLayerNotFoundError, read_kit, visible_catalog
+from app.catalog.errors import AmbiguousNameError
+from app.identity import reset_caller, set_caller
 from app.main import mcp
-from app.private_kits import private_root_for
 from app.resolver import resolve_kits
-from app.services import kit_access, kit_service
-from app.skills import catalog as skills_catalog
-from app.visibility import Caller, VisibleCatalog
-from tests.team_catalogs import (
-    EDITOR,
-    configure_layers,
+from app.visibility import VisibleCatalog, visible_catalog
+from tests.callers import ADMIN
+from tests.catalogs import (
+    READER,
+    Spaces,
     signed_in,
+    transaction,
     write_kit,
-    write_rules,
+    write_prompt,
 )
 
-DESIGN = frozenset({"r-design"})
-EVENTS = frozenset({"r-events"})
-BOTH = DESIGN | EVENTS
+
+def _seen(user: str = READER, *roles: str) -> VisibleCatalog:
+    with signed_in(user, *roles):
+        return visible_catalog()
+
+
+def _kits(catalog: VisibleCatalog) -> dict[str, str]:
+    """Return the space of each kit by the address the lists show."""
+    listed = {kit.address: kit.space for kit in catalog.kits}
+    assert len(listed) == len(catalog.kits)
+    return listed
 
 
 @pytest.fixture()
-def layers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[dict[str, Path]]:
-    """Two company-wide layers with two teams' layers around them."""
-    yield configure_layers(
-        monkeypatch,
-        tmp_path,
-        {
-            "events": "r-events",
-            "base": None,
-            "design": "r-design",
-            "overlay": None,
-            "programming": "r-programming",
-        },
-    )
-    skills_catalog.clear_cache()
-    retrieval_index.clear_caches()
-    session_ledger.reset_for_tests()
-    get_settings.cache_clear()
+def two_spaces(spaces: Spaces) -> Spaces:
+    """``design`` and ``events`` both have a kit and a prompt ``tone``."""
+    for space in ("design", "events"):
+        folder = spaces.folder(space)
+        write_kit(folder, "tone", f"tune the {space} orchestra")
+        write_prompt(folder, "tone", f"Tune for {space}.")
+        write_kit(folder, f"{space}-only", space)
+        spaces.sync(space)
+    return spaces
 
 
-def _owner(catalog: VisibleCatalog, address: str) -> str | None:
-    """Return the layer an address leads to."""
-    kit = catalog.find(address)
-    return None if kit is None else kit.layer.name
-
-
-def _listing(catalog: VisibleCatalog) -> dict[str, str]:
-    """Return the owning layer by listed address."""
-    listing = {kit.address: kit.layer.name for kit in catalog.kits}
-    assert len(listing) == len(catalog.kits)
-    return listing
-
-
-def test_the_bare_name_goes_to_the_first_holder(
-    layers: dict[str, Path],
+def test_the_bare_name_works_while_one_visible_kit_has_it(
+    two_spaces: Spaces,
 ) -> None:
-    """Ensure private comes before company-wide, own teams in config order
-    and subscribed kits, each kit is listed once and the others stay reachable
-    as ``team/name``."""
-    write_kit(layers["programming"], "tone", "programming")
-    write_rules(layers["programming"], offer=["tone"])
-    write_rules(layers["design"], subscribe={"programming/tone": "v1"})
-    write_kit(layers["design"], "tone", "design")
-    write_kit(layers["events"], "tone", "events")
-
-    assert _listing(visible_catalog(Caller(None, DESIGN))) == {
-        "tone": "design",
-        "programming/tone": "programming",
-    }
-    both = visible_catalog(Caller(None, BOTH))
-    assert _listing(both) == {
-        "tone": "events",
+    """Ensure lists show the shortest name that works, ``space/name`` always
+    works, and an ambiguous name leads to the candidates the caller sees."""
+    both = _seen()
+    assert _kits(both) == {
         "design/tone": "design",
-        "programming/tone": "programming",
-    }
-    assert _owner(both, "events/tone") == "events"
-
-    write_kit(layers["base"], "tone", "base")
-    write_kit(layers["overlay"], "tone", "overlay")
-    everything = {
-        "tone": "overlay",
         "events/tone": "events",
-        "design/tone": "design",
-        "programming/tone": "programming",
+        "design-only": "design",
+        "events-only": "events",
     }
-    assert _listing(visible_catalog(Caller(None, BOTH))) == everything
+    for find in (both.find_kit, both.find_prompt):
+        with pytest.raises(AmbiguousNameError) as failed:
+            find("tone")
+        assert failed.value.candidates == ("design/tone", "events/tone")
+        found = find("events/tone")
+        assert found is not None and found.space == "events"
 
-    write_kit(private_root_for("ada"), "tone", "private")
-    mine = _listing(visible_catalog(Caller("ada", BOTH)))
-    assert mine == {**everything, "tone": PRIVATE_LAYER_NAME}
-    assert _owner(visible_catalog(Caller("bob")), "tone") == "overlay"
+    two_spaces.let("bob", "design", "read")
+    one = _seen("bob")
+    assert _kits(one) == {"tone": "design", "design-only": "design"}
+    assert [p.address for p in one.prompts] == ["tone"]
+    for find in (one.find_kit, one.find_prompt):
+        for name in ("tone", "design/tone"):
+            assert find(name) is not None
+        for name in ("events/tone", "/tone", "design/", "x/design/tone", ""):
+            assert find(name) is None
 
 
-@pytest.mark.parametrize(
-    "address",
-    [
-        "",
-        "/",
-        "/tone",
-        "design/",
-        "design/tone/v1",
-        "design/../base/tone",
-        "../design/tone",
-        "base/tone",
-        "Design/tone",
-        "programming/tone",
-        "nobody/tone",
-    ],
-)
-def test_other_addresses_lead_nowhere(
-    layers: dict[str, Path], address: str
+def test_only_the_permission_to_read_shows_anything(
+    two_spaces: Spaces,
 ) -> None:
-    """Ensure malformed addresses, company-wide layers in place of a team
-    and teams the caller is not in are no kit."""
-    for layer in layers.values():
-        write_kit(layer, "tone", "anything")
-    assert visible_catalog(Caller(None, DESIGN)).find(address) is None
+    """Ensure neither managing a space nor being an admin shows its kits, a
+    role with ``read`` does, and what somebody loses is gone at once."""
+    two_spaces.let("bob", "design", "manage")
+    assert _seen("bob", ADMIN).spaces == {}
+
+    with transaction() as session:
+        space_id = session.scalar(
+            select(Space.id).where(Space.slug == "events")
+        )
+        session.add(
+            RoleGrant(space_id=space_id, role="crew", permissions=["read"])
+        )
+    assert set(_seen("bob", "crew").spaces) == {"events"}
+
+    two_spaces.let("bob", "design", "read")
+    assert set(_seen("bob").spaces) == {"design"}
+    two_spaces.let("bob", "design")
+    assert _seen("bob").spaces == {}
+    with transaction() as session:
+        session.delete(
+            session.scalars(select(Space).where(Space.slug == "design")).one()
+        )
+    assert set(_seen().spaces) == {"events"}
 
 
-def test_a_team_kit_takes_nothing_from_a_company_kit_of_its_name(
-    layers: dict[str, Path],
-) -> None:
-    """Ensure binding sections reach the company-wide overlay but never a
-    team's kit."""
-    for layer in ("base", "overlay", "design"):
-        write_kit(layers[layer], "tone", layer)
-    index = Path("tone/v1/instructions/index.toml")
-    both = (layers["base"] / index).read_text()
-    (layers["base"] / index).write_text(f"{both}binding = true\n")
-    first = both[: both.rindex("[[sections]]")]
-    (layers["overlay"] / index).write_text(first)
-    text = {
-        name: read_kit(name, subject=Caller(None, DESIGN))
-        for name in ("tone", "design/tone")
+def test_nobody_sees_nothing(two_spaces: Spaces) -> None:
+    """Ensure code outside a request, which has no caller, gets no kits."""
+    token = set_caller(None)
+    try:
+        assert visible_catalog().spaces == {}
+    finally:
+        reset_caller(token)
+
+
+def test_the_first_source_wins(spaces: Spaces) -> None:
+    """Ensure of two kits of one name in a space the one of the first source
+    counts, and so do the rules of all sources."""
+    for source in ("first", "second"):
+        folder = spaces.folder("crew", source)
+        write_kit(folder, "tone", source)
+        write_prompt(folder, "tone", source)
+        write_kit(folder, f"only-{source}", source)
+        other = "second" if source == "first" else "first"
+        (folder / "catalog.toml").write_text(f'mandatory = ["only-{other}"]')
+        spaces.sync("crew", source)
+
+    catalog = _seen()
+    kit, prompt = catalog.find_kit("tone"), catalog.find_prompt("tone")
+    assert kit is not None and prompt is not None
+    assert kit.kit.index("v1").summary == "How to first, v1."
+    assert prompt.prompt.text.description == "first"
+    assert [k.name for k in catalog.kits if k.mandatory] == [
+        "only-first",
+        "only-second",
+    ]
+
+
+def test_a_space_decides_about_its_own_kits_only(spaces: Spaces) -> None:
+    """Ensure neither the mandatory kits nor the domains of a space reach a
+    kit of another one, and domains with one id are told apart."""
+    rules = 'mandatory = ["tone"]\n[domains.music]\ndescription = "{}"\n'
+    for space, text in {
+        "design": rules.format("Songs."),
+        "events": rules.format("Concerts.").replace("tone", "design/tone"),
+        "legal": "[domains.law]\ndescription = 'Law.'",
+    }.items():
+        folder = spaces.folder(space)
+        write_kit(folder, "tone", space, domains=["music", "law"])
+        (folder / "catalog.toml").write_text(text)
+        spaces.sync(space)
+
+    catalog = _seen()
+    assert [kit.address for kit in catalog.kits if kit.mandatory] == [
+        "design/tone"
+    ]
+    assert {
+        kit.space: [d.id for d in catalog.domains_of(kit, "v1")]
+        for kit in catalog.kits
+    } == {
+        "design": ["design/music"],
+        "events": ["events/music"],
+        "legal": ["law"],
     }
-    assert "Always overlay" in text["tone"]
-    assert "Sometimes base" in text["tone"]
-    assert "Always design" in text["design/tone"]
-    assert "base" not in text["design/tone"]
-    assert "overlay" not in text["design/tone"]
+    assert catalog.domains["events/music"].description == "Concerts."
 
 
-def test_a_team_gets_another_teams_kit_by_offer_and_subscription_only(
-    layers: dict[str, Path],
-) -> None:
-    """Ensure neither an offer nor a subscription alone gives a team a kit,
-    both together give that team that one kit, and it is gone when
-    either ends, broken rules included."""
-    write_kit(layers["programming"], "review", "review")
-    write_kit(layers["programming"], "secret", "keep secrets")
+def test_a_mandatory_kit_is_listed_past_the_limit(spaces: Spaces) -> None:
+    """Ensure everybody who reads a space is pointed at its mandatory kits,
+    whatever the task, without their text."""
+    folder = spaces.folder()
+    write_kit(folder, "bread", "bake bread")
+    write_kit(folder, "tone", "answer letters")
+    (folder / "catalog.toml").write_text('mandatory = ["tone"]')
+    spaces.sync()
 
-    def listed(roles: frozenset[str]) -> set[str]:
-        return set(_listing(visible_catalog(Caller(None, roles))))
-
-    write_rules(layers["programming"], offer=["review"])
-    assert listed(DESIGN) == set()
-    wanted = {"programming/review": "v1", "programming/secret": "v1"}
-    write_rules(layers["design"], subscribe=wanted)
-    assert listed(DESIGN) == {"review"}
-    assert listed(EVENTS) == set()
-    with signed_in("r-design", EDITOR):
-        assert kit_access.readable_kit("programming", "review")
-        with pytest.raises(KitLayerNotFoundError):
-            kit_access.readable_layer("programming")
-
-    write_rules(layers["programming"])
-    assert listed(DESIGN) == set()
-    write_rules(layers["programming"], offer=["review"])
-    assert listed(DESIGN) == {"review"}
-    (layers["design"] / "catalog.toml").write_text("[subscribe\n")
-    assert listed(DESIGN) == set()
-
-
-def test_a_subscription_follows_its_major(layers: dict[str, Path]) -> None:
-    """Ensure a team is served the major it subscribes to when a newer one
-    appears, a member of two teams gets the newest of theirs, and a major that
-    is gone gives nothing."""
-    write_kit(layers["programming"], "review", "review", ("v1", "v2", "v3"))
-    write_rules(layers["programming"], offer=["review"])
-    write_rules(layers["design"], subscribe={"programming/review": "v1"})
-    write_rules(layers["events"], subscribe={"programming/review": "v2"})
-
-    found = visible_catalog(Caller(None, DESIGN)).find("review")
-    assert found is not None and list(found.versions) == ["v1"]
-    both = visible_catalog(Caller(None, BOTH)).find("review")
-    assert both is not None and list(both.versions) == ["v1", "v2"]
-
-    write_rules(layers["design"], subscribe={"programming/review": "v9"})
-    assert visible_catalog(Caller(None, DESIGN)).kits == ()
-
-
-def test_only_somebody_who_browses_sees_an_offer(
-    layers: dict[str, Path],
-) -> None:
-    """Ensure an offer without subscription is found under its full address in
-    all its majors by a browsing caller, never by its bare name, and what is
-    not offered stays hidden."""
-    write_kit(layers["programming"], "review", "review", ("v1", "v2"))
-    write_kit(layers["programming"], "secret", "keep secrets")
-    write_rules(layers["programming"], offer=["review"])
-
-    browsing = visible_catalog(Caller(None, DESIGN, browsing=True))
-    assert _listing(browsing) == {"programming/review": "programming"}
-    assert browsing.find("review") is None
-    offered = browsing.find("programming/review")
-    assert offered is not None
-    assert (offered.relation, offered.latest) == ("offered", "v2")
-
-    write_rules(layers["design"], subscribe={"programming/review": "v1"})
-    browsing = visible_catalog(Caller(None, DESIGN, browsing=True))
-    followed = browsing.find("review")
-    assert followed is not None
-    assert (followed.relation, followed.latest) == ("subscribed", "v1")
-    assert list(followed.versions) == ["v1", "v2"]
-
-
-def test_broken_rules_and_kits_are_the_owning_teams_business(
-    layers: dict[str, Path],
-) -> None:
-    """Ensure problems name a layer only to those who see all of it."""
-    write_kit(layers["programming"], "review", "review")
-    write_kit(layers["programming"], "broken", "broken")
-    broken = layers["programming"] / "broken/v1/instructions/index.toml"
-    broken.write_text("nonsense")
-    write_rules(
-        layers["programming"],
-        offer=["review", "broken", "missing"],
-        subscribe={"programming/review": "v1"},
-    )
-    write_rules(
-        layers["design"],
-        subscribe={
-            "programming/review": "v1",
-            "programming/broken": "v1",
-            "programming/missing": "v1",
-        },
-    )
-
-    (unknown_kit, own_kit) = sorted(
-        visible_catalog(Caller(None, frozenset({"r-programming"}))).problems
-    )
-    assert "'missing'" in unknown_kit and "no such kit" in unknown_kit
-    assert "'programming/review'" in own_kit and "its own" in own_kit
-    design = visible_catalog(Caller(None, DESIGN))
-    assert design.problems == []
-    assert _listing(design) == {"review": "programming"}
-
-
-def _domains(layer: Path, **descriptions: str) -> None:
-    with (layer / "catalog.toml").open("a") as file:
-        for domain_id, description in descriptions.items():
-            file.write(
-                f'[domains.{domain_id}]\ndescription = "{description}"\n'
-            )
-
-
-def test_a_subscribed_kit_brings_its_own_domains_and_changes_no_other(
-    layers: dict[str, Path],
-) -> None:
-    """Ensure a team's offered kit adds only the domains the kit is
-    tagged with, never replaces one the subscriber has, and that of two such
-    teams the first in config order counts."""
-
-    def tagged_kit(layer: str, name: str, *domains: str) -> None:
-        write_kit(layers[layer], name, layer)
-        index = layers[layer] / name / "v1" / "instructions" / "index.toml"
-        index.write_text(f"domains = {list(domains)}\n{index.read_text()}")
-
-    _domains(layers["base"], software="base", travel="base")
-    _domains(layers["overlay"], travel="overlay")
-    owners = ("events", "programming")
-    write_rules(
-        layers["design"], subscribe={f"{owner}/tone": "v1" for owner in owners}
-    )
-    _domains(layers["design"], colours="design")
-    for owner in owners:
-        tagged_kit(owner, "tone", "software", "travel", "colours", "music")
-        write_rules(layers[owner], offer=["tone"])
-        texts = dict.fromkeys(("software", "travel", "colours"), owner)
-        _domains(layers[owner], music=owner, secret=owner, **texts)
-
-    def registry(*roles: str) -> dict[str, str]:
-        found, _ = load_registry(Caller(None, frozenset(roles)))
-        return {d.id: d.description for d in found.values()}
-
-    company_wide = {"software": "base", "travel": "overlay"}
-    assert registry() == company_wide
-    assert registry("r-design") == {
-        **company_wide,
-        "colours": "design",
-        "music": "events",
-    }
-    # A team may give a company-wide domain another meaning for its members.
-    # Layer order decides: "events" is below both company-wide layers.
-    assert registry("r-programming")["software"] == "programming"
-    assert registry("r-events")["software"] == "base"
-
-    write_rules(layers["events"])
-    assert registry("r-design")["music"] == "programming"
+    bread, tone = resolve_kits(task="bake bread", limit=1)["kits"]
+    assert (bread["name"], bread.get("mandatory")) == ("bread", None)
+    assert (tone["name"], tone["mandatory"]) == ("tone", True)
+    assert "always_load_markdown" not in tone
 
 
 def test_callers_do_not_get_each_others_kits_from_a_cache(
-    layers: dict[str, Path],
+    two_spaces: Spaces,
 ) -> None:
-    """Ensure two teams with a kit of one name each keep getting their own,
+    """Ensure two people with a kit of one name each keep getting their own,
     also in one MCP session and when the other was served just before."""
-    for team in ("design", "events"):
-        write_kit(layers[team], "tone", f"tune the {team} orchestra")
 
-    def served(team: str) -> list[str]:
+    def served(space: str) -> list[str]:
         async def ask() -> list[str]:
             async with Client(mcp) as client:
                 read = await client.read_resource("skill://v1/tone/SKILL.md")
@@ -337,30 +203,20 @@ def test_callers_do_not_get_each_others_kits_from_a_cache(
                 )
             return [read[0].text, str(found.data)]
 
-        with signed_in(f"r-{team}", sub=team):
+        with signed_in(space):
             offered = resolve_kits(
                 task="tune the orchestra", session_id="one-session"
             )
             delivered.append(offered["kits"][0].get("already_delivered", []))
             return [str(offered), *asyncio.run(ask())]
 
+    for space in ("design", "events"):
+        two_spaces.let(space, space, "read")
     delivered: list[list[str]] = []
     for _ in range(2):
-        for team, other in (("design", "events"), ("events", "design")):
-            for text in served(team):
-                assert f"tune the {team} orchestra" in text
+        for space, other in (("design", "events"), ("events", "design")):
+            for text in served(space):
+                assert f"tune the {space} orchestra" in text
                 assert other not in text
     # Only a caller's own second request finds the section delivered.
     assert [bool(ids) for ids in delivered] == [False, False, True, True]
-
-
-def test_a_private_kit_does_not_stand_in_for_the_shared_one(
-    layers: dict[str, Path],
-) -> None:
-    """Ensure the shared-kit services read past a private kit."""
-    write_kit(layers["base"], "tone", "sing together")
-    private = private_root_for("ada")
-    write_kit(private, "tone", "sing alone")
-    with signed_in(sub="ada"):
-        (listed,) = kit_service.list_kits()
-        assert "sing together" in str(listed)

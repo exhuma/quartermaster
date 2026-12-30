@@ -15,10 +15,9 @@ the kits agents go on to fetch* and *how many tokens does a resolve cost*:
   kits offered and the response size.
 - ``qm.rerank.duration`` — LLM rerank latency by outcome (``changed``,
   ``unchanged``, ``failed``).
-- ``qm.kit.offers`` / ``qm.kit.fetches`` — which kits are offered at which
-  rank, and which are fetched afterwards, with the rank they were offered at
+- ``qm.kit.offers`` / ``qm.kit.fetches`` — at which ranks kits are offered,
+  and the rank that the kits fetched afterwards were offered at
   (:mod:`app.selection_metrics` links a fetch to its offer).
-- ``qm.section.fetches`` — per-section fetches (opt-in).
 - ``qm.catalog.*`` observable gauges — catalog mass (kits, sections, total
   tokens, always-load tokens).
 - ``qm.tool.{calls,duration}`` — per-tool latency (every MCP tool).
@@ -26,8 +25,9 @@ the kits agents go on to fetch* and *how many tokens does a resolve cost*:
   document embed progress, and the warmup thread's live OS niceness.
 
 **Privacy**: no task text is ever recorded, and no caller identity is a
-metric label. Kit names and section ids come from the catalog, ranks are
-bounded by the ``resolve_kits`` limit.
+metric label. Neither is the name of a kit, domain or space: those who read the
+exported metrics may not see them. Ranks are bounded by the ``resolve_kits``
+limit.
 
 **Configuration**: OTLP push is driven by the standard ``OTEL_*`` env vars read
 by the SDK directly; the Prometheus pull endpoint is gated by
@@ -40,8 +40,6 @@ thus OpenTelemetry) is not installed.
 from __future__ import annotations
 
 import contextlib
-import hashlib
-import json
 import logging
 import os
 import time
@@ -50,7 +48,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
-from app.tokens import count_tokens, estimate_tokens_from_bytes
 from app.version import app_version
 
 logger = logging.getLogger(__name__)
@@ -98,7 +95,6 @@ except ImportError:  # pragma: no cover - exercised only without the extra
 # ---------------------------------------------------------------------------
 
 _initialized: bool = False
-_section_level: bool = False
 _prometheus_enabled: bool = False
 # Track whether we have actually installed each global provider. A reader-less
 # init (no exporters configured) sets nothing, so a later init that *does* have
@@ -122,14 +118,10 @@ _resolve_response_tokens: Any = None
 _rerank_duration: Any = None
 _kit_offers: Any = None
 _kit_fetches: Any = None
-_section_fetches: Any = None
 _kit_followups: Any = None
 _context_domains: Any = None
 _gap_requested: Any = None
 _gap_detected: Any = None
-
-# Fingerprint-keyed catalog stats cache.
-_stats_cache: tuple[str, _CatalogStats] | None = None
 
 # Passive OTLP export health, read by ``/healthz``. One entry per OTLP signal
 # whose exporter is installed; the value records the outcome of the SDK's most
@@ -166,10 +158,9 @@ def init_telemetry(
     :param meter_provider: Optional injected meter provider (tests).
     :param tracer_provider: Optional injected tracer provider (tests).
     """
-    global _meter, _tracer, _initialized, _section_level
+    global _meter, _tracer, _initialized
     if not _OTEL_AVAILABLE:
         return
-    _section_level = bool(getattr(settings, "metrics_section_level", False))
 
     injected = meter_provider is not None or tracer_provider is not None
     if injected:
@@ -507,7 +498,7 @@ def _create_instruments(meter: Any) -> None:
     global _tool_calls, _tool_duration
     global _resolve_calls, _resolve_candidates, _resolve_kits
     global _resolve_response_tokens, _rerank_duration
-    global _kit_offers, _kit_fetches, _section_fetches
+    global _kit_offers, _kit_fetches
     global _gap_requested, _gap_detected
     global _kit_followups, _context_domains
     if _instr_meter is meter:
@@ -551,13 +542,13 @@ def _create_instruments(meter: Any) -> None:
     _kit_offers = meter.create_counter(
         "qm.kit.offers",
         unit="1",
-        description="Kits offered by resolve_kits, by kit and rank.",
+        description="Kits offered by resolve_kits, by rank.",
     )
     _kit_fetches = meter.create_counter(
         "qm.kit.fetches",
         unit="1",
         description=(
-            "Kit fetches by kit, channel and the rank the kit was offered at."
+            "Kit fetches by channel and the rank the kit was offered at."
         ),
     )
     _kit_followups = meter.create_counter(
@@ -570,12 +561,7 @@ def _create_instruments(meter: Any) -> None:
     _context_domains = meter.create_counter(
         "qm.context.domains",
         unit="1",
-        description="Domains a context was compared with, by outcome.",
-    )
-    _section_fetches = meter.create_counter(
-        "qm.section.fetches",
-        unit="1",
-        description="Section fetches by kit, section and channel.",
+        description="Comparisons of a context with a domain, by outcome.",
     )
     _gap_requested = meter.create_counter(
         "qm.gap.requested",
@@ -594,25 +580,25 @@ def _create_instruments(meter: Any) -> None:
         "qm.catalog.kits",
         callbacks=[_observe("kits")],
         unit="1",
-        description="Kits in the catalog.",
+        description="Kits of all spaces.",
     )
     meter.create_observable_gauge(
         "qm.catalog.sections",
         callbacks=[_observe("sections")],
         unit="1",
-        description="Sections in the catalog.",
+        description="Sections of the kits of all spaces.",
     )
     meter.create_observable_gauge(
         "qm.catalog.total_tokens",
         callbacks=[_observe("total_tokens")],
         unit="token",
-        description="Total kit tokens in the catalog.",
+        description="Total tokens of the kits of all spaces.",
     )
     meter.create_observable_gauge(
         "qm.catalog.always_load_tokens",
         callbacks=[_observe("always_load_tokens")],
         unit="token",
-        description="Always-load kit tokens in the catalog.",
+        description="Always-load tokens of the kits of all spaces.",
     )
 
     meter.create_observable_gauge(
@@ -630,7 +616,7 @@ def _create_instruments(meter: Any) -> None:
         unit="1",
         description=(
             "Kit documents to embed in the current/last warmup pass (one "
-            "per public kit major)."
+            "per kit major)."
         ),
     )
     meter.create_observable_gauge(
@@ -657,22 +643,16 @@ def _create_instruments(meter: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
-@dataclass
-class _CatalogStats:
-    """Catalog aggregates."""
-
-    kits: int = 0
-    sections: int = 0
-    total_tokens: int = 0
-    always_load_tokens: int = 0
-
-
 def _observe(field: str) -> Any:
-    """Return an observable-gauge callback yielding the catalog's *field*."""
+    """Return an observable-gauge callback yielding *field* of the kits of all
+    spaces."""
 
     def _callback(_options: Any) -> list[Any]:
         try:
-            return [Observation(getattr(_catalog_stats(), field), {})]
+            # app.kits records spans with this module.
+            from app.catalog_totals import catalog_totals
+
+            return [Observation(getattr(catalog_totals(), field), {})]
         except Exception:  # noqa: BLE001 - a scrape must never raise
             logger.debug("catalog gauge %r failed", field, exc_info=True)
             return []
@@ -727,80 +707,9 @@ def _embeddings_niceness_observer(_options: Any) -> list[Any]:
         return []
 
 
-def _catalog_fingerprint() -> str:
-    """Return a hash of the company-wide kits' manifests and outlines.
-
-    Editing any manifest or section (title, gloss or size) changes it, so it
-    keys the catalog-stats cache.
-    """
-    from dataclasses import asdict
-
-    from app.kits import iter_catalog, read_kit_outline
-
-    parts: list[str] = []
-    for info, app in iter_catalog():
-        manifest = asdict(app)
-        manifest["__name__"] = info.name
-        manifest["__latest__"] = info.latest_version
-        parts.append(json.dumps(manifest, sort_keys=True))
-        outline = read_kit_outline(info.name, subject=None)
-        parts.append(json.dumps(outline, sort_keys=True))
-    blob = "\n".join(parts)
-    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
-
-
-def _catalog_stats() -> _CatalogStats:
-    """Return the catalog stats, cached by catalog fingerprint."""
-    global _stats_cache
-
-    try:
-        fingerprint = _catalog_fingerprint()
-    except Exception:  # noqa: BLE001
-        fingerprint = ""
-    if (
-        _stats_cache is not None
-        and fingerprint
-        and _stats_cache[0] == fingerprint
-    ):
-        return _stats_cache[1]
-    stats = _compute_catalog_stats()
-    if fingerprint:
-        _stats_cache = (fingerprint, stats)
-    return stats
-
-
-def _compute_catalog_stats() -> _CatalogStats:
-    """Walk the company-wide kits and tally kit/section/token counts."""
-    from app.kits import iter_catalog, read_kit, read_kit_outline
-
-    stats = _CatalogStats()
-    for info, _applicability in iter_catalog():
-        stats.kits += 1
-        outline = read_kit_outline(info.name, subject=None)
-        version = outline["version"]
-        for section in outline["sections"]:
-            try:
-                body = read_kit(
-                    info.name, version, [section["id"]], subject=None
-                )
-                toks = count_tokens(body)
-            except Exception:  # noqa: BLE001 - estimate if a body won't read
-                toks = estimate_tokens_from_bytes(section["bytes"])
-            stats.sections += 1
-            stats.total_tokens += toks
-            if section["always_load"]:
-                stats.always_load_tokens += toks
-    return stats
-
-
 # ---------------------------------------------------------------------------
 # Recording helpers (all defensive — never raise into the request path)
 # ---------------------------------------------------------------------------
-
-
-def is_enabled() -> bool:
-    """Return whether anything recorded here can be exported."""
-    return _initialized
 
 
 def record_tool_call(tool: str | None, ok: bool, duration_ms: float) -> None:
@@ -821,7 +730,7 @@ def record_resolve(
     confidence: str,
     needs_clarification: bool,
     candidates: int,
-    offers: list[tuple[str, str]],
+    ranks: list[str],
     response_tokens: int,
     rerank: dict[str, Any] | None,
     context: dict[str, str | bool],
@@ -834,8 +743,8 @@ def record_resolve(
         match).
     :param needs_clarification: Whether the response asks for clarification.
     :param candidates: Retrieval candidates before the limit cut.
-    :param offers: ``(kit, rank)`` per offered kit; *rank* is the 1-based
-        position, or ``always`` for an appended mandatory kit.
+    :param ranks: The rank of each offered kit: its 1-based position, or
+        ``always`` for an appended mandatory kit.
     :param response_tokens: Tokens of the response.
     :param rerank: ``{ms, outcome}`` when an LLM reranked, else ``None``.
     :param context: The labels about the context: ``context_source``,
@@ -854,43 +763,31 @@ def record_resolve(
             },
         )
         _resolve_candidates.record(candidates)
-        _resolve_kits.record(len(offers))
+        _resolve_kits.record(len(ranks))
         _resolve_response_tokens.record(response_tokens)
         if rerank is not None:
             _rerank_duration.record(
                 rerank["ms"], {"outcome": rerank["outcome"]}
             )
-        for kit, rank in offers:
-            _kit_offers.add(1, {"kit": kit, "rank": rank})
+        for rank in ranks:
+            _kit_offers.add(1, {"rank": rank})
     except Exception:  # noqa: BLE001
         logger.debug("record_resolve failed", exc_info=True)
 
 
-def record_fetch(
-    *, kit: str, via: str, offered_rank: str, section_ids: list[str]
-) -> None:
+def record_fetch(*, via: str, offered_rank: str) -> None:
     """
     Record one fetch of kit content.
 
-    :param kit: Kit name.
     :param via: ``get_kit``, ``resources/read`` or ``skills/get``.
     :param offered_rank: The rank the kit was offered at (``1``…, or
         ``always``), ``none`` when the caller's recent resolves did not offer
         it, ``unlinked`` when the caller cannot be told apart.
-    :param section_ids: Sections fetched (only emitted when section-level
-        metrics are enabled).
     """
     if not _initialized:
         return
     try:
-        _kit_fetches.add(
-            1, {"kit": kit, "via": via, "offered_rank": offered_rank}
-        )
-        if _section_level:
-            for section_id in section_ids:
-                _section_fetches.add(
-                    1, {"kit": kit, "section_id": section_id, "via": via}
-                )
+        _kit_fetches.add(1, {"via": via, "offered_rank": offered_rank})
     except Exception:  # noqa: BLE001
         logger.debug("record_fetch failed", exc_info=True)
 
@@ -912,13 +809,13 @@ def record_followup(kind: str, event: str) -> None:
         logger.debug("record_followup failed", exc_info=True)
 
 
-def record_context_domain(domain: str, outcome: str) -> None:
-    """Record that a context ``fits`` a *domain*, is ``unclear`` about it or
+def record_context_domain(outcome: str) -> None:
+    """Record that a context ``fits`` a domain, is ``unclear`` about it or
     ``left_out`` its kits."""
     if not _initialized:
         return
     try:
-        _context_domains.add(1, {"domain": domain, "outcome": outcome})
+        _context_domains.add(1, {"outcome": outcome})
     except Exception:  # noqa: BLE001
         logger.debug("record_context_domain failed", exc_info=True)
 
@@ -1019,12 +916,10 @@ def prometheus_exposition() -> tuple[bytes, str]:
 
 
 def reset_for_test() -> None:
-    """Clear cached catalog state and force instrument rebuild.
+    """Force instrument rebuild.
 
-    Test-only helper so a fresh injected provider rebuilds instruments and
-    stale per-fixture catalog caches do not leak across tests.
+    Test-only helper so a fresh injected provider rebuilds instruments.
     """
-    global _stats_cache, _instr_meter
-    _stats_cache = None
+    global _instr_meter
     _instr_meter = None
     _export_state.clear()

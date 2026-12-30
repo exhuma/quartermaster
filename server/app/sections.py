@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.embeddings import cosine
-from app.kits import read_kit_outline
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
 
@@ -73,24 +72,6 @@ def refs_from_outline(name: str, outline: dict[str, Any]) -> list[SectionRef]:
     return refs
 
 
-def build_section_refs(
-    kit_names: list[str], version: str | None = None
-) -> list[SectionRef]:
-    """
-    Return section references (with ranking text) for the named kits.
-
-    :param kit_names: Kit names to describe.
-    :param version: Optional major version applied to every named kit (the
-        resolver passes the major it serves); by default each kit's latest.
-    :returns: A flat list of :class:`SectionRef` across all kits, in kit
-        then document order.
-    """
-    refs: list[SectionRef] = []
-    for name in kit_names:
-        refs += refs_from_outline(name, read_kit_outline(name, version))
-    return refs
-
-
 def _words(text: str) -> set[str]:
     return set(_WORD_RE.findall(text.lower()))
 
@@ -136,7 +117,6 @@ def rank_sections(
 
 __all__ = [
     "SectionRef",
-    "build_section_refs",
     "rank_sections",
     "refs_from_outline",
 ]

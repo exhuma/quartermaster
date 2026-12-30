@@ -6,15 +6,14 @@ Meant for catalog authors and their CI, with no Quartermaster environment
 
     uv run python -m app.catalog_check --kits-root ./kits
     uv run python -m app.catalog_check --kits-root ./kits --json --strict
-    uv run python -m app.catalog_check --kits-root ./design --team design
 
-Errors (exit status 1) are kit majors the server cannot load or cannot serve
-as a skill, a malformed ``catalog.toml``, ``offer`` entries for kits the
-layer does not hold and domain tags no ``catalog.toml`` declares (the server
-ignores them). Warnings are things worth fixing:
-``mandatory`` names no kit of the checked catalog holds (another layer may),
-manifest keys with no effect (``always_select`` among them: use
-``mandatory``), ``requires_tools`` unknown to
+The report names the kits that the folder offers to other spaces.
+Errors (exit status 1) are the problems the web UI would show at a source with
+these files (:mod:`app.source_catalog`), such as a kit major that cannot be
+loaded, two kits of one name, a malformed ``catalog.toml`` or one that names
+kits or domains the folder does not have, and kit majors that cannot be served
+as a skill. Warnings are things worth fixing: manifest keys with no effect,
+``requires_tools`` unknown to
 ``QM_KNOWN_TOOLS_FILE`` (the only setting read), descriptions that are very
 short or cut at 1024 characters. The
 quality gate adds two warnings, errors with ``--strict``:
@@ -30,36 +29,25 @@ quality gate adds two warnings, errors with ``--strict``:
 
 import argparse
 import json
-import logging
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
-from app import domains as domains_mod
-from app import kits as kits_mod
-from app import private_kits
-from app.catalog_rules import (
-    CATALOG_FILENAME,
-    read_rules,
-    validate_team_id,
-)
-from app.config import KitLayerConfig, load_known_tools
+from app.config import load_known_tools
 from app.eval.corpus import derive_self_probes
-from app.kit_files import ignored_files
+from app.folder_files import folder_files
+from app.kit_files import FILE_DIRS
+from app.kit_index import Kit
 from app.retrieval import retrieve
 from app.retrieval_documents import build_documents
 from app.retrieval_index import tokenize
-from app.skills.catalog import SKILL_ERRORS, render_kit_skill
-from app.skills.generate import (
-    DESCRIPTION_LIMIT,
-    is_major_version,
-    is_skill_name,
-)
-from app.visibility import Caller
+from app.skills.catalog import render_kit_skill
+from app.skills.generate import DESCRIPTION_LIMIT, is_skill_name
+from app.source_catalog import SourceCatalog, SpaceCatalog
+from app.visibility import VisibleCatalog
 
 #: A self-probe must retrieve its kit within this many kits.
 PROBE_RANK = 3
@@ -68,18 +56,17 @@ DUPLICATE_JACCARD = 0.6
 #: Descriptions shorter than this (characters) say too little to select by.
 MIN_DESCRIPTION = 20
 
-#: The role of the checked team's layer, and the viewer that holds it: the
-#: check sees everything the checked layer has.
-_CHECKED_ROLE = "checked"
-_VIEWER = Caller(None, frozenset({_CHECKED_ROLE}))
-
 ERROR = "error"
 WARNING = "warning"
+
+#: Problems that leave everything served as it was meant.
+_HARMLESS = {"ignored_keys"}
 
 
 @dataclass(frozen=True)
 class Finding:
-    """One problem: severity, kit (and major), a stable code, the message."""
+    """One problem: severity, kit (and major) or file, a stable code, the
+    message."""
 
     severity: str
     kit: str
@@ -88,44 +75,68 @@ class Finding:
     message: str
 
 
-def _load_problems(name: str, version: str, error: str | None) -> list[Finding]:
-    """Return the errors for a major that does not load or cannot be served."""
-    if error is not None:
-        return [Finding(ERROR, name, version, "load", error)]
-    if not is_skill_name(name) or not is_major_version(version):
-        return [
-            Finding(
-                ERROR,
-                name,
-                version,
-                "skill",
-                "not served as a skill: invalid name (1-64 lowercase "
-                "letters, digits and single hyphens)",
-            )
-        ]
-    try:
-        render_kit_skill(name, version, _VIEWER)
-    except SKILL_ERRORS as exc:
-        return [
-            Finding(
-                ERROR, name, version, "skill", f"not served as a skill: {exc}"
-            )
-        ]
-    return []
+def _problem_findings(content: SpaceCatalog) -> list[Finding]:
+    """Return what the web UI would show at the source."""
+    problems = [
+        *(p for source in content.sources for p in source.problems),
+        *(p for found in content.problems for p in found),
+    ]
+    return [
+        Finding(
+            WARNING if p.code in _HARMLESS else ERROR,
+            p.subject or "*",
+            None,
+            p.code.replace("_", "-"),
+            p.message,
+        )
+        for p in problems
+    ]
 
 
-def _file_warnings(name: str, version: str) -> list[Finding]:
-    kit = kits_mod.find_kit(name, _VIEWER)
+def _skill_errors(kit: Kit, version: str) -> list[Finding]:
+    """Return the error for a major that cannot be served as a skill."""
+    error: object = None
+    if not is_skill_name(kit.name):
+        error = "the name is longer than 64 characters"
+    else:
+        try:
+            render_kit_skill(kit, version)
+        except ValueError as exc:
+            error = exc
+    if error is None:
+        return []
+    message = f"not served as a skill: {error}"
+    return [Finding(ERROR, kit.name, version, "skill", message)]
+
+
+def _ignored_files(root: Path, kit: Kit, version: str) -> Iterator[str]:
+    """
+    Yield what lies in the file folders of a major but is not served.
+
+    Hidden files and ``__pycache__``, which tools leave behind, are left out.
+    """
+    served = kit.majors[version].files
+    for directory in FILE_DIRS:
+        folder = root / kit.path / version / directory
+        if folder.is_dir() and not folder.is_symlink():
+            for name in sorted(entry.name for entry in folder.iterdir()):
+                path = f"{directory}/{name}"
+                hidden = name.startswith((".", "__pycache__"))
+                if path not in served and not hidden:
+                    yield path
+
+
+def _file_warnings(root: Path, kit: Kit, version: str) -> list[Finding]:
     return [
         Finding(
             WARNING,
-            name,
+            kit.name,
             version,
             "file-ignored",
             f"{file!r} is not served: use a plain file directly in the "
             "folder, with a simple name, and put Markdown in a section",
         )
-        for file in ignored_files(kit.versions[version].parents[1])
+        for file in _ignored_files(root, kit, version)
     ]
 
 
@@ -158,110 +169,31 @@ def _description_warnings(
     return []
 
 
-def _manifest_findings(
-    name: str, known_tools: frozenset[str] | None
+def _tool_warnings(
+    kit: Kit, known_tools: frozenset[str] | None
 ) -> list[Finding]:
-    try:
-        kit = kits_mod.find_kit(name, _VIEWER)
-        manifest = kits_mod._load_manifest(kit.layer.path, kit.name)
-    except (ValueError, OSError, kits_mod.KitNotFoundError) as exc:
-        return [Finding(ERROR, name, None, "manifest", str(exc))]
-    out = []
-    if manifest.ignored_keys:
-        keys = ", ".join(manifest.ignored_keys)
-        out.append(
-            Finding(
-                WARNING,
-                name,
-                None,
-                "manifest-keys",
-                f"applicability.json keys have no effect, remove them: {keys}"
-                + (
-                    "; 'always_select' is replaced by 'mandatory' in "
-                    f"{CATALOG_FILENAME}"
-                    if "always_select" in manifest.ignored_keys
-                    else ""
-                ),
-            )
-        )
     unknown = [
         t
-        for t in manifest.requires_tools
+        for t in kit.manifest.requires_tools
         if known_tools is not None and t not in known_tools
     ]
-    if unknown:
-        out.append(
-            Finding(
-                WARNING,
-                name,
-                None,
-                "unknown-tools",
-                f"requires_tools names tools not in the known-tools file: "
-                f"{', '.join(unknown)}",
-            )
-        )
-    return out
-
-
-def _domain_findings(
-    name: str, version: str, tags: list[str], declared: set[str]
-) -> list[Finding]:
-    """Return the error for a major's tags no ``catalog.toml`` declares."""
-    unknown = [tag for tag in tags if tag not in declared]
     if not unknown:
         return []
     return [
         Finding(
-            ERROR,
-            name,
-            version,
-            "unknown-domain",
-            f"names domains no {CATALOG_FILENAME} declares, "
-            f"ignored by the server: {', '.join(unknown)}",
+            WARNING,
+            kit.name,
+            None,
+            "unknown-tools",
+            f"requires_tools names tools not in the known-tools file: "
+            f"{', '.join(unknown)}",
         )
     ]
 
 
-def _rules_findings(known_kits: set[str]) -> list[Finding]:
-    """Return the findings about the ``catalog.toml`` of every layer."""
-    out: list[Finding] = []
-    for layer in kits_mod.visible_catalog(_VIEWER).layers:
-        where = f"layer {layer.name!r}"
-        rules, problems = read_rules(
-            layer.path, layer=layer.name, company_wide=layer.company_wide
-        )
-        out += [Finding(ERROR, "*", None, "catalog", p) for p in problems]
-        own = set(kits_mod._kit_version_paths(layer.path))
-        out += [
-            Finding(
-                ERROR,
-                kit,
-                None,
-                "offer-unknown-kit",
-                f"{CATALOG_FILENAME} of {where} offers a kit it does not "
-                f"hold: only a layer's own kits can be offered",
-            )
-            for kit in sorted(set(rules.offer) - own)
-        ]
-        out += [
-            Finding(
-                WARNING,
-                address,
-                None,
-                "mandatory-unknown",
-                f"{CATALOG_FILENAME} of {where} makes {address!r} mandatory "
-                f"but no kit of this catalog has that name (it may be a "
-                f"company-wide kit of another layer)",
-            )
-            for address in rules.mandatory
-            if "/" not in address and address not in known_kits
-        ]
-    return out
-
-
-def _quality_findings(severity: str) -> list[Finding]:
+def _quality_findings(catalog: VisibleCatalog, severity: str) -> list[Finding]:
     """Return the self-probe and near-duplicate findings."""
-    docs, _warnings = build_documents(_VIEWER)
+    docs, _warnings = build_documents(catalog)
     out = []
     majors = [(d.name, d.version, d.summary) for d in docs]
     for case in derive_self_probes(majors):
@@ -301,47 +233,40 @@ def _quality_findings(severity: str) -> list[Finding]:
 
 
 def check_catalog(
-    *, known_tools: frozenset[str] | None = None, strict: bool = False
+    root: Path,
+    *,
+    known_tools: frozenset[str] | None = None,
+    strict: bool = False,
 ) -> dict[str, Any]:
     """
-    Check the catalog the kit read path currently points at.
+    Check the catalog in a folder.
 
+    :param root: The folder.
     :param known_tools: Tool IDs the deployment knows (``None`` = no check).
     :param strict: Report the quality findings as errors.
-    :returns: ``{kits, majors, errors, warnings}``; the last two are lists of
+    :returns: ``{kits, majors, offered, errors, warnings}``; *offered* names
+        the kits that other spaces may subscribe to, the last two are lists of
         :class:`Finding` as dicts.
     """
-    infos = kits_mod.list_all_kits(_VIEWER)
-    registry, _problems = domains_mod.load_registry(_VIEWER)
-    findings = _rules_findings({info.name for info in infos})
-    majors = 0
-    for info in infos:
-        findings += _manifest_findings(info.name, known_tools)
-        for version in info.versions:
-            majors += 1
-            try:
-                outline = kits_mod.read_kit_outline(
-                    info.name, version, subject=_VIEWER
-                )
-                error = None
-            except (*SKILL_ERRORS, kits_mod.CatalogValidationError) as exc:
-                outline, error = {"summary": "", "domains": []}, str(exc)
-            problems = _load_problems(info.name, version, error)
-            findings += problems
-            if not problems:
-                findings += _file_warnings(info.name, version)
-                findings += _description_warnings(
-                    info.name, version, str(outline["summary"])
-                )
-                findings += _domain_findings(
-                    info.name, version, outline["domains"], set(registry)
-                )
-    if not infos:
-        findings.append(Finding(ERROR, "*", None, "empty", "no kits found"))
-    findings += _quality_findings(ERROR if strict else WARNING)
+    content = SpaceCatalog([SourceCatalog(folder_files(root))])
+    catalog = VisibleCatalog({"": content})
+    findings = _problem_findings(content)
+    for kit in (visible.kit for visible in catalog.kits):
+        if kit.error() is None:
+            findings += _tool_warnings(kit, known_tools)
+        for version in kit.majors:
+            if kit.error(version) is not None:
+                continue
+            findings += _skill_errors(kit, version)
+            findings += _file_warnings(root, kit, version)
+            findings += _description_warnings(
+                kit.name, version, kit.index(version).summary
+            )
+    findings += _quality_findings(catalog, ERROR if strict else WARNING)
     return {
-        "kits": len(infos),
-        "majors": majors,
+        "kits": len(catalog.kits),
+        "majors": sum(len(visible.kit.majors) for visible in catalog.kits),
+        "offered": [*content.offered],
         "errors": [asdict(f) for f in findings if f.severity == ERROR],
         "warnings": [asdict(f) for f in findings if f.severity == WARNING],
     }
@@ -354,6 +279,8 @@ def _label(f: dict[str, Any]) -> str:
 def format_text(report: dict[str, Any]) -> str:
     """Render the report as plain text, one line per finding."""
     lines = [f"{report['kits']} kits, {report['majors']} majors"]
+    if report["offered"]:
+        lines.append(f"Offered to other spaces: {', '.join(report['offered'])}")
     for title in ("errors", "warnings"):
         lines.append(f"{title.capitalize()}: {len(report[title])}")
         lines += [
@@ -377,12 +304,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--kits-root", type=Path, required=True, help="the kit catalog"
     )
-    parser.add_argument(
-        "--team",
-        metavar="ID",
-        help="check the catalog as the one of team ID (a kit layer with a "
-        "role) instead of a company-wide one: only then may it offer kits",
-    )
     parser.add_argument("--json", action="store_true", help="print JSON")
     parser.add_argument(
         "--strict",
@@ -393,34 +314,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.kits_root.is_dir():
         print(f"error: {args.kits_root} is not a directory", file=sys.stderr)
         return 1
-    try:
-        if args.team:
-            validate_team_id(args.team, "--team")
-    except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
     tools_file = os.environ.get("QM_KNOWN_TOOLS_FILE")
     try:
         known = load_known_tools(Path(tools_file)) if tools_file else None
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    # The findings carry the loader's messages; its log lines would repeat them.
-    logging.getLogger("app").setLevel(logging.ERROR)
-    # Point the kit read path at the catalog without a full Settings.
-    layer = KitLayerConfig(
-        name=args.team or "default",
-        path=args.kits_root,
-        role=_CHECKED_ROLE if args.team else None,
+    report = check_catalog(
+        args.kits_root, known_tools=known, strict=args.strict
     )
-    settings = SimpleNamespace(
-        effective_layers=[layer],
-        kits_root=args.kits_root,
-        private_kits_root=args.kits_root / ".no-private-kits",
-    )
-    kits_mod.get_settings = lambda: settings  # type: ignore[assignment]
-    private_kits.get_settings = lambda: settings  # type: ignore[assignment]
-    report = check_catalog(known_tools=known, strict=args.strict)
     print(json.dumps(report, indent=2) if args.json else format_text(report))
     return 1 if report["errors"] else 0
 

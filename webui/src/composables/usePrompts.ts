@@ -1,37 +1,28 @@
-// The prompts the user can see: the shared ones and their own private ones.
+// The prompts the user's agents get.
 
 import { ref } from 'vue'
 
 import { api, errorMessage } from '@/api'
 import type { PromptDetail, PromptInfo } from '@/types/prompt'
+import type { EntryRef } from './useKits'
 import { useLoading } from './useLoading'
 
 const prompts = ref<PromptInfo[]>([])
 const loaded = ref(false)
-const error = ref<string | null>(null)
+const error = ref('')
 
 const { withLoading } = useLoading()
 
-function path(isPrivate: boolean, name = ''): string {
-  const base = isPrivate ? '/api/private-prompts' : '/api/prompts'
-  return name ? `${base}/${encodeURIComponent(name)}` : base
+/** Return the page of a prompt. */
+export function promptRoute({ name, space }: EntryRef) {
+  return { name: 'prompt', params: { space, name } }
 }
 
 export function usePrompts() {
   async function fetchPrompts(): Promise<void> {
-    error.value = null
+    error.value = ''
     try {
-      const [own, shared] = await withLoading(
-        Promise.all(
-          [true, false].map((isPrivate) =>
-            api.get<PromptInfo[]>(path(isPrivate))
-          )
-        )
-      )
-      prompts.value = [
-        ...own.map((prompt) => ({ ...prompt, private: true })),
-        ...shared.map((prompt) => ({ ...prompt, private: false })),
-      ]
+      prompts.value = await withLoading(api.get<PromptInfo[]>('/api/prompts'))
     } catch (err) {
       error.value = errorMessage(err)
     } finally {
@@ -39,18 +30,12 @@ export function usePrompts() {
     }
   }
 
-  function fetchPrompt(
-    name: string,
-    isPrivate: boolean
-  ): Promise<PromptDetail> {
-    return withLoading(api.get<PromptDetail>(path(isPrivate, name)))
+  function fetchPrompt({ name, space }: EntryRef): Promise<PromptDetail> {
+    const query = new URLSearchParams({ space })
+    return withLoading(
+      api.get<PromptDetail>(`/api/prompts/${encodeURIComponent(name)}?${query}`)
+    )
   }
 
-  return {
-    prompts,
-    loaded,
-    error,
-    fetchPrompts,
-    fetchPrompt,
-  }
+  return { prompts, loaded, error, fetchPrompts, fetchPrompt }
 }

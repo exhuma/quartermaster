@@ -13,7 +13,7 @@ Ask the agent for the result of `resolve_kits`, for example:
 
 You can also try a task without an agent.
 Open the *Kits* page of the web UI and
-[enter the task](teams.md#try-what-an-agent-gets).
+[enter the task](web-ui.md#try-what-an-agent-gets).
 
 ## Which kits a task gets
 

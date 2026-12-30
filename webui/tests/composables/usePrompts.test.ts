@@ -16,20 +16,6 @@ beforeEach(() => {
 })
 
 describe('usePrompts', () => {
-  it('lists private prompts before the shared ones', async () => {
-    mockApi.get.mockImplementation(async (path: string) =>
-      path === '/api/private-prompts'
-        ? [{ name: 'mine' }]
-        : [{ name: 'shared' }]
-    )
-    const { prompts, fetchPrompts } = usePrompts()
-    await fetchPrompts()
-    expect(prompts.value).toEqual([
-      { name: 'mine', private: true },
-      { name: 'shared', private: false },
-    ])
-  })
-
   it('captures an error message on failure', async () => {
     mockApi.get.mockRejectedValue(new Error('boom'))
     const { error, fetchPrompts } = usePrompts()
@@ -37,17 +23,11 @@ describe('usePrompts', () => {
     expect(error.value).toBe('boom')
   })
 
-  it('fetches a single prompt detail', async () => {
-    mockApi.get.mockResolvedValue({
-      name: 'p',
-      title: 't',
-      description: 'd',
-      source_layer: 'base',
-      body: 'body text',
-    })
-    const { fetchPrompt } = usePrompts()
-    const detail = await fetchPrompt('p', false)
-    expect(mockApi.get).toHaveBeenCalledWith('/api/prompts/p')
-    expect(detail.body).toBe('body text')
+  it('reads a prompt of the named space', async () => {
+    mockApi.get.mockResolvedValue({ body: 'body text' })
+    const prompt = { name: 'p', space: 'crew' }
+    const { body } = await usePrompts().fetchPrompt(prompt)
+    expect(mockApi.get).toHaveBeenCalledWith('/api/prompts/p?space=crew')
+    expect(body).toBe('body text')
   })
 })

@@ -1,638 +1,450 @@
 """
-Which kits a caller may see, and under which address.
+Which kits and prompts a caller may see, and what they are called.
 
-This module is the one place that decides it; every surface (MCP tools,
-skill resources, REST, metrics) asks a :class:`VisibleCatalog`. A
-kit that is not in it does not exist for the caller, so callers of this
-module must answer for it exactly as for a made-up name.
+This module is the one place that decides it; every surface (MCP tools, skill
+resources, REST, search, metrics) asks a :class:`VisibleCatalog`. What is not
+in it does not exist for the caller, so callers of this module must answer for
+it exactly as for a made-up name.
 
-Visible are, for a :class:`Caller`:
+Visible are the kits and prompts of the spaces in which the caller has the
+permission ``read``, as a member or through a role, and the kits that these
+spaces subscribe to. Being an admin, or managing a space, shows nothing by
+itself.
 
-* the **company-wide** layers (no ``role``), which shadow each other by
-  whole kit name: the last layer holding a name owns it, and the
-  ``binding`` sections of the layers below it survive;
-* the layers of the caller's own **teams** (a layer whose ``role`` the
-  caller holds). A team's kit is never merged with another layer's;
-* single kits of other teams one of the caller's teams **subscribes** to, in
-  the majors it follows, as long as the owning team **offers** them (both in
-  the teams' ``catalog.toml``). The owning layer itself stays invisible;
-* the caller's **private** overlay, which shadows the company-wide layers.
+A subscription gives a kit only while its own space offers it, and nothing
+else of that space (:class:`~app.source_catalog.SharedCatalog`). One that is
+held at a major gives that major alone: for the caller, the kit has no other.
+Who gets a kit in several ways has all the majors of all of them.
 
-``team/name`` always addresses the kit of a team. The bare ``name`` belongs
-to the first of: the private kit, the company-wide kit, the kit of the
-caller's teams in config order, the subscribed kits in config order of the
-owning team. A kit is listed once, under its bare name when it holds it and
-as ``team/name`` otherwise (:attr:`VisibleKit.address`); lookups take both.
+An offer that none of these spaces took is not in the catalog of the caller.
+People can look at offers (:func:`space_offers`), agents never.
 
-An offer nobody subscribed to is invisible in this sense: no agent hears of
-it. A person may read it in the web UI before they subscribe, and that is what
-a **browsing** caller (:func:`browsing_view`) is for: they also see what other
-teams offer, in every major, always as ``team/name``. Nothing an agent uses
-may ask for that view.
+``space/name`` always addresses a kit. The bare ``name`` works as long as one
+visible kit has it; otherwise the answer names the candidates
+(:class:`~app.catalog.errors.AmbiguousNameError`). Lists show the shortest
+address that works for the caller (:attr:`Entry.address`). The same holds for
+prompts.
+
+A request asks for its catalog once and hands it on, so that all of its answer
+comes from one state of the spaces.
 """
 
 from __future__ import annotations
 
-import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Literal
 
-from app.catalog.layering import CTX_SUBJECT, PRIVATE_LAYER_NAME
-from app.catalog_rules import CATALOG_FILENAME, CatalogRules, read_rules
-from app.config import KitLayerConfig
-from app.identity import current_roles, current_sub
+from purveyor.spaces.models import Space
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-#: Major version label -> path of its ``instructions/index.toml``.
-Versions = Mapping[str, Path]
-
-#: ``own``: a kit of a layer the caller sees as a whole. ``subscribed``: one
-#: of another team that a team of the caller subscribes to. ``offered``: one
-#: another team offers and the caller sees only while browsing.
-Relation = Literal["own", "subscribed", "offered"]
-
-
-@dataclass(frozen=True)
-class Caller:
-    """
-    Whose view of the catalog is wanted.
-
-    :param subject: The stable subject whose private overlay takes part;
-        ``None`` for a view without private kits.
-    :param roles: The roles that decide on team membership.
-    :param browsing: Whether a person looks at kits in the web UI, who may
-        also read what other teams offer. Never set for an agent.
-    """
-
-    subject: str | None = None
-    roles: frozenset[str] = frozenset()
-    browsing: bool = False
-
-    def is_member(self, layer: KitLayerConfig) -> bool:
-        """Return whether *layer* belongs to one of the caller's teams."""
-        return layer.role is not None and layer.role in self.roles
-
-    def sees(self, layer: KitLayerConfig) -> bool:
-        """Return whether the caller may see *layer* as a whole."""
-        return layer.company_wide or self.is_member(layer)
-
-
-#: Sees the company-wide kits and nothing else.
-ANYBODY = Caller()
-
-
-def as_caller(subject: Any = CTX_SUBJECT) -> Caller:
-    """
-    Turn the ``subject`` argument of the read functions into a caller.
-
-    :param subject: ``CTX_SUBJECT`` for the request's caller, a
-        :class:`Caller`, ``None`` for :data:`ANYBODY`, or a subject. A
-        subject has the request's roles only when it is the request's
-        caller, and no roles otherwise.
-    """
-    if isinstance(subject, Caller):
-        return subject
-    if subject is CTX_SUBJECT:
-        return Caller(current_sub(), current_roles())
-    if subject is None:
-        return ANYBODY
-    roles = current_roles() if subject == current_sub() else frozenset()
-    return Caller(subject, roles)
-
-
-def shared_view() -> Caller:
-    """
-    Return the request's caller without their private overlay.
-
-    What the shared-kit REST routes work on: a private kit must not stand
-    in for the shared one of the same name there.
-    """
-    return Caller(None, current_roles())
-
-
-def browsing_view() -> Caller:
-    """
-    Return the request's caller as a person who looks at kits.
-
-    :func:`shared_view` plus the offers of other teams: what the REST routes
-    of a single kit and of the offers work on.
-    """
-    return Caller(None, current_roles(), browsing=True)
+from app.catalog.errors import AmbiguousNameError
+from app.config import get_settings
+from app.database import reading
+from app.folder_files import folder_files
+from app.identity import current_principal
+from app.kit_index import Kit
+from app.prompt_catalog import PromptFile
+from app.source_catalog import SharedCatalog, SourceCatalog, SpaceCatalog
+from app.spaces.content import catalogs, readable_spaces
+from app.spaces.subscriptions import Subscription
 
 
 @dataclass(frozen=True)
-class Offer:
+class Entry:
     """
-    A kit a team lets other teams subscribe to.
+    One kit or prompt in a caller's catalog.
 
-    :param layer: The owning team's layer.
-    :param name: The kit's name there.
-    :param since: The day it was offered.
-    :param versions: Index paths by major, oldest first, of the majors that
-        load; empty when there is no such kit (any more).
-    """
-
-    layer: KitLayerConfig
-    name: str
-    since: date
-    versions: Versions
-
-    @property
-    def address(self) -> str:
-        """What a subscription calls the kit: ``team/name``."""
-        return f"{self.layer.name}/{self.name}"
-
-
-@dataclass(frozen=True)
-class VisibleKit:
-    """
-    One kit in a caller's catalog.
-
-    :param name: The kit's name in its layer.
-    :param address: What the caller's listings call it: ``name`` when the
-        kit holds the bare name for this caller, else ``team/name``.
-    :param layer: The owning layer.
-    :param versions: Index paths by major, oldest first.
-    :param stack: The layers whose ``binding`` sections may join the kit,
-        lowest first; the owning layer is the last one.
-    :param foreign: Whether the kit belongs to a team the caller is not in.
-    :param followed: For a foreign kit, the majors the caller's teams
-        subscribe to; empty for one they only see while browsing.
+    :param name: Its name in its space.
+    :param space: The address of the space; empty for a plain folder, which
+        the tools for kit authors read.
+    :param address: What the caller's listings call it: ``name`` when no other
+        visible one has it, else ``space/name``.
     """
 
     name: str
+    space: str
     address: str
-    layer: KitLayerConfig
-    versions: Versions
-    stack: tuple[KitLayerConfig, ...]
-    foreign: bool = False
-    followed: tuple[str, ...] = ()
-
-    @property
-    def latest(self) -> str:
-        """The newest major the caller is served: of a subscribed kit the
-        newest they follow, else the newest there is."""
-        return (self.followed or tuple(self.versions))[-1]
-
-    @property
-    def relation(self) -> Relation:
-        """How the caller comes to see the kit."""
-        if not self.foreign:
-            return "own"
-        return "subscribed" if self.followed else "offered"
-
-    @property
-    def private(self) -> bool:
-        """Whether this is the caller's private kit."""
-        return self.layer.name == PRIVATE_LAYER_NAME
-
-    @property
-    def team(self) -> str | None:
-        """The id of the team owning the kit, ``None`` for the others."""
-        return None if self.layer.company_wide else self.layer.name
-
-    @property
-    def addresses(self) -> tuple[str, ...]:
-        """Every address of the kit, the listed one first."""
-        if self.team is None:
-            return (self.address,)
-        return tuple(dict.fromkeys((self.address, f"{self.team}/{self.name}")))
 
     @property
     def key(self) -> str:
         """
-        The same kit's identity for every caller, for records and caches.
-
-        ``name`` for a company-wide kit, ``team/name`` for a team's and
-        ``~<owner hash>/name`` for a private one. Unlike the address it
-        never depends on who is asking.
+        ``space/name``: the same for every caller, for records and caches.
         """
-        if self.private:
-            return f"~{self.layer.path.name}/{self.name}"
-        return self.name if self.team is None else f"{self.team}/{self.name}"
+        return _key(self.space, self.name)
 
-    def lookup[T](self, by_address: Mapping[str, T]) -> T | None:
-        """Return the entry *by_address* has for one of the kit's
-        addresses (pins, version policies), the listed one first."""
-        for address in self.addresses:
-            if address in by_address:
-                return by_address[address]
-        return None
+    @property
+    def names(self) -> dict[str, str]:
+        """What the REST API calls it."""
+        return {
+            "name": self.name,
+            "space": self.space,
+            "address": self.address,
+        }
 
 
 @dataclass(frozen=True)
-class KitSource:
+class Through:
     """
-    How kits are found in a layer (implemented by :mod:`app.kits`).
+    A subscription that gives the caller a kit.
 
-    :param scan: ``root -> {kit name: versions}`` for a whole layer.
-    :param scan_kit: ``(root, name) -> versions`` for one kit, empty when
-        the layer does not hold it.
-    :param tags: The domain tags of the major with the index at a path;
-        ``None`` when it cannot be loaded in full (its index, its section
-        files and the kit's manifest).
+    :param space: The space of the caller that subscribes.
+    :param held: The major it holds the kit at, ``None`` if it follows new
+        ones.
     """
 
-    scan: Callable[[Path], Mapping[str, Versions]]
-    scan_kit: Callable[[Path, str], Versions]
-    tags: Callable[[Path, str], tuple[str, ...] | None]
+    space: str
+    held: str | None
 
 
-_UNSAFE_NAME = re.compile(r"[/\\\0]")
-
-
-def split_address(address: str) -> tuple[str | None, str] | None:
+@dataclass(frozen=True)
+class VisibleKit(Entry):
     """
-    Split a kit address into ``(team, name)``.
+    One kit in a caller's catalog.
 
-    :param address: ``name`` or ``team/name``.
-    :returns: The parts, *team* being ``None`` for a bare name, or ``None``
-        when *address* cannot name a kit (so it never reaches a path).
+    :param kit: Its files; only the majors that the caller gets.
+    :param mandatory: Whether its space points everybody at it.
+    :param through: The subscriptions that give it to the caller; empty for a
+        kit of a space that the caller reads.
     """
-    team, slash, name = address.partition("/")
-    if not slash:
-        team, name = "", address
-    if name in ("", ".", "..") or _UNSAFE_NAME.search(name):
-        return None
-    if slash and not team:
-        return None
-    return (team or None), name
+
+    kit: Kit
+    mandatory: bool
+    through: tuple[Through, ...] = ()
+
+    def pin(self, pins: Mapping[str, str]) -> str | None:
+        """
+        Return the caller's pin of the kit.
+
+        A pin to a bare name that is ambiguous means no kit in particular, so
+        it counts for none (:meth:`VisibleCatalog.ambiguous`).
+        """
+        return pins.get(self.key) or pins.get(self.address)
+
+    def rule[T](self, by_name: Mapping[str, T]) -> T | None:
+        """
+        Return the operator's rule about the kit.
+
+        The operator means every kit of a name by its bare name, and one of
+        them by ``space/name``, which comes first.
+        """
+        return by_name.get(self.key) or by_name.get(self.name)
+
+
+@dataclass(frozen=True)
+class VisiblePrompt(Entry):
+    """
+    One prompt in a caller's catalog.
+
+    :param prompt: Its file.
+    """
+
+    prompt: PromptFile
+
+
+@dataclass(frozen=True)
+class Domain:
+    """
+    A domain that a visible space declares.
+
+    :param id: What the caller's answers call it: its id in the space, or
+        ``space/id`` when several visible spaces declare the same id.
+    :param name: Its id in the space.
+    :param space: The address of the space.
+    :param description: What the domain covers; contexts are matched against
+        it.
+    """
+
+    id: str
+    name: str
+    space: str
+    description: str
+
+    @property
+    def key(self) -> str:
+        """``space/id``: the same for every caller, for records."""
+        return _key(self.space, self.name)
 
 
 class VisibleCatalog:
     """
-    What one caller sees of the kit layers, read as it is asked for.
-
-    Built per call and never kept: it holds what it read from disk, for one
-    caller. Looking up one kit does not scan the layers.
-
-    :param caller: Whose view this is.
-    :param configured: Every configured kit layer, base to overlay.
-    :param private: The caller's private layers (none or one).
-    :param source: How to find kits in a layer.
+    What one caller sees.
     """
 
     def __init__(
         self,
-        caller: Caller,
-        configured: Sequence[KitLayerConfig],
-        private: Sequence[KitLayerConfig],
-        source: KitSource,
+        spaces: Mapping[str, SpaceCatalog | SharedCatalog],
+        through: Mapping[str, Sequence[Through]] | None = None,
     ) -> None:
-        self.caller = caller
-        self._configured = tuple(configured)
-        self._private = tuple(private)
-        self._source = source
-        self._scans: dict[Path, Mapping[str, Versions]] = {}
-        self._rules: dict[Path, tuple[CatalogRules, list[str]]] = {}
-        self._tagged: dict[Path, tuple[str, ...] | None] = {}
-        #: The company-wide layers, base to overlay.
-        self.company = tuple(x for x in configured if x.company_wide)
-        #: The layers of the caller's own teams, in config order.
-        self.teams = tuple(x for x in configured if caller.is_member(x))
-        #: The configured layers the caller may see as a whole.
-        self.layers = tuple(x for x in configured if caller.sees(x))
-
-    @property
-    def configured(self) -> tuple[KitLayerConfig, ...]:
-        """Every configured kit layer, base to overlay, also those the
-        caller may not see. Use it for names and titles only."""
-        return self._configured
-
-    # -- reading layers ------------------------------------------------------
-
-    def _versions(self, layer: KitLayerConfig, name: str) -> Versions:
-        scanned = self._scans.get(layer.path)
-        if scanned is not None:
-            return scanned.get(name, {})
-        return self._source.scan_kit(layer.path, name)
-
-    def _scan(self, layer: KitLayerConfig) -> Mapping[str, Versions]:
-        if layer.path not in self._scans:
-            self._scans[layer.path] = self._source.scan(layer.path)
-        return self._scans[layer.path]
-
-    def _read_rules(
-        self, layer: KitLayerConfig
-    ) -> tuple[CatalogRules, list[str]]:
-        if layer.path not in self._rules:
-            self._rules[layer.path] = read_rules(
-                layer.path, layer=layer.name, company_wide=layer.company_wide
-            )
-        return self._rules[layer.path]
-
-    def rules(self, layer: KitLayerConfig) -> CatalogRules:
-        """Return the ``catalog.toml`` rules of a layer the caller sees."""
-        return self._read_rules(layer)[0]
-
-    def for_audience_of(self, layer: KitLayerConfig) -> VisibleCatalog:
         """
-        Return what the audience of *layer* sees.
-
-        That is everybody for a company-wide layer, and for a team's layer
-        somebody who is in that team and no other, whatever the caller of
-        this catalog sees besides. It shares what was read from disk.
+        :param spaces: What the caller sees of each space, by address.
+        :param through: The subscriptions that give a kit, by ``space/name``.
         """
-        if layer.role is None:
-            return self.for_everybody()
-        return self._for(Caller(None, frozenset({layer.role})))
-
-    def for_everybody(self) -> VisibleCatalog:
-        """Return what everybody sees: the company-wide kits only."""
-        return self._for(ANYBODY)
-
-    def _for(self, caller: Caller) -> VisibleCatalog:
-        view = VisibleCatalog(caller, self._configured, (), self._source)
-        view._scans, view._rules = self._scans, self._rules
-        view._tagged = self._tagged
-        return view
-
-    # -- looking kits up -----------------------------------------------------
-
-    def layer(self, name: str) -> KitLayerConfig | None:
-        """Return the configured layer *name* if the caller may see it."""
-        return next((x for x in self.layers if x.name == name), None)
-
-    def layer_at(self, root: Path) -> KitLayerConfig | None:
-        """Return the layer at *root* if the caller may see it as a whole,
-        their private layer included."""
-        return next(
-            (
-                x
-                for x in (*self.layers, *self._private)
-                if x.path.resolve() == root.resolve()
-            ),
-            None,
-        )
-
-    def hides(self, root: Path) -> bool:
-        """Return whether *root* is that of a layer the caller may not see."""
-        return any(
-            x.path.resolve() == root.resolve()
-            for x in self._configured
-            if not self.caller.sees(x)
-        )
-
-    def find(self, address: str) -> VisibleKit | None:
-        """
-        Return the kit at *address*, ``None`` when there is none to see.
-
-        :param address: ``name`` or ``team/name``.
-        """
-        parts = split_address(address)
-        if parts is None:
-            return None
-        team, name = parts
-        return self._bare(name) if team is None else self._of_team(team, name)
-
-    def _of_team(self, team: str, name: str) -> VisibleKit | None:
-        """Return the kit *name* of *team*, own or foreign."""
-        for candidate in self._team_kits(name):
-            if candidate.team == team:
-                held = self._bare(name)
-                if held is not None and held.team == team:
-                    return held
-                return candidate
-        return None
-
-    def _bare(self, name: str) -> VisibleKit | None:
-        """Return the kit the bare *name* belongs to."""
-        base = self._layered(name)
-        if base is not None:
-            return base
-        # What is merely offered never takes a bare name.
-        first = next(
-            (k for k in self._team_kits(name) if not k.foreign or k.followed),
-            None,
-        )
-        return None if first is None else replace(first, address=name)
-
-    def _layered(self, name: str) -> VisibleKit | None:
-        """Return the private or company-wide kit *name*."""
-        stack = (*self.company, *self._private)
-        for i in range(len(stack) - 1, -1, -1):
-            if versions := self._versions(stack[i], name):
-                return VisibleKit(
-                    name, name, stack[i], versions, stack[: i + 1]
-                )
-        return None
-
-    def _team_kits(self, name: str) -> Iterator[VisibleKit]:
-        """Yield the teams' kits called *name*, own teams first, each
-        addressed ``team/name``."""
-        for layer in self.teams:
-            if versions := self._versions(layer, name):
-                yield _team_kit(layer, name, versions)
-        for layer in self._foreign_layers:
-            if name in self._offered_here(layer):
-                kit = self._foreign_kit(layer, name)
-                if kit is not None:
-                    yield kit
-
-    # -- kits of other teams ------------------------------------------------
-
-    @cached_property
-    def _subscriptions(self) -> Mapping[str, frozenset[str]]:
-        """The majors the caller's teams subscribe to, by ``team/name``."""
-        found: dict[str, frozenset[str]] = {}
-        for team in self.teams:
-            for address, major in self.rules(team).subscribe.items():
-                found[address] = found.get(address, frozenset()) | {major}
-        return found
-
-    @cached_property
-    def _foreign_layers(self) -> tuple[KitLayerConfig, ...]:
-        """The other teams' layers the caller may see single kits of, in
-        config order."""
-        return tuple(
-            layer
-            for layer in self._configured
-            if not self.caller.sees(layer) and self._offered_here(layer)
-        )
-
-    def _offered_here(self, layer: KitLayerConfig) -> tuple[str, ...]:
-        """Return the names of the kits *layer* offers that the caller gets
-        to see: those subscribed to, or all for a browsing caller."""
-        prefix = f"{layer.name}/"
-        wanted = {a for a in self._subscriptions if a.startswith(prefix)}
-        if not (wanted or self.caller.browsing):
-            return ()
-        return tuple(
-            name
-            for name in self.rules(layer).offer
-            if self.caller.browsing or prefix + name in wanted
-        )
-
-    def _foreign_kit(
-        self, layer: KitLayerConfig, name: str
-    ) -> VisibleKit | None:
-        versions = self._healthy(layer, name)
-        majors = self._subscriptions.get(f"{layer.name}/{name}", frozenset())
-        followed = tuple(v for v in versions if v in majors)
-        if not self.caller.browsing:
-            versions = {v: versions[v] for v in followed}
-        if not versions:
-            return None
-        kit = _team_kit(layer, name, versions)
-        return replace(kit, foreign=True, followed=followed)
-
-    @cached_property
-    def offers(self) -> tuple[Offer, ...]:
-        """
-        What every team offers, in config order, whether or not the caller
-        sees it. For people only: an agent must not hear of an offer.
-        """
-        return tuple(
-            Offer(layer, name, since, self._healthy(layer, name))
-            for layer in self._configured
-            if layer.role is not None
-            for name, since in self.rules(layer).offer.items()
-        )
-
-    def subscribers(self, address: str) -> dict[str, str]:
-        """
-        Return the teams that subscribe to a kit.
-
-        :param address: The kit, ``team/name``.
-        :returns: The major each follows, by team id in config order.
-        """
-        return {
-            layer.name: major
-            for layer in self._configured
-            if layer.role is not None
-            and layer.name != address.partition("/")[0]
-            and (major := self.rules(layer).subscribe.get(address))
-        }
-
-    def _healthy(self, layer: KitLayerConfig, name: str) -> Versions:
-        """Return the majors that load. A broken one is the owning team's
-        to see and to fix, so for the others it does not exist."""
-        return {
-            version: path
-            for version, path in self._versions(layer, name).items()
-            if self._tags(path, name) is not None
-        }
-
-    def _tags(self, path: Path, name: str) -> tuple[str, ...] | None:
-        """Return the domain tags of the major at *path*, ``None`` for one
-        that does not load."""
-        if path not in self._tagged:
-            self._tagged[path] = self._source.tags(path, name)
-        return self._tagged[path]
-
-    # -- the whole catalog ---------------------------------------------------
+        self.spaces = spaces
+        self._through = through or {}
 
     @cached_property
     def kits(self) -> tuple[VisibleKit, ...]:
-        """Every visible kit once, sorted by name, the holder of the bare
-        name first."""
-        names: set[str] = set()
-        for layer in (*self.company, *self.teams, *self._private):
-            names.update(self._scan(layer))
-        for layer in self._foreign_layers:
-            names.update(self._offered_here(layer))
-        found: list[VisibleKit] = []
-        for name in sorted(names):
-            held = self._bare(name)
-            if held is not None:
-                found.append(held)
-            found.extend(
-                k
-                for k in self._team_kits(name)
-                if held is None or k.team != held.team
+        """The visible kits, sorted by name; broken ones as well."""
+        addresses = _addresses((s, c.kits) for s, c in self.spaces.items())
+        return tuple(
+            VisibleKit(
+                name,
+                space,
+                address,
+                content.kits[name],
+                name in content.mandatory,
+                tuple(self._through.get(_key(space, name), ())),
             )
-        return tuple(found)
+            for name, space, address in addresses
+            for content in (self.spaces[space],)
+        )
 
     @cached_property
-    def by_key(self) -> Mapping[str, VisibleKit]:
-        """The visible kits by :attr:`VisibleKit.key`."""
-        return {kit.key: kit for kit in self.kits}
-
-    @property
-    def domain_layers(self) -> tuple[KitLayerConfig, ...]:
-        """
-        The layers whose domains all count for the caller, lowest first:
-        those the caller sees as a whole and the private one. More come with
-        other teams' kits, see :attr:`foreign_domains`.
-        """
-        return (*self.layers, *self._private)
+    def prompts(self) -> tuple[VisiblePrompt, ...]:
+        """The visible prompts, sorted by name; broken ones as well."""
+        addresses = _addresses((s, c.prompts) for s, c in self.spaces.items())
+        return tuple(
+            VisiblePrompt(
+                name, space, address, self.spaces[space].prompts[name]
+            )
+            for name, space, address in addresses
+        )
 
     @cached_property
-    def foreign_domains(self) -> Mapping[str, str]:
-        """
-        The domains that come with kits of other teams, id to description.
-
-        Only the ids those kits are tagged with, without those a layer of
-        :attr:`domain_layers` declares: a team neither gives another team's
-        domains a new meaning nor shows it all of its own. Of several teams
-        that declare an id, the first in config order counts.
-        """
-        declared = {
-            domain_id
-            for layer in self.domain_layers
-            for domain_id in self.rules(layer).domains
+    def domains(self) -> dict[str, Domain]:
+        """The domains of the visible spaces, by ``space/id``."""
+        return {
+            _key(space, name): Domain(
+                address,
+                name,
+                space,
+                self.spaces[space].domains[name],
+            )
+            for name, space, address in _addresses(
+                (s, c.domains) for s, c in self.spaces.items()
+            )
         }
-        found: dict[str, str] = {}
-        for layer in self._foreign_layers:
-            tags = {
-                tag
-                for name in self._offered_here(layer)
-                if (kit := self._foreign_kit(layer, name)) is not None
-                for path in kit.versions.values()
-                for tag in self._tags(path, name) or ()
-            }
-            for domain_id, description in self.rules(layer).domains.items():
-                if domain_id in tags - declared:
-                    found.setdefault(domain_id, description)
-        return found
 
-    @property
-    def problems(self) -> list[str]:
-        """What is wrong with the ``catalog.toml`` files, for the layers
-        the caller sees as a whole only."""
-        found: list[str] = []
-        for layer in (*self.layers, *self._private):
-            found.extend(self.problems_of(layer))
-        return found
+    def domains_of(self, kit: VisibleKit, version: str) -> tuple[Domain, ...]:
+        """Return what a major of *kit* is made for, as its own space declares
+        it; tags that are not declared there do not count."""
+        keys = (_key(kit.space, tag) for tag in kit.kit.index(version).domains)
+        return tuple(self.domains[key] for key in keys if key in self.domains)
 
-    def problems_of(self, layer: KitLayerConfig) -> list[str]:
-        """Return what is wrong with the ``catalog.toml`` of one layer the
-        caller sees as a whole."""
-        found = list(self._read_rules(layer)[1])
-        rules = self.rules(layer)
-        where = f"{CATALOG_FILENAME} of layer {layer.name!r}"
-        found.extend(
-            f"{where} offers {name!r}, but the layer has no such kit"
-            for name in rules.offer
-            if not self._versions(layer, name)
+    def find_kit(self, address: str) -> VisibleKit | None:
+        """
+        Return the kit at *address*, ``None`` when there is none to see.
+
+        :param address: ``name`` or ``space/name``.
+        :raises AmbiguousNameError: For the bare name of several kits.
+        """
+        return _find(self._kits_by_address, address)
+
+    def find_prompt(self, address: str) -> VisiblePrompt | None:
+        """Return the prompt at *address*, like :meth:`find_kit`."""
+        return _find(self._prompts_by_address, address)
+
+    def ambiguous(self, names: Iterable[str]) -> dict[str, tuple[str, ...]]:
+        """Return those *names* that several kits have, with the addresses to
+        use instead."""
+        found = {name: self._kits_by_address.get(name, []) for name in names}
+        return {
+            name: tuple(kit.key for kit in kits)
+            for name, kits in found.items()
+            if len(kits) > 1
+        }
+
+    @cached_property
+    def _kits_by_address(self) -> dict[str, list[VisibleKit]]:
+        return _by_address(self.kits)
+
+    @cached_property
+    def _prompts_by_address(self) -> dict[str, list[VisiblePrompt]]:
+        return _by_address(self.prompts)
+
+
+def _key(space: str, name: str) -> str:
+    return f"{space}/{name}" if space else name
+
+
+def _addresses(
+    spaces: Iterable[tuple[str, Iterable[str]]],
+) -> list[tuple[str, str, str]]:
+    """Return ``(name, space, address)`` for all names, sorted."""
+    holders: dict[str, list[str]] = defaultdict(list)
+    for space, names in spaces:
+        for name in names:
+            holders[name].append(space)
+    return [
+        (name, space, name if len(holders[name]) == 1 else _key(space, name))
+        for name in sorted(holders)
+        for space in sorted(holders[name])
+    ]
+
+
+def _by_address[E: Entry](entries: Iterable[E]) -> dict[str, list[E]]:
+    found: dict[str, list[E]] = defaultdict(list)
+    for entry in entries:
+        found[entry.name].append(entry)
+        if entry.key != entry.name:
+            found[entry.key].append(entry)
+    return dict(found)
+
+
+def _find[E: Entry](
+    by_address: Mapping[str, list[E]], address: str
+) -> E | None:
+    found = by_address.get(address, [])
+    if len(found) > 1:
+        raise AmbiguousNameError(address, [entry.key for entry in found])
+    return found[0] if found else None
+
+
+def visible_catalog() -> VisibleCatalog:
+    """
+    Return what the caller of the request sees; nothing outside a request.
+    """
+    principal = current_principal()
+    if principal is None:
+        return VisibleCatalog({})
+    with reading(get_settings().database_path) as session:
+        spaces = readable_spaces(session, principal)
+        own = catalogs(session, spaces)
+        others, through = _subscribed(session, spaces)
+        return VisibleCatalog({**others, **own}, through)
+
+
+def _subscribed(
+    session: Session, spaces: Sequence[Space]
+) -> tuple[dict[str, SharedCatalog], dict[str, list[Through]]]:
+    """
+    Return what some spaces get from others through their subscriptions.
+
+    A space that is among *spaces* itself is left out: whoever reads it has
+    all of it. So is one that gives nothing (any more).
+
+    :returns: ``(kits by space, subscriptions by space/name)``.
+    """
+    subscribers = {space.id: space.slug for space in spaces}
+    by_provider: dict[str, list[Subscription]] = defaultdict(list)
+    for subscription in session.scalars(
+        select(Subscription).where(
+            Subscription.space_id.in_(subscribers),
+            Subscription.provider.not_in(subscribers.values()),
         )
-        found.extend(
-            f"{where} subscribes to {address!r}, which is its own kit"
-            for address in rules.subscribe
-            if address.partition("/")[0] == layer.name
+    ):
+        by_provider[subscription.provider].append(subscription)
+    providers = session.scalars(
+        select(Space).where(Space.slug.in_(by_provider))
+    ).all()
+
+    shared: dict[str, SharedCatalog] = {}
+    through: dict[str, list[Through]] = defaultdict(list)
+    for provider, catalog in catalogs(session, providers).items():
+        taken: dict[str, set[str] | None] = {}
+        for name in catalog.offered:
+            ways = [
+                Through(subscribers[s.space_id], s.kits.get(name))
+                for s in by_provider[provider]
+                if s.takes(name)
+                and s.kits.get(name) in (None, *catalog.kits[name].majors)
+            ]
+            if ways:
+                held = {way.held for way in ways}
+                taken[name] = None if None in held else {v for v in held if v}
+                through[_key(provider, name)] = sorted(
+                    ways, key=lambda way: way.space
+                )
+        if taken:
+            shared[provider] = catalog.shared(taken)
+    return shared, dict(through)
+
+
+@dataclass(frozen=True)
+class SpaceOffer:
+    """
+    What one space offers to all others.
+
+    :param space: The address of the space.
+    :param space_name: Its name.
+    :param catalog: The offered kits and nothing else of the space.
+    :param since: The day of each offer by kit, ``None`` for one that is
+        offered with all others.
+    """
+
+    space: str
+    space_name: str
+    catalog: VisibleCatalog
+    since: Mapping[str, date | None]
+
+
+def space_offers(
+    session: Session, only: Iterable[str] | None = None
+) -> dict[str, SpaceOffer]:
+    """
+    Return what spaces offer, by address; those that offer nothing are left
+    out, exactly like those that do not exist.
+
+    For people only. The caller of this must make sure that no agent gets any
+    of it (:func:`app.authz.require_person`).
+
+    :param only: The spaces to look at; ``None`` for all.
+    """
+    query = select(Space).order_by(Space.slug)
+    if only is not None:
+        query = query.where(Space.slug.in_([*only]))
+    spaces = {space.slug: space for space in session.scalars(query)}
+    return {
+        slug: SpaceOffer(
+            space=slug,
+            space_name=spaces[slug].name,
+            catalog=VisibleCatalog(
+                {slug: catalog.shared(dict.fromkeys(catalog.offered))}
+            ),
+            since=catalog.offered,
         )
-        return found
+        for slug, catalog in catalogs(session, [*spaces.values()]).items()
+        if catalog.offered
+    }
 
 
-def _team_kit(
-    layer: KitLayerConfig, name: str, versions: Versions
-) -> VisibleKit:
-    return VisibleKit(name, f"{layer.name}/{name}", layer, versions, (layer,))
+def offered_catalog(space: str) -> VisibleCatalog:
+    """
+    Return the kits that a space offers, to read them before subscribing.
+
+    For people only, like :func:`space_offers`.
+    """
+    with reading(get_settings().database_path) as session:
+        offer = space_offers(session, [space]).get(space)
+    return offer.catalog if offer else VisibleCatalog({})
+
+
+def folder_catalog(path: Path) -> VisibleCatalog:
+    """
+    Return a catalog of everything in a plain folder.
+
+    The tools for kit authors use it: a folder has no space, so its kits have
+    bare names only.
+    """
+    return VisibleCatalog(
+        {"": SpaceCatalog([SourceCatalog(folder_files(path))])}
+    )
 
 
 __all__ = [
-    "ANYBODY",
-    "Caller",
-    "KitSource",
-    "Offer",
-    "Relation",
+    "Domain",
+    "SpaceOffer",
+    "Through",
     "VisibleCatalog",
     "VisibleKit",
-    "as_caller",
-    "browsing_view",
-    "shared_view",
-    "split_address",
+    "VisiblePrompt",
+    "folder_catalog",
+    "offered_catalog",
+    "space_offers",
+    "visible_catalog",
 ]

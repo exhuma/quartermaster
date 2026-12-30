@@ -5,9 +5,10 @@ import { errorMessage } from '@/api'
 import CopyButton from '@/components/CopyButton.vue'
 import MarkdownView from '@/components/MarkdownView.vue'
 import { usePrompts } from '@/composables/usePrompts'
+import { spaceName } from '@/composables/useSpaces'
 import type { PromptDetail } from '@/types/prompt'
 
-const props = defineProps<{ name: string; isPrivate: boolean }>()
+const props = defineProps<{ space: string; name: string }>()
 
 const { fetchPrompt } = usePrompts()
 
@@ -16,8 +17,7 @@ const error = ref('')
 
 onMounted(async () => {
   try {
-    const loaded = await fetchPrompt(props.name, props.isPrivate)
-    prompt.value = { ...loaded, private: props.isPrivate }
+    prompt.value = await fetchPrompt(props)
   } catch (err) {
     error.value = errorMessage(err)
   }
@@ -32,6 +32,14 @@ onMounted(async () => {
       <div class="title">
         <h1>{{ prompt.title || prompt.name }}</h1>
         <p class="text-medium-emphasis">{{ prompt.description }}</p>
+        <p class="mt-2">
+          From
+          <router-link
+            :to="{ name: 'space', params: { slug: space } }"
+            class="text-primary"
+            >{{ spaceName(space) }}</router-link
+          >.
+        </p>
       </div>
       <CopyButton :text="prompt.body" />
     </header>

@@ -1,8 +1,9 @@
 // Central HTTP client (module-vue-vuetify). All API calls go through here.
 // Vanilla fetch — no axios. Sends the vendor media type the server's strict
 // content negotiation requires on both Accept and Content-Type.
-
-import { apiBaseUrl } from '@/config'
+//
+// The browser is signed in with a session cookie that scripts cannot read. It
+// goes along with every request by itself, so no token appears here.
 
 export const VENDOR_MEDIA_TYPE = 'application/vnd.instructions+json; v=1'
 
@@ -23,20 +24,6 @@ export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-// Authentication seam. The default reads a token from localStorage; the
-// OIDC bootstrap (main.ts) replaces it with an oidc-client-ts-backed one.
-export interface TokenProvider {
-  getToken(): string | null | Promise<string | null>
-}
-
-let tokenProvider: TokenProvider = {
-  getToken: () => localStorage.getItem('access_token'),
-}
-
-export function setTokenProvider(provider: TokenProvider): void {
-  tokenProvider = provider
-}
-
 let unauthorizedHandler: () => void = () => {}
 
 export function setUnauthorizedHandler(handler: () => void): void {
@@ -44,22 +31,32 @@ export function setUnauthorizedHandler(handler: () => void): void {
 }
 
 // Symmetric to the unauthorized handler: invoked on every successful response.
-// The OIDC bootstrap uses it to reset the re-authentication loop guard.
+// It resets the re-authentication loop guard.
 let authSuccessHandler: () => void = () => {}
 
 export function setAuthSuccessHandler(handler: () => void): void {
   authSuccessHandler = handler
 }
 
+export interface RequestOptions {
+  /**
+   * Whether the answer says something about the session (the default). The
+   * calls that check or end the session opt out.
+   */
+  trackAuth?: boolean
+}
+
 async function request<T>(
   method: string,
   path: string,
-  body?: unknown
+  body?: unknown,
+  { trackAuth = true }: RequestOptions = {}
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: VENDOR_MEDIA_TYPE }
-  const token = await tokenProvider.getToken()
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
+  if (method !== 'GET') {
+    // The server only accepts changes with this header. A form on another
+    // website cannot send it.
+    headers['X-CSRF-Protection'] = '1'
   }
   const init: RequestInit = { method, headers }
   if (body !== undefined) {
@@ -67,23 +64,30 @@ async function request<T>(
     init.body = JSON.stringify(body)
   }
 
-  const response = await fetch(`${apiBaseUrl}${path}`, init)
+  const response = await fetch(path, init)
 
-  if (response.status === 401) {
+  if (trackAuth && response.status === 401) {
     unauthorizedHandler()
-  } else if (response.ok) {
+  } else if (trackAuth && response.ok) {
     authSuccessHandler()
   }
 
   const data = await parseBody(response)
   if (!response.ok) {
-    const detail =
-      data && typeof data === 'object' && 'detail' in data
-        ? String((data as { detail: unknown }).detail)
-        : undefined
-    throw new ApiError(response.status, data, detail)
+    throw new ApiError(response.status, data, errorText(data))
   }
   return data as T
+}
+
+/** The text of an error: `detail`, or `message` from the routes of /auth. */
+function errorText(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object') return undefined
+  const { detail, message } = data as { detail?: unknown; message?: unknown }
+  // A list of wrong fields, when a request does not match the schema.
+  const text = Array.isArray(detail)
+    ? detail.map(({ loc, msg }) => `${loc?.at(-1)}: ${msg}`).join('. ')
+    : (detail ?? message)
+  return text === undefined ? undefined : String(text)
 }
 
 async function parseBody(response: Response): Promise<unknown> {
@@ -102,8 +106,10 @@ async function parseBody(response: Response): Promise<unknown> {
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>('GET', path),
-  post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
+  get: <T>(path: string, options?: RequestOptions) =>
+    request<T>('GET', path, undefined, options),
+  post: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    request<T>('POST', path, body, options),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
   delete: <T>(path: string) => request<T>('DELETE', path),
 }

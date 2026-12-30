@@ -13,7 +13,7 @@ UI.
 
 To write kits or prompts, you do not need the source code.
 See [Authoring kits](../user/authoring-kits.md) and
-[The prompts catalog](../user/prompts-catalog.md).
+[Prompts](../user/prompts-catalog.md).
 
 ```{toctree}
 :hidden:

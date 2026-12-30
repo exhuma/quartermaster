@@ -5,7 +5,7 @@ Non-browser clients (coding agents, scripts) must register their
 User-Agent before using the API or MCP endpoint, so each client can be
 uniquely identified. This is an *identification* aid, not a strong
 security gate — the registry is a small JSON file written atomically via
-the shared kit writer.
+a temporary file.
 
 Record shape: ``{"id": <hash>, "user_agent": <str>, "label": <str>}``.
 The id is a stable short hash of the User-Agent, so re-registering the
@@ -16,10 +16,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
-from app.storage.kit_writes import atomic_write_text
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Replace the file at *path* in one step."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def client_id(user_agent: str) -> str:
@@ -80,7 +93,7 @@ def register(path: Path, user_agent: str, label: str = "") -> dict[str, Any]:
     else:
         record = {"id": cid, "user_agent": user_agent, "label": label}
         clients.append(record)
-    atomic_write_text(path, json.dumps(clients, indent=2) + "\n")
+    _atomic_write_text(path, json.dumps(clients, indent=2) + "\n")
     return record
 
 
@@ -94,4 +107,4 @@ def unregister(path: Path, client_id_value: str) -> None:
     clients = load_clients(path)
     remaining = [c for c in clients if c.get("id") != client_id_value]
     if len(remaining) != len(clients):
-        atomic_write_text(path, json.dumps(remaining, indent=2) + "\n")
+        _atomic_write_text(path, json.dumps(remaining, indent=2) + "\n")

@@ -1,19 +1,14 @@
-// Canonical TypeScript types for the prompts catalog, the sibling of the
-// kits catalog (module-vue-vuetify: business-object-typing). A prompt is a
-// single unversioned Markdown file — no sections, no versions, no
-// applicability manifest, unlike a kit.
+// Canonical TypeScript types for prompts, the sibling of kits
+// (module-vue-vuetify: business-object-typing). A prompt is a single
+// unversioned Markdown file: no sections and no versions, unlike a kit.
 
-export interface PromptInfo {
-  name: string
-  // Visible only to its owner.
-  private: boolean
+import type { EntryName } from './kit'
+
+export interface PromptInfo extends EntryName {
   title: string
   description: string
-  source_layer: string | null
-  // Set when the prompt file is malformed: listed but flagged so it can be
-  // surfaced and fixed (see app/prompt_catalog.py list_all_prompts).
-  broken?: boolean
-  error?: string | null
+  /** Why it cannot be served; null for a prompt that can. */
+  error: string | null
 }
 
 export interface PromptDetail extends PromptInfo {

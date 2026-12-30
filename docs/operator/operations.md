@@ -16,9 +16,12 @@ It needs no database server.
   The examples use Traefik.
 - An OpenID Connect provider, for example Keycloak or Microsoft Entra ID.
   Follow [Authentication](authentication.md) to register Quartermaster there.
-- A kit catalog: a folder with [kits](../user/authoring-kits.md).
-  The image contains no kits.
-  You can start with an empty folder.
+
+The image contains no kits.
+After the start, people create [spaces](../user/spaces.md) in the web UI and add
+the git repositories or folders with their kits.
+If all users share one folder, [`QM_KITS_ROOT`](sources.md#one-folder-for-everybody)
+does this at the start.
 
 For a test without a provider and a proxy, see
 [Running without authentication](#running-without-authentication-trusted-environments-only).
@@ -41,38 +44,28 @@ docker pull ghcr.io/exhuma/quartermaster:alpha
 In production, use a version instead of a channel.
 Then the server changes only when you change the tag.
 
-## Prepare the folders
+## What the server keeps
 
-The container keeps its state in `/data`.
-It reads the kit catalog from `/data/kits`.
+The container keeps everything in `/data`:
 
 | Path in the container | Content |
 | --- | --- |
-| `/data/kits` | The kit catalog |
-| `/data/private-kits` | Private kits of the users |
-| `/data/private-prompts` | Private prompts of the users |
+| `/data/quartermaster.db` | Users, sessions, app tokens, and spaces with the files of their sources |
 | `/data/client_registry.json` | Registered API clients |
-| `/data/app_tokens.json` | App tokens, as hashes |
 | `/data/metrics.db` | Figures of the *Metrics* page |
 
-:::{important}
-Mount `/data` and `/data/kits` separately.
-If you mount only `/data`, Docker puts an anonymous volume at `/data/kits`.
-Kits in that volume are lost when you replace the container.
-:::
-
-The server runs as the user with the number 1001.
-Give this user the catalog folder, because the server writes the lists of the
-*Teams* page into it:
+Mount a volume at `/data`.
+A named Docker volume gets the correct owner by itself.
+For a folder of the host, give it to the user with the number 1001, because the
+server runs as this user:
 
 ```bash
-sudo mkdir -p /srv/kit-catalog
-sudo chown -R 1001:1001 /srv/kit-catalog
+sudo mkdir -p /srv/quartermaster
+sudo chown -R 1001:1001 /srv/quartermaster
 ```
 
-A named Docker volume for `/data` gets the correct owner by itself.
-Private kits are plain files: every person who can read the volume can read
-them.
+The server keeps the text of the kits in memory too, up to 256 MB of it.
+It reads the text again from the database after a restart.
 
 ## Start the server with Compose and Traefik
 
@@ -92,7 +85,6 @@ This example needs a Traefik v3 proxy on the same host with:
        env_file: .env
        volumes:
          - qm-data:/data
-         - /srv/kit-catalog:/data/kits
        networks:
          - traefik-proxy
        labels:
@@ -118,35 +110,65 @@ This example needs a Traefik v3 proxy on the same host with:
    QM_RESOURCE_BASE_URL=https://qm.example.com
    QM_OIDC_ISSUER=https://auth.example.com/realms/company
    QM_OIDC_AUDIENCE=quartermaster
+   QM_OIDC_CLIENT_ID=quartermaster-web
+   QM_OIDC_CLIENT_SECRET=<client-secret>
+   QM_ENCRYPTION_KEY=<encryption-key>
    QM_MCP_CLIENT_ID=quartermaster-cli
-   QM_PRIVATE_KITS_ROOT=/data/private-kits
-   QM_PRIVATE_PROMPTS_ROOT=/data/private-prompts
    ```
 
 3. Replace the names in both files with your own.
+   `openssl rand -base64 32 | tr '+/' '-_'` creates the encryption key.
+   [Authentication](authentication.md) has the steps for the other values.
 4. Start the server:
 
    ```bash
    docker compose up -d
    ```
 
-:::{important}
-Do not lose the two `QM_PRIVATE_…` settings.
-Without them, private kits and prompts lie inside the container.
-They are lost when you replace it.
-:::
-
 ### Rules for the proxy
 
 - Do not add a sign-in at the proxy.
   Quartermaster does the sign-in itself, and agents cannot pass a second one.
-- Send `X-Forwarded-Proto: https` to the container.
-  Traefik does this by default.
+- Use HTTPS.
+  Browsers accept the session cookie over plain HTTP only from `localhost`.
+- Pass the `Host` header on unchanged, and send `X-Forwarded-Proto: https` to
+  the container.
+  Traefik does both by default.
+  Otherwise the provider refuses the redirect address of the sign-in, or the
+  server refuses every change in the web UI.
+- Allow requests of 30 seconds and bodies of 16 MB for `/api/runner/`, if you use
+  [runners on other machines](sources.md#a-runner-on-another-machine).
+- If the server is reachable from the internet,
+  [limit the calls of the sign-in](#limit-the-calls-of-the-sign-in).
 - Do not publish port 8000 of the container in an untrusted network.
   The container trusts the `X-Forwarded-*` headers of every sender.
 - Run one container for each `/data` volume.
-  The server keeps conversations in memory, and its state files are made for
-  one process.
+  The server keeps conversations in memory.
+
+### Limit the calls of the sign-in
+
+Everybody can call `/auth/login`, and each call stores a small record for ten
+minutes.
+These labels for Traefik allow one address 10 calls in a minute:
+
+```yaml
+      - traefik.http.routers.quartermaster-login.rule=Host(`qm.example.com`) && Path(`/auth/login`)
+      - traefik.http.routers.quartermaster-login.entrypoints=websecure
+      - traefik.http.routers.quartermaster-login.tls=true
+      - traefik.http.routers.quartermaster-login.tls.certresolver=letsencrypt
+      - traefik.http.routers.quartermaster-login.middlewares=quartermaster-login
+      - traefik.http.middlewares.quartermaster-login.ratelimit.average=10
+      - traefik.http.middlewares.quartermaster-login.ratelimit.period=1m
+      - traefik.http.middlewares.quartermaster-login.ratelimit.burst=10
+```
+
+**Check:** the last of these calls answers 429:
+
+```bash
+for i in $(seq 15); do
+  curl -s -o /dev/null -w '%{http_code}\n' https://qm.example.com/auth/login
+done
+```
 
 ### What is public
 
@@ -157,7 +179,8 @@ These addresses work without a sign-in:
 | `/` | Web UI, without any kits before the sign-in |
 | `/docs/` | This documentation |
 | `/api/docs`, `/api/openapi.json` | Description of the REST API |
-| `/config.js`, `/changelog.json` | Public settings and release notes |
+| `/auth/` | Sign-in of the web UI |
+| `/changelog.json` | Release notes |
 | `/.well-known/oauth-*` | Discovery documents for MCP clients |
 | `/livez`, `/health`, `/readyz`, `/healthz` | [Health checks](#check-the-health) |
 
@@ -166,7 +189,8 @@ These addresses need a sign-in:
 | Address | Content | Sign-in |
 | --- | --- | --- |
 | `/kits/mcp` | MCP server | Access token or app token |
-| `/api/` | REST API | Access token or app token |
+| `/api/` | REST API | Session of the web UI, access token or app token |
+| `/api/runner/` | [Runners](sources.md) get work and deliver files | Token of the runner |
 | `/metrics` | Prometheus metrics, if switched on | App token |
 
 The page at `/api/docs` loads its scripts from `cdn.jsdelivr.net`.
@@ -174,7 +198,7 @@ If you do not want public documentation, block `/docs/`, `/api/docs` and
 `/api/openapi.json` at the proxy.
 
 REST clients other than browsers must also register their User-Agent.
-This applies to `/api/` only.
+This applies to `/api/` only, and not to runners.
 *Connect → REST API* in the web UI has the steps.
 
 ## Check the installation
@@ -187,37 +211,42 @@ This applies to `/api/` only.
 
    The answer contains `"probe":"healthz","status":"ok"`.
 2. Open `https://qm.example.com` in a browser and sign in.
-   The *Kits* page lists your kits.
-3. Open *Connect* and connect an agent.
-   Ask it to call `resolve_kits` for a task from your catalog.
-   The answer names your kits.
+   The *Kits* page tells you that you are in no space yet.
+3. [Create a space](../user/spaces.md#create-a-space) and
+   [add a source](../user/spaces.md#add-a-source).
+   The page of the space then shows its kits.
+   Open *Connect* and connect an agent.
+   Ask it to call `resolve_kits` for a task that fits your kits.
+   The answer names them.
 4. Create an app token under *Connect → App tokens*.
    Run `docker compose up -d --force-recreate` and reload the page.
    The token is still in the list.
 
-Then [create the roles](teams.md).
-Without the admin role, nobody can choose the kits that are mandatory for
-everybody.
+Then [create the roles](roles.md), and decide
+[what sources can read](sources.md#the-built-in-runner).
+Without more settings, everybody who is signed in can create a space and let the
+server read from every server that it can reach.
 
 ### Check the health
 
 | Address | Question | Bad result |
 | --- | --- | --- |
 | `/livez`, `/health` | Does the process run? | No answer |
-| `/readyz` | Do the kit folders exist? | 503 |
+| `/readyz` | Does the database answer? | 503 |
 | `/healthz` | Do all parts work? | 503, or `degraded` |
 
 - Use `/readyz` for a load balancer and `/healthz` for monitoring.
-- `/healthz` answers 503 if a kit folder is missing.
+- `/healthz` answers 503 if the database does not answer.
 - `/healthz` answers 200 with `"status":"degraded"` if the identity provider is
   not reachable or the export of metrics fails.
-- An empty kit catalog is not an error.
+- A server without kits is not an error.
 - With `QM_AUTH_DISABLED=true`, `/healthz` is always `degraded`.
 
 ## Upgrade
 
-The container has no migration step.
-It reads the state in `/data` as it is.
+The server updates its database at the start.
+There is no separate migration step, but an older release may not be able to read
+the updated database.
 
 1. Read [Upgrading](../upgrading.md) for all releases between your version and
    the target version.
@@ -229,8 +258,16 @@ It reads the state in `/data` as it is.
      tar czf /backup/qm-data.tar.gz -C /data .
    ```
 
+   `tar tzf qm-data.tar.gz` must list the files of the server.
+   If it lists only `./`, your volume has another name, and Docker made a new,
+   empty one: find yours with `docker volume ls`.
+
    Stop the server first, because a copy of a database in use can be damaged.
-   Back up the kit catalog in the same way if it is not in version control.
+   Keep `QM_ENCRYPTION_KEY` in another place than the backup.
+   Without the key, the secrets in the database are lost.
+   With the key, whoever has the backup can read them.
+   Back up the folders that sources read in the same way, if they are not in
+   version control.
 3. Change the settings that the upgrade guide names.
 4. Set the new version in `compose.yaml` and start the server:
 
@@ -243,7 +280,7 @@ It reads the state in `/data` as it is.
 
 :::{danger}
 Do not use `docker compose down -v` for an upgrade.
-It deletes the volume with the private kits and the app tokens.
+It deletes the volume with the users, the spaces and the app tokens.
 :::
 
 To go back, stop the server, set the old version, restore the backup and start
@@ -257,22 +294,6 @@ docker compose up -d
 ```
 
 ## Optional functions
-
-### Several kit folders and teams
-
-To serve kits from several folders, see [Kit layers](kit-layers.md).
-To give teams their own kits, see [Roles and teams](teams.md).
-Mount every folder that the layers file names.
-
-### A shared prompts catalog
-
-For a [prompts catalog](../user/prompts-catalog.md) that all users share:
-
-1. Put the prompts into a folder and mount it, for example at `/data/prompts`.
-2. Set `QM_PROMPTS_ROOT=/data/prompts`.
-3. Create the container again.
-
-**Check:** the *Prompts* page of the web UI lists the shared prompts.
 
 ### Let agents request kits
 
@@ -436,8 +457,7 @@ If you use an external LLM, the server sends the context to it.
 
 ### Use another embedding model
 
-1. Mount a writable folder outside `/data/kits`, for example at
-   `/data/embeddings`.
+1. Choose a folder that the server can write to, for example `/data/embeddings`.
 2. Set `QM_EMBEDDINGS_CACHE_DIR` to this folder.
 3. Set `QM_EMBEDDINGS_MODEL` to a model that
    [FastEmbed supports](https://qdrant.github.io/fastembed/examples/Supported_Models/).
@@ -499,7 +519,8 @@ handlers = ["console"]
 4. Create the container again.
 
 Each line has the keys `ts`, `level`, `logger`, `cid` and `message`.
-Errors also have `exc`.
+Errors also have `exc`, and messages about the sign-in have `attributes`, for
+example `turnstile.reason`.
 `cid` identifies the request.
 The server returns the same value in the header `X-Correlation-ID`.
 The access log lines of the web server stay plain text.
@@ -525,7 +546,8 @@ To send the logs to an OpenTelemetry collector, see
 
 :::{danger}
 Do not set `QM_AUTH_DISABLED=true` on a server that other people can reach.
-Every person who reaches the port can read, change and delete all kits.
+Every person who reaches the port can read all kits, and change and delete all
+spaces.
 :::
 
 For a test on your own computer, you can run the server without an identity
@@ -534,20 +556,26 @@ provider:
 ```bash
 docker run -d --name quartermaster -p 127.0.0.1:8000:8000 \
   -e QM_AUTH_DISABLED=true \
+  -e QM_ENCRYPTION_KEY="$(openssl rand -base64 32 | tr '+/' '-_')" \
   -e QM_RESOURCE_BASE_URL=http://localhost:8000 \
-  -e QM_PRIVATE_KITS_ROOT=/data/private-kits \
-  -e QM_PRIVATE_PROMPTS_ROOT=/data/private-prompts \
   -v qm-data:/data \
-  -v /srv/kit-catalog:/data/kits \
   ghcr.io/exhuma/quartermaster:alpha
 ```
 
-- Every request comes from one local user with all roles and all teams.
+- Every request comes from one local user, who is an admin.
+  This user sees the spaces that they created.
 - The web UI opens without a sign-in.
+- Agents cannot change anything, as on a server with sign-in.
+- The server answers only under `localhost`, `127.0.0.1` and the host name in
+  `QM_RESOURCE_BASE_URL`.
+  Under any other name it answers 403.
+- `QM_ENCRYPTION_KEY` is required here, too.
 - The log shows the warning `AUTH DISABLED` at startup.
 
 **Check:** open `http://localhost:8000`.
 The *Kits* page opens at once.
+To add kits from a folder of your computer, see
+[Kits from a folder](sources.md#kits-from-a-folder).
 
 ## Troubleshooting
 
@@ -557,17 +585,19 @@ Look at the logs first: `docker compose logs quartermaster`.
 
 The last lines of the log name the setting or the file.
 
-`resource_base_url`, `QM_OIDC_ISSUER` or `QM_OIDC_AUDIENCE` in the message
+`resource_base_url`, `QM_OIDC_…` or `QM_ENCRYPTION_KEY` in the message
 : Cause: a [required setting](configuration.md#required-settings) is missing.
   Check: `docker compose config` shows the values that the container gets.
 
-The message names `QM_KIT_LAYERS_FILE`, or a layer
-: Cause: the layers file has an error.
-  Check: compare the file with [Kit layers](kit-layers.md).
+`Remove these settings, which no longer exist`
+: Cause: settings of an earlier release are still there.
+  Check: remove those that the message lists, and follow
+  [Upgrading](../upgrading.md).
 
-The message says that the folder of a layer does not exist
-: Cause: the catalog is not mounted, or its path is wrong.
-  Check: the volumes in `docker-compose.yml` contain the folder.
+The message names `QM_RUNNER_CONFIG`
+: Cause: the configuration of the runner has an error, or the file is not
+  mounted.
+  Check: compare the file with [Sources and runners](sources.md#the-built-in-runner).
 
 A number setting in the message
 : Cause: the value is empty or is not a number.
@@ -576,25 +606,36 @@ A number setting in the message
 ### Users cannot sign in, or get status 401 or 503
 
 The provider shows an error for the redirect URI
-: Cause: `QM_RESOURCE_BASE_URL` is not the address in the browser, or the
-  provider does not know the redirect URI.
-  Check: the provider allows `https://qm.example.com/auth/callback`.
+: Cause: the provider does not know the redirect URI, or the proxy changes the
+  `Host` header or does not send `X-Forwarded-Proto`.
+  Check: the provider allows `https://qm.example.com/auth/callback`, and the
+  address in its error message is the same.
 
-`Invalid token issuer`
-: Cause: `QM_OIDC_ISSUER` differs from the issuer in the token.
-  Check: compare it with `issuer` in the discovery document of the provider.
+`Sign-in failed`
+: Cause: the provider or the server refused the sign-in.
+  Check: the log has the message `Sign-in failed` with the reason.
 
-`Invalid token audience`
-: Cause: the token is not for Quartermaster.
-  Check: the claim `aud` of the token contains the value of
-  `QM_OIDC_AUDIENCE`.
+The web UI asks for a sign-in again and again
+: Cause: the browser does not keep the session cookie, because the server is not
+  reached over HTTPS.
+  Check: the address in the browser starts with `https://`, or is `localhost`.
 
-`Authentication service temporarily unavailable`
+`the request must come from this website`
+: Cause: the proxy changes the `Host` header or does not send
+  `X-Forwarded-Proto`, so the server does not recognise its own web UI.
+  Check: [the rules for the proxy](#rules-for-the-proxy).
+
+`the token is not valid`
+: Cause: the token is not for Quartermaster, or is from another provider.
+  Check: the claim `aud` of the token contains the value of `QM_OIDC_AUDIENCE`,
+  and `iss` is the value of `QM_OIDC_ISSUER`.
+
+Status 503
 : Cause: the server does not reach the provider, does not trust its
   certificate, or `QM_OIDC_ISSUER` differs from the issuer in the discovery
   document.
   Check: `/healthz` shows `degraded`, and the log of the server has the reason.
-  If your provider has an internal certificate, set `QM_TLS_CA_BUNDLE`.
+  If your provider has an internal certificate, set `QM_EXTRA_CA_CERTS`.
 
 An app token does not work
 : Cause: the token was revoked, or its owner did not sign in for a long time.
@@ -604,38 +645,46 @@ An app token does not work
 ### Status 403 or 406
 
 `403 Unrecognised client`
-: Cause: a REST client did not register its User-Agent.
+: Cause: nobody registered the User-Agent of a REST client.
   Check: the web UI describes the registration under *Connect → REST API*.
 
 `406` from an `/api/` address
 : Cause: the request has no `Accept: application/vnd.instructions+json` header.
   Check: add the header to the request.
 
-A user cannot change the lists on the *Teams* page
-: Cause: the user does not have the necessary role, or the layer is read-only.
-  Check: see [Check what a user has](teams.md#check-what-a-user-has).
+A person gets 403 for a change in a space
+: Cause: they do not manage the space, or the change needs the admin role.
+  Check: see [Check what a user has](roles.md#check-what-a-user-has).
 
 ### Kits are missing or wrong
 
-The *Kits* page is empty
-: Cause: the catalog folder is not mounted, or the kits lie one level too deep.
-  A folder that is missing at the start stops the server.
-  `/readyz` answers 503 if it disappears later.
-  Check: `docker compose exec quartermaster ls /data/kits` lists the kit names.
+The *Kits* page says that the user is in no space, or that there are no kits
+: Cause: nobody invited the user, the user only manages the space, or its sources
+  have no kits.
+  Check: on the *Spaces* page, the space says "Your agents get the kits and
+  prompts of this space."
+  The sources show how many files were read, and their problems.
+
+A role is linked to a space, but the user does not see it
+: Cause: the role is not in the token.
+  Check: see [Check what a user has](roles.md#check-what-a-user-has).
+
+A source has no files, or shows an error
+: Cause: no runner can read it.
+  Check: see [When a source cannot be read](sources.md#when-a-source-cannot-be-read).
 
 One kit is missing or shows an error
 : Cause: a file of the kit is not valid.
-  Check: run the [catalog check](../user/authoring-kits.md#check-the-catalog).
+  Check: the problems of the source name the file.
 
-A user with the correct role gets an error on the *Teams* page
-: Cause: the user 1001 cannot write to the folder.
-  Check: `docker compose exec quartermaster touch /data/kits/test` must work.
-  Remove the file `test` after the check.
+An agent says that the name of a kit is ambiguous
+: Cause: several spaces of the user have a kit with this name.
+  Check: the message lists the full names, such as `design/colours`.
+  Use one of them, also in [version pins](../user/version-pins.md).
 
-Private kits or app tokens are gone after an upgrade
-: Cause: their files were inside the container.
-  Check: `docker compose config` shows the volume at `/data` and the two
-  `QM_PRIVATE_…` settings.
+Spaces or app tokens are gone after an upgrade
+: Cause: the database was inside the container.
+  Check: `docker compose config` shows the volume at `/data`.
 
 ### Agents get the wrong kits
 
