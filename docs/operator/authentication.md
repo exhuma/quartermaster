@@ -18,11 +18,50 @@ An agent acts as its user and sees the same kits.
 It cannot change anything, and it is never an admin, whatever roles its user
 has.
 
-Every user who can get a token for Quartermaster can sign in.
-Which kits this user gets depends on the [spaces](../user/spaces.md) that they
+Which kits a user gets depends on the [spaces](../user/spaces.md) that they
 are in.
-Roles in the token decide who is an admin and who can create spaces.
+Roles in the token decide who can sign in, who is an admin and who can create
+spaces.
 See [Roles](roles.md).
+
+(who-can-sign-in)=
+## Who can sign in
+
+:::{warning}
+**By default, everybody who has an account at the provider can sign in**, with the
+web UI and with agents.
+They can then create spaces and read the kits that are for everybody.
+This includes strangers if people can create their own account at the provider,
+or sign in there with an account of another one, for example Google.
+In Keycloak, look at *Realm settings → Login → User registration* and at
+*Identity providers*.
+:::
+
+`QM_SIGN_IN_ROLES` lets only people with certain roles in:
+
+```bash
+QM_SIGN_IN_ROLES=quartermaster-user
+```
+
+1. Create the role at the provider, and give it to the people who may use
+   Quartermaster: see [Roles](roles.md#create-the-roles-in-keycloak).
+   Do this before you change the setting, because it locks everybody else out.
+2. Do not use a role that new accounts get by themselves.
+   In Keycloak, these are the roles in *Realm settings → User registration →
+   Default roles*, and `default-roles-<realm>` itself.
+3. Set `QM_SIGN_IN_ROLES` and create the container again.
+
+One of the roles is enough, and admins always get in.
+The setting also counts for agents, for app tokens and for service accounts:
+give the role to them too.
+If somebody loses the role, the server notices it when it next gets a token of
+this person from the provider.
+Their app tokens stop at the same moment, or when the person has not signed in
+for `QM_APP_TOKEN_MAX_ABSENCE_DAYS` days.
+To stop an app token at once, revoke it.
+
+**Check:** a user without the role gets an error page after the sign-in, and
+the log has `Sign-in failed` with the reason `no required role`.
 
 ## Settings
 

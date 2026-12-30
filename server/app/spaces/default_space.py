@@ -19,9 +19,9 @@ from sqlalchemy.orm import sessionmaker
 from app.config import Settings
 from app.database import get_engine
 from app.identity import EVERYBODY
-from app.spaces import READ
+from app.spaces import KITS_ROOT_SPACE, READ
 from app.spaces.library import Library
-from app.spaces.runners import KITS_ROOT_FOLDER, KITS_ROOT_SPACE, space_cipher
+from app.spaces.runners import KITS_ROOT_FOLDER
 
 logger = logging.getLogger(__name__)
 
@@ -36,10 +36,12 @@ def create_default_space(settings: Settings) -> None:
     if settings.kits_root is None:
         return
     # The library wants a person who creates a space. This one leaves it again.
-    server = Principal(subject="quartermaster", display_name="Quartermaster")
+    server = Principal(
+        subject="quartermaster", display_name="Quartermaster", is_admin=True
+    )
     sessions = sessionmaker(get_engine(settings.database_path))
     with sessions.begin() as session:
-        library = Library(session, space_cipher(settings))
+        library = Library(session, settings)
         try:
             library.spaces.create(server, slug=KITS_ROOT_SPACE, name="Default")
         except ConflictError as exc:

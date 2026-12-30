@@ -57,7 +57,8 @@ class FakeRunner:
         return self._client.request(method, f"/api/runner{path}", json=body)
 
     def register(self, **capabilities: Any) -> Response:
-        able = {"adapters": ["git"], **capabilities}
+        hosts = [{"name": "git.example", "spaces": ["*"]}]
+        able = {"adapters": ["git"], "hosts": hosts, **capabilities}
         return self.send("PUT", "/runner", able)
 
     def sync(self, **result: Any) -> dict[str, Any]:

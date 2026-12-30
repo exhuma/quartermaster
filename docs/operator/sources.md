@@ -53,12 +53,12 @@ minute and 30 days.
 ## The built-in runner
 
 The server starts a runner of its own.
-Without more settings, it reads every repository that needs no access token.
-Give it a configuration file if you want to offer folders and access tokens, or
-to limit the servers:
+It reads only from the servers and folders that its configuration file lists.
+Without this file, it reads nothing except the folder in
+[`QM_KITS_ROOT`](#one-folder-for-everybody).
 
 ```toml
-# The runner reads from no other servers.
+# A server to read from. The runner reads from no others.
 [hosts."gitlab.example.com"]
 spaces = ["*"]
 
@@ -75,7 +75,7 @@ spaces = ["platform"]
 ```
 
 `spaces` has the short names of spaces, or `"*"` for all.
-The [documentation of the runner](https://github.com/exhuma/purveyor/blob/v0.3.0/docs/runner.md)
+The [documentation of the runner](https://github.com/exhuma/purveyor/blob/v0.4.0/docs/runner.md)
 describes the complete format.
 
 1. Mount the file and the folders it names read-only.
@@ -86,15 +86,21 @@ describes the complete format.
    A mistake in the file stops the startup.
 
 **Check:** an admin opens *Spaces* → *Shared runners* and sees `built-in` as
-online, with the names of the folders and tokens.
+online, with the names of the servers, folders and tokens.
 
 :::{warning}
 The built-in runner is in the network of the server.
-Without `[hosts]`, everybody who manages a space can let it read from every
-server that Quartermaster can reach.
+If a server is listed with `"*"`, everybody who manages a space can read
+everything on it that needs no access token.
 By default, everybody who is signed in can create a space.
-List the hosts, limit [`QM_SPACE_CREATOR_ROLES`](configuration.md#roles), or use
-a runner in another network.
+So list only servers that all users may read, or name the spaces.
+:::
+
+:::{warning}
+Create a space before you name it in the configuration.
+Whoever has a space with this name can use the folder or the access token.
+While the runner is registered, only admins can create a space with a name from
+its configuration.
 :::
 
 (kits-from-a-folder)=
@@ -165,6 +171,7 @@ They can add sources, invite people, or unlink *Everybody who can sign in* under
 *Linked roles*.
 The server never changes the space again, and does not create it if the short
 name `default` is in use or belonged to a deleted space.
+Only admins can create a space with this name themselves.
 If you remove the setting, the kits stay until an admin removes the source or
 deletes the space.
 
@@ -178,17 +185,27 @@ The runner connects to Quartermaster, never the other way round.
    The server shows it only once.
    An admin creates a shared runner under *Spaces* → *Shared runners*, and a
    manager one for a single space on the page of the space.
-2. Start the runner with the command that the page shows:
+2. On the other machine, write the configuration of the runner as
+   `runner.toml`.
+   It has the same format as for [the built-in runner](#the-built-in-runner):
+
+   ```toml
+   [hosts."gitlab.example.com"]
+   spaces = ["*"]
+   ```
+
+3. In the same folder, start the runner with the command that the page shows:
 
    ```bash
    docker run --detach --restart unless-stopped --name runner \
      --env PURVEYOR_RUNNER_SERVER=https://qm.example.com/api/runner \
      --env PURVEYOR_RUNNER_TOKEN=<token> \
-     ghcr.io/exhuma/purveyor-runner:0.3.0
+     --volume ./runner.toml:/etc/purveyor/runner.toml:ro \
+     ghcr.io/exhuma/purveyor-runner:0.4.0 --config /etc/purveyor/runner.toml
    ```
 
 **Check:** the log of the runner shows `Registered`, and the page shows the
-runner as online.
+runner as online, with the names of the servers.
 
 The reverse proxy must let `/api/runner/` through without a sign-in of its own,
 and allow requests that stay open for 30 seconds.
@@ -232,7 +249,7 @@ over the whole source.
 If a sync waits for more than 5 minutes, probably no runner can read the source:
 
 1. Check that a runner of the space is online.
-2. Check that its configuration has the folder, the access token or the host,
+2. Check that its configuration has the server, the folder or the access token,
    and that `spaces` names this space.
 3. Check that the space accepts shared runners.
 

@@ -37,7 +37,8 @@ const command = ({ token }: NewRunner) =>
     'docker run --detach --restart unless-stopped --name runner',
     `--env PURVEYOR_RUNNER_SERVER=${window.location.origin}/api/runner`,
     `--env PURVEYOR_RUNNER_TOKEN=${token}`,
-    'ghcr.io/exhuma/purveyor-runner:0.3.0',
+    '--volume ./runner.toml:/etc/purveyor/runner.toml:ro',
+    'ghcr.io/exhuma/purveyor-runner:0.4.0 --config /etc/purveyor/runner.toml',
   ].join(' \\\n  ')
 
 function state({ online, last_seen_at }: Runner): string {
@@ -49,7 +50,7 @@ function state({ online, last_seen_at }: Runner): string {
 /** What it can read, as it said itself. */
 function offers({ hosts, folders, credentials }: Runner): string[] {
   return [
-    hosts ? `servers: ${hosts.join(', ') || 'none'}` : 'any server',
+    `servers: ${hosts.join(', ') || 'none'}`,
     ...(folders.length ? [`folders: ${folders.join(', ')}`] : []),
     ...(credentials.length ? [`tokens: ${credentials.join(', ')}`] : []),
   ]
@@ -129,15 +130,15 @@ onUnmounted(() => clearInterval(timer))
     </strong>
     <CodeSnippet :code="command(created)" />
     <p class="mt-2 text-medium-emphasis">
-      It reads what needs no access token.
+      It reads only from the servers and folders that
       <a
         href="/docs/operator/sources.html"
         target="_blank"
         rel="noopener"
         class="text-primary"
-        >Its configuration</a
+        >its configuration</a
       >
-      adds folders and tokens.
+      lists. Write this file, <code>runner.toml</code>, first.
     </p>
   </div>
 

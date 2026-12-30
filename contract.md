@@ -113,6 +113,10 @@ the roles that their owner had then.
 - `QM_ADMIN_ROLE`: list and revoke all app tokens, manage the shared runners,
   and appoint a manager for a space without one.
   It shows no kits (`app.authz`).
+- `QM_SIGN_IN_ROLES`: get in at all, in person or as an agent.
+  Everybody else gets 403.
+  Admins always get in.
+  Without the setting, every valid token is enough.
 - `QM_SPACE_CREATOR_ROLES`: create spaces.
 - A role that is linked to a space has the permissions of the link.
 - With `QM_AUTH_DISABLED=true`, the local user is an admin.
@@ -225,6 +229,9 @@ not exist.
 - Everybody who is signed in creates spaces, unless `QM_SPACE_CREATOR_ROLES`
   limits it to some roles.
   The creator gets both permissions.
+  Somebody who is no admin creates at most `QM_SPACES_PER_PERSON` of them.
+  They cannot use the short name `default`, nor one that is in the configuration
+  of a shared runner.
 - Managers invite people.
   An invitation works once, for seven days, and gives its permissions only when
   the person accepts it.

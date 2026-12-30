@@ -21,8 +21,9 @@ from datetime import UTC, datetime, timedelta
 from fastapi import Depends, Response
 from purveyor.builtin import BUILT_IN_ID
 from purveyor.errors import ConflictError
+from purveyor.runners.capabilities import EVERY_SPACE, Offer
 from purveyor.runners.models import Runner
-from purveyor.runners.service import EVERY_SPACE, Offer, capabilities
+from purveyor.runners.service import capabilities
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.authz import require_admin
@@ -56,7 +57,7 @@ class RunnerOut(BaseModel):
     created_at: datetime
     last_seen_at: datetime | None
     adapters: list[str]
-    hosts: list[str] | None = Field(description="Null: any server.")
+    hosts: list[str] = Field(description="Servers it may read from.")
     folders: list[str]
     credentials: list[str] = Field(description="Names of access tokens.")
 
@@ -89,7 +90,7 @@ def _described(runner: Runner, space: str | None = None) -> RunnerOut:
         created_at=runner.created_at,
         last_seen_at=seen,
         adapters=sorted(able.adapters),
-        hosts=None if able.hosts is None else names(able.hosts),
+        hosts=names(able.hosts),
         folders=names(able.folders),
         credentials=names(able.credentials),
     )

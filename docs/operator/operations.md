@@ -615,6 +615,11 @@ The provider shows an error for the redirect URI
 : Cause: the provider or the server refused the sign-in.
   Check: the log has the message `Sign-in failed` with the reason.
 
+`your account may not use this application`
+: Cause: the user has none of the roles in `QM_SIGN_IN_ROLES`.
+  The log has the reason `no required role`.
+  Check: [the roles of the user](authentication.md#who-can-sign-in).
+
 The web UI asks for a sign-in again and again
 : Cause: the browser does not keep the session cookie, because the server is not
   reached over HTTPS.

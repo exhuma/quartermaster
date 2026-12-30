@@ -125,6 +125,23 @@ def test_browser_session_reaches_the_api_but_not_from_other_websites(
     assert ends <= datetime.now(UTC) + timedelta(hours=1)
 
 
+def test_only_people_with_a_configured_role_get_in(
+    start: Callable[..., TestClient], provider: Any
+) -> None:
+    """Ensure QM_SIGN_IN_ROLES keeps everybody else out of the API and the
+    MCP endpoint, but no admin."""
+    client = start(SIGN_IN_ROLES="staff, guest")
+
+    def status(path: str, *roles: str) -> int:
+        token = provider.keycloak_token(realm_access={"roles": list(roles)})
+        return client.get(path, headers=_bearer(token)).status_code
+
+    assert status("/api/me", "other") == 403
+    assert status("/kits/mcp", "other") == 403
+    assert status("/api/me", "guest") == 200
+    assert status("/api/me", ADMIN) == 200
+
+
 def test_agent_token_works_without_the_provider_and_is_no_admin(
     start: Callable[..., TestClient], provider: Any
 ) -> None:

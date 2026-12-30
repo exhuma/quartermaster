@@ -54,8 +54,11 @@ def test_a_space_of_somebody_else_stays_theirs(
     person: Callable[..., Person], start: Callable[[], None]
 ) -> None:
     """Ensure a space that already has the short name is not opened to
-    everybody."""
-    ada, eve = person("ada"), person("eve")
+    everybody, and that only an admin can create it: its people would get the
+    kits as soon as the setting is there."""
+    ada, eve = person("ada", ADMIN), person("eve")
+    body = {"slug": "default", "name": "Mine"}
+    assert eve.post("/spaces", body).status_code == 403
     ada.create_space("default")
     start()
     assert eve.permissions("default") is None

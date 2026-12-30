@@ -325,9 +325,14 @@ class Settings(BaseSettings):
     :param admin_role: Role that lets a person manage shared runners, link
         roles to spaces and manage everybody's app tokens (``QM_ADMIN_ROLE``,
         default ``ai-skill-admin``). It shows no kits by itself.
+    :param sign_in_roles: Roles that may sign in (``QM_SIGN_IN_ROLES``,
+        comma-separated); ``admin_role`` always may. Without any, everybody
+        may who gets a token for this server.
     :param space_creator_roles: Roles that may create spaces
         (``QM_SPACE_CREATOR_ROLES``, comma-separated). Without any, everybody
         who is signed in may.
+    :param spaces_per_person: How many spaces somebody who is no admin can
+        create (``QM_SPACES_PER_PERSON``, default 10).
     :param built_in_runner: Whether the server starts a runner of its own,
         which reads the sources of the spaces that accept shared runners
         (``QM_BUILT_IN_RUNNER``, default on).
@@ -566,7 +571,9 @@ class Settings(BaseSettings):
         min_length=1,
     )
     admin_role: str = Field(default="ai-skill-admin", min_length=1)
+    sign_in_roles: Annotated[frozenset[str], NoDecode] = frozenset()
     space_creator_roles: Annotated[frozenset[str], NoDecode] = frozenset()
+    spaces_per_person: int = Field(default=10, ge=1)
     # Runners read the sources of spaces (app/spaces/runners.py).
     built_in_runner: bool = True
     runner_config: Path | None = None
@@ -682,7 +689,11 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "role_claims", "extra_ca_certs", "space_creator_roles", mode="before"
+        "role_claims",
+        "extra_ca_certs",
+        "sign_in_roles",
+        "space_creator_roles",
+        mode="before",
     )
     @classmethod
     def _split_comma_separated(cls, value: object) -> object:

@@ -65,8 +65,8 @@ export interface Runner {
   last_seen_at: string | null
   /** Empty until it has connected once. */
   adapters: Adapter[]
-  /** Null: it reads from any server. */
-  hosts: string[] | null
+  /** The servers it may read from. */
+  hosts: string[]
   folders: string[]
   /** Names of access tokens. */
   credentials: string[]

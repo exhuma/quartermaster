@@ -146,10 +146,11 @@ Prompts must be in a folder `prompts` there, too.
 #### Step 4: Prepare the runner
 
 The server starts a [runner](operator/sources.md) that reads the sources.
-Write its configuration to `runner.toml`, beside `compose.yaml`:
+It reads only from the servers and folders in its configuration.
+Write this file to `runner.toml`, beside `compose.yaml`:
 
 ```toml
-# The runner reads from no other servers.
+# A server to read from. The runner reads from no others.
 [hosts."git.example.com"]
 spaces = ["*"]
 
@@ -170,17 +171,16 @@ Leave out the parts that you do not need.
 
 :::{warning}
 Everybody who is signed in can create a space and add a source to it.
-Without `[hosts]`, the runner reads for them from every server that
-Quartermaster can reach.
-Keep `[hosts]`, or limit who can create spaces with
-`QM_SPACE_CREATOR_ROLES`.
+If a server is listed with `"*"`, the runner reads for them everything on it that
+needs no access token.
+Name the spaces instead if not all users may read that.
 `QM_BUILT_IN_RUNNER=false` turns the runner off, for a
 [runner on another machine](operator/sources.md#a-runner-on-another-machine).
 :::
 
 **Check:** the file names each folder and each server of your list.
 
-#### Step 5: Create the client of the web UI
+#### Step 5: Prepare the identity provider
 
 The server signs the users in itself, with a client that has a secret.
 The public client of the MCP clients (`QM_MCP_CLIENT_ID`) stays as it is.
@@ -196,6 +196,14 @@ The public client of the MCP clients (`QM_MCP_CLIENT_ID`) stays as it is.
 **Check:** you have the id and the secret of the client.
 The identity provider shows the redirect address
 `https://qm.example.com/auth/callback` for it.
+
+Everybody who has an account at the provider can sign in and create spaces.
+If this is too many people, for example because Keycloak lets strangers
+register, create a role for the users now:
+[Who can sign in](operator/authentication.md#who-can-sign-in) has the steps.
+
+**Check:** you have the name of the role, and the people and service accounts
+who use Quartermaster have this role.
 
 #### Step 6: Change the settings
 
@@ -221,6 +229,13 @@ The identity provider shows the redirect address
    Keep a copy of it in your password store: a backup of the server is
    incomplete without it.
    The key is necessary also with `QM_AUTH_DISABLED=true`.
+
+   If you created a role for the users in step 5, add it too:
+
+   ```bash
+   QM_SIGN_IN_ROLES=quartermaster-user
+   ```
+
 3. If you set `QM_OAUTH_SCOPES`, the web UI used it too.
    Now set `QM_OIDC_SCOPE` to the same scopes for the web UI, and add
    `offline_access`.
@@ -314,7 +329,8 @@ servers and tokens.
 
 #### Step 10: Create the spaces
 
-Do this for each space of your list:
+Do this for each space of your list, as an admin: the short names in
+`runner.toml` are reserved for admins.
 
 1. Select *Spaces* → *New space*.
    Enter the short name exactly as in `runner.toml`.

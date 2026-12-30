@@ -10,6 +10,7 @@ A role of the identity provider does one of these things:
 
 | Role | Where you name it | What it allows |
 | --- | --- | --- |
+| User | `QM_SIGN_IN_ROLES` | Sign in |
 | Admin | `QM_ADMIN_ROLE` | Manage what concerns all spaces |
 | Creator | `QM_SPACE_CREATOR_ROLES` | Create spaces |
 | Linked role | On the page of a space | Get the kits of this space, or manage it |
@@ -18,13 +19,19 @@ A role of the identity provider does one of these things:
 
 - list and revoke the app tokens of all users;
 - link roles of the identity provider to a space that they manage;
+- create any number of spaces, also with a short name that is reserved for a
+  runner;
 - appoint a manager for a space whose managers are gone;
 - set up the [shared runners](sources.md).
 
 Being an admin gives no access to a space, its kits or its people.
 
-**Everybody who is signed in** can create a space, unless you set
-`QM_SPACE_CREATOR_ROLES`.
+**Everybody with an account at the provider** can sign in, unless you set
+`QM_SIGN_IN_ROLES`: see [Who can sign in](authentication.md#who-can-sign-in).
+
+**Everybody who is signed in** can create up to 10 spaces, unless you set
+`QM_SPACE_CREATOR_ROLES` or `QM_SPACES_PER_PERSON`.
+
 **A linked role** is the way to give a space to a whole department: nobody has to
 accept an invitation.
 [Linked roles](../user/spaces.md#linked-roles) has the steps.
@@ -43,9 +50,17 @@ After a change, create the container again.
 : Optional, default `ai-skill-admin`.
   Name of the admin role, exactly as the token lists it.
 
+`QM_SIGN_IN_ROLES`
+: Optional, default unset.
+  Names of the roles that may sign in, separated by commas.
+
 `QM_SPACE_CREATOR_ROLES`
 : Optional, default unset.
   Names of the roles that may create spaces, separated by commas.
+
+`QM_SPACES_PER_PERSON`
+: Optional, default `10`.
+  The number of spaces that one person can create.
 
 `QM_ROLE_CLAIMS`
 : Optional, default
