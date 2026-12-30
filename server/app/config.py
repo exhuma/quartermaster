@@ -260,7 +260,6 @@ _REMOVED_SETTINGS = {
     "QM_INITIAL_EDITORS": "QM_ADMIN_ROLE",
     "QM_ROLE_STORE_PATH": "QM_ROLE_CLAIMS",
     "QM_EDITOR_ROLE": None,
-    "QM_KITS_ROOT": _SPACES,
     "QM_KIT_LAYERS_FILE": _SPACES,
     "QM_PROMPTS_ROOT": _SPACES,
     "QM_PROMPT_LAYERS_FILE": _SPACES,
@@ -334,6 +333,9 @@ class Settings(BaseSettings):
         (``QM_BUILT_IN_RUNNER``, default on).
     :param runner_config: Configuration file of that runner, for folders,
         access tokens and the hosts it may read from (``QM_RUNNER_CONFIG``).
+    :param kits_root: Folder with kits for everybody who can sign in
+        (``QM_KITS_ROOT``). The server creates a space for it
+        (:mod:`app.spaces.default_space`).
     :param serve_port: Port on which this server listens (``QM_SERVE_PORT``),
         where the built-in runner asks for work. It does not change the port.
     :param encryption_key: Key that encrypts the secrets in the database, such
@@ -568,6 +570,7 @@ class Settings(BaseSettings):
     # Runners read the sources of spaces (app/spaces/runners.py).
     built_in_runner: bool = True
     runner_config: Path | None = None
+    kits_root: Path | None = None
     serve_port: int = Field(default=8000, ge=1, le=65535)
     webui_dist: Path = _WEBUI_DIST_DEFAULT
     docs_dist: Path = _DOCS_DIST_DEFAULT
@@ -663,6 +666,7 @@ class Settings(BaseSettings):
         "known_tools_file",
         "mcp_instructions_file",
         "runner_config",
+        "kits_root",
         mode="before",
     )
     @classmethod
@@ -701,6 +705,21 @@ class Settings(BaseSettings):
         if missing:
             raise ValueError(f"does not exist: {', '.join(missing)}")
         return value
+
+    @field_validator("kits_root")
+    @classmethod
+    def _check_kits_root(cls, value: Path | None) -> Path | None:
+        """Refuse what is no folder, and return the absolute path."""
+        if value is not None and not value.is_dir():
+            raise ValueError(f"is not a folder: {value}")
+        return value and value.absolute()
+
+    @model_validator(mode="after")
+    def _check_kits_root_is_read(self) -> Settings:
+        """Refuse a folder that no runner would read."""
+        if self.kits_root is not None and not self.built_in_runner:
+            raise ValueError("QM_KITS_ROOT needs QM_BUILT_IN_RUNNER=true")
+        return self
 
     @field_validator("oauth_scopes", mode="before")
     @classmethod

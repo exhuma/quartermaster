@@ -12,9 +12,9 @@ from app.prompt_catalog import (
     PromptText,
     PromptValidationError,
     _parse_frontmatter,
-    find_prompts,
 )
 from app.prompts import get_canned_prompt
+from app.visibility import folder_catalog
 from tests.catalogs import Spaces, write_prompt
 
 
@@ -49,7 +49,10 @@ def test_prompts_lie_in_any_prompts_folder(tmp_path: Path) -> None:
     write_prompt(tmp_path, "README")
     (tmp_path / "top.md").write_text("Not in the folder.")
     (tmp_path / "prompts" / "bad.md").write_text("---\nauthor: x\n---\n")
-    found = {prompt.name: prompt for prompt in find_prompts(tmp_path)}
+    found = {
+        prompt.name: prompt.prompt
+        for prompt in folder_catalog(tmp_path).prompts
+    }
     assert set(found) == {"top", "deep", "bad"}
     assert "author" in str(found["bad"].error)
     assert found["top"].text == PromptText("Top", "Do it.", "\nDo it.\n")

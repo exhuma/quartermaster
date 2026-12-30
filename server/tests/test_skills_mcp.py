@@ -24,13 +24,15 @@ import pytest
 from fastmcp import Client
 from fastmcp.skills.client import SkillsClientExtension
 from mcp.shared.exceptions import MCPError
+from purveyor.sync.content import StoredFile
 
 from app import resolver, selection_metrics
-from app.kit_files import kit_files
+from app.kits import files_of
 from app.main import mcp
 from app.observability import local_store
 from app.skills import catalog as skills_catalog
-from tests.catalogs import READER, Spaces, signed_in
+from app.visibility import folder_catalog
+from tests.catalogs import READER, Spaces, signed_in, write_prompt
 
 _FIXTURES = Path(__file__).parent / "fixtures"
 GUIDE_URI = "skill://using-quartermaster/SKILL.md"
@@ -374,6 +376,38 @@ def test_skill_lists_its_files(catalog) -> None:
     assert "[scripts/check.py](scripts/check.py)" in _as(READER, _read(uri))
 
 
+def test_only_reading_a_script_opens_it(
+    catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Ensure listing and describing a kit opens none of its scripts, and
+    reading one opens no other.
+    """
+    major = catalog.folder / "kit-alpha/v2"
+    _write_file(major, "scripts/check.py", b"x = 1\n")
+    _write_file(major, "assets/large.bin", b"large")
+    opened: list[str] = []
+    real = StoredFile.open
+
+    def noting(file: StoredFile) -> Any:
+        if "/scripts/" in file.path or "/assets/" in file.path:
+            opened.append(Path(file.path).name)
+        return real(file)
+
+    monkeypatch.setattr(StoredFile, "open", noting)
+    catalog.settings.skills_listing = "all"
+    catalog.sync()
+
+    _as(READER, _list())
+    _as(READER, _resolve(_modern(), {"task": "kit-alpha"}))
+    _as(READER, _read("skill://v2/kit-alpha/SKILL.md"))
+    assert opened == []
+
+    _as(READER, _contents(_SCRIPT))
+    _as(READER, _kit_file("kit-alpha", "scripts/check.py"))
+    assert opened == ["check.py", "check.py"]
+
+
 def test_a_changed_script_is_served_after_a_sync(catalog) -> None:
     """
     Ensure a script read before does not stay in the cache.
@@ -410,11 +444,18 @@ def test_a_link_in_a_plain_folder_is_not_followed(tmp_path: Path) -> None:
     """
     Ensure the tools for authors do not serve what lies outside the catalog.
     """
-    _write_file(tmp_path / "kit/v1", "scripts/check.py", b"x")
-    (tmp_path / "secret").write_text("secret")
-    (tmp_path / "kit/v1/scripts/link.py").symlink_to(tmp_path / "secret")
+    kits = tmp_path / "kits"
+    _write_major(kits, "kit-alpha", "v1", "alpha")
+    _write_file(kits / "kit-alpha/v1", "scripts/check.py", b"x")
+    outside = write_prompt(tmp_path / "outside", "secret")
+    (kits / "kit-alpha/v1/scripts/link.py").symlink_to(outside)
+    (kits / "prompts").symlink_to(outside.parent)
 
-    assert list(kit_files(tmp_path / "kit/v1")) == ["scripts/check.py"]
+    catalog = folder_catalog(kits)
+
+    assert catalog.prompts == ()
+    (kit,) = catalog.kits
+    assert [*files_of(kit, "v1")] == ["scripts/check.py"]
 
 
 def test_get_kit_returns_a_file_as_text(catalog) -> None:

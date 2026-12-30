@@ -179,6 +179,13 @@ them.
   Without it, the runner reads from every server, and offers no folders.
   If the file has a mistake, the server does not start.
 
+`QM_KITS_ROOT`
+: Optional, default unset.
+  A folder with kits for everybody who can sign in.
+  The server creates the space `default` for it.
+  See [One folder for everybody](sources.md#one-folder-for-everybody).
+  It needs the built-in runner.
+
 `QM_SERVE_PORT`
 : Optional, default `8000`.
   The port at which the built-in runner finds this server on the same machine.
@@ -195,8 +202,6 @@ them.
 : Optional, default `/data/quartermaster.db`.
   The SQLite database with the users, their sessions, the app tokens, and the
   spaces with the files of their sources.
-  The files of the kits are also in a folder `content` beside the database.
-  The server builds this folder again if it is missing.
   The server creates it at the first start, and updates it when a new release
   needs that.
   It contains hashes of the app tokens, not the tokens.

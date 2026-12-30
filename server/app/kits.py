@@ -4,7 +4,7 @@ served.
 
 Which kits exist for a caller, and which kit an address (``name`` or
 ``space/name``) means, is decided in :mod:`app.visibility`. The functions here
-take a kit found there, or the whole catalog. How a kit looks on disk is in
+take a kit found there, or the whole catalog. Which files a kit has is in
 :mod:`app.kit_index`.
 """
 
@@ -13,15 +13,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, NamedTuple
 
 from app.catalog.errors import CatalogNotFoundError
 from app.config import PinProfile, UnpinnedPolicy, get_settings
 from app.identity import current_claims
-from app.kit_files import kit_files
+from app.kit_files import KitFile
 from app.kit_index import (
-    BrokenKitError,
     KitApplicability,
     KitIndex,
     version_key,
@@ -199,7 +197,7 @@ def index_of(kit: VisibleKit, version: str) -> KitIndex:
     Return the index of one major of a kit.
 
     :raises KitVersionNotFoundError: If the kit has no such major.
-    :raises BrokenKitError: If the major cannot be loaded.
+    :raises app.kit_index.BrokenKitError: If the major cannot be loaded.
     """
     if version not in kit.kit.majors:
         raise KitVersionNotFoundError(kit.address, version)
@@ -221,7 +219,7 @@ def read_kit_outline(
         *domains* lists the major's domain tags as written and each section
         is ``{id, title, gloss, always_load, bytes}``.
     :raises KitVersionNotFoundError: If *version* does not exist.
-    :raises BrokenKitError: If the major cannot be loaded.
+    :raises app.kit_index.BrokenKitError: If the major cannot be loaded.
     """
     version = version or kit.kit.latest
     index = index_of(kit, version)
@@ -236,7 +234,7 @@ def read_kit_outline(
                 "title": s.title,
                 "gloss": s.gloss,
                 "always_load": s.always_load,
-                "bytes": kit.kit.section_file(version, s).stat().st_size,
+                "bytes": s.size,
             }
             for s in index.sections
         ],
@@ -262,7 +260,7 @@ def read_kit(
     :raises KitVersionNotFoundError: If *version* does not exist.
     :raises KitSectionNotFoundError: If a requested section id is
         unknown for the kit.
-    :raises BrokenKitError: If the kit cannot be loaded.
+    :raises app.kit_index.BrokenKitError: If the kit cannot be loaded.
     """
     version = version or kit.kit.latest
     selected = index_of(kit, version).sections
@@ -272,11 +270,10 @@ def read_kit(
         if unknown:
             raise KitSectionNotFoundError(kit.address, unknown, valid)
         selected = [s for s in selected if s.id in sections]
-    files = [kit.kit.section_file(version, s) for s in selected]
-    return "\n\n".join(section_body(f).strip("\n") for f in files) + "\n"
+    return "\n\n".join(s.text.strip("\n") for s in selected) + "\n"
 
 
-def read_kit_files(kit: VisibleKit, version: str) -> dict[str, bytes]:
+def files_of(kit: VisibleKit, version: str) -> Mapping[str, KitFile]:
     """
     Return the scripts and other files of a kit major, by path.
 
@@ -284,18 +281,7 @@ def read_kit_files(kit: VisibleKit, version: str) -> dict[str, bytes]:
     """
     if version not in kit.kit.majors:
         raise KitVersionNotFoundError(kit.address, version)
-    files = kit_files(kit.kit.majors[version])
-    return {path: file.read_bytes() for path, file in files.items()}
-
-
-def section_body(path: Path) -> str:
-    """Return the text of a section file."""
-    try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:  # changed since the check
-        raise BrokenKitError(
-            f"Section file {path.name!r} is unreadable"
-        ) from exc
+    return kit.kit.majors[version].files
 
 
 # ---------------------------------------------------------------------------

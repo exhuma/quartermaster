@@ -9,6 +9,7 @@ their files, which the library keeps in the database.
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import tempfile
 import tomllib
@@ -52,8 +53,15 @@ KIT_FILES = (
 #: Editors and tools leave these behind, and no kit serves them.
 HIDDEN_FILES = ("**/.*", "**/.*/**")
 
-#: A single file may be as large as everything a kit can serve together.
-LIMITS = Limits(file_bytes=MAX_SKILL_BYTES)
+#: A single file may be as large as everything a kit can serve together. Each
+#: server process has the text of a whole source in memory.
+LIMITS = Limits(file_bytes=MAX_SKILL_BYTES, total_bytes=50 * 1024 * 1024)
+
+#: The short name of the space for ``QM_KITS_ROOT``.
+KITS_ROOT_SPACE = "default"
+
+#: What the built-in runner calls that folder.
+KITS_ROOT_FOLDER = "QM_KITS_ROOT"
 
 
 class RunnerConfigurationError(ValueError):
@@ -133,7 +141,8 @@ def _configuration(settings: Settings) -> Iterator[Path | None]:
 
     The runner takes own certificate authorities from its configuration only.
     So ``QM_EXTRA_CA_CERTS`` reaches it through a copy that names them, unless
-    the operator's configuration has a ``ca_file``.
+    the operator's configuration has a ``ca_file``. The folder of
+    ``QM_KITS_ROOT`` gets there in the same way.
     """
     given = settings.runner_config
     try:
@@ -141,14 +150,24 @@ def _configuration(settings: Settings) -> Iterator[Path | None]:
         names_own = "ca_file" in tomllib.loads(text)
     except (OSError, ValueError) as exc:
         raise RunnerConfigurationError(f"QM_RUNNER_CONFIG: {exc}") from exc
-    if names_own or not settings.extra_ca_certs:
+    if settings.kits_root:
+        # A string in JSON is one in TOML as well.
+        text += (
+            f"\n[folders.{KITS_ROOT_FOLDER}]\n"
+            f"path = {json.dumps(str(settings.kits_root))}\n"
+            f'spaces = ["{KITS_ROOT_SPACE}"]\n'
+        )
+    needs_certificates = settings.extra_ca_certs and not names_own
+    if not needs_certificates and not settings.kits_root:
         yield given
         return
     with tempfile.TemporaryDirectory(prefix="quartermaster-runner-") as folder:
-        bundle = Path(folder, "ca.pem")
-        bundle.write_text(_certificates(settings.extra_ca_certs))
+        if needs_certificates:
+            bundle = Path(folder, "ca.pem")
+            bundle.write_text(_certificates(settings.extra_ca_certs))
+            text = f'ca_file = "{bundle}"\n{text}'
         config = Path(folder, "runner.toml")
-        config.write_text(f'ca_file = "{bundle}"\n{text}', encoding="utf-8")
+        config.write_text(text, encoding="utf-8")
         yield config
 
 

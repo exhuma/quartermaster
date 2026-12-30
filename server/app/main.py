@@ -84,9 +84,9 @@ from app.kit_changes import compare_kit_versions as _compare_kit_versions
 from app.kit_index import BrokenKitError
 from app.kit_search import search_catalog
 from app.kits import (
+    files_of,
     find_kit,
     read_kit,
-    read_kit_files,
     read_kit_outline,
     resolve_effective_version,
 )
@@ -148,6 +148,8 @@ from app.skills.catalog import link_search_results
 from app.skills.guide import guide_skill
 from app.skills.provider import KitSkillProvider
 from app.spaces import RUNNER_PREFIX
+from app.spaces.content import read_kit_file
+from app.spaces.default_space import create_default_space
 from app.spaces.runners import built_in_runner, runner_app
 from app.spaces.upkeep import start_upkeep
 from app.telemetry import ContextSource
@@ -876,14 +878,14 @@ async def resolve_kits(
 
 def _kit_file_text(kit: VisibleKit, version: str, file: str) -> str:
     """Return the text of one file of a kit, for ``get_kit``."""
-    files = read_kit_files(kit, version)
+    files = files_of(kit, version)
     if file not in files:
         raise ValueError(
             f"Kit {kit.address!r} has no file {file!r}. "
             f"Files: {', '.join(files) or 'none'}"
         )
     try:
-        return files[file].decode("utf-8")
+        return read_kit_file(kit.space, files[file]).decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError(
             f"{file!r} is not text: read it as a resource"
@@ -1026,7 +1028,7 @@ def compare_kit_versions(
     try:
         kit = find_kit(name, visible_catalog())
         return _compare_kit_versions(kit, from_version, to_version)
-    except (CatalogNotFoundError, FileNotFoundError) as exc:
+    except CatalogNotFoundError as exc:
         raise ValueError(str(exc)) from exc
 
 
@@ -1274,6 +1276,7 @@ def create_app() -> FastAPI:
         work as soon as the socket is open, and stops with it.
         """
         await run_in_threadpool(prepare_database, settings.database_path)
+        await run_in_threadpool(create_default_space, settings)
         try:
             local_store.init(get_settings())
         except Exception:  # noqa: BLE001 - metrics must not block startup

@@ -11,7 +11,6 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any
 
-from app.kit_index import BrokenKitError
 from app.kits import KitSectionNotFoundError, index_of, kit_info, read_kit
 from app.prompt_catalog import PromptNotFoundError
 from app.visibility import (
@@ -59,19 +58,12 @@ def get_kit_detail(kit: VisibleKit) -> dict[str, Any]:
     Return the entry of :func:`list_kits` for one kit, and its stored
     ``applicability.json``: ``{}`` without one, or when it is broken.
     """
-    try:
-        applicability = kit.kit.stored_manifest
-    except BrokenKitError:
-        applicability = {}
-    return {**_kit_entry(kit), "applicability": applicability}
+    return {**_kit_entry(kit), "applicability": kit.kit.stored_manifest}
 
 
 def get_changelog(kit: VisibleKit) -> str:
     """Return the ``CHANGELOG.md`` of a kit, empty if it has none."""
-    path = kit.kit.path / "CHANGELOG.md"
-    if not path.exists():
-        return ""
-    return path.read_text(encoding="utf-8", errors="replace")
+    return kit.kit.changelog or ""
 
 
 def get_section(

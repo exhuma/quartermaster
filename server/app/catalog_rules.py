@@ -21,7 +21,8 @@ A repository of kits may hold it in any folder::
 
 Reading never raises to serving code. A malformed part is treated as empty
 and described in the returned problems. A file that cannot be parsed (no valid
-TOML, larger than 256 KB, nested too deeply) is empty as a whole.
+TOML, larger than 256 KB, nested too deeply, beyond the limit for the whole
+source) is empty as a whole.
 """
 
 from __future__ import annotations
@@ -29,11 +30,11 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
 from app.catalog_files import (
+    SourceFile,
     UnreadableFileError,
     clipped,
     parse_toml,
@@ -71,16 +72,16 @@ class CatalogRules:
     offers_all: bool = False
 
 
-def read_rules(path: Path) -> tuple[CatalogRules, list[str]]:
+def read_rules(file: SourceFile) -> tuple[CatalogRules, list[str]]:
     """
     Read one ``catalog.toml``.
 
-    :param path: The file.
+    :param file: The file.
     :returns: ``(rules, problems)``: what could be read, and one message per
         ignored part, without the name of the file.
     """
     try:
-        raw = parse_toml(read_text(path))
+        raw = parse_toml(read_text(file))
     except UnreadableFileError as exc:
         return CatalogRules(), [f"the file is ignored: it {exc}"]
     problems: list[str] = []

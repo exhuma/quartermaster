@@ -5,15 +5,33 @@ A kit major may hold scripts and templates next to ``instructions/``, in the
 two folders the Agent Skills format names for them: ``scripts/`` and
 ``assets/``. They are served as files of the kit's skill, so a client can save
 them without passing their text through the model's context.
+A kit lists them without their content (:class:`KitFile`). On the server,
+:func:`app.spaces.content.read_kit_file` gets it when somebody asks for a file.
 """
 
 import re
-from collections.abc import Iterator
-from pathlib import Path
+from dataclasses import dataclass
+
+from app.catalog_files import Folders
 
 FILE_DIRS = ("scripts", "assets")
 
 _FILE_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+
+
+@dataclass(frozen=True, slots=True)
+class KitFile:
+    """
+    A file of a kit major, without its content.
+
+    :param path: Its path in the source.
+    :param sha256: The hash of its content, in hexadecimal digits.
+    :param size: The number of bytes of its content.
+    """
+
+    path: str
+    sha256: str
+    size: int
 
 
 def is_kit_file(path: str) -> bool:
@@ -31,34 +49,19 @@ def is_kit_file(path: str) -> bool:
     )
 
 
-def _entries(major: Path) -> Iterator[tuple[str, Path]]:
-    """Yield every entry of the file folders of the kit major at *major*."""
-    for directory in FILE_DIRS:
-        folder = major / directory
-        if folder.is_dir() and not folder.is_symlink():
-            for path in sorted(folder.iterdir()):
-                yield f"{directory}/{path.name}", path
-
-
-def _is_served(name: str, path: Path) -> bool:
-    # A link could lead out of the catalog.
-    return is_kit_file(name) and path.is_file() and not path.is_symlink()
-
-
-def kit_files(major: Path) -> dict[str, Path]:
-    """Map the served files of the kit major at *major* to their paths."""
-    return {n: p for n, p in _entries(major) if _is_served(n, p)}
-
-
-def ignored_files(major: Path) -> list[str]:
+def kit_files(folders: Folders, major: str) -> dict[str, KitFile]:
     """
-    List what lies in the file folders of *major* but is not served.
+    Return the served files of a kit major by path.
 
-    Hidden files and ``__pycache__``, which tools leave behind, are left out.
+    :param folders: The files of the source.
+    :param major: The folder of the major.
+    :raises OSError: If a file cannot be read. Only a plain folder has such.
     """
-    return [
-        name
-        for name, path in _entries(major)
-        if not _is_served(name, path)
-        and not path.name.startswith((".", "__pycache__"))
-    ]
+    return {
+        path: KitFile(file.path, file.sha256, file.size)
+        for directory in FILE_DIRS
+        for name, file in sorted(
+            folders.get(f"{major}/{directory}", {}).items()
+        )
+        if is_kit_file(path := f"{directory}/{name}")
+    }

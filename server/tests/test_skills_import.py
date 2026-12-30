@@ -78,15 +78,12 @@ def test_imported_kit_round_trips_as_a_skill(kits_root: Path) -> None:
 
     skill = kit_skill(folder_catalog(kits_root), "release-notes", "v1")
     assert skill is not None
-    assert list(skill.content.files) == [
+    assert list(skill.content.entries) == [
         "SKILL.md",
         "references-style-guide.md",
         "template.md",
     ]
-    assert (
-        b"Group merged pull requests by theme."
-        in skill.content.files["SKILL.md"]
-    )
+    assert b"Group merged pull requests by theme." in skill.read("SKILL.md")
 
 
 def test_import_reports_what_needs_review(

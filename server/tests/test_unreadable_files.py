@@ -9,16 +9,23 @@ its managers see what is wrong at the source.
 from __future__ import annotations
 
 import asyncio
+import tracemalloc
+from pathlib import Path
 from typing import Any
 
 import pytest
 from fastmcp import Client
+from purveyor.sync.delivery import TooLargeError
 
-from app.catalog_files import MAX_FILE_BYTES
+from app.catalog_files import (
+    MAX_FILE_BYTES,
+    UnreadableFileError,
+    parse_toml,
+)
 from app.main import mcp
 from app.services.kit_service import list_kits
 from app.visibility import visible_catalog
-from tests.catalogs import Spaces, signed_in, write_kit
+from tests.catalogs import Spaces, files_in, signed_in, write_kit
 
 DEEP = b"x = " + b"[" * 3000
 LONG_NUMBER = b"x = " + b"1" * 5000 + b"\n"
@@ -126,6 +133,64 @@ def test_a_pinned_major_that_cannot_be_loaded_is_left_out(
     assert kits == {"good-kit": "v2", "bad-kit": "v1"}
     pinned = _resolved(pins={"good-kit": "v1"})
     assert [kit["name"] for kit in pinned["kits"]] == ["bad-kit"]
+
+
+def test_the_parsed_files_of_a_source_have_a_common_limit(
+    spaces: Spaces, tmp_path: Path
+) -> None:
+    """Ensure parsing ends at the limit, whatever the files are called: kits
+    before it work, and none after it is served without what it asks for."""
+    for name in ("a/first-kit", "n/late-kit"):
+        folder, _, kit = name.partition("/")
+        write_kit(tmp_path / folder, kit, "prepare a base")
+        (tmp_path / name / "applicability.json").write_text(
+            '{"requires_tools": ["mail.send"]}'
+        )
+    comment = b"#" * MAX_FILE_BYTES
+    files = {
+        **files_in(tmp_path),
+        "b/catalog.toml": TOO_LARGE,  # not parsed, so it does not count
+        **{f"m/{i:02}/scripts/catalog.toml": comment for i in range(7)},
+        "m/x/eval-cases.yaml": comment,
+        "z/catalog.toml": b'mandatory = ["late-kit"]',
+    }
+    problems = {
+        problem["subject"]: problem["message"]
+        for problem in spaces.sync("alpha", files=files)
+    }
+    assert problems.pop("b/catalog.toml") == (
+        "the file is ignored: it is larger than 256 KB"
+    )
+    limit = "comes after the first 2 MB of TOML, JSON and YAML in the source"
+    assert problems == {
+        "m/x/eval-cases.yaml": f"the file is ignored: it {limit}",
+        "n/late-kit/v1": f"Index for kit 'late-kit' {limit}",
+        "z/catalog.toml": f"the file is ignored: it {limit}",
+    }
+    answer = _resolved()
+    assert [kit["name"] for kit in answer["kits"]] == ["first-kit"]
+    assert [w["kit"] for w in answer["warnings"]] == ["late-kit"]
+
+
+def test_a_long_key_costs_nothing() -> None:
+    """Ensure a small file cannot take all memory: the parser needs 260 MB for
+    this one, and four times that for twice the length."""
+    tracemalloc.start()
+    try:
+        with pytest.raises(UnreadableFileError, match="more than 100 dots"):
+            parse_toml(".".join("a" * 8000) + " = 1")
+        assert tracemalloc.get_traced_memory()[1] < 1024 * 1024
+    finally:
+        tracemalloc.stop()
+
+
+def test_a_source_has_a_limit(spaces: Spaces) -> None:
+    """Ensure no source fills the memory of the server: one with more than
+    50 MB is refused before any of its files arrive."""
+    part = bytes(13 * 1024 * 1024)
+    files = {f"kit/v1/assets/{n}": part for n in range(4)}
+    with pytest.raises(TooLargeError, match="allowed are 52428800"):
+        spaces.sync(files=files)
 
 
 def test_a_repaired_kit_comes_back(spaces: Spaces) -> None:

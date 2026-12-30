@@ -37,7 +37,7 @@ const command = ({ token }: NewRunner) =>
     'docker run --detach --restart unless-stopped --name runner',
     `--env PURVEYOR_RUNNER_SERVER=${window.location.origin}/api/runner`,
     `--env PURVEYOR_RUNNER_TOKEN=${token}`,
-    'ghcr.io/exhuma/purveyor-runner:0.2.0',
+    'ghcr.io/exhuma/purveyor-runner:0.3.0',
   ].join(' \\\n  ')
 
 function state({ online, last_seen_at }: Runner): string {

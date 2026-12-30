@@ -161,9 +161,11 @@ def _warm_embeddings(catalog: VisibleCatalog) -> None:
     """
     from app import embeddings
     from app.config import get_settings
+    from app.retrieval_documents import build_documents
 
     print("Loading embedding model…", file=sys.stderr, flush=True)
-    embeddings.warm_up(get_settings(), catalog)
+    documents, _warnings = build_documents(catalog)
+    embeddings.warm_up(get_settings(), [doc.text for doc in documents])
 
 
 def _run_selection(args: argparse.Namespace, catalog: VisibleCatalog) -> int:

@@ -1,30 +1,37 @@
 """
-The files that describe one kit, and the kits below a folder.
+The files that describe one kit, and the kits of a source.
 
 A kit is a folder ``<name>/`` with a folder ``v<N>/`` for each major version.
 Each of these holds ``instructions/`` with an ``index.toml`` and one Markdown
 file per section. ``CHANGELOG.md`` and an optional ``applicability.json`` lie
-beside the majors. The folder of a kit may lie anywhere below the root.
+beside the majors. The folder of a kit may lie anywhere below the root of the
+source.
+
+The text of a kit is read at once and stays in memory. The files of
+:mod:`app.kit_files` are only listed.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
-from functools import cached_property
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Any
 
 from app.catalog_files import (
+    Folders,
+    SourceFile,
     UnreadableFileError,
     clipped,
-    is_text,
     parse_json,
     parse_toml,
+    path_order,
+    read_prose,
     read_text,
 )
 from app.domain_ids import coerce_domain_ids
+from app.kit_files import KitFile, kit_files
 
 
 class BrokenKitError(ValueError):
@@ -48,6 +55,8 @@ class KitSection:
     :param gloss: One-line summary shown in the outline.
     :param always_load: Whether this section holds core invariants that
         an agent should always pull into context.
+    :param text: What its file says.
+    :param size: The bytes of its file.
     """
 
     id: str
@@ -55,6 +64,8 @@ class KitSection:
     title: str
     gloss: str
     always_load: bool
+    text: str = field(repr=False)
+    size: int
 
 
 @dataclass(frozen=True)
@@ -194,31 +205,34 @@ def validate_manifest(raw: Any, kit_name: str) -> KitApplicability:
     )
 
 
-def load_index(index_path: Path, kit_name: str) -> KitIndex:
+def load_index(files: Mapping[str, SourceFile], kit_name: str) -> KitIndex:
     """
-    Load and validate a kit's ``instructions/index.toml`` manifest.
+    Load and validate a kit's ``instructions/index.toml`` manifest, and its
+    sections.
 
-    :param index_path: Path to the ``index.toml`` file.
+    :param files: The files of the ``instructions`` folder by name.
     :param kit_name: Kit name (for error messages).
     :returns: Parsed index with an ordered section list.
     :raises BrokenKitError: If the manifest is malformed or a referenced
         section file is missing or no UTF-8.
     """
     try:
-        return _parse_index(index_path, kit_name)
+        return _parse_index(files, kit_name)
     except UnreadableFileError as exc:
         raise BrokenKitError(f"Index for kit {kit_name!r} {exc}") from exc
     except ValueError as exc:
         raise BrokenKitError(clipped(str(exc))) from exc
     except OSError as exc:
-        raise BrokenKitError(
-            f"Kit {kit_name!r} cannot be read: "
-            f"{exc.strerror or 'input/output error'}"
-        ) from exc
+        raise BrokenKitError(_not_read(kit_name, exc)) from exc
 
 
-def _parse_index(index_path: Path, kit_name: str) -> KitIndex:
-    raw = parse_toml(read_text(index_path))
+def _not_read(kit_name: str, exc: OSError) -> str:
+    reason = exc.strerror or "input/output error"
+    return f"Kit {kit_name!r} cannot be read: {reason}"
+
+
+def _parse_index(files: Mapping[str, SourceFile], kit_name: str) -> KitIndex:
+    raw = parse_toml(read_text(files["index.toml"]))
     summary = str(raw.get("summary", "")).strip()
     if not summary:
         raise ValueError(f"Index for kit {kit_name!r} has empty summary")
@@ -230,7 +244,6 @@ def _parse_index(index_path: Path, kit_name: str) -> KitIndex:
             f"'sections' array"
         )
 
-    instr_dir = index_path.parent
     sections: list[KitSection] = []
     seen_ids: set[str] = set()
     for pos, entry in enumerate(raw_sections):
@@ -244,16 +257,18 @@ def _parse_index(index_path: Path, kit_name: str) -> KitIndex:
                 f"Index for kit {kit_name!r}: section #{pos} has an "
                 f"invalid 'file': {file!r}"
             )
-        if not (instr_dir / file).is_file():
+        if file not in files:
             raise ValueError(
                 f"Index for kit {kit_name!r}: section file {file!r} "
                 f"does not exist"
             )
-        if not is_text(instr_dir / file):
+        try:
+            text = read_prose(files[file])
+        except UnicodeDecodeError as exc:
             raise ValueError(
                 f"Index for kit {kit_name!r}: section file {file!r} "
                 f"is not UTF-8 text"
-            )
+            ) from exc
         title = str(entry.get("title", "")).strip()
         if not title:
             raise ValueError(
@@ -266,7 +281,7 @@ def _parse_index(index_path: Path, kit_name: str) -> KitIndex:
                 f"Index for kit {kit_name!r}: section {file!r} field "
                 f"'always_load' must be a boolean"
             )
-        section_id = Path(file).stem
+        section_id = PurePosixPath(file).stem
         if section_id in seen_ids:
             raise ValueError(
                 f"Index for kit {kit_name!r}: duplicate section id "
@@ -280,6 +295,8 @@ def _parse_index(index_path: Path, kit_name: str) -> KitIndex:
                 title=title,
                 gloss=str(entry.get("gloss", "")).strip(),
                 always_load=always_load,
+                text=text,
+                size=files[file].size,
             )
         )
 
@@ -290,29 +307,68 @@ def _parse_index(index_path: Path, kit_name: str) -> KitIndex:
     )
 
 
+@dataclass(frozen=True)
+class KitMajor:
+    """
+    One major version of a kit.
+
+    :param index: Its parsed ``index.toml`` with the sections, ``None`` if it
+        cannot be loaded.
+    :param error: Why it cannot be loaded.
+    :param files: Its scripts and other files by path (:mod:`app.kit_files`).
+    """
+
+    index: KitIndex | None
+    error: str | None
+    files: Mapping[str, KitFile]
+
+
+@dataclass(frozen=True)
+class KitManifest:
+    """
+    What the ``applicability.json`` of a kit says.
+
+    :param stored: The file as stored, ``{}`` without one and for one that
+        cannot be parsed.
+    :param valid: The validated content, ``None`` if it is malformed.
+    :param error: What is wrong with it.
+    """
+
+    stored: Any
+    valid: KitApplicability | None
+    error: str | None
+
+
 class Kit:
     """
-    One kit as it lies in a folder.
-
-    What is read is kept, so an instance must not outlive a change of its
-    files. The folders of :mod:`app.spaces.content` never change.
+    One kit of a source. It never changes.
     """
 
-    def __init__(self, path: Path, majors: dict[str, Path]) -> None:
+    def __init__(
+        self,
+        path: str,
+        majors: Mapping[str, KitMajor],
+        manifest: KitManifest,
+        changelog: str | None,
+    ) -> None:
         """
-        :param path: The kit's folder, named like the kit.
-        :param majors: The folder of each major version, oldest first.
+        :param path: The kit's folder in the source, named like the kit.
+        :param majors: Its major versions, oldest first.
+        :param manifest: Its ``applicability.json``.
+        :param changelog: The text of its ``CHANGELOG.md``, ``None`` without
+            one.
         """
         self.path = path
-        self.name = path.name
+        self.name = path.rpartition("/")[2]
         self.majors = majors
-        self._indexes: dict[str, KitIndex] = {}
+        self.changelog = changelog
+        self._manifest = manifest
         self._parts: dict[tuple[str, ...], Kit] = {}
 
     @property
     def latest(self) -> str:
         """The newest major version."""
-        return next(reversed(self.majors))
+        return [*self.majors][-1]
 
     def only(self, versions: Collection[str]) -> Kit:
         """
@@ -326,7 +382,8 @@ class Kit:
         if len(kept) == len(self.majors):
             return self
         if kept not in self._parts:
-            part = Kit(self.path, {v: self.majors[v] for v in kept})
+            majors = {v: self.majors[v] for v in kept}
+            part = Kit(self.path, majors, self._manifest, self.changelog)
             self._parts.setdefault(kept, part)
         return self._parts[kept]
 
@@ -336,43 +393,27 @@ class Kit:
 
         :raises BrokenKitError: If it, or one of its sections, cannot be read.
         """
-        if version not in self._indexes:
-            path = self.majors[version] / "instructions" / "index.toml"
-            self._indexes[version] = load_index(path, self.name)
-        return self._indexes[version]
+        major = self.majors[version]
+        if major.index is None:
+            raise BrokenKitError(major.error)
+        return major.index
 
-    def section_file(self, version: str, section: KitSection) -> Path:
-        """Return the Markdown file of a section."""
-        return self.majors[version] / "instructions" / section.file
-
-    @cached_property
+    @property
     def stored_manifest(self) -> Any:
-        """
-        The ``applicability.json`` as stored, ``{}`` without one.
+        """The ``applicability.json`` as stored, ``{}`` without one and for one
+        that cannot be parsed."""
+        return self._manifest.stored
 
-        :raises BrokenKitError: If the file cannot be parsed.
-        """
-        path = self.path / "applicability.json"
-        if not path.exists():
-            return {}
-        try:
-            return parse_json(read_text(path))
-        except UnreadableFileError as exc:
-            raise BrokenKitError(
-                f"Manifest for kit {self.name!r} {exc}"
-            ) from exc
-
-    @cached_property
+    @property
     def manifest(self) -> KitApplicability:
         """
         The validated ``applicability.json``.
 
         :raises BrokenKitError: If it is malformed.
         """
-        try:
-            return validate_manifest(self.stored_manifest, self.name)
-        except ValueError as exc:
-            raise BrokenKitError(clipped(str(exc))) from exc
+        if self._manifest.valid is None:
+            raise BrokenKitError(self._manifest.error)
+        return self._manifest.valid
 
     def error(self, version: str | None = None) -> str | None:
         """
@@ -380,25 +421,85 @@ class Kit:
 
         :param version: The major version; ``None`` for the newest.
         """
-        try:
-            self.index(version or self.latest)
-            _ = self.manifest
-        except BrokenKitError as exc:
-            return str(exc)
+        major = self.majors[version or self.latest]
+        return major.error or self._manifest.error
+
+
+def find_kits(folders: Folders) -> Iterator[Kit]:
+    """
+    Yield the kits in any folder of a source, ordered by path.
+
+    Two of them can have the same name. What lies in no folder has none, and
+    is no kit (:func:`nameless_majors`).
+    """
+    majors: dict[str, list[str]] = {}
+    for kit, major in _majors(folders):
+        if kit.rpartition("/")[2]:
+            majors.setdefault(kit, []).append(major)
+    for kit in sorted(majors, key=path_order):
+        yield _load_kit(folders, kit, sorted(majors[kit], key=version_key))
+
+
+def nameless_majors(folders: Folders) -> list[str]:
+    """Return the paths of the majors at the top of a source, where no folder
+    names the kit."""
+    return sorted(
+        f"{kit}/{major}".removeprefix("/")
+        for kit, major in _majors(folders)
+        if not kit.rpartition("/")[2]
+    )
+
+
+def _majors(folders: Folders) -> Iterator[tuple[str, str]]:
+    """Yield the folder of the kit and the name of the major for each."""
+    for folder, files in folders.items():
+        if not folder.endswith("/instructions") or "index.toml" not in files:
+            continue
+        kit, _, major = folder.removesuffix("/instructions").rpartition("/")
+        if MAJOR.fullmatch(major):
+            yield kit, major
+
+
+def _load_kit(folders: Folders, path: str, versions: list[str]) -> Kit:
+    name = path.rpartition("/")[2]
+    files = folders.get(path, {})
+    return Kit(
+        path,
+        {v: _load_major(folders, f"{path}/{v}", name) for v in versions},
+        _load_manifest(files.get("applicability.json"), name),
+        _load_changelog(files.get("CHANGELOG.md")),
+    )
+
+
+def _load_major(folders: Folders, path: str, kit_name: str) -> KitMajor:
+    try:
+        files = kit_files(folders, path)
+    except OSError as exc:
+        return KitMajor(None, _not_read(kit_name, exc), {})
+    try:
+        index = load_index(folders[f"{path}/instructions"], kit_name)
+    except BrokenKitError as exc:
+        return KitMajor(None, str(exc), files)
+    return KitMajor(index, None, files)
+
+
+def _load_manifest(file: SourceFile | None, kit_name: str) -> KitManifest:
+    stored: Any = {}
+    try:
+        if file is not None:
+            stored = parse_json(read_text(file))
+        return KitManifest(stored, validate_manifest(stored, kit_name), None)
+    except UnreadableFileError as exc:
+        error = f"Manifest for kit {kit_name!r} {exc}"
+    except ValueError as exc:
+        error = str(exc)
+    return KitManifest(stored, None, clipped(error))
+
+
+def _load_changelog(file: SourceFile | None) -> str | None:
+    """Return the text, ``None`` if there is none that can be read: a kit is
+    served without it."""
+    try:
+        return read_prose(file, errors="replace") if file else None
+    except OSError:
         return None
-
-
-def find_kits(root: Path) -> Iterator[Kit]:
-    """
-    Yield the kits in any folder below *root*, ordered by path.
-
-    Two of them can have the same name.
-    """
-    majors: dict[Path, dict[str, Path]] = {}
-    for path in root.glob("**/v*/instructions/index.toml"):
-        major = path.parents[1]
-        if MAJOR.fullmatch(major.name) and major.parent != root:
-            majors.setdefault(major.parent, {})[major.name] = major
-    for folder in sorted(majors):
-        found = majors[folder]
-        yield Kit(folder, {v: found[v] for v in sorted(found, key=version_key)})

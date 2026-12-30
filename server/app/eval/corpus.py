@@ -24,15 +24,14 @@ from typing import Any
 import yaml
 
 from app.catalog_files import read_text
+from app.folder_files import FolderFile
+from app.source_catalog import CasesFile
 from app.visibility import VisibleCatalog
 
 logger = logging.getLogger(__name__)
 
 # The literal placeholder kit shipped in some catalogs; it describes nothing.
 _SKIP_KITS = {"test"}
-
-# Conventional author-supplied cases file.
-AUTHOR_CASES_FILENAME = "eval-cases.yaml"
 
 CASE_SETS = ("catalog", "authored", "all")
 
@@ -106,17 +105,23 @@ def load_author_cases(catalog: VisibleCatalog) -> list[Case]:
     """
     cases: list[Case] = []
     for space, content in catalog.spaces.items():
-        for folder in content.folders:
-            for path in sorted(folder.path.glob(f"**/{AUTHOR_CASES_FILENAME}")):
+        for source in content.sources:
+            for file in source.cases:
                 try:
-                    found = load_cases_file(path)
+                    found = _parse_file(file)
                 except (ValueError, AttributeError, TypeError) as exc:
                     if not space:
-                        raise ValueError(f"{path}: {exc}") from exc
+                        raise ValueError(f"{file.path}: {exc}") from exc
                     logger.warning("cases of %r left out: %s", space, exc)
                     continue
                 cases += [_addressed(case, space, catalog) for case in found]
     return cases
+
+
+def _parse_file(file: CasesFile) -> list[Case]:
+    if file.text is None:
+        raise ValueError(file.error)
+    return parse_cases(file.text)
 
 
 def _addressed(case: Case, space: str, catalog: VisibleCatalog) -> Case:
@@ -133,14 +138,21 @@ def _addressed(case: Case, space: str, catalog: VisibleCatalog) -> Case:
 
 
 def load_cases_file(path: Path | str, source: str = "authored") -> list[Case]:
-    """Load cases in the ``eval-cases.yaml`` format from *path*.
+    """Load cases in the ``eval-cases.yaml`` format from *path*, like
+    :func:`parse_cases`."""
+    path = Path(path)
+    return parse_cases(read_text(FolderFile(path.name, path)), source)
+
+
+def parse_cases(text: str, source: str = "authored") -> list[Case]:
+    """Parse cases in the ``eval-cases.yaml`` format.
 
     A case may set ``source`` to tag its subset (e.g. ``negative``); it
     defaults to *source*. A case with ``kits_include: []`` expects no kit.
     A case may set ``context``: what the work is about, passed to the
     selection with the task.
     """
-    doc = yaml.safe_load(read_text(Path(path))) or {}
+    doc = yaml.safe_load(text) or {}
     raw_cases = doc.get("cases") or []
     return [
         _normalize_authored(rc, i, str(rc.get("source") or source))

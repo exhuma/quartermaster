@@ -49,6 +49,12 @@ Each group of people that shares kits becomes one space:
 | `QM_PROMPTS_ROOT` | The same space |
 | A layer with a `role` | A space with the name of the layer as its short name |
 
+If all your kits are for everybody and lie in one folder, you can keep
+`QM_KITS_ROOT`: the server then
+[creates the space](operator/sources.md#one-folder-for-everybody), with the short
+name `default`.
+Leave this space out in the later steps.
+
 With these short names, addresses such as `design/colours` and version pins stay
 as they are.
 
@@ -227,7 +233,8 @@ The identity provider shows the redirect address
    | `QM_WEBUI_OIDC_CLIENT_ID` | `QM_OIDC_CLIENT_ID` |
    | `QM_TLS_CA_BUNDLE` | `QM_EXTRA_CA_CERTS`. The runner uses it too |
    | `QM_TLS_INSECURE_SKIP_VERIFY` | `QM_EXTRA_CA_CERTS`, with your certificate authority |
-   | `QM_KITS_ROOT`, `QM_KIT_LAYERS_FILE`, `QM_PROMPTS_ROOT`, `QM_PROMPT_LAYERS_FILE` | Sources of spaces |
+   | `QM_KITS_ROOT`, unless you decided in step 1 to keep it | Sources of spaces |
+   | `QM_KIT_LAYERS_FILE`, `QM_PROMPTS_ROOT`, `QM_PROMPT_LAYERS_FILE` | Sources of spaces |
    | `QM_PRIVATE_KITS_ROOT`, `QM_PRIVATE_PROMPTS_ROOT` | A space of the person |
    | `QM_EDITOR_ROLE` | Access to the repository or the folder |
    | `QM_APP_TOKENS_PATH` | `QM_DATABASE_PATH`, default `/data/quartermaster.db` |
@@ -239,7 +246,7 @@ The identity provider shows the redirect address
 
 ```bash
 docker compose config | grep -E \
-  'QM_(WEBUI_OIDC|TLS_|KIT|PROMPT|PRIVATE_|EDITOR|APP_TOKENS|COPILOT|METRICS_SEC|DAV|DEV_)'
+  'QM_(WEBUI_OIDC|TLS_|KIT_|PROMPT|PRIVATE_|EDITOR|APP_TOKENS|COPILOT|METRICS_SEC|DAV|DEV_)'
 ```
 
 #### Step 7: Change `compose.yaml`

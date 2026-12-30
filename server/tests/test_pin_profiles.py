@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 
-from app.catalog_folder import CatalogFolder, SpaceCatalog
 from app.config import PinProfile, Settings, load_pin_profiles_from_toml
 from app.kits import resolve_effective_version
 from app.visibility import VisibleCatalog, VisibleKit, folder_catalog
@@ -388,7 +387,7 @@ def test_rules_and_pins_mean_one_kit_or_all_of_a_name(
     spaces = {}
     for space in ("design", "events", "legal"):
         write_kit(tmp_path / space, "kit-alpha", versions=("v1", "v2", "v3"))
-        spaces[space] = SpaceCatalog([CatalogFolder(tmp_path / space)])
+        spaces[space] = folder_catalog(tmp_path / space).spaces[""]
     kits = VisibleCatalog(spaces).kits
     _use_settings(
         monkeypatch,

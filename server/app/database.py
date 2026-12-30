@@ -14,13 +14,14 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import purveyor.migrate
 import turnstile.migrate
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.orm import DeclarativeBase, Session
 from turnstile.database import make_engine
 
 
@@ -33,9 +34,44 @@ def get_engine(path: Path) -> Engine:
     """
     Return the engine for the database at *path*, without opening it.
 
+    Each of its transactions has the write lock from its beginning, so they
+    wait for each other. Use :func:`reading` for what only reads.
+
     :param path: The database file.
     """
     return make_engine(f"sqlite:///{path}")
+
+
+def reading(path: Path) -> Session:
+    """
+    Return a session that sees one state of the database, that of its first
+    query, and cannot change it.
+
+    It neither waits for the write lock nor holds it, so requests are answered
+    while something is written.
+
+    :param path: The database file, which :func:`prepare_database` has made.
+    """
+    return Session(_reading_engine(path))
+
+
+@lru_cache
+def _reading_engine(path: Path) -> Engine:
+    # A request that waits while another one makes a catalog keeps its
+    # connection. That must not use up the connections of the rest.
+    engine = create_engine(f"sqlite:///{path}", max_overflow=-1)
+
+    @event.listens_for(engine, "connect")
+    def connect(connection: Any, _record: object) -> None:  # DB-API object
+        connection.isolation_level = None  # "begin" below, not the driver
+        connection.execute("PRAGMA busy_timeout = 10000")
+        connection.execute("PRAGMA query_only = ON")
+
+    @event.listens_for(engine, "begin")
+    def begin(connection: Any) -> None:  # Connection, untyped in the event
+        connection.exec_driver_sql("BEGIN")
+
+    return engine
 
 
 def prepare_database(path: Path) -> None:

@@ -31,13 +31,11 @@ import logging
 import math
 import os
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
-
-if TYPE_CHECKING:
-    from app.visibility import VisibleCatalog
+from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
 
@@ -247,26 +245,24 @@ def _apply_warmup_niceness(settings: Any) -> None:
 
 
 def _warm_documents(
-    embedder: Embedder, cache_dir: Path, catalog: VisibleCatalog
+    embedder: Embedder, cache_dir: Path, texts: Sequence[str]
 ) -> None:
-    """Embed the kit documents of *catalog*; best-effort.
+    """Embed the kit documents; best-effort.
 
     Updates :func:`warmup_progress`: ``(0, n)`` before, ``(n, n)`` after.
     """
-    from app.retrieval_documents import build_documents
     from app.retrieval_index import document_vectors
 
     try:
-        docs, _warnings = build_documents(catalog)
-        _warmup_progress.total = len(docs)
+        _warmup_progress.total = len(texts)
         _warmup_progress.done = 0
-        document_vectors(embedder, [doc.text for doc in docs], cache_dir)
-        _warmup_progress.done = len(docs)
+        document_vectors(embedder, texts, cache_dir)
+        _warmup_progress.done = len(texts)
     except Exception as exc:  # noqa: BLE001 - warmup must not fail on it
         logger.warning("could not warm kit document embeddings: %s", exc)
 
 
-def warm_up(settings: Any, catalog: VisibleCatalog) -> bool:
+def warm_up(settings: Any, texts: Sequence[str]) -> bool:
     """
     Eagerly load the embedding model and embed kit documents.
 
@@ -279,7 +275,8 @@ def warm_up(settings: Any, catalog: VisibleCatalog) -> bool:
     reports, so the resolver only starts using embeddings once this returns.
 
     :param settings: Application settings (reads ``embeddings_cache_dir``).
-    :param catalog: The kits, e.g. those of all spaces.
+    :param texts: The documents of the kits
+        (:func:`app.retrieval_documents.build_documents`).
     :returns: ``True`` if the embedder was warmed, ``False`` when embeddings
         are disabled or the dependency/model is unavailable.
     """
@@ -288,7 +285,7 @@ def warm_up(settings: Any, catalog: VisibleCatalog) -> bool:
     if embedder is None:
         return False
     cache_dir = Path(getattr(settings, "embeddings_cache_dir", "."))
-    _warm_documents(embedder, cache_dir, catalog)
+    _warm_documents(embedder, cache_dir, texts)
     embedder.encode(["warmup"])
     _ready_event.set()
     return True

@@ -16,8 +16,6 @@ import pytest
 
 from app import embeddings
 from app.embeddings import cosine, get_embedder
-from app.visibility import VisibleCatalog, folder_catalog
-from tests.catalogs import write_kit
 
 _KEYWORDS = [
     "python",
@@ -50,10 +48,9 @@ class FakeEmbedder:
 
 
 @pytest.fixture()
-def catalog(tmp_path: Path) -> VisibleCatalog:
-    """One kit."""
-    write_kit(tmp_path / "kits", "kit-alpha", "add endpoints to a rest api")
-    return folder_catalog(tmp_path / "kits")
+def texts() -> list[str]:
+    """The document of one kit."""
+    return ["kit alpha\nHow to add endpoints to a rest api."]
 
 
 def test_cosine_basic() -> None:
@@ -136,7 +133,7 @@ def test_fastembed_embedder_forwards_threads(
 
 
 def test_warm_up_sets_readiness_flag(
-    catalog: VisibleCatalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    texts: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = FakeEmbedder()
     monkeypatch.setattr(embeddings, "get_embedder", lambda _s: fake)
@@ -152,21 +149,21 @@ def test_warm_up_sets_readiness_flag(
     )()
 
     assert embeddings.is_ready() is False
-    assert embeddings.warm_up(settings, catalog) is True
+    assert embeddings.warm_up(settings, texts) is True
     assert embeddings.is_ready() is True
 
 
 def test_warm_up_leaves_readiness_flag_unset_on_failure(
-    catalog: VisibleCatalog,
+    texts: list[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(embeddings, "get_embedder", lambda _s: None)
-    assert embeddings.warm_up(object(), catalog) is False
+    assert embeddings.warm_up(object(), texts) is False
     assert embeddings.is_ready() is False
 
 
 def test_warm_up_applies_configured_niceness(
-    catalog: VisibleCatalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    texts: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = FakeEmbedder()
     monkeypatch.setattr(embeddings, "get_embedder", lambda _s: fake)
@@ -183,13 +180,13 @@ def test_warm_up_applies_configured_niceness(
         },
     )()
 
-    embeddings.warm_up(settings, catalog)
+    embeddings.warm_up(settings, texts)
 
     assert calls == [15]
 
 
 def test_warm_up_tolerates_niceness_not_supported(
-    catalog: VisibleCatalog,
+    texts: list[str],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -216,13 +213,13 @@ def test_warm_up_tolerates_niceness_not_supported(
     # WARNING (not DEBUG) so a blocked syscall — e.g. under a restrictive
     # container seccomp profile — is visible in default-level logs.
     with caplog.at_level("WARNING", logger=embeddings.logger.name):
-        assert embeddings.warm_up(settings, catalog) is True
+        assert embeddings.warm_up(settings, texts) is True
     assert embeddings.is_ready() is True
     assert any("niceness" in r.message for r in caplog.records)
 
 
 def test_warmup_thread_niceness_reads_back_applied_value(
-    catalog: VisibleCatalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    texts: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = FakeEmbedder()
     monkeypatch.setattr(embeddings, "get_embedder", lambda _s: fake)
@@ -240,12 +237,12 @@ def test_warmup_thread_niceness_reads_back_applied_value(
     )()
 
     assert embeddings.warmup_thread_niceness() is None
-    embeddings.warm_up(settings, catalog)
+    embeddings.warm_up(settings, texts)
     assert embeddings.warmup_thread_niceness() == 15
 
 
 def test_warmup_thread_niceness_none_when_query_unsupported(
-    catalog: VisibleCatalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    texts: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = FakeEmbedder()
     monkeypatch.setattr(embeddings, "get_embedder", lambda _s: fake)
@@ -266,12 +263,12 @@ def test_warmup_thread_niceness_none_when_query_unsupported(
         },
     )()
 
-    embeddings.warm_up(settings, catalog)
+    embeddings.warm_up(settings, texts)
     assert embeddings.warmup_thread_niceness() is None
 
 
 def test_warm_up_loads_model_and_caches_documents(
-    catalog: VisibleCatalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    texts: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ensure warmup embeds the kit documents and caches them on disk."""
     from app import retrieval_index
@@ -289,7 +286,7 @@ def test_warm_up_loads_model_and_caches_documents(
         },
     )()
 
-    assert embeddings.warm_up(settings, catalog) is True
+    assert embeddings.warm_up(settings, texts) is True
     assert fake.calls > 0
     assert list((tmp_path / "emb" / "documents").glob("*.json"))
     assert embeddings.warmup_progress() == (1, 1)

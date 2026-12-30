@@ -9,7 +9,7 @@ Meant for catalog authors and their CI, with no Quartermaster environment
 
 The report names the kits that the folder offers to other spaces.
 Errors (exit status 1) are the problems the web UI would show at a source with
-these files (:mod:`app.catalog_folder`), such as a kit major that cannot be
+these files (:mod:`app.source_catalog`), such as a kit major that cannot be
 loaded, two kits of one name, a malformed ``catalog.toml`` or one that names
 kits or domains the folder does not have, and kit majors that cannot be served
 as a skill. Warnings are things worth fixing: manifest keys with no effect,
@@ -31,21 +31,22 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from app.catalog_folder import CatalogFolder, SpaceCatalog
 from app.config import load_known_tools
 from app.eval.corpus import derive_self_probes
-from app.kit_files import ignored_files
+from app.folder_files import folder_files
+from app.kit_files import FILE_DIRS
 from app.kit_index import Kit
 from app.retrieval import retrieve
 from app.retrieval_documents import build_documents
 from app.retrieval_index import tokenize
 from app.skills.catalog import render_kit_skill
 from app.skills.generate import DESCRIPTION_LIMIT, is_skill_name
+from app.source_catalog import SourceCatalog, SpaceCatalog
 from app.visibility import VisibleCatalog
 
 #: A self-probe must retrieve its kit within this many kits.
@@ -77,7 +78,7 @@ class Finding:
 def _problem_findings(content: SpaceCatalog) -> list[Finding]:
     """Return what the web UI would show at the source."""
     problems = [
-        *(p for folder in content.folders for p in folder.problems),
+        *(p for source in content.sources for p in source.problems),
         *(p for found in content.problems for p in found),
     ]
     return [
@@ -100,7 +101,7 @@ def _skill_errors(kit: Kit, version: str) -> list[Finding]:
     else:
         try:
             render_kit_skill(kit, version)
-        except (ValueError, OSError) as exc:
+        except ValueError as exc:
             error = exc
     if error is None:
         return []
@@ -108,7 +109,24 @@ def _skill_errors(kit: Kit, version: str) -> list[Finding]:
     return [Finding(ERROR, kit.name, version, "skill", message)]
 
 
-def _file_warnings(kit: Kit, version: str) -> list[Finding]:
+def _ignored_files(root: Path, kit: Kit, version: str) -> Iterator[str]:
+    """
+    Yield what lies in the file folders of a major but is not served.
+
+    Hidden files and ``__pycache__``, which tools leave behind, are left out.
+    """
+    served = kit.majors[version].files
+    for directory in FILE_DIRS:
+        folder = root / kit.path / version / directory
+        if folder.is_dir() and not folder.is_symlink():
+            for name in sorted(entry.name for entry in folder.iterdir()):
+                path = f"{directory}/{name}"
+                hidden = name.startswith((".", "__pycache__"))
+                if path not in served and not hidden:
+                    yield path
+
+
+def _file_warnings(root: Path, kit: Kit, version: str) -> list[Finding]:
     return [
         Finding(
             WARNING,
@@ -118,7 +136,7 @@ def _file_warnings(kit: Kit, version: str) -> list[Finding]:
             f"{file!r} is not served: use a plain file directly in the "
             "folder, with a simple name, and put Markdown in a section",
         )
-        for file in ignored_files(kit.majors[version])
+        for file in _ignored_files(root, kit, version)
     ]
 
 
@@ -230,7 +248,7 @@ def check_catalog(
         the kits that other spaces may subscribe to, the last two are lists of
         :class:`Finding` as dicts.
     """
-    content = SpaceCatalog([CatalogFolder(root)])
+    content = SpaceCatalog([SourceCatalog(folder_files(root))])
     catalog = VisibleCatalog({"": content})
     findings = _problem_findings(content)
     for kit in (visible.kit for visible in catalog.kits):
@@ -240,7 +258,7 @@ def check_catalog(
             if kit.error(version) is not None:
                 continue
             findings += _skill_errors(kit, version)
-            findings += _file_warnings(kit, version)
+            findings += _file_warnings(root, kit, version)
             findings += _description_warnings(
                 kit.name, version, kit.index(version).summary
             )

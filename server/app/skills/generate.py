@@ -12,7 +12,8 @@ into the files a skill consists of:
   with the same text ``get_kit(name, sections=[id])`` returns. The
   ``always_load`` sections live only in ``SKILL.md``, so no text is served
   twice within a skill.
-- the kit's scripts and other files, unchanged, listed in ``SKILL.md``.
+- the kit's scripts and other files, unchanged, listed in ``SKILL.md``. They
+  are not opened here.
 
 Rendering is pure and deterministic: the same input always yields the same
 bytes, so a file's digest only changes when its content does. The
@@ -24,11 +25,11 @@ scalar, so no YAML dependency is needed and key order is fixed.
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.kit_files import is_kit_file
+from app.kit_files import KitFile, is_kit_file
 
 SKILL_FILE = "SKILL.md"
 SKILL_SCHEME = "skill://"
@@ -94,7 +95,7 @@ class SkillSource:
     always_load_ids: Sequence[str]
     always_load_markdown: str
     sections: Sequence[SkillSection]
-    files: Mapping[str, bytes] = field(default_factory=dict)
+    files: Mapping[str, KitFile] = field(default_factory=dict)
 
 
 def is_skill_name(name: str) -> bool:
@@ -245,7 +246,7 @@ def _further_reading(sections: Sequence[SkillSection]) -> str:
     return f"{FURTHER_HEADING}\n\n{FURTHER_INTRO}\n\n" + "\n".join(items) + "\n"
 
 
-def _file_list(files: Mapping[str, bytes]) -> str:
+def _file_list(files: Iterable[str]) -> str:
     """Render the list of links to the skill's scripts and other files."""
     if not files:
         return ""
@@ -276,12 +277,12 @@ def render_skill_md(source: SkillSource) -> str:
 
 def render_skill_files(source: SkillSource) -> dict[str, bytes]:
     """
-    Render every file of the skill for *source*.
+    Render the Markdown files of the skill for *source*. The kit's scripts and
+    other files are part of the skill as they are.
 
     :param source: The kit major to render.
     :returns: Relative file path → UTF-8 bytes, ``SKILL.md`` first, then one
-        ``<id>.md`` per non-``always_load`` section in index order, then
-        the kit's scripts and other files.
+        ``<id>.md`` per non-``always_load`` section in index order.
     :raises ValueError: If a section file would collide with ``SKILL.md``
         or with another section, or the skill exceeds the extension's
         file-count or size limit.
@@ -297,11 +298,13 @@ def render_skill_files(source: SkillSource) -> dict[str, bytes]:
                 f"{file!r} collides with another skill file"
             )
         files[file] = section.body.encode("utf-8")
-    files |= source.files
-    total = sum(len(data) for data in files.values())
-    if len(files) > MAX_SKILL_FILES or total > MAX_SKILL_BYTES:
+    count = len(files) + len(source.files)
+    total = sum(len(data) for data in files.values()) + sum(
+        file.size for file in source.files.values()
+    )
+    if count > MAX_SKILL_FILES or total > MAX_SKILL_BYTES:
         raise ValueError(
-            f"kit {source.name!r} {source.version}: {len(files)} files, "
+            f"kit {source.name!r} {source.version}: {count} files, "
             f"{total} bytes exceed the skill limits"
         )
     return files

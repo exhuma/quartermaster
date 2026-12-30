@@ -143,6 +143,18 @@ def test_gap_reported_when_no_kit_matches(
     assert calls == ["x"]
 
 
+def test_kits_without_a_word_match_nothing(spaces: Spaces) -> None:
+    """Ensure descriptions of single letters only, which the keyword search
+    leaves out, are a gap and no error."""
+    shutil.rmtree(spaces.folder())
+    section = {"file": "a.md", "title": "t", "gloss": "g", "body": "Rules."}
+    _write_kit_version(spaces.folder(), "k", "v1", "x", [section])
+    spaces.sync()
+    out = resolver.resolve_kits(task="train a pytorch model on GPUs")
+    assert out["kits"] == []
+    assert out["gap"]["reason"] == "no-catalog-match"
+
+
 def test_gap_file_hint_reflects_backend_availability(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

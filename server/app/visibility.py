@@ -12,7 +12,7 @@ spaces subscribe to. Being an admin, or managing a space, shows nothing by
 itself.
 
 A subscription gives a kit only while its own space offers it, and nothing
-else of that space (:class:`~app.catalog_folder.SharedCatalog`). One that is
+else of that space (:class:`~app.source_catalog.SharedCatalog`). One that is
 held at a major gives that major alone: for the caller, the kit has no other.
 Who gets a kit in several ways has all the majors of all of them.
 
@@ -43,12 +43,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.catalog.errors import AmbiguousNameError
-from app.catalog_folder import CatalogFolder, SharedCatalog, SpaceCatalog
 from app.config import get_settings
-from app.database import get_engine
+from app.database import reading
+from app.folder_files import folder_files
 from app.identity import current_principal
 from app.kit_index import Kit
 from app.prompt_catalog import PromptFile
+from app.source_catalog import SharedCatalog, SourceCatalog, SpaceCatalog
 from app.spaces.content import catalogs, readable_spaces
 from app.spaces.subscriptions import Subscription
 
@@ -311,7 +312,7 @@ def visible_catalog() -> VisibleCatalog:
     principal = current_principal()
     if principal is None:
         return VisibleCatalog({})
-    with Session(get_engine(get_settings().database_path)) as session:
+    with reading(get_settings().database_path) as session:
         spaces = readable_spaces(session, principal)
         own = catalogs(session, spaces)
         others, through = _subscribed(session, spaces)
@@ -418,7 +419,7 @@ def offered_catalog(space: str) -> VisibleCatalog:
 
     For people only, like :func:`space_offers`.
     """
-    with Session(get_engine(get_settings().database_path)) as session:
+    with reading(get_settings().database_path) as session:
         offer = space_offers(session, [space]).get(space)
     return offer.catalog if offer else VisibleCatalog({})
 
@@ -430,7 +431,9 @@ def folder_catalog(path: Path) -> VisibleCatalog:
     The tools for kit authors use it: a folder has no space, so its kits have
     bare names only.
     """
-    return VisibleCatalog({"": SpaceCatalog([CatalogFolder(path)])})
+    return VisibleCatalog(
+        {"": SpaceCatalog([SourceCatalog(folder_files(path))])}
+    )
 
 
 __all__ = [

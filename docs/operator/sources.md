@@ -27,9 +27,15 @@ A kit can be in any folder of the source:
   Names that start with a dot do not arrive either.
 - The name of a kit has lowercase letters, digits and single hyphens.
   Other folders are not kits, and the managers see a problem.
-- One file can have 16 MB, and one source 10,000 files with 200 MB together.
+  This is also the case for `v<N>` at the top of a source, where no folder names
+  the kit.
+- One file can have 16 MB, and one source 10,000 files with 50 MB together.
   A larger file is left out, and the managers see a problem.
   A source that is too large as a whole is not updated.
+- The files `catalog.toml`, `index.toml`, `applicability.json` and
+  `eval-cases.yaml` of a source can have 2 MB together.
+  The server reads them in the order of their paths, up to this limit.
+  Kits with a file after it do not work, and the managers see a problem.
 - The runner does not follow symbolic links, and does not read submodules.
 - Of a file in Git LFS, only the pointer arrives, not the content.
 
@@ -69,7 +75,7 @@ spaces = ["platform"]
 ```
 
 `spaces` has the short names of spaces, or `"*"` for all.
-The [documentation of the runner](https://github.com/exhuma/purveyor/blob/v0.2.0/docs/runner.md)
+The [documentation of the runner](https://github.com/exhuma/purveyor/blob/v0.3.0/docs/runner.md)
 describes the complete format.
 
 1. Mount the file and the folders it names read-only.
@@ -127,6 +133,41 @@ managers refuse shared runners.
 Set `QM_BUILT_IN_RUNNER=false` to turn it off.
 After that, an admin can delete it under *Shared runners*.
 
+(one-folder-for-everybody)=
+### One folder for everybody
+
+In a small installation, all users often share one folder of kits.
+`QM_KITS_ROOT` then replaces the configuration of the runner and the steps in
+the web UI:
+
+```yaml
+    environment:
+      QM_KITS_ROOT: /srv/kits
+    volumes:
+      - qm-data:/data
+      - /srv/kits:/srv/kits:ro
+```
+
+At the start, the server creates a space with the short name `default` and this
+folder as its source.
+It reads the folder every minute.
+
+:::{warning}
+**Everybody who can sign in gets these kits**, and nobody is asked.
+If different people need different kits, or the kits are not for everybody, do
+not set `QM_KITS_ROOT`: create [spaces](../user/spaces.md) instead.
+:::
+
+**Check:** a user without any role sees the kits on the page *Kits*.
+
+Admins manage the space like any other.
+They can add sources, invite people, or unlink *Everybody who can sign in* under
+*Linked roles*.
+The server never changes the space again, and does not create it if the short
+name `default` is in use or belonged to a deleted space.
+If you remove the setting, the kits stay until an admin removes the source or
+deletes the space.
+
 ## A runner on another machine
 
 Use one if the server cannot reach a source, or if you do not trust every
@@ -143,7 +184,7 @@ The runner connects to Quartermaster, never the other way round.
    docker run --detach --restart unless-stopped --name runner \
      --env PURVEYOR_RUNNER_SERVER=https://qm.example.com/api/runner \
      --env PURVEYOR_RUNNER_TOKEN=<token> \
-     ghcr.io/exhuma/purveyor-runner:0.2.0
+     ghcr.io/exhuma/purveyor-runner:0.3.0
    ```
 
 **Check:** the log of the runner shows `Registered`, and the page shows the
