@@ -9,6 +9,28 @@ meta:
   version: "1.0"
 
 releases:
+  "2026.12.30":
+    date: 2026-12-30
+    notes: >
+      Kits and prompts now come from *spaces*. A space is a group of people who
+      share kits, and it reads them from git repositories, GitLab projects or
+      folders. Everybody can create one and invite others, so a team no longer
+      needs an administrator to get kits of its own. Spaces can offer their
+      kits, and other spaces subscribe to them. This replaces the mounted
+      catalog, layers, teams and private kits.
+
+
+      Operators must act before the upgrade: the server needs a new client at
+      the identity provider and an encryption key, and it does not start while
+      a removed setting is set. If all kits are in one folder and for
+      everybody, `QM_KITS_ROOT` still works and creates a space for it.
+      Otherwise nobody gets a kit until the first space exists.
+
+
+      Private kits, subscriptions of teams and app tokens are not taken over.
+      WebDAV and the editors in the web UI are gone: kits are changed where
+      they are kept. The *Upgrading* page ("Upgrading from
+      2026.12.26-beta.1") lists every step with a check, and how to go back.
   "2026.12.26":
     date: 2026-12-26
     notes: >

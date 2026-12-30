@@ -1,6 +1,216 @@
 # Changelog
 
 
+## Release 2026.12.30 (2026-12-30)
+
+Kits and prompts now come from *spaces*. A space is a group of people 
+who share kits, and it reads them from git repositories, GitLab 
+projects or folders. Everybody can create one and invite others, so a 
+team no longer needs an administrator to get kits of its own. Spaces 
+can offer their kits, and other spaces subscribe to them. This 
+replaces the mounted catalog, layers, teams and private kits.
+
+
+Operators must act before the upgrade: the server needs a new client 
+at the identity provider and an encryption key, and it does not start 
+while a removed setting is set. If all kits are in one folder and for 
+everybody, `QM_KITS_ROOT` still works and creates a space for it. 
+Otherwise nobody gets a kit until the first space exists.
+
+Private 
+kits, subscriptions of teams and app tokens are not taken over. WebDAV
+ and the editors in the web UI are gone: kits are changed where they 
+are kept. The *Upgrading* page ("Upgrading from 2026.12.26-beta.1") 
+lists every step with a check, and how to go back.
+
+
+
+### Added
+- ☆ **[Ops] A runner reads git repositories, GitLab projects and
+  folders for spaces** *@ 2026.12.30b1*
+
+  The server starts it by itself. `QM_RUNNER_CONFIG` offers folders and access tokens and limits the servers, and `QM_BUILT_IN_RUNNER=false` turns it off. Runners on other machines work too. The database holds the files, so it grows with the sources. One source can have 50 MB. *Sources and runners* in the documentation has the details.
+
+- ☆ **[UI] The page *Offers* lists the kits that spaces offer** *@
+  2026.12.30b1*
+
+  Everybody can read an offered kit before a space subscribes to it, and sees which ones are mandatory. The page of a space shows its subscriptions, what it offers and who subscribes. The page of a kit says which space gets it from where.
+
+- ☆ **[MCP] A space can hold a kit at a major version** *@
+  2026.12.30b1*
+
+  Everybody in the space then gets this version only, whatever they pin. If the version disappears, agents do not get another one instead, and the page of the space says so.
+
+- ☆ **[MCP] A space gets kits of other spaces by subscribing** *@
+  2026.12.30b1*
+
+  A manager subscribes the space to everything that another space offers, or to single kits. The agents of everybody who gets the kits of the space then get these kits too, under their full name `space/kit`. Agents never hear of an offer that none of their spaces took.
+
+- ☆ **[UI] A source shows the problems of its kits and prompts** *@
+  2026.12.30b1*
+
+  It names files that cannot be loaded, invalid parts of `catalog.toml`, and kits with a name that another source of the space already uses. The rest of the source works.
+
+- ☆ **[MCP] `resolve_kits` says why a user has no kits** *@
+  2026.12.30b1*
+
+  The new field `no_kits` tells the agent whether the user is in no space or their spaces are empty, and what they can do about it.
+
+- ☆ **[UI] Spaces: groups of people who share kits and prompts** *@
+  2026.12.30b1*
+
+  People get in by an invitation, which says before they accept that the kits of the space reach their agents, or by a role that an admin links to the space. A space is visible only to the people in it. `QM_SPACE_CREATOR_ROLES` limits who can create one.
+
+- [API] Routes for offers and subscriptions *@ 2026.12.30b1*
+
+  `GET /api/offers`, `/api/spaces/{space}/subscriptions/{provider}` and `GET /api/spaces/{space}/subscribers`. `offered=true` reads a kit as its space offers it, and `subscriptions` of a kit names the spaces that subscribe to it. Agents get 403 for all offers and subscriptions.
+
+- [Ops] `offer = "all"` in `catalog.toml` offers every kit of a space
+  *@ 2026.12.30b1*
+
+  It includes the kits that the space gets later. The catalog check lists the offered kits.
+
+
+### Changed
+- ☆ **[Ops] The server signs users in itself and has a database** *@
+  2026.12.30b1*
+
+  The web UI needs a client with a secret at the identity provider. `QM_OIDC_CLIENT_ID`, `QM_OIDC_CLIENT_SECRET` and `QM_ENCRYPTION_KEY` are required, and the server names every one that is missing. Users, sessions and app tokens are in one SQLite file (`QM_DATABASE_PATH`). Everybody is a new user, and app tokens have to be created anew. The *Upgrading* page of the documentation lists the steps.
+
+- ☆ **[Ops] Exported metrics name no kits and no domains** *@
+  2026.12.30b1*
+
+  The labels `kit` and `domain`, the metric `qm.section.fetches` and `QM_METRICS_SECTION_LEVEL` are gone, because whoever reads the metrics may not be in the space. The *Metrics* page still shows the figures for each kit to the people who get it.
+
+- ☆ **[UI] The Kits and Prompts pages list one group for each space**
+  *@ 2026.12.30b1*
+
+  The page of a space shows its kits and prompts, and marks the mandatory ones. Who has no kits yet is told what to do. The addresses of kits and prompts contain the space, so old links to them do not work.
+
+- ☆ **[MCP] `space/kit` is the full name of a kit** *@ 2026.12.30b1*
+
+  The short name works as long as only one space of the user has a kit with this name. Otherwise the answer lists the full names to choose from. This is the same for prompts, version pins, skills and the REST API, where `?space=` selects one.
+
+- ☆ **[Ops] `QM_KITS_ROOT` creates a space for everybody who can sign
+  in** *@ 2026.12.30b1*
+
+  It is for small installations with one folder of kits. The space has the short name `default`, and admins manage it. If different people need different kits, remove the setting and create spaces instead. It needs the built-in runner.
+
+- ☆ **[Ops] Kits and prompts come from spaces, not from mounted
+  folders** *@ 2026.12.30b1*
+
+  Without a space, an agent gets no kit. People create one in the web UI and add its sources: git repositories, GitLab projects or folders. The *Upgrading* page of the documentation has the steps from a mounted catalog to spaces.
+
+- [Ops] The container stops within a few seconds *@ 2026.12.30b1*
+
+  Open requests get 5 seconds to finish before the server stops.
+
+- [UI] The Connect page shows `.mcp.json` for VS Code *@ 2026.12.30b1*
+
+  This file in the root of a project replaces `.vscode/mcp.json`, which VS Code stops reading in February 2027.
+
+- [Ops] A setting that no longer exists stops the startup *@
+  2026.12.30b1*
+
+  The message lists all of them at once, with what to use instead. Before, the server ignored most of them.
+
+- [UI] App tokens need a name *@ 2026.12.30b1*
+
+  The name is unique for each user. Admins no longer see when the owner of a token last signed in.
+
+- [UI] The web UI shows why nobody is signed in *@ 2026.12.30b1*
+
+  A signed-out visitor gets a page with a *Sign in* button instead of being sent away at once. When the identity provider does not answer or access is refused, the page says so and offers to check again.
+
+- [Ops] The catalog check reports what a source of a space would show
+  *@ 2026.12.30b1*
+
+  `python -m app.catalog_check` accepts kits in any folder, checks the prompts too, ignores links like a runner does, and has new codes, such as `broken-kit` instead of `load`. `--team` is gone. `python -m app.eval` needs `--kits-root`.
+
+- [Ops] `/readyz` and `/healthz` check the database instead of the kit
+  folder *@ 2026.12.30b1*
+
+  A server without kits is ready.
+
+- [MCP] A new version of a source replaces the old one all at once *@
+  2026.12.30b1*
+
+  Agents get either the old or the new files, never a mixture. If the source cannot be read, the old version stays. A script or template of a kit that changed after an agent loaded the kit is refused with the advice to load it again.
+
+
+### Security
+- ☆ **[API] Agents cannot change anything** *@ 2026.12.30b1*
+
+  Access tokens and app tokens read only, whatever roles their user has. Spaces, app tokens and the registration of REST clients are managed by a person in the web UI.
+
+- ☆ **[UI] The browser no longer holds tokens of the identity
+  provider** *@ 2026.12.30b1*
+
+  A session cookie that scripts cannot read replaces them. All tabs share one sign-in, which survives closing the tab. It ends after 8 hours without use or 24 hours after the sign-in, and `QM_SESSION_IDLE_MINUTES` and `QM_SESSION_MAX_HOURS` change that.
+
+- [Ops] A server without sign-in answers only under its own names *@
+  2026.12.30b1*
+
+  With `QM_AUTH_DISABLED=true`, these are `localhost`, `127.0.0.1` and the host name in `QM_RESOURCE_BASE_URL`. Other websites can no longer reach it through the browser of a user.
+
+
+### Removed
+- ☆ **[MCP] The tools that change prompts** *@ 2026.12.30b1*
+
+  `create_catalog_prompt`, `update_catalog_prompt` and `delete_catalog_prompt` are gone. `list_catalog_prompts` and `get_catalog_prompt` still read prompts.
+
+- ☆ **[UI] Kits and prompts are no longer edited in the web UI** *@
+  2026.12.30b1*
+
+  The web UI shows them, and they are changed where they are kept: in a git repository or a folder. `catalog.toml` lists the mandatory kits.
+
+- ☆ **[Ops] WebDAV is gone** *@ 2026.12.30b1*
+
+  Kits can no longer be opened as a network drive. Edit them in the git repository or the folder that they come from. The *Upgrading* page of the documentation lists the steps.
+
+- ☆ **[API] The routes for layers, teams and private entries, and all
+  that change kits** *@ 2026.12.30b1*
+
+  `/api/kits` and `/api/prompts` have only `GET` routes. `/api/kits/layers`, `/api/prompts/layers`, `/api/teams`, `/api/company-catalog`, `/api/private-kits`, `/api/private-prompts` and `/api/kits/{name}/applicability` are gone. Kits and prompts have the fields `space` and `address`, and `error` says why one cannot be loaded. `applicability` is part of `/api/kits/{name}`. `/api/me` has no `editor`.
+
+- ☆ **[Ops] Kit layers, teams, private kits and the editor role** *@
+  2026.12.30b1*
+
+  With them go private prompts, `binding` sections and the settings `QM_PRIVATE_KITS_ROOT`, `QM_PRIVATE_PROMPTS_ROOT` and `QM_EDITOR_ROLE`. The people who manage a space decide who gets its kits, and a role of the identity provider can be linked to a space. Admins see no kits by being admin. The subscriptions of teams are not taken over: managers subscribe their spaces again.
+
+- [Ops] The certificate checks can no longer be turned off *@
+  2026.12.30b1*
+
+  `QM_EXTRA_CA_CERTS` adds the certificate authorities of your organization. It replaces `QM_TLS_CA_BUNDLE` and `QM_TLS_INSECURE_SKIP_VERIFY`.
+
+- [Ops] The headers `X-Client-Id` and `X-Client-Secret` *@
+  2026.12.30b1*
+
+  The `QM_COPILOT_AUTH_*` settings are gone. Agents that cannot open a browser use an app token. The *Connect* page has a guide for Copilot on GitHub.
+
+
+### Fixed
+- [MCP] `resolve_kits` answers when no kit has a longer word *@
+  2026.12.30b1*
+
+  If the names and descriptions of all kits had words of one letter only, every call failed.
+
+- [API] Comparing versions of a kit without `CHANGELOG.md` answers 404
+  *@ 2026.12.30b1*
+
+  It answered 500 before. The message says what is missing.
+
+- [MCP] An outage of the identity provider answers 503, not 401 *@
+  2026.12.30b1*
+
+  When the server cannot check an access token because the identity provider does not answer, clients no longer get told that their sign-in is invalid. They can try again later instead of asking the user to sign in. App tokens work during an outage.
+
+- [MCP] Prompts no longer offer an argument that does not exist *@
+  2026.12.30b1*
+
+  MCP clients showed the argument `_body` for every prompt of the catalog.
+
+
 ## Release 2026.12.26 (2026-12-26)
 
 No upgrade steps. Kits can now hold scripts and templates, which 
