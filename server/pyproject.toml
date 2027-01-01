@@ -19,11 +19,11 @@ dependencies = [
     "gouge>=2.2.5",
     "httpx>=0.28",
     "limits>=3.13",
-    "purveyor[runner] @ git+https://github.com/exhuma/purveyor@cf1f94e5400a7bfb81f0d5058a1ae8ae80897fb6",
+    "purveyor[runner] @ git+https://github.com/exhuma/purveyor@v0.4.0",
     "pydantic-settings>=2.7",
     "rich>=14",
     "sqlalchemy>=2.1.5",
-    "turnstile @ git+https://github.com/exhuma/turnstile@dea32d4dd38d2a003c1b548b29f889fa3235000e",
+    "turnstile @ git+https://github.com/exhuma/turnstile@v0.2.0",
     "uvicorn[standard]>=0.34",
 ]
 

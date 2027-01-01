@@ -1569,7 +1569,7 @@ wheels = [
 [[package]]
 name = "purveyor"
 version = "0.4.0"
-source = { git = "https://github.com/exhuma/purveyor?rev=cf1f94e5400a7bfb81f0d5058a1ae8ae80897fb6#cf1f94e5400a7bfb81f0d5058a1ae8ae80897fb6" }
+source = { git = "https://github.com/exhuma/purveyor?rev=v0.4.0#c3b61d00f3e1c42ce04e7c5e2674b3e174133115" }
 dependencies = [
     { name = "alembic" },
     { name = "cryptography" },
@@ -1890,12 +1890,12 @@ requires-dist = [
     { name = "opentelemetry-instrumentation-logging", marker = "extra == 'telemetry'", specifier = ">=0.49b0" },
     { name = "opentelemetry-sdk", marker = "extra == 'telemetry'", specifier = ">=1.27" },
     { name = "prometheus-client", marker = "extra == 'telemetry'", specifier = ">=0.20" },
-    { name = "purveyor", extras = ["runner"], git = "https://github.com/exhuma/purveyor?rev=cf1f94e5400a7bfb81f0d5058a1ae8ae80897fb6" },
+    { name = "purveyor", extras = ["runner"], git = "https://github.com/exhuma/purveyor?rev=v0.4.0" },
     { name = "pydantic-settings", specifier = ">=2.7" },
     { name = "rich", specifier = ">=14" },
     { name = "sqlalchemy", specifier = ">=2.1.5" },
     { name = "tiktoken", marker = "extra == 'telemetry'", specifier = ">=0.7" },
-    { name = "turnstile", git = "https://github.com/exhuma/turnstile?rev=dea32d4dd38d2a003c1b548b29f889fa3235000e" },
+    { name = "turnstile", git = "https://github.com/exhuma/turnstile?rev=v0.2.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34" },
 ]
 provides-extras = ["embeddings", "telemetry"]
@@ -2432,7 +2432,7 @@ wheels = [
 [[package]]
 name = "turnstile"
 version = "0.2.0"
-source = { git = "https://github.com/exhuma/turnstile?rev=dea32d4dd38d2a003c1b548b29f889fa3235000e#dea32d4dd38d2a003c1b548b29f889fa3235000e" }
+source = { git = "https://github.com/exhuma/turnstile?rev=v0.2.0#5184085520a0ef48c34e5d4c8906de83b1ada94b" }
 dependencies = [
     { name = "alembic" },
     { name = "certifi" },
