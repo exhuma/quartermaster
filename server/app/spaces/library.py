@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Collection, Iterator
+from dataclasses import replace
 from typing import Annotated
 
 from fastapi import Depends
-from purveyor.cipher import Cipher
 from purveyor.errors import ConflictError, NotFoundError
 from purveyor.identity import Principal
 from purveyor.runners.service import RunnerService
@@ -25,7 +25,7 @@ from purveyor.spaces.service import SpaceService
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import authz
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.database import get_engine
 from app.identity import current_principal
 from app.spaces import POLICY, READ
@@ -35,14 +35,19 @@ from app.spaces.runners import space_cipher
 class Library:
     """The services over one session, whose transaction the caller ends."""
 
-    def __init__(self, session: Session, cipher: Cipher) -> None:
+    def __init__(self, session: Session, settings: Settings) -> None:
         """
         :param session: What the services read from and write to.
-        :param cipher: Encrypts the access tokens of sources.
+        :param settings: Application settings.
         """
         self.session = session
-        self.spaces = SpaceService(session, POLICY)
-        self.sources = SourceService(session, self.spaces, cipher)
+        self.spaces = SpaceService(
+            session,
+            replace(POLICY, spaces_per_person=settings.spaces_per_person),
+        )
+        self.sources = SourceService(
+            session, self.spaces, space_cipher(settings)
+        )
         self.runners = RunnerService(session, self.spaces)
 
     def set_member_permissions(
@@ -120,7 +125,7 @@ def open_library() -> Iterator[Library]:
     settings = get_settings()
     engine = get_engine(settings.database_path)
     with sessionmaker(engine).begin() as session:
-        yield Library(session, space_cipher(settings))
+        yield Library(session, settings)
 
 
 def _caller() -> Principal:

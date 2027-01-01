@@ -30,7 +30,7 @@ from app.config import Settings
 from app.database import get_engine
 from app.keys import derived_key
 from app.skills.generate import MAX_SKILL_BYTES
-from app.spaces import RUNNER_PREFIX
+from app.spaces import KITS_ROOT_SPACE, RUNNER_PREFIX
 from app.spaces.content import take_over
 from app.spaces.upkeep import start_upkeep
 
@@ -56,9 +56,6 @@ HIDDEN_FILES = ("**/.*", "**/.*/**")
 #: A single file may be as large as everything a kit can serve together. Each
 #: server process has the text of a whole source in memory.
 LIMITS = Limits(file_bytes=MAX_SKILL_BYTES, total_bytes=50 * 1024 * 1024)
-
-#: The short name of the space for ``QM_KITS_ROOT``.
-KITS_ROOT_SPACE = "default"
 
 #: What the built-in runner calls that folder.
 KITS_ROOT_FOLDER = "QM_KITS_ROOT"

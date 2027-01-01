@@ -131,10 +131,24 @@ The server does not start without these settings.
   The role that manages what concerns all spaces, and that may revoke all app
   tokens.
 
+`QM_SIGN_IN_ROLES`
+: Optional, default unset.
+  The roles that may sign in, separated by commas.
+  Admins always may.
+  Without this setting, everybody may who gets a token for Quartermaster from the
+  provider.
+  See [Who can sign in](authentication.md#who-can-sign-in).
+
 `QM_SPACE_CREATOR_ROLES`
 : Optional, default unset.
   The roles that may create [spaces](../user/spaces.md), separated by commas.
   Without this setting, everybody who is signed in may create one.
+
+`QM_SPACES_PER_PERSON`
+: Optional, default `10`, at least `1`.
+  The number of spaces that one person can create.
+  A deleted space counts for 30 more days.
+  There is no limit for admins.
 
 `QM_ROLE_CLAIMS`
 : Optional, default
@@ -176,7 +190,7 @@ them.
 : Optional, default unset.
   The configuration file of the built-in runner: folders, access tokens and the
   servers it may read from.
-  Without it, the runner reads from every server, and offers no folders.
+  Without it, the runner reads only the folder in `QM_KITS_ROOT`.
   If the file has a mistake, the server does not start.
 
 `QM_KITS_ROOT`

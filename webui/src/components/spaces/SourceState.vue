@@ -40,7 +40,9 @@ const problems = computed(() => props.source.problems)
     {{ result }}
     <template v-if="activity"> · {{ activity }}</template>
     <p v-if="source.waiting_for_runner" class="text-warning">
-      No runner has taken it for minutes. Probably none can read this source.
+      No runner has taken it for minutes. Either none is online, or the
+      configuration of the runner does not list this server or folder for the
+      space.
     </p>
   </div>
   <details

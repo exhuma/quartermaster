@@ -115,6 +115,7 @@ def _provider(settings: Settings) -> ProviderSettings:
                 for path in settings.role_claims
             ),
             admin_roles=frozenset({settings.admin_role}),
+            required_roles=settings.sign_in_roles,
         ),
         tls=trust(settings.extra_ca_certs),
     )

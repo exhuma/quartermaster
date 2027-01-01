@@ -23,7 +23,7 @@ from app.database import get_engine
 from app.services.subscription_service import subscribe
 from app.spaces.content import take_over
 from app.spaces.library import Library
-from app.spaces.runners import LIMITS, space_cipher
+from app.spaces.runners import LIMITS
 from tests.callers import reset_identity, set_identity
 
 #: Who has every space of :class:`Spaces`, and reads it.
@@ -167,7 +167,7 @@ class Spaces:
         reader = Principal(subject=READER, display_name=READER)
         with transaction() as session:
             subscribe(
-                Library(session, space_cipher(get_settings())),
+                Library(session, get_settings()),
                 reader,
                 space,
                 provider,
@@ -185,7 +185,7 @@ def transaction() -> Iterator[Session]:
 
 def _source(session: Session, space: str, name: str) -> Source:
     """Return a source, created with its space if there is none."""
-    library = Library(session, space_cipher(get_settings()))
+    library = Library(session, get_settings())
     owner = Principal(subject=READER, display_name=READER)
     known = select(Space).where(Space.slug == space)
     if session.scalar(known) is None:

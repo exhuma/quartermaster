@@ -20,7 +20,7 @@ function runner(id: string, more: Partial<Runner> = {}): Runner {
     created_at: '2026-12-01T10:00:00Z',
     last_seen_at: null,
     adapters: [],
-    hosts: null,
+    hosts: [],
     folders: [],
     credentials: [],
     ...more,
@@ -102,5 +102,7 @@ describe('RunnersSection', () => {
     expect(command).toContain(
       `PURVEYOR_RUNNER_SERVER=${window.location.origin}/api/runner`
     )
+    // Without its configuration, a runner reads nothing.
+    expect(command).toContain('--config /etc/purveyor/runner.toml')
   })
 })

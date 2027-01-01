@@ -133,6 +133,20 @@ def test_creating_spaces_can_be_limited_to_roles(
     assert lead.get("/me").json()["may_create_spaces"] is True
 
 
+def test_the_operator_limits_the_spaces_of_a_person(
+    full_app: FastAPI, provider: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure QM_SPACES_PER_PERSON counts, and the refusal says why."""
+    monkeypatch.setenv("QM_SPACES_PER_PERSON", "1")
+    get_settings.cache_clear()
+    ada = Person(full_app, provider, "ada")
+    ada.create_space("a")
+    refused = ada.post("/spaces", {"slug": "b", "name": "B"})
+
+    assert refused.status_code == 403
+    assert "1 space" in refused.text
+
+
 # ---------------------------------------------------------------------------
 # People
 # ---------------------------------------------------------------------------

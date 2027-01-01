@@ -1407,6 +1407,11 @@ def create_app() -> FastAPI:
             "production."
         )
     else:
+        if not settings.sign_in_roles:
+            logger.warning(
+                "Everybody with an account at the identity provider can "
+                "sign in. QM_SIGN_IN_ROLES limits this."
+            )
         application.add_middleware(UserAgentMiddleware)
     application.add_middleware(SecurityHeadersMiddleware)
     application.add_middleware(VersionHeaderMiddleware, version=app_version())
